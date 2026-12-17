@@ -4,12 +4,13 @@ import type { InspectResult } from './inspector';
 type SwipeOverlayProps = {
   selection: InspectResult | null;
   missed: boolean;
+  showHighlight: boolean;
   onTouchPoint: (x: number, y: number) => void;
 };
 
 const LABEL_WIDTH = 280;
 
-export function SwipeOverlay({ selection, missed, onTouchPoint }: SwipeOverlayProps) {
+export function SwipeOverlay({ selection, missed, showHighlight, onTouchPoint }: SwipeOverlayProps) {
   const handleTouch = (event: GestureResponderEvent) => {
     const touch = event.nativeEvent.touches[0] ?? event.nativeEvent;
     onTouchPoint(touch.locationX, touch.locationY);
@@ -28,7 +29,7 @@ export function SwipeOverlay({ selection, missed, onTouchPoint }: SwipeOverlayPr
       }}
       onResponderRelease={handleTouch}
     >
-      {selection && frame ? (
+      {selection && frame && showHighlight ? (
         <>
           <View
             pointerEvents="none"
@@ -57,7 +58,7 @@ export function SwipeOverlay({ selection, missed, onTouchPoint }: SwipeOverlayPr
           </View>
         </>
       ) : null}
-      {missed ? (
+      {missed && showHighlight ? (
         <View pointerEvents="none" testID="swipe-miss" style={styles.miss}>
           <Text style={styles.missText}>No Swipe component here</Text>
         </View>
@@ -88,7 +89,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 10,
-    backgroundColor: 'rgba(17, 24, 39, 0.92)',
+    backgroundColor: '#111827',
   },
   name: {
     color: '#FFFFFF',
@@ -107,7 +108,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 8,
-    backgroundColor: 'rgba(17, 24, 39, 0.85)',
+    backgroundColor: '#111827',
   },
   missText: {
     color: '#FFFFFF',

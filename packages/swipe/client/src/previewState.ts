@@ -100,6 +100,10 @@ export function currentVersion(state: PreviewState): VersionPayload | null {
   return state.versions[state.selected];
 }
 
+export function versionsShowing(state: PreviewState): boolean {
+  return state.versions.length > 0;
+}
+
 export function counterText(state: PreviewState): string {
   if (state.versions.length === 0 || state.selected < 0) return '';
   return `${state.selected + 1} / ${state.versions.length}`;

@@ -5,6 +5,7 @@ import {
   currentVersion,
   initialState,
   previewReducer,
+  versionsShowing,
   type PreviewState,
 } from './previewState';
 
@@ -32,6 +33,23 @@ describe('preview state', () => {
     expect(started.selected).toBe(-1);
     expect(currentVersion(started)).toBeNull();
     expect(counterText(started)).toBe('');
+    expect(versionsShowing(started)).toBe(false);
+  });
+
+  it('reports versions as showing from the first version until discard', () => {
+    const withVersion = previewReducer(started, {
+      type: 'version',
+      jobId: 'job-1',
+      version: version(0),
+      dropped: 0,
+    });
+    expect(versionsShowing(withVersion)).toBe(true);
+    const kept = previewReducer(
+      previewReducer(withVersion, { type: 'done', jobId: 'job-1', dropped: 0 }),
+      { type: 'keepStart' },
+    );
+    expect(versionsShowing(kept)).toBe(true);
+    expect(versionsShowing(previewReducer(kept, { type: 'discard' }))).toBe(false);
   });
 
   it('follows the newest version as versions arrive until the user moves', () => {

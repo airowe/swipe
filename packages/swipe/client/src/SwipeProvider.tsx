@@ -26,6 +26,7 @@ export const DEFAULT_SERVER_URL = 'http://127.0.0.1:4318';
 export type SwipeContextValue = {
   enabled: boolean;
   selection: InspectResult | null;
+  versionsShowing: boolean;
   inspect: (x: number, y: number) => Promise<InspectResult | null>;
 };
 
@@ -54,6 +55,7 @@ export function SwipeProvider({ children, serverUrl = DEFAULT_SERVER_URL }: Swip
   const [enabled, setEnabled] = useState(false);
   const [selection, setSelection] = useState<InspectResult | null>(null);
   const [missed, setMissed] = useState(false);
+  const [versionsShowing, setVersionsShowing] = useState(false);
   const [probe, setProbe] = useState<ProbeState | null>(null);
   const probeKeyRef = useRef(0);
   const silencedConsoleRef = useRef<typeof console.error | null>(null);
@@ -132,8 +134,8 @@ export function SwipeProvider({ children, serverUrl = DEFAULT_SERVER_URL }: Swip
   );
 
   const contextValue = useMemo<SwipeContextValue>(
-    () => ({ enabled, selection, inspect }),
-    [enabled, selection, inspect],
+    () => ({ enabled, selection, versionsShowing, inspect }),
+    [enabled, selection, versionsShowing, inspect],
   );
 
   const handleTouchPoint = useCallback(
@@ -150,7 +152,12 @@ export function SwipeProvider({ children, serverUrl = DEFAULT_SERVER_URL }: Swip
           {children}
         </View>
         {enabled ? (
-          <SwipeOverlay selection={selection} missed={missed} onTouchPoint={handleTouchPoint} />
+          <SwipeOverlay
+            selection={selection}
+            missed={missed}
+            showHighlight={!versionsShowing}
+            onTouchPoint={handleTouchPoint}
+          />
         ) : null}
         {enabled && selection ? (
           <RedesignPanel
@@ -158,7 +165,11 @@ export function SwipeProvider({ children, serverUrl = DEFAULT_SERVER_URL }: Swip
             meta={selection.meta}
             serverUrl={serverUrl}
             prepareVersion={prepareVersion}
-            onDismiss={() => setSelection(null)}
+            onDismiss={() => {
+              setSelection(null);
+              setVersionsShowing(false);
+            }}
+            onVersionsShowingChange={setVersionsShowing}
           />
         ) : null}
         {probe ? (
@@ -181,6 +192,7 @@ export function SwipeProvider({ children, serverUrl = DEFAULT_SERVER_URL }: Swip
             setEnabled((value) => !value);
             setSelection(null);
             setMissed(false);
+            setVersionsShowing(false);
           }}
         >
           <Text style={styles.toggleText}>{enabled ? 'Swipe: on' : 'Swipe'}</Text>
@@ -202,7 +214,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 999,
-    backgroundColor: 'rgba(17, 24, 39, 0.9)',
+    backgroundColor: '#111827',
   },
   toggleOn: {
     backgroundColor: '#FF5A1F',

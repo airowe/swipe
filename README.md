@@ -2,7 +2,7 @@
 
 Tap any component in your running Expo app, say what's wrong, and swipe through four live redesigns without losing your place. Keep one and it lands in your code as a clean diff.
 
-![Swipe showing four live versions of the product card with the swipe bar](docs/stage3-checks/03-swipe-3-playful-compact.png)
+![Swipe showing a live version of the product card with the compact swipe bar, quantity 2 and the gift note visible](docs/demo-checks/04-playful-and-compact.png)
 
 More screenshots from each build stage are in [`docs/`](docs).
 
@@ -12,7 +12,7 @@ More screenshots from each build stage are in [`docs/`](docs).
 - Node.js 20 or newer and npm (tested with Node 26.0.0, npm 11.12.1)
 - [Bun](https://bun.sh) 1.4.2 or newer, for the test suite only
 - [Claude Code](https://claude.com/claude-code) CLI (`claude` on your `PATH`)
-- [Nexus](https://ultrafast-buildathon.fireworks.ai) CLI (`nexus` on your `PATH`) with a Fireworks account
+- [Nexus](https://ultra-fast-buildathon.fireworks.ai) CLI (`nexus` on your `PATH`) with a Fireworks account
 - Expo Go on the iOS simulator (Expo CLI installs it the first time)
 
 ## Setup from a fresh clone
@@ -81,7 +81,7 @@ The flow:
 4. **Stream and swap.** Versions are streamed over long-poll as they finish. The app evaluates the compiled code in memory and swaps it into a stable host component keyed by the hook signature, so React state survives when the hooks match. State is kept across all four versions in the demo.
 5. **Keep or Discard.** Keep asks the server to write the chosen version's raw TSX to the original file, but only if the file is unchanged since the versions were made. The server returns `git diff` for the file, prints it, and the app shows it. Metro hot-reloads the file and the app keeps its state. Discard only restores the original in memory.
 
-The `Stage 1 checks` button in the example app re-runs the tap-to-source check for five components.
+The example app also has a `Stage 1 checks` button that re-runs the tap-to-source check for five components. It is hidden by default; start Metro with `EXPO_PUBLIC_STAGE1_CHECKS=1 npx expo start --ios` to show it.
 
 ## Model settings
 
@@ -92,7 +92,7 @@ claude -p --model auto --tools "" --strict-mcp-config --no-session-persistence \
   --no-chrome --disable-slash-commands --input-format stream-json --output-format stream-json --verbose
 ```
 
-Workers are persistent `stream-json` processes that are retired after each turn and replaced by warm spares. With Nexus Auto, every redesign call measured while building this (80 calls across the 20-request benchmark plus later runs) was answered by `deepseek-v4p1-flash-1214-ultrafast`. Auto can choose other models too: in the fresh-clone check, two of the eight warmup calls were answered by `glm-5p3-flash`, while all four redesign calls were still `deepseek-v4p1-flash-1214-ultrafast`.
+Workers are persistent `stream-json` processes that are retired after each turn and replaced by warm spares. Model logging was added late, after stages 2–4, so this only covers requests logged since then: every redesign call in the 20-request benchmark (80 calls), the 5-request pool comparison (40 calls) and the later fresh-clone and demo runs was answered by `deepseek-v4p1-flash-1214-ultrafast`. Auto can choose other models too: in the fresh-clone check, two of the eight warmup calls were answered by `glm-5p3-flash`, while the four redesign calls were still `deepseek-v4p1-flash-1214-ultrafast`.
 
 ## Measured timings
 
@@ -134,7 +134,7 @@ Warmup at server start was 3.3–3.7 s for 4 workers and 5.1–6.1 s for 8. Both
 - **Keep needs an unchanged file and git.** Keep refuses with HTTP 409 if the file changed since the versions were made. Without git the file is still written, but the diff is empty.
 - **Requires `claude` and `nexus` on your `PATH`** with Nexus connected; the server shells out to `claude` for every version. Scripts use POSIX `VAR=value` syntax, so Windows is untested.
 - **Nexus latency is variable.** First versions are usually 2–4 s, but one session saw 23–30 s while Nexus itself was slow.
-- **The example's Stage 1 checks** cover tap-to-source only, not redesigns.
+- **The example's Stage 1 checks** are hidden by default (`EXPO_PUBLIC_STAGE1_CHECKS=1` shows them) and cover tap-to-source only, not redesigns.
 
 ## Credits
 
@@ -149,7 +149,7 @@ Warmup at server start was 3.3–3.7 s for 4 workers and 5.1–6.1 s for 8. Both
 
 ### AI coding tools
 
-Swipe was built in Claude Code through [Fireworks Nexus](https://ultrafast-buildathon.fireworks.ai) Auto. Nexus Auto also answered every live redesign request in the app; it chose `deepseek-v4p1-flash-1214-ultrafast` for all of them.
+Swipe was built in Claude Code through [Fireworks Nexus](https://ultra-fast-buildathon.fireworks.ai) Auto, which also answered the live redesign requests in the app. In every logged request (the 20-request benchmark, the 5-request pool comparison and later runs) Auto chose `deepseek-v4p1-flash-1214-ultrafast`. Requests from stages 2–4 ran before model logging was added, so they are not part of that claim.
 
 ### Dec 16–17 prototype
 

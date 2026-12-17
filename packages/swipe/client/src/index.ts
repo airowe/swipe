@@ -32,11 +32,13 @@ export {
   type SwipeEntry,
 } from './registry';
 export { errorMessage, showRetry, warmingText } from './panelText';
+export { revealOffset } from './demoLayout';
 export {
   counterText,
   currentVersion,
   initialState,
   previewReducer,
+  versionsShowing,
   type KeptVersion,
   type PreviewAction,
   type PreviewState,
