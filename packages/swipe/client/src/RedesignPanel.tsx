@@ -1,36 +1,64 @@
-import { useCallback, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { resetComponent } from './registry';
-import { streamRedesign, type VersionPayload } from './redesignClient';
-import type { SwipeMeta } from './types';
+import { useCallback, useMemo, useReducer, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  PanResponder,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import {
+  counterText,
+  currentVersion,
+  initialState,
+  previewReducer,
+  type PreviewAction,
+  type PreviewState,
+} from './previewState';
+import { keepVersion, streamRedesign, type VersionPayload } from './redesignClient';
+import { resetComponent, swapComponent } from './registry';
+import type { SwipeImpl, SwipeMeta } from './types';
 
 type RedesignPanelProps = {
   meta: SwipeMeta;
   serverUrl: string;
-  applyVersion: (meta: SwipeMeta, version: VersionPayload) => Promise<boolean>;
+  prepareVersion: (meta: SwipeMeta, version: VersionPayload) => Promise<SwipeImpl | null>;
+  onDismiss: () => void;
 };
 
-type Status = 'idle' | 'running' | 'done' | 'error';
+const SWIPE_THRESHOLD = 36;
 
-export function RedesignPanel({ meta, serverUrl, applyVersion }: RedesignPanelProps) {
+export function RedesignPanel({ meta, serverUrl, prepareVersion, onDismiss }: RedesignPanelProps) {
   const [complaint, setComplaint] = useState('');
-  const [status, setStatus] = useState<Status>('idle');
-  const [ready, setReady] = useState(0);
-  const [dropped, setDropped] = useState(0);
+  const [preview, dispatch] = useReducer(previewReducer, initialState);
   const [firstReadyMs, setFirstReadyMs] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const stateRef = useRef<PreviewState>(preview);
+  stateRef.current = preview;
+  const implsRef = useRef<Map<number, SwipeImpl>>(new Map());
+  const runIdRef = useRef(0);
+
+  const commit = useCallback((action: PreviewAction): PreviewState => {
+    const next = previewReducer(stateRef.current, action);
+    stateRef.current = next;
+    dispatch(action);
+    return next;
+  }, []);
 
   const send = useCallback(async () => {
     const trimmed = complaint.trim();
-    if (!trimmed || status === 'running') return;
-    const startedAt = Date.now();
-    setStatus('running');
-    setReady(0);
-    setDropped(0);
+    if (!trimmed || stateRef.current.status === 'streaming' || stateRef.current.status === 'keeping') {
+      return;
+    }
+    const runId = ++runIdRef.current;
+    implsRef.current = new Map();
     setFirstReadyMs(null);
-    setError(null);
-    let applied = 0;
-    let localDropped = 0;
+    setNotice(null);
+    commit({ type: 'start' });
+    const startedAt = Date.now();
     try {
       for await (const event of streamRedesign({
         serverUrl,
@@ -41,113 +69,256 @@ export function RedesignPanel({ meta, serverUrl, applyVersion }: RedesignPanelPr
         allowedImports: meta.imports.map((entry) => entry.source),
         complaint: trimmed,
       })) {
+        if (runIdRef.current !== runId) return;
         if (event.type === 'version') {
-          const ok = await applyVersion(meta, event.version);
-          if (ok) {
-            applied += 1;
-            setReady(applied);
-            setFirstReadyMs((previous) => {
-              if (previous !== null) return previous;
-              const elapsed = Date.now() - startedAt;
-              console.log(`[swipe] first version ready in ${elapsed}ms`);
-              return elapsed;
-            });
-          } else {
-            localDropped += 1;
+          const impl = await prepareVersion(meta, event.version);
+          if (runIdRef.current !== runId) return;
+          if (!impl) {
+            commit({ type: 'drop' });
+            continue;
           }
-          setDropped(event.dropped + localDropped);
+          implsRef.current.set(event.version.index, impl);
+          const next = commit({
+            type: 'version',
+            jobId: event.jobId,
+            version: event.version,
+            dropped: event.dropped,
+          });
+          const chosen = currentVersion(next);
+          const chosenImpl = chosen ? implsRef.current.get(chosen.index) : undefined;
+          if (chosen && chosenImpl) swapComponent(meta.id, chosenImpl, chosen.signature);
+          setFirstReadyMs((previous) => {
+            if (previous !== null) return previous;
+            const elapsed = Date.now() - startedAt;
+            console.log(`[swipe] first version ready in ${elapsed}ms`);
+            return elapsed;
+          });
         } else {
-          setStatus('done');
+          commit({ type: 'done', jobId: event.jobId, dropped: event.dropped });
         }
       }
-    } catch (caught) {
-      setStatus('error');
-      setError((caught as Error).message);
+    } catch (error) {
+      if (runIdRef.current !== runId) return;
+      commit({ type: 'streamError', error: (error as Error).message });
     }
-  }, [applyVersion, complaint, meta, serverUrl, status]);
+  }, [commit, complaint, meta, prepareVersion, serverUrl]);
 
-  const restore = useCallback(() => {
+  const move = useCallback(
+    (delta: number) => {
+      const next = commit({ type: 'move', delta });
+      const chosen = currentVersion(next);
+      const impl = chosen ? implsRef.current.get(chosen.index) : undefined;
+      if (chosen && impl) swapComponent(meta.id, impl, chosen.signature);
+    },
+    [commit, meta.id],
+  );
+
+  const keep = useCallback(async () => {
+    const state = stateRef.current;
+    const chosen = currentVersion(state);
+    if (!state.jobId || !chosen) return;
+    commit({ type: 'keepStart' });
+    try {
+      const result = await keepVersion(serverUrl, state.jobId, chosen.index);
+      commit({ type: 'keepDone', file: result.file, diff: result.diff });
+    } catch (error) {
+      commit({ type: 'keepError', error: (error as Error).message });
+    }
+  }, [commit, serverUrl]);
+
+  const discard = useCallback(() => {
+    runIdRef.current += 1;
+    implsRef.current = new Map();
     resetComponent(meta.id);
-    setReady(0);
-    setDropped(0);
+    commit({ type: 'discard' });
     setFirstReadyMs(null);
-    setStatus('idle');
-  }, [meta.id]);
+    setNotice('Discarded · file unchanged');
+  }, [commit, meta.id]);
 
-  const busy = status === 'running';
+  const canSwipe = preview.versions.length > 1 && (preview.status === 'streaming' || preview.status === 'ready' || preview.status === 'error');
+  const canSwipeRef = useRef(canSwipe);
+  canSwipeRef.current = canSwipe;
+  const moveRef = useRef(move);
+  moveRef.current = move;
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_, gesture) =>
+          canSwipeRef.current && Math.abs(gesture.dx) > 8 && Math.abs(gesture.dx) > Math.abs(gesture.dy),
+        onPanResponderRelease: (_, gesture) => {
+          if (!canSwipeRef.current) return;
+          if (gesture.dx <= -SWIPE_THRESHOLD) moveRef.current(1);
+          else if (gesture.dx >= SWIPE_THRESHOLD) moveRef.current(-1);
+        },
+      }),
+    [],
+  );
+
+  const chosen = currentVersion(preview);
+  const busy = preview.status === 'streaming';
+  const keeping = preview.status === 'keeping';
+  const kept = preview.status === 'kept';
+  const readyCount = preview.versions.length;
 
   return (
-    <View style={styles.panel} testID="redesign-panel">
-      <View style={styles.headerRow}>
-        <Text style={styles.title} numberOfLines={1}>
-          {meta.name}
-        </Text>
-        {ready > 0 ? (
-          <Text testID="redesign-counter" style={styles.counter}>
-            {ready} ready{dropped > 0 ? ` · ${dropped} dropped` : ''}
+    <>
+      <View style={styles.panel} testID="redesign-panel">
+        <View style={styles.headerRow}>
+          <Text style={styles.title} numberOfLines={1}>
+            {meta.name}
+          </Text>
+          {readyCount > 0 ? (
+            <Text testID="redesign-counter" style={styles.counter}>
+              {readyCount} ready{preview.dropped > 0 ? ` · ${preview.dropped} dropped` : ''}
+            </Text>
+          ) : null}
+        </View>
+
+        <View style={styles.inputRow}>
+          <TextInput
+            testID="redesign-input"
+            style={styles.input}
+            value={complaint}
+            onChangeText={setComplaint}
+            placeholder="What's wrong with it?"
+            placeholderTextColor="#9CA3AF"
+            editable={!busy && !keeping && !kept}
+            returnKeyType="send"
+            onSubmitEditing={() => {
+              void send();
+            }}
+          />
+          <Pressable
+            testID="redesign-send"
+            accessibilityLabel="Send complaint"
+            style={[styles.sendButton, (busy || keeping || kept || !complaint.trim()) && styles.sendDisabled]}
+            disabled={busy || keeping || kept || !complaint.trim()}
+            onPress={() => {
+              void send();
+            }}
+          >
+            {busy ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Text style={styles.sendText}>Send</Text>
+            )}
+          </Pressable>
+        </View>
+
+        {busy ? (
+          <Text testID="redesign-status" style={styles.status}>
+            Asking for four redesigns… {readyCount > 0 ? `${readyCount} ready so far` : 'waiting for the first'}
+          </Text>
+        ) : null}
+        {preview.status === 'ready' ? (
+          <Text testID="redesign-status" style={styles.status}>
+            {readyCount > 0 ? `${readyCount} version${readyCount === 1 ? '' : 's'} ready` : 'No usable versions came back'}
+            {firstReadyMs !== null ? ` · first in ${(firstReadyMs / 1000).toFixed(1)}s` : ''}
+          </Text>
+        ) : null}
+        {keeping ? (
+          <Text testID="redesign-status" style={styles.status}>
+            Writing {meta.relativeFile}…
+          </Text>
+        ) : null}
+        {kept && preview.kept ? (
+          <Text testID="redesign-status" style={styles.keptStatus}>
+            Kept {preview.kept.file}
+          </Text>
+        ) : null}
+        {preview.error ? (
+          <Text testID="redesign-status" style={styles.error}>
+            {preview.error}
+          </Text>
+        ) : null}
+        {notice && preview.status === 'idle' ? (
+          <Text testID="redesign-status" style={styles.status}>
+            {notice}
           </Text>
         ) : null}
       </View>
 
-      <View style={styles.inputRow}>
-        <TextInput
-          testID="redesign-input"
-          style={styles.input}
-          value={complaint}
-          onChangeText={setComplaint}
-          placeholder="What's wrong with it?"
-          placeholderTextColor="#9CA3AF"
-          editable={!busy}
-          returnKeyType="send"
-          onSubmitEditing={() => {
-            void send();
-          }}
-        />
-        <Pressable
-          testID="redesign-send"
-          accessibilityLabel="Send complaint"
-          style={[styles.sendButton, (busy || !complaintReady(complaint)) && styles.sendDisabled]}
-          disabled={busy || !complaint.trim()}
-          onPress={() => {
-            void send();
-          }}
-        >
-          {busy ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <Text style={styles.sendText}>Send</Text>
-          )}
-        </Pressable>
-      </View>
+      {readyCount > 0 && chosen && !kept ? (
+        <View style={styles.bar} testID="swipe-bar">
+          <View style={styles.barHeader}>
+            <Text testID="swipe-counter" style={styles.counterText}>
+              {counterText(preview)}
+            </Text>
+            <Text testID="swipe-direction" style={styles.directionText} numberOfLines={1}>
+              {chosen.direction}
+            </Text>
+          </View>
 
-      {busy ? (
-        <Text testID="redesign-status" style={styles.status}>
-          Asking for four redesigns… {ready > 0 ? `${ready} ready so far` : 'waiting for the first'}
-        </Text>
-      ) : null}
-      {status === 'done' ? (
-        <Text testID="redesign-status" style={styles.status}>
-          {ready > 0 ? `${ready} version${ready === 1 ? '' : 's'} ready` : 'No usable versions came back'}
-          {firstReadyMs !== null ? ` · first in ${(firstReadyMs / 1000).toFixed(1)}s` : ''}
-        </Text>
-      ) : null}
-      {status === 'error' ? (
-        <Text testID="redesign-status" style={styles.error}>
-          {error}
-        </Text>
+          <View style={styles.track} testID="swipe-track" {...panResponder.panHandlers}>
+            <Pressable testID="swipe-prev" accessibilityLabel="Previous version" onPress={() => move(-1)} hitSlop={10}>
+              <Text style={styles.arrow}>‹</Text>
+            </Pressable>
+            <View style={styles.dots}>
+              {preview.versions.map((version, index) => (
+                <View
+                  key={version.index}
+                  style={[styles.dot, index === preview.selected && styles.dotActive]}
+                />
+              ))}
+            </View>
+            <Text style={styles.hint}>Swipe left or right</Text>
+            <Pressable testID="swipe-next" accessibilityLabel="Next version" onPress={() => move(1)} hitSlop={10}>
+              <Text style={styles.arrow}>›</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.actions}>
+            <Pressable
+              testID="swipe-discard"
+              accessibilityLabel="Discard"
+              style={[styles.actionButton, styles.discardButton]}
+              disabled={keeping}
+              onPress={discard}
+            >
+              <Text style={styles.discardText}>Discard</Text>
+            </Pressable>
+            <Pressable
+              testID="swipe-keep"
+              accessibilityLabel="Keep"
+              style={[styles.actionButton, styles.keepButton, keeping && styles.sendDisabled]}
+              disabled={keeping}
+              onPress={() => {
+                void keep();
+              }}
+            >
+              {keeping ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={styles.keepText}>Keep</Text>
+              )}
+            </Pressable>
+          </View>
+        </View>
       ) : null}
 
-      {ready > 0 && !busy ? (
-        <Pressable testID="redesign-restore" style={styles.restore} onPress={restore}>
-          <Text style={styles.restoreText}>Restore original</Text>
-        </Pressable>
+      {kept && preview.kept ? (
+        <View style={styles.diffSheet} testID="swipe-diff">
+          <View style={styles.diffHeader}>
+            <Text style={styles.diffTitle} numberOfLines={1}>
+              Kept {preview.kept.file}
+            </Text>
+            <Pressable testID="swipe-done" accessibilityLabel="Done" style={styles.doneButton} onPress={onDismiss}>
+              <Text style={styles.doneText}>Done</Text>
+            </Pressable>
+          </View>
+          <ScrollView style={styles.diffScroll} contentContainerStyle={styles.diffContent}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <Text testID="swipe-diff-text" style={styles.diffText}>
+                {preview.kept.diff || '(no diff: file matches HEAD)'}
+              </Text>
+            </ScrollView>
+          </ScrollView>
+        </View>
       ) : null}
-    </View>
+    </>
   );
-}
-
-function complaintReady(complaint: string): boolean {
-  return complaint.trim().length > 0;
 }
 
 const styles = StyleSheet.create({
@@ -214,17 +385,151 @@ const styles = StyleSheet.create({
     color: '#D1D5DB',
     fontSize: 12,
   },
+  keptStatus: {
+    color: '#A7F3D0',
+    fontSize: 12,
+    fontWeight: '700',
+  },
   error: {
     color: '#FCA5A5',
     fontSize: 12,
   },
-  restore: {
-    alignSelf: 'flex-start',
+  bar: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    bottom: 92,
+    zIndex: 30,
+    padding: 12,
+    borderRadius: 16,
+    backgroundColor: 'rgba(17, 24, 39, 0.96)',
+    gap: 10,
   },
-  restoreText: {
+  barHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  counterText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  directionText: {
+    flexShrink: 1,
     color: '#FDE68A',
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
-    textDecorationLine: 'underline',
+  },
+  track: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  arrow: {
+    color: '#FFFFFF',
+    fontSize: 22,
+    fontWeight: '700',
+    paddingHorizontal: 4,
+  },
+  dots: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  dot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.35)',
+  },
+  dotActive: {
+    width: 18,
+    backgroundColor: '#FF5A1F',
+  },
+  hint: {
+    color: '#9CA3AF',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  actions: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  actionButton: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    borderRadius: 12,
+  },
+  discardButton: {
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  keepButton: {
+    backgroundColor: '#FF5A1F',
+  },
+  discardText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  keepText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  diffSheet: {
+    position: 'absolute',
+    top: 150,
+    left: 12,
+    right: 12,
+    bottom: 20,
+    zIndex: 40,
+    borderRadius: 16,
+    backgroundColor: '#0B1220',
+    padding: 12,
+    gap: 10,
+  },
+  diffHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  diffTitle: {
+    flexShrink: 1,
+    color: '#A7F3D0',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  doneButton: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: '#FF5A1F',
+  },
+  doneText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  diffScroll: {
+    flex: 1,
+  },
+  diffContent: {
+    paddingBottom: 12,
+  },
+  diffText: {
+    color: '#E5E7EB',
+    fontSize: 11,
+    lineHeight: 16,
+    fontFamily: 'Menlo',
   },
 });

@@ -5,10 +5,12 @@ export { findNearestSwipeMeta, type FiberLike } from './fiberWalk';
 export { hookSignature } from './hookSignature';
 export { buildRequireMap, evaluateComponent, type ModuleMap, type RequireFn } from './evaluate';
 export {
+  keepVersion,
   pollRedesign,
   startRedesign,
   streamRedesign,
   type JobSnapshot,
+  type KeepResult,
   type RedesignStartInput,
   type StreamEvent,
   type StreamOptions,
@@ -27,4 +29,14 @@ export {
   swapComponent,
   type SwipeEntry,
 } from './registry';
+export {
+  counterText,
+  currentVersion,
+  initialState,
+  previewReducer,
+  type KeptVersion,
+  type PreviewAction,
+  type PreviewState,
+  type PreviewStatus,
+} from './previewState';
 export type { SwipeImpl, SwipeImport, SwipeMeta } from './types';

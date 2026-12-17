@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  keepVersion,
   pollRedesign,
   startRedesign,
   streamRedesign,
@@ -21,6 +22,7 @@ function version(index: number): VersionPayload {
   return {
     index,
     code: `exports.Card = function Card() { return null; };`,
+    source: `export function Card() { return null; }`,
     signature: '',
     name: 'Card',
     direction: `direction ${index}`,
@@ -94,7 +96,27 @@ describe('redesign client', () => {
       'version',
       'done',
     ]);
-    expect(events[0]).toMatchObject({ type: 'version', readyCount: 1, dropped: 0 });
-    expect(events[4]).toMatchObject({ type: 'done', readyCount: 4, dropped: 1 });
+    expect(events[0]).toMatchObject({ type: 'version', jobId: 'job-1', readyCount: 1, dropped: 0 });
+    expect(events[4]).toMatchObject({ type: 'done', jobId: 'job-1', readyCount: 4, dropped: 1 });
+  });
+
+  it('posts the chosen version to keep and returns the file and diff', async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      return jsonResponse({ file: 'src/components/Card.tsx', diff: 'diff --git a/x b/x\n+kept' });
+    }) as typeof fetch;
+
+    const kept = await keepVersion(input.serverUrl, 'job-1', 2, fetchFn);
+    expect(kept).toEqual({ file: 'src/components/Card.tsx', diff: 'diff --git a/x b/x\n+kept' });
+    expect(calls[0].url).toBe('http://127.0.0.1:4318/keep');
+    expect(calls[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ jobId: 'job-1', versionIndex: 2 });
+  });
+
+  it('throws the server error when keep is refused', async () => {
+    const fetchFn = (async () =>
+      jsonResponse({ error: 'Card.tsx changed since the versions were made' }, 409)) as unknown as typeof fetch;
+    await expect(keepVersion(input.serverUrl, 'job-1', 0, fetchFn)).rejects.toThrow(/changed/);
   });
 });

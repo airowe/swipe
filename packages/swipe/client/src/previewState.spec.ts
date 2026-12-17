@@ -1,0 +1,145 @@
+import { describe, expect, it } from 'bun:test';
+import type { VersionPayload } from './redesignClient';
+import {
+  counterText,
+  currentVersion,
+  initialState,
+  previewReducer,
+  type PreviewState,
+} from './previewState';
+
+function version(index: number, direction = `direction ${index}`): VersionPayload {
+  return {
+    index,
+    code: `exports.Card = function Card() { return null; };`,
+    source: `export function Card() { return null; }`,
+    signature: '',
+    name: 'Card',
+    direction,
+  };
+}
+
+function apply(state: PreviewState, ...actions: Parameters<typeof previewReducer>[1][]): PreviewState {
+  return actions.reduce(previewReducer, state);
+}
+
+const started = previewReducer(initialState, { type: 'start' });
+
+describe('preview state', () => {
+  it('starts streaming with nothing selected', () => {
+    expect(started.status).toBe('streaming');
+    expect(started.versions).toEqual([]);
+    expect(started.selected).toBe(-1);
+    expect(currentVersion(started)).toBeNull();
+    expect(counterText(started)).toBe('');
+  });
+
+  it('follows the newest version as versions arrive until the user moves', () => {
+    const state = apply(
+      started,
+      { type: 'version', jobId: 'job-1', version: version(0, 'Bold'), dropped: 0 },
+      { type: 'version', jobId: 'job-1', version: version(1, 'Warm'), dropped: 1 },
+    );
+    expect(state.versions).toHaveLength(2);
+    expect(state.selected).toBe(1);
+    expect(state.jobId).toBe('job-1');
+    expect(state.dropped).toBe(1);
+    expect(currentVersion(state)?.direction).toBe('Warm');
+    expect(counterText(state)).toBe('2 / 2');
+  });
+
+  it('counts a version dropped by the render probe without adding it', () => {
+    const state = apply(
+      started,
+      { type: 'version', jobId: 'job-1', version: version(0), dropped: 1 },
+      { type: 'drop' },
+    );
+    expect(state.versions).toHaveLength(1);
+    expect(state.dropped).toBe(2);
+  });
+
+  it('moves through versions and wraps around at both ends', () => {
+    const loaded = apply(
+      started,
+      { type: 'version', jobId: 'job-1', version: version(0), dropped: 0 },
+      { type: 'version', jobId: 'job-1', version: version(1), dropped: 0 },
+      { type: 'version', jobId: 'job-1', version: version(2), dropped: 0 },
+      { type: 'done', jobId: 'job-1', dropped: 0 },
+    );
+    expect(loaded.status).toBe('ready');
+    expect(loaded.selected).toBe(2);
+
+    const next = previewReducer(loaded, { type: 'move', delta: 1 });
+    expect(next.selected).toBe(0);
+    expect(next.userMoved).toBe(true);
+    expect(counterText(next)).toBe('1 / 3');
+
+    const previous = previewReducer(next, { type: 'move', delta: -1 });
+    expect(previous.selected).toBe(2);
+  });
+
+  it('stays on the version the user picked when more versions arrive', () => {
+    const moved = apply(
+      started,
+      { type: 'version', jobId: 'job-1', version: version(0), dropped: 0 },
+      { type: 'version', jobId: 'job-1', version: version(1), dropped: 0 },
+      { type: 'move', delta: -1 },
+      { type: 'version', jobId: 'job-1', version: version(2), dropped: 0 },
+    );
+    expect(moved.selected).toBe(0);
+    expect(moved.versions).toHaveLength(3);
+  });
+
+  it('keeps the chosen version and stores the diff', () => {
+    const ready = apply(
+      started,
+      { type: 'version', jobId: 'job-1', version: version(0), dropped: 0 },
+      { type: 'done', jobId: 'job-1', dropped: 0 },
+      { type: 'keepStart' },
+    );
+    expect(ready.status).toBe('keeping');
+    const kept = previewReducer(ready, {
+      type: 'keepDone',
+      file: 'src/Card.tsx',
+      diff: 'diff --git a/src/Card.tsx b/src/Card.tsx',
+    });
+    expect(kept.status).toBe('kept');
+    expect(kept.kept).toEqual({ file: 'src/Card.tsx', diff: 'diff --git a/src/Card.tsx b/src/Card.tsx' });
+    expect(previewReducer(kept, { type: 'move', delta: 1 }).selected).toBe(kept.selected);
+    expect(previewReducer(kept, { type: 'done', jobId: 'job-1', dropped: 0 }).status).toBe('kept');
+  });
+
+  it('returns to ready with an error when keep is refused', () => {
+    const ready = apply(
+      started,
+      { type: 'version', jobId: 'job-1', version: version(0), dropped: 0 },
+      { type: 'done', jobId: 'job-1', dropped: 0 },
+      { type: 'keepStart' },
+      { type: 'keepError', error: 'changed since the versions were made' },
+    );
+    expect(ready.status).toBe('ready');
+    expect(ready.error).toContain('changed');
+    expect(ready.selected).toBe(0);
+  });
+
+  it('clears everything on discard', () => {
+    const discarded = apply(
+      started,
+      { type: 'version', jobId: 'job-1', version: version(0), dropped: 0 },
+      { type: 'done', jobId: 'job-1', dropped: 0 },
+      { type: 'discard' },
+    );
+    expect(discarded).toEqual(initialState);
+  });
+
+  it('records a stream error and keeps arrived versions selectable', () => {
+    const failed = apply(
+      started,
+      { type: 'version', jobId: 'job-1', version: version(0), dropped: 0 },
+      { type: 'streamError', error: 'server went away' },
+    );
+    expect(failed.status).toBe('error');
+    expect(failed.error).toBe('server went away');
+    expect(failed.versions).toHaveLength(1);
+  });
+});

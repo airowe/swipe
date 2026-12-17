@@ -1,5 +1,7 @@
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { askNexus } from './nexus';
@@ -13,6 +15,38 @@ export type SwipeServerOptions = {
 
 const DEFAULT_POLL_TIMEOUT_MS = 15_000;
 const MAX_BODY_BYTES = 1024 * 1024;
+const execFileAsync = promisify(execFile);
+
+type JobEntry = {
+  job: RedesignJob;
+  request: RedesignRequest;
+  target: string;
+  source: string;
+};
+
+async function gitDiff(root: string, relativeFile: string): Promise<string> {
+  try {
+    const { stdout } = await execFileAsync(
+      'git',
+      ['-C', root, 'diff', '--no-color', '--', relativeFile],
+      { maxBuffer: 4 * 1024 * 1024 },
+    );
+    return stdout;
+  } catch {
+    return '';
+  }
+}
+
+function parseKeepRequest(body: unknown): { jobId: string; versionIndex: number } | string {
+  if (typeof body !== 'object' || body === null) return 'body must be a JSON object';
+  const record = body as Record<string, unknown>;
+  if (typeof record.jobId !== 'string' || !record.jobId) return 'jobId must be a string';
+  if (typeof record.versionIndex !== 'number' || !Number.isInteger(record.versionIndex)) {
+    return 'versionIndex must be an integer';
+  }
+  if (record.versionIndex < 0) return 'versionIndex must not be negative';
+  return { jobId: record.jobId, versionIndex: record.versionIndex };
+}
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   const payload = JSON.stringify(body);
@@ -71,7 +105,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   const { root } = options;
   const pollTimeoutMs = options.pollTimeoutMs ?? DEFAULT_POLL_TIMEOUT_MS;
   const ask: AskFn = options.ask ?? ((prompt) => askNexus(prompt, { cwd: root }));
-  const jobs = new Map<string, RedesignJob>();
+  const jobs = new Map<string, JobEntry>();
 
   const handleRedesign = async (req: IncomingMessage, res: ServerResponse) => {
     let body: unknown;
@@ -99,17 +133,54 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       return;
     }
     const jobId = randomUUID();
-    jobs.set(jobId, startRedesignJob({ source, request, ask }));
+    jobs.set(jobId, { job: startRedesignJob({ source, request, ask }), request, target, source });
     sendJson(res, 200, { jobId });
   };
 
-  const handleJob = async (jobId: string, since: number, res: ServerResponse) => {
-    const job = jobs.get(jobId);
-    if (!job) {
+  const handleKeep = async (req: IncomingMessage, res: ServerResponse) => {
+    let body: unknown;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { error: `invalid JSON: ${(error as Error).message}` });
+      return;
+    }
+    const parsed = parseKeepRequest(body);
+    if (typeof parsed === 'string') {
+      sendJson(res, 400, { error: parsed });
+      return;
+    }
+    const entry = jobs.get(parsed.jobId);
+    if (!entry) {
       sendJson(res, 404, { error: 'unknown job' });
       return;
     }
-    const snapshot = await job.waitForVersions(since, pollTimeoutMs);
+    const version = entry.job.snapshot().versions[parsed.versionIndex];
+    if (!version) {
+      sendJson(res, 400, { error: `unknown version index: ${parsed.versionIndex}` });
+      return;
+    }
+    const current = await readFile(entry.target, 'utf8');
+    if (current !== entry.source) {
+      sendJson(res, 409, {
+        error: `${entry.request.relativeFile} changed since the versions were made`,
+      });
+      return;
+    }
+    const content = version.source.endsWith('\n') ? version.source : `${version.source}\n`;
+    await writeFile(entry.target, content, 'utf8');
+    const diff = await gitDiff(root, entry.request.relativeFile);
+    if (diff) console.log(diff);
+    sendJson(res, 200, { file: entry.request.relativeFile, diff });
+  };
+
+  const handleJob = async (jobId: string, since: number, res: ServerResponse) => {
+    const entry = jobs.get(jobId);
+    if (!entry) {
+      sendJson(res, 404, { error: 'unknown job' });
+      return;
+    }
+    const snapshot = await entry.job.waitForVersions(since, pollTimeoutMs);
     sendJson(res, 200, { ...snapshot, versions: snapshot.versions.slice(since) });
   };
 
@@ -123,6 +194,10 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         }
         if (req.method === 'POST' && url.pathname === '/redesign') {
           await handleRedesign(req, res);
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/keep') {
+          await handleKeep(req, res);
           return;
         }
         const jobMatch = /^\/jobs\/([^/]+)$/.exec(url.pathname);

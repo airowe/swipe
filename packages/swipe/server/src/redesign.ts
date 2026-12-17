@@ -13,6 +13,7 @@ export type RedesignRequest = {
 export type VersionEvent = {
   index: number;
   code: string;
+  source: string;
   signature: string;
   name: string;
   direction: string;
@@ -100,6 +101,7 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
         versions.push({
           index: versions.length,
           code: result.compiled,
+          source: result.source,
           signature: input.request.signature,
           name: input.request.name,
           direction,

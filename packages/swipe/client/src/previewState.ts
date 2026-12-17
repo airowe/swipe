@@ -1,0 +1,106 @@
+import type { VersionPayload } from './redesignClient';
+
+export type PreviewStatus = 'idle' | 'streaming' | 'ready' | 'keeping' | 'kept' | 'error';
+
+export type KeptVersion = {
+  file: string;
+  diff: string;
+};
+
+export type PreviewState = {
+  status: PreviewStatus;
+  jobId: string | null;
+  versions: VersionPayload[];
+  selected: number;
+  userMoved: boolean;
+  dropped: number;
+  error: string | null;
+  kept: KeptVersion | null;
+};
+
+export type PreviewAction =
+  | { type: 'start' }
+  | { type: 'version'; jobId: string; version: VersionPayload; dropped: number }
+  | { type: 'done'; jobId: string; dropped: number }
+  | { type: 'drop' }
+  | { type: 'move'; delta: number }
+  | { type: 'keepStart' }
+  | { type: 'keepDone'; file: string; diff: string }
+  | { type: 'keepError'; error: string }
+  | { type: 'discard' }
+  | { type: 'streamError'; error: string };
+
+export const initialState: PreviewState = {
+  status: 'idle',
+  jobId: null,
+  versions: [],
+  selected: -1,
+  userMoved: false,
+  dropped: 0,
+  error: null,
+  kept: null,
+};
+
+function wrap(index: number, count: number): number {
+  return ((index % count) + count) % count;
+}
+
+export function previewReducer(state: PreviewState, action: PreviewAction): PreviewState {
+  switch (action.type) {
+    case 'start':
+      return { ...initialState, status: 'streaming' };
+    case 'version': {
+      if (state.status === 'kept') return state;
+      const versions = [...state.versions, action.version];
+      return {
+        ...state,
+        jobId: action.jobId,
+        versions,
+        selected: state.userMoved && state.selected >= 0 ? state.selected : versions.length - 1,
+        dropped: action.dropped,
+      };
+    }
+    case 'done':
+      return {
+        ...state,
+        jobId: action.jobId,
+        dropped: action.dropped,
+        status: state.status === 'streaming' ? 'ready' : state.status,
+      };
+    case 'drop':
+      return { ...state, dropped: state.dropped + 1 };
+    case 'move': {
+      if (state.versions.length === 0) return state;
+      if (state.status !== 'streaming' && state.status !== 'ready' && state.status !== 'error') {
+        return state;
+      }
+      return {
+        ...state,
+        selected: wrap(state.selected + action.delta, state.versions.length),
+        userMoved: true,
+      };
+    }
+    case 'keepStart':
+      if (state.selected < 0 || state.versions.length === 0) return state;
+      if (state.status === 'keeping' || state.status === 'kept') return state;
+      return { ...state, status: 'keeping', error: null };
+    case 'keepDone':
+      return { ...state, status: 'kept', kept: { file: action.file, diff: action.diff }, error: null };
+    case 'keepError':
+      return { ...state, status: 'ready', error: action.error };
+    case 'discard':
+      return initialState;
+    case 'streamError':
+      return { ...state, status: 'error', error: action.error };
+  }
+}
+
+export function currentVersion(state: PreviewState): VersionPayload | null {
+  if (state.selected < 0 || state.selected >= state.versions.length) return null;
+  return state.versions[state.selected];
+}
+
+export function counterText(state: PreviewState): string {
+  if (state.versions.length === 0 || state.selected < 0) return '';
+  return `${state.selected + 1} / ${state.versions.length}`;
+}

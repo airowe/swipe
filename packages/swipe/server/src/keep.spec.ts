@@ -1,0 +1,139 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { createSwipeServer } from './server';
+import type { AskFn } from './redesign';
+
+const ORIGINAL = `import { View, Text } from 'react-native';
+
+export function Card() {
+  return <View><Text>old</Text></View>;
+}
+`;
+
+const REDESIGN = `import { View, Text } from 'react-native';
+export function Card() { return <View><Text>kept</Text></View>; }`;
+
+const OTHER = `export const other = 1;\n`;
+
+const cleanup: Array<() => void> = [];
+
+afterEach(() => {
+  for (const fn of cleanup.splice(0).reverse()) fn();
+});
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', ['-C', cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
+    encoding: 'utf8',
+  });
+}
+
+function makeRepo(): string {
+  const root = mkdtempSync(join(tmpdir(), 'swipe-keep-'));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'src/components'), { recursive: true });
+  writeFileSync(join(root, 'src/components/Card.tsx'), ORIGINAL);
+  writeFileSync(join(root, 'src/components/Other.tsx'), OTHER);
+  git(root, 'init', '-q');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'initial');
+  return root;
+}
+
+async function start(root: string, ask: AskFn = () => Promise.resolve(REDESIGN)) {
+  const server = createSwipeServer({ root, ask, pollTimeoutMs: 50 });
+  cleanup.push(() => server.close());
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address() as AddressInfo;
+  return { base: `http://127.0.0.1:${address.port}`, root };
+}
+
+async function startJob(base: string) {
+  const response = await fetch(`${base}/redesign`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      componentId: 'src/components/Card.tsx#Card',
+      relativeFile: 'src/components/Card.tsx',
+      name: 'Card',
+      signature: '',
+      allowedImports: ['react-native'],
+      complaint: 'make it pop',
+    }),
+  });
+  const { jobId } = (await response.json()) as { jobId: string };
+  const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as {
+    versions: Array<{ index: number; source: string }>;
+    done: boolean;
+  };
+  expect(snapshot.done).toBe(true);
+  return { jobId, snapshot };
+}
+
+async function postKeep(base: string, body: unknown) {
+  return fetch(`${base}/keep`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+describe('keep', () => {
+  it('writes only the chosen component file as raw TSX and returns the git diff', async () => {
+    const root = makeRepo();
+    const { base } = await start(root);
+    const { jobId, snapshot } = await startJob(base);
+    expect(snapshot.versions[0].source).toBe(REDESIGN);
+
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    cleanup.push(() => log.mockRestore());
+
+    const response = await postKeep(base, { jobId, versionIndex: 0 });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { file: string; diff: string };
+    expect(body.file).toBe('src/components/Card.tsx');
+    expect(body.diff).toContain('-  return <View><Text>old</Text></View>;');
+    expect(body.diff).toContain('+export function Card() { return <View><Text>kept</Text></View>; }');
+    expect(body.diff).not.toContain('Other.tsx');
+
+    expect(readFileSync(join(root, 'src/components/Card.tsx'), 'utf8')).toBe(`${REDESIGN}\n`);
+    expect(readFileSync(join(root, 'src/components/Other.tsx'), 'utf8')).toBe(OTHER);
+    expect(git(root, 'diff', '--name-only').trim()).toBe('src/components/Card.tsx');
+
+    const printed = log.mock.calls.map((call) => call.map(String).join(' ')).join('\n');
+    expect(printed).toContain(body.diff);
+  });
+
+  it('refuses to write when the file changed since the versions were made', async () => {
+    const root = makeRepo();
+    const { base } = await start(root);
+    const { jobId } = await startJob(base);
+    const edited = `${ORIGINAL}// edited by hand\n`;
+    writeFileSync(join(root, 'src/components/Card.tsx'), edited);
+
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    cleanup.push(() => log.mockRestore());
+
+    const response = await postKeep(base, { jobId, versionIndex: 0 });
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as { error: string };
+    expect(body.error).toMatch(/changed/i);
+    expect(readFileSync(join(root, 'src/components/Card.tsx'), 'utf8')).toBe(edited);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('rejects an unknown job, an out-of-range version and a malformed body', async () => {
+    const root = makeRepo();
+    const { base } = await start(root);
+    const { jobId } = await startJob(base);
+
+    expect((await postKeep(base, { jobId: 'nope', versionIndex: 0 })).status).toBe(404);
+    expect((await postKeep(base, { jobId, versionIndex: 9 })).status).toBe(400);
+    expect((await postKeep(base, { jobId, versionIndex: -1 })).status).toBe(400);
+    expect((await postKeep(base, { jobId, versionIndex: 'zero' })).status).toBe(400);
+    expect(readFileSync(join(root, 'src/components/Card.tsx'), 'utf8')).toBe(ORIGINAL);
+  });
+});

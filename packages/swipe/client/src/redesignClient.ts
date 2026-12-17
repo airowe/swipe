@@ -1,9 +1,15 @@
 export type VersionPayload = {
   index: number;
   code: string;
+  source: string;
   signature: string;
   name: string;
   direction: string;
+};
+
+export type KeepResult = {
+  file: string;
+  diff: string;
 };
 
 export type JobSnapshot = {
@@ -23,8 +29,8 @@ export type RedesignStartInput = {
 };
 
 export type StreamEvent =
-  | { type: 'version'; version: VersionPayload; readyCount: number; dropped: number }
-  | { type: 'done'; readyCount: number; dropped: number };
+  | { type: 'version'; jobId: string; version: VersionPayload; readyCount: number; dropped: number }
+  | { type: 'done'; jobId: string; readyCount: number; dropped: number };
 
 export type StreamOptions = {
   fetchFn?: typeof fetch;
@@ -67,6 +73,21 @@ export async function pollRedesign(
   return (await response.json()) as JobSnapshot;
 }
 
+export async function keepVersion(
+  serverUrl: string,
+  jobId: string,
+  versionIndex: number,
+  fetchFn: typeof fetch = fetch,
+): Promise<KeepResult> {
+  const response = await fetchFn(`${serverUrl}/keep`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jobId, versionIndex }),
+  });
+  if (!response.ok) throw new Error(`Swipe: keep failed: ${await readError(response)}`);
+  return (await response.json()) as KeepResult;
+}
+
 export async function* streamRedesign(
   input: RedesignStartInput,
   options: StreamOptions = {},
@@ -80,10 +101,10 @@ export async function* streamRedesign(
     dropped = snapshot.dropped;
     for (const version of snapshot.versions) {
       since = Math.max(since, version.index + 1);
-      yield { type: 'version', version, readyCount: since, dropped };
+      yield { type: 'version', jobId, version, readyCount: since, dropped };
     }
     if (snapshot.done) {
-      yield { type: 'done', readyCount: since, dropped };
+      yield { type: 'done', jobId, readyCount: since, dropped };
       return;
     }
   }

@@ -27,6 +27,7 @@ export function buildPrompt(input: PromptInput): string {
     '',
     'Rules:',
     `- Export the component as \`export function ${input.name}(...)\` with the same props it accepts now.`,
+    '- Copy the original props type declaration exactly, including any optional ref props, so the file still typechecks under TypeScript strict mode.',
     `- ${hookRule}`,
     `- Only import from these modules: ${input.allowedImports.join(', ')}. Do not import anything else.`,
     '- Stay self-contained in this file: only React Native primitives and the allowed imports above.',

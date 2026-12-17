@@ -122,6 +122,15 @@ describe('validateVersion', () => {
     expect(result).toEqual({ ok: false, reason: expect.stringMatching(/export/i) });
   });
 
+  it('keeps the raw TSX source alongside the compiled output', () => {
+    const code = `import { View, Text } from 'react-native';
+       export function Card() { return <View><Text>hi</Text></View>; }`;
+    const result = validate(code);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.source).toBe(code);
+  });
+
   it('accepts a default export for the component', () => {
     const result = validate(
       `import { View } from 'react-native';

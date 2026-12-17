@@ -68,7 +68,7 @@ describe('swipe server', () => {
 
     const poll = await fetch(`${base}/jobs/${jobId}?since=0`);
     const snapshot = (await poll.json()) as {
-      versions: Array<{ code: string; index: number; name: string; signature: string }>;
+      versions: Array<{ code: string; source: string; index: number; name: string; signature: string }>;
       dropped: number;
       done: boolean;
     };
@@ -76,6 +76,7 @@ describe('swipe server', () => {
     expect(snapshot.dropped).toBe(0);
     expect(snapshot.versions).toHaveLength(4);
     expect(snapshot.versions[0].code).toContain('exports.ProductCard');
+    expect(snapshot.versions[0].source).toBe(VALID);
     expect(snapshot.versions[0].name).toBe('ProductCard');
     expect(snapshot.versions[0].signature).toBe('');
   });

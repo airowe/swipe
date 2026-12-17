@@ -27,7 +27,9 @@ export type ValidateInput = {
   filename: string;
 };
 
-export type ValidateResult = { ok: true; compiled: string } | { ok: false; reason: string };
+export type ValidateResult =
+  | { ok: true; compiled: string; source: string }
+  | { ok: false; reason: string };
 
 function parseProgram(code: string): Program {
   return parse(code, { sourceType: 'module', plugins: ['jsx', 'typescript'] }).program;
@@ -143,7 +145,7 @@ export function validateVersion(input: ValidateInput): ValidateResult {
   }
 
   try {
-    return { ok: true, compiled: compile(input.code, input.filename) };
+    return { ok: true, compiled: compile(input.code, input.filename), source: input.code };
   } catch (error) {
     return { ok: false, reason: `compile: ${(error as Error).message}` };
   }

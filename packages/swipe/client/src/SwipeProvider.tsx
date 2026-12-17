@@ -15,7 +15,7 @@ import { buildRequireMap, evaluateComponent } from './evaluate';
 import { inspectAtPoint, type InspectResult } from './inspector';
 import { SwipeOverlay } from './Overlay';
 import { RedesignPanel } from './RedesignPanel';
-import { getLastProps, swapComponent } from './registry';
+import { getLastProps } from './registry';
 import type { VersionPayload } from './redesignClient';
 import { baseModules } from './runtimeModules';
 import type { SwipeImpl, SwipeMeta } from './types';
@@ -99,15 +99,15 @@ export function SwipeProvider({ children, serverUrl = DEFAULT_SERVER_URL }: Swip
     return result;
   }, []);
 
-  const applyVersion = useCallback(
-    async (meta: SwipeMeta, version: VersionPayload): Promise<boolean> => {
+  const prepareVersion = useCallback(
+    async (meta: SwipeMeta, version: VersionPayload): Promise<SwipeImpl | null> => {
       let impl: SwipeImpl;
       try {
         const requireFn = buildRequireMap(meta.imports, baseModules());
         impl = evaluateComponent(version.code, meta.name, requireFn);
       } catch (error) {
         console.warn('[swipe] version failed to evaluate:', (error as Error).message);
-        return false;
+        return null;
       }
       const passed = await new Promise<boolean>((resolve) => {
         probeKeyRef.current += 1;
@@ -124,10 +124,9 @@ export function SwipeProvider({ children, serverUrl = DEFAULT_SERVER_URL }: Swip
       });
       if (!passed) {
         console.warn('[swipe] version dropped: render threw');
-        return false;
+        return null;
       }
-      swapComponent(meta.id, impl, version.signature);
-      return true;
+      return impl;
     },
     [silenceRenderErrors, restoreConsole],
   );
@@ -158,7 +157,8 @@ export function SwipeProvider({ children, serverUrl = DEFAULT_SERVER_URL }: Swip
             key={selection.meta.id}
             meta={selection.meta}
             serverUrl={serverUrl}
-            applyVersion={applyVersion}
+            prepareVersion={prepareVersion}
+            onDismiss={() => setSelection(null)}
           />
         ) : null}
         {probe ? (

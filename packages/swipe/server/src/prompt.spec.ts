@@ -25,6 +25,12 @@ describe('buildPrompt', () => {
     expect(prompt).toMatch(/no hooks/i);
   });
 
+  it('tells the model to keep the original props type so the file still typechecks', () => {
+    const prompt = buildPrompt({ ...baseInput, direction: 'Minimal' });
+    expect(prompt).toMatch(/props type/i);
+    expect(prompt).toMatch(/typecheck/i);
+  });
+
   it('asks for code only and names the four directions', () => {
     expect(DIRECTIONS).toHaveLength(4);
     const prompt = buildPrompt({ ...baseInput, direction: DIRECTIONS[0] });
