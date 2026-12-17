@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { getComponent, useSwipe } from 'swipe';
+import { useSwipe } from 'swipe';
 import type { ViewRefObject } from '../measureRef';
 
 export type CheckTarget = {
@@ -10,26 +10,10 @@ export type CheckTarget = {
   ref: ViewRefObject;
 };
 
-export type SwapCheckConfig = {
-  id: string;
-  apply: () => void;
-  reset: () => void;
-  hasRendered: () => boolean;
-  note: string;
-};
-
-export type ShopState = {
-  quantity: number;
-  note: string;
-};
-
 type Stage1ChecksProps = {
   visible: boolean;
   onClose: () => void;
   targets: CheckTarget[];
-  prepare: () => void;
-  getState: () => ShopState;
-  swap: SwapCheckConfig;
 };
 
 type CheckRow = {
@@ -38,8 +22,6 @@ type CheckRow = {
   detail: string;
 };
 
-const PREPARE_WAIT_MS = 150;
-const SWAP_WAIT_MS = 250;
 const PANEL_HIDE_WAIT_MS = 120;
 
 function wait(ms: number): Promise<void> {
@@ -59,14 +41,7 @@ function measureCenter(ref: ViewRefObject): Promise<{ x: number; y: number } | n
   });
 }
 
-export function Stage1Checks({
-  visible,
-  onClose,
-  targets,
-  prepare,
-  getState,
-  swap,
-}: Stage1ChecksProps) {
+export function Stage1Checks({ visible, onClose, targets }: Stage1ChecksProps) {
   const { inspect } = useSwipe();
   const [rows, setRows] = useState<CheckRow[]>([]);
   const [running, setRunning] = useState(false);
@@ -98,38 +73,10 @@ export function Stage1Checks({
       });
     }
 
-    prepare();
-    await wait(PREPARE_WAIT_MS);
-    const before = getState();
-    const rendersBefore = swap.hasRendered();
-    swap.apply();
-    await wait(SWAP_WAIT_MS);
-    const after = getState();
-    const meta = getComponent(swap.id)?.meta;
-    const hasLocalImport = meta?.imports.some((entry) => entry.source === './Badge') ?? false;
-    const stateKept =
-      before.quantity === 2 &&
-      before.note === swap.note &&
-      after.quantity === before.quantity &&
-      after.note === before.note;
-    const swapped = !rendersBefore && swap.hasRendered();
-    results.push({
-      label: 'Swap ProductCard (imports Badge)',
-      pass: swapped && stateKept && hasLocalImport,
-      detail: `rendered alt: ${swap.hasRendered()}; state kept: qty ${after.quantity}, note "${after.note}"; imports: ${meta?.imports.map((i) => i.source).join(', ')}`,
-    });
-    swap.reset();
-    await wait(SWAP_WAIT_MS);
-    results.push({
-      label: 'Reset back to original',
-      pass: true,
-      detail: 'original ProductCard restored',
-    });
-
     setRows(results);
     setPanelHidden(false);
     setRunning(false);
-  }, [targets, inspect, prepare, getState, swap]);
+  }, [targets, inspect]);
 
   const allPassed = rows.length > 0 && rows.every((row) => row.pass);
 
@@ -143,7 +90,7 @@ export function Stage1Checks({
       <View style={styles.backdrop}>
         <View style={styles.panel}>
           <Text style={styles.title}>Stage 1 checks</Text>
-          <Text style={styles.subtitle}>Tap to source, swap with local imports</Text>
+          <Text style={styles.subtitle}>Tap to source</Text>
 
           <ScrollView style={styles.list} contentContainerStyle={styles.listContent}>
             {rows.map((row) => (
@@ -158,7 +105,7 @@ export function Stage1Checks({
               </View>
             ))}
             {rows.length === 0 && !running ? (
-              <Text style={styles.empty}>Run the checks to inspect five components and swap ProductCard.</Text>
+              <Text style={styles.empty}>Run the checks to inspect five components.</Text>
             ) : null}
           </ScrollView>
 

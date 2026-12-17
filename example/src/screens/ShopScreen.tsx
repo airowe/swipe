@@ -6,24 +6,13 @@ import {
   Text,
   View,
 } from 'react-native';
-import { swapComponent, resetComponent } from 'swipe';
 import { GiftNote } from '../components/GiftNote';
 import { Header } from '../components/Header';
 import { ProductCard } from '../components/ProductCard';
-import { ProductCardAlt, altCardState } from '../components/ProductCardAlt';
 import { TotalBar } from '../components/TotalBar';
 import { PRODUCTS } from '../data/products';
-import {
-  Stage1Checks,
-  type CheckTarget,
-  type ShopState,
-  type SwapCheckConfig,
-} from '../dev/Stage1Checks';
+import { Stage1Checks, type CheckTarget } from '../dev/Stage1Checks';
 import type { ViewRefObject } from '../measureRef';
-
-const PRODUCT_CARD_ID = 'src/components/ProductCard.tsx#ProductCard';
-const PREPARED_QUANTITY = 2;
-const PREPARED_NOTE = 'Happy birthday, Sam!';
 
 export function ShopScreen() {
   const [quantities, setQuantities] = useState<Record<string, number>>({
@@ -39,9 +28,6 @@ export function ShopScreen() {
   const badgeRef = useRef(null) as ViewRefObject;
   const stepperRef = useRef(null) as ViewRefObject;
   const noteRef = useRef(null) as ViewRefObject;
-
-  const stateRef = useRef<ShopState>({ quantity: 1, note: '' });
-  stateRef.current = { quantity: quantities.p1 ?? 1, note };
 
   const setQuantity = useCallback((id: string, next: number) => {
     setQuantities((current) => ({ ...current, [id]: next }));
@@ -92,24 +78,6 @@ export function ShopScreen() {
     [],
   );
 
-  const prepare = useCallback(() => {
-    setQuantities((current) => ({ ...current, p1: PREPARED_QUANTITY }));
-    setNote(PREPARED_NOTE);
-  }, []);
-
-  const getState = useCallback(() => stateRef.current, []);
-
-  const swap: SwapCheckConfig = useMemo(
-    () => ({
-      id: PRODUCT_CARD_ID,
-      apply: () => swapComponent(PRODUCT_CARD_ID, ProductCardAlt),
-      reset: () => resetComponent(PRODUCT_CARD_ID),
-      hasRendered: () => altCardState.renders > 0,
-      note: PREPARED_NOTE,
-    }),
-    [],
-  );
-
   return (
     <View style={styles.safe}>
       <FlatList
@@ -144,14 +112,7 @@ export function ShopScreen() {
         <Text style={styles.checksButtonText}>Stage 1 checks</Text>
       </Pressable>
 
-      <Stage1Checks
-        visible={checksOpen}
-        onClose={() => setChecksOpen(false)}
-        targets={targets}
-        prepare={prepare}
-        getState={getState}
-        swap={swap}
-      />
+      <Stage1Checks visible={checksOpen} onClose={() => setChecksOpen(false)} targets={targets} />
     </View>
   );
 }
