@@ -1,0 +1,15 @@
+node_modules/
+.DS_Store
+*.log
+*.tsbuildinfo
+
+# Expo / native
+example/.expo/
+example/ios/
+example/android/
+example/dist/
+example/web-build/
+example/expo-env.d.ts
+
+# Build output
+packages/swipe/babel/dist/

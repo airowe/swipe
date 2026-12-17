@@ -1,0 +1,116 @@
+import { StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
+import type { InspectResult } from './inspector';
+
+type SwipeOverlayProps = {
+  selection: InspectResult | null;
+  missed: boolean;
+  onTouchPoint: (x: number, y: number) => void;
+};
+
+const LABEL_WIDTH = 280;
+
+export function SwipeOverlay({ selection, missed, onTouchPoint }: SwipeOverlayProps) {
+  const handleTouch = (event: GestureResponderEvent) => {
+    const touch = event.nativeEvent.touches[0] ?? event.nativeEvent;
+    onTouchPoint(touch.locationX, touch.locationY);
+  };
+
+  const frame = selection?.frame;
+  const labelAbove = frame ? frame.top > 96 : false;
+  const labelTop = frame ? (labelAbove ? frame.top - 72 : frame.top + frame.height + 8) : 0;
+
+  return (
+    <View
+      testID="swipe-overlay"
+      style={styles.overlay}
+      onStartShouldSetResponder={() => {
+        return true;
+      }}
+      onResponderRelease={handleTouch}
+    >
+      {selection && frame ? (
+        <>
+          <View
+            pointerEvents="none"
+            testID="swipe-highlight"
+            style={[
+              styles.highlight,
+              {
+                left: frame.left,
+                top: frame.top,
+                width: frame.width,
+                height: frame.height,
+              },
+            ]}
+          />
+          <View
+            pointerEvents="none"
+            testID="swipe-label"
+            style={[styles.label, { top: labelTop, left: Math.max(12, frame.left) }]}
+          >
+            <Text testID="swipe-label-name" style={styles.name}>
+              {selection.meta.name}
+            </Text>
+            <Text testID="swipe-label-file" style={styles.file}>
+              {selection.meta.relativeFile}
+            </Text>
+          </View>
+        </>
+      ) : null}
+      {missed ? (
+        <View pointerEvents="none" testID="swipe-miss" style={styles.miss}>
+          <Text style={styles.missText}>No Swipe component here</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  overlay: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 1,
+  },
+  highlight: {
+    position: 'absolute',
+    borderWidth: 2,
+    borderColor: '#FF5A1F',
+    backgroundColor: 'rgba(255, 90, 31, 0.12)',
+    borderRadius: 6,
+  },
+  label: {
+    position: 'absolute',
+    width: LABEL_WIDTH,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: 'rgba(17, 24, 39, 0.92)',
+  },
+  name: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  file: {
+    color: '#A7F3D0',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  miss: {
+    position: 'absolute',
+    top: 96,
+    alignSelf: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: 'rgba(17, 24, 39, 0.85)',
+  },
+  missText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+  },
+});

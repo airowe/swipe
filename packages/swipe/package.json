@@ -1,0 +1,18 @@
+{
+  "name": "swipe",
+  "version": "0.0.0",
+  "private": true,
+  "main": "client/src/index.ts",
+  "types": "client/src/index.ts",
+  "exports": {
+    ".": "./client/src/index.ts",
+    "./babel": "./babel/dist/index.js"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "peerDependencies": {
+    "react": ">=19",
+    "react-native": ">=0.80"
+  }
+}

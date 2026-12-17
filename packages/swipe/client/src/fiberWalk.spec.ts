@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'bun:test';
+import { findNearestSwipeMeta, type FiberLike } from './fiberWalk';
+import type { SwipeMeta } from './types';
+
+function meta(name: string): SwipeMeta {
+  return {
+    id: `src/${name}.tsx#${name}`,
+    file: `/project/src/${name}.tsx`,
+    relativeFile: `src/${name}.tsx`,
+    name,
+    signature: '',
+    imports: [],
+  };
+}
+
+function wrappedFiber(componentMeta: SwipeMeta): { type: unknown } {
+  const wrapper = () => null;
+  Object.assign(wrapper, { __swipeMeta: componentMeta });
+  return { type: wrapper };
+}
+
+function fiber(type: unknown, parent?: FiberLike | null): FiberLike {
+  return { type, return: parent ?? null };
+}
+
+describe('findNearestSwipeMeta', () => {
+  it('returns the meta of the nearest wrapped component up the fiber chain', () => {
+    const badge = meta('Badge');
+    const card = meta('Card');
+    const cardWrapper = wrappedFiber(card);
+    const badgeWrapper = wrappedFiber(badge);
+    const badgeHost = fiber(undefined, cardWrapper as FiberLike);
+    const inner = fiber(undefined, fiber(badgeWrapper.type, badgeHost));
+    const start = fiber(undefined, inner);
+    expect(findNearestSwipeMeta(start)).toEqual(badge);
+  });
+
+  it('skips fibers without swipe metadata and finds the enclosing component', () => {
+    const card = meta('Card');
+    const wrapper = wrappedFiber(card);
+    const root = fiber(undefined, null);
+    const host = fiber(undefined, fiber(wrapper.type, root));
+    const start = fiber(undefined, host);
+    expect(findNearestSwipeMeta(start)).toEqual(card);
+  });
+
+  it('reads metadata from elementType as well as type', () => {
+    const card = meta('Card');
+    const wrapper = wrappedFiber(card);
+    const start: FiberLike = { type: undefined, elementType: wrapper.type, return: null };
+    expect(findNearestSwipeMeta(start)).toEqual(card);
+  });
+
+  it('returns null when no swipe component is in the chain', () => {
+    const root = fiber(undefined, null);
+    const start = fiber(undefined, fiber(undefined, root));
+    expect(findNearestSwipeMeta(start)).toBeNull();
+  });
+
+  it('returns null for a missing fiber and survives a cyclic chain', () => {
+    expect(findNearestSwipeMeta(null)).toBeNull();
+    const a: FiberLike = { type: undefined, return: null };
+    const b: FiberLike = { type: undefined, return: a };
+    a.return = b;
+    expect(findNearestSwipeMeta(a)).toBeNull();
+  });
+});
