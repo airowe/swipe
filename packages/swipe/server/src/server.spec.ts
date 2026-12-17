@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'bun:test';
-import { createSwipeServer } from './server';
+import { createSwipeServer, type SwipeServerOptions } from './server';
 import type { AskFn } from './redesign';
 
 const ROOT = resolve(import.meta.dir, '../../../../example');
@@ -25,8 +25,8 @@ afterEach(() => {
   for (const server of servers.splice(0)) server.close();
 });
 
-async function start(ask: AskFn, pollTimeoutMs = 50) {
-  const server = createSwipeServer({ root: ROOT, ask, pollTimeoutMs });
+async function start(ask: AskFn, pollTimeoutMs = 50, extra: Partial<SwipeServerOptions> = {}) {
+  const server = createSwipeServer({ root: ROOT, ask, pollTimeoutMs, ...extra });
   servers.push({ close: () => server.close() });
   await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
   const address = server.address() as AddressInfo;
@@ -52,7 +52,27 @@ describe('swipe server', () => {
     expect(address.address).toBe('127.0.0.1');
     const response = await fetch(`${base}/health`);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ ok: true });
+    expect(await response.json()).toEqual({ ok: true, ready: true, warm: 0, total: 0 });
+  });
+
+  it('reports whether the worker pool is warm in health checks', async () => {
+    let warm = 2;
+    const { base } = await start(() => Promise.resolve(VALID), 50, {
+      poolStatus: () => ({ warm, total: 8 }),
+    });
+    expect(await (await fetch(`${base}/health`)).json()).toEqual({
+      ok: true,
+      ready: false,
+      warm: 2,
+      total: 8,
+    });
+    warm = 8;
+    expect(await (await fetch(`${base}/health`)).json()).toEqual({
+      ok: true,
+      ready: true,
+      warm: 8,
+      total: 8,
+    });
   });
 
   it('starts a redesign job and returns compiled versions when polled', async () => {

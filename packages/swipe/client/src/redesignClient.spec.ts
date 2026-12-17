@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  fetchPoolStatus,
   keepVersion,
   pollRedesign,
   startRedesign,
@@ -123,6 +124,21 @@ describe('redesign client', () => {
     expect(calls[0].url).toBe('http://127.0.0.1:4318/keep');
     expect(calls[0].init?.method).toBe('POST');
     expect(JSON.parse(String(calls[0].init?.body))).toEqual({ jobId: 'job-1', versionIndex: 2 });
+  });
+
+  it('reads worker pool readiness from the health endpoint', async () => {
+    const urls: string[] = [];
+    const fetchFn = (async (url: string | URL | Request) => {
+      urls.push(String(url));
+      return jsonResponse({ ok: true, ready: false, warm: 2, total: 8 });
+    }) as typeof fetch;
+    expect(await fetchPoolStatus(input.serverUrl, fetchFn)).toEqual({ ready: false, warm: 2, total: 8 });
+    expect(urls).toEqual(['http://127.0.0.1:4318/health']);
+  });
+
+  it('throws when the health check fails', async () => {
+    const fetchFn = (async () => jsonResponse({ error: 'down' }, 503)) as unknown as typeof fetch;
+    await expect(fetchPoolStatus(input.serverUrl, fetchFn)).rejects.toThrow(/down|503/);
   });
 
   it('throws the server error when keep is refused', async () => {

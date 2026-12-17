@@ -12,6 +12,12 @@ export type KeepResult = {
   diff: string;
 };
 
+export type PoolStatus = {
+  ready: boolean;
+  warm: number;
+  total: number;
+};
+
 export type JobSnapshot = {
   versions: VersionPayload[];
   dropped: number;
@@ -72,6 +78,16 @@ export async function pollRedesign(
   const response = await fetchFn(`${serverUrl}/jobs/${encodeURIComponent(jobId)}?since=${since}`);
   if (!response.ok) throw new Error(`Swipe: polling failed: ${await readError(response)}`);
   return (await response.json()) as JobSnapshot;
+}
+
+export async function fetchPoolStatus(
+  serverUrl: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<PoolStatus> {
+  const response = await fetchFn(`${serverUrl}/health`);
+  if (!response.ok) throw new Error(`Swipe: health failed: ${await readError(response)}`);
+  const body = (await response.json()) as { ready?: boolean; warm?: number; total?: number };
+  return { ready: body.ready !== false, warm: body.warm ?? 0, total: body.total ?? 0 };
 }
 
 export async function keepVersion(

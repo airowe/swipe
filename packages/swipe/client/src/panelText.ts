@@ -11,6 +11,10 @@ export function errorMessage(error: unknown, serverUrl: string): string {
   return raw.replace(PREFIX, '');
 }
 
+export function warmingText(warm: number, total: number): string {
+  return `Warming up Nexus… ${warm} of ${total} workers ready`;
+}
+
 export function showRetry(state: PreviewState): boolean {
   if (state.status === 'error') return true;
   return state.status === 'ready' && state.versions.length === 0;

@@ -7,10 +7,16 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { askNexus } from './nexus';
 import { startRedesignJob, type AskFn, type RedesignJob, type RedesignRequest } from './redesign';
 
+export type PoolStatus = {
+  warm: number;
+  total: number;
+};
+
 export type SwipeServerOptions = {
   root: string;
   ask?: AskFn;
   pollTimeoutMs?: number;
+  poolStatus?: () => PoolStatus;
 };
 
 const DEFAULT_POLL_TIMEOUT_MS = 15_000;
@@ -108,6 +114,7 @@ function resolveInsideRoot(root: string, relativeFile: string): string | null {
 export function createSwipeServer(options: SwipeServerOptions): Server {
   const { root } = options;
   const pollTimeoutMs = options.pollTimeoutMs ?? DEFAULT_POLL_TIMEOUT_MS;
+  const poolStatus = options.poolStatus ?? (() => ({ warm: 0, total: 0 }));
   const ask: AskFn = options.ask ?? ((prompt) => askNexus(prompt, { cwd: root }));
   const jobs = new Map<string, JobEntry>();
 
@@ -193,7 +200,8 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       try {
         const url = new URL(req.url ?? '/', 'http://127.0.0.1');
         if (req.method === 'GET' && url.pathname === '/health') {
-          sendJson(res, 200, { ok: true });
+          const { warm, total } = poolStatus();
+          sendJson(res, 200, { ok: true, ready: total === 0 || warm >= total, warm, total });
           return;
         }
         if (req.method === 'POST' && url.pathname === '/redesign') {

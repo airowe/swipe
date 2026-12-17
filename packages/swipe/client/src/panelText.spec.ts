@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { errorMessage, showRetry } from './panelText';
+import { errorMessage, showRetry, warmingText } from './panelText';
 import { initialState, previewReducer, type PreviewState } from './previewState';
 
 const SERVER = 'http://127.0.0.1:4318';
@@ -27,6 +27,12 @@ describe('errorMessage', () => {
   it('falls back to the raw message for unknown errors', () => {
     expect(errorMessage(new Error('something odd'), SERVER)).toBe('something odd');
     expect(errorMessage('plain string', SERVER)).toBe('plain string');
+  });
+});
+
+describe('warmingText', () => {
+  it('tells the user how many workers are warm', () => {
+    expect(warmingText(2, 8)).toBe('Warming up Nexus… 2 of 8 workers ready');
   });
 });
 

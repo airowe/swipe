@@ -43,8 +43,13 @@ export function nexusStreamArgs(): string[] {
   ];
 }
 
+type WorkerResult = {
+  text: string;
+  model: string | null;
+};
+
 type Worker = {
-  run: (prompt: string, timeoutMs?: number) => Promise<string>;
+  run: (prompt: string, timeoutMs?: number) => Promise<WorkerResult>;
   kill: () => void;
 };
 
@@ -57,19 +62,20 @@ function createWorker(options: { cwd: string; spawnFn: typeof spawn }): Worker {
     env: process.env,
   });
   let buffer = '';
+  let model: string | null = null;
   let pending: {
-    resolve: (value: string) => void;
+    resolve: (value: WorkerResult) => void;
     reject: (error: Error) => void;
     timer: ReturnType<typeof setTimeout>;
   } | null = null;
 
-  const settle = (error: Error | null, value?: string) => {
+  const settle = (error: Error | null, value?: WorkerResult) => {
     if (!pending) return;
     const current = pending;
     pending = null;
     clearTimeout(current.timer);
     if (error) current.reject(error);
-    else current.resolve(value ?? '');
+    else current.resolve(value ?? { text: '', model: null });
   };
 
   child.stdout?.on('data', (chunk: Buffer | string) => {
@@ -78,17 +84,25 @@ function createWorker(options: { cwd: string; spawnFn: typeof spawn }): Worker {
     while ((index = buffer.indexOf('\n')) !== -1) {
       const line = buffer.slice(0, index);
       buffer = buffer.slice(index + 1);
-      let event: { type?: string; result?: unknown; is_error?: boolean };
+      let event: {
+        type?: string;
+        result?: unknown;
+        is_error?: boolean;
+        message?: { model?: unknown };
+      };
       try {
         event = JSON.parse(line) as typeof event;
       } catch {
         continue;
       }
+      if (event.type === 'assistant' && typeof event.message?.model === 'string') {
+        model = event.message.model;
+      }
       if (event.type !== 'result') continue;
       if (event.is_error) {
         settle(new Error(`claude error: ${String(event.result ?? 'unknown')}`));
       } else {
-        settle(null, String(event.result ?? '').trim());
+        settle(null, { text: String(event.result ?? '').trim(), model });
       }
     }
   });
@@ -100,7 +114,8 @@ function createWorker(options: { cwd: string; spawnFn: typeof spawn }): Worker {
 
   return {
     run(prompt, timeoutMs = WORKER_TIMEOUT_MS) {
-      return new Promise<string>((resolve, reject) => {
+      model = null;
+      return new Promise<WorkerResult>((resolve, reject) => {
         if (pending) {
           reject(new Error('claude worker is busy'));
           return;
@@ -127,9 +142,15 @@ function createWorker(options: { cwd: string; spawnFn: typeof spawn }): Worker {
   };
 }
 
+export type NexusPoolStatus = {
+  warm: number;
+  total: number;
+};
+
 export type NexusPool = {
-  ask: (prompt: string) => Promise<string>;
+  ask: (prompt: string, label?: string) => Promise<string>;
   ready: () => Promise<void>;
+  status: () => NexusPoolStatus;
   close: () => void;
 };
 
@@ -138,6 +159,8 @@ export type NexusPoolOptions = {
   size?: number;
   spawnFn?: typeof spawn;
   warmupPrompt?: string;
+  log?: (line: string) => void;
+  now?: () => number;
 };
 
 type Slot = {
@@ -151,6 +174,8 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
   const size = options.size ?? 4;
   const spawnFn = options.spawnFn ?? spawn;
   const warmupPrompt = options.warmupPrompt ?? 'Reply with OK';
+  const log = options.log ?? ((line: string) => console.log(line));
+  const now = options.now ?? Date.now;
   const waiters: Array<(slot: Slot) => void> = [];
   let closed = false;
 
@@ -167,12 +192,14 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
     const worker = createWorker({ cwd: options.cwd, spawnFn });
     slot.worker = worker;
     slot.state = 'warming';
+    const startedAt = now();
     worker
       .run(warmupPrompt)
       .then(
-        () => {
+        (result) => {
           if (closed || slot.worker !== worker) return;
           slot.state = 'idle';
+          log(`[swipe] worker warm: warmup=${now() - startedAt}ms model=${result.model ?? 'unknown'}`);
           slot.markReady();
           serveWaiters(slot);
         },
@@ -216,18 +243,28 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
   };
 
   return {
-    async ask(prompt) {
+    async ask(prompt, label) {
+      const startedAt = now();
       const slot = await acquire();
+      const acquiredAt = now();
       const worker = slot.worker;
       if (!worker) throw new Error('claude worker unavailable');
       try {
-        return await worker.run(prompt);
+        const result = await worker.run(prompt);
+        const finishedAt = now();
+        log(
+          `[swipe] nexus${label ? ` ${label}` : ''}: wait=${acquiredAt - startedAt}ms response=${finishedAt - acquiredAt}ms model=${result.model ?? 'unknown'}`,
+        );
+        return result.text;
       } finally {
         retire(slot);
       }
     },
     ready() {
       return Promise.all(slots.map((slot) => slot.firstReady)).then(() => undefined);
+    },
+    status() {
+      return { warm: slots.filter((slot) => slot.state === 'idle').length, total: size };
     },
     close() {
       closed = true;

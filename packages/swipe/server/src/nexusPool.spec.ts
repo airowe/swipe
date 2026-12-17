@@ -10,7 +10,7 @@ type FakeChild = EventEmitter & {
   kill: () => void;
 };
 
-function fakeClaudeSpawn() {
+function fakeClaudeSpawn(options: { warmupDelayMs?: number } = {}) {
   const children: FakeChild[] = [];
   let kills = 0;
   const spawnFn = ((_command: string, args: string[]) => {
@@ -31,8 +31,15 @@ function fakeClaudeSpawn() {
         const message = JSON.parse(line) as { message: { content: Array<{ text: string }> } };
         const text = message.message.content[0].text;
         const reply = text === 'Reply with OK' ? 'OK' : `result for ${text}`;
-        child.stdout.write(`${JSON.stringify({ type: 'system', subtype: 'init' })}\n`);
-        child.stdout.write(`${JSON.stringify({ type: 'result', result: reply })}\n`);
+        const model = text === 'Reply with OK' ? 'warmup-model' : 'deepseek-v4p1-flash-1214-ultrafast';
+        const write = () => {
+          child.stdout.write(`${JSON.stringify({ type: 'system', subtype: 'init' })}\n`);
+          child.stdout.write(`${JSON.stringify({ type: 'assistant', message: { model, content: [] } })}\n`);
+          child.stdout.write(`${JSON.stringify({ type: 'result', result: reply })}\n`);
+        };
+        const delay = text === 'Reply with OK' ? (options.warmupDelayMs ?? 0) : 0;
+        if (delay > 0) setTimeout(write, delay);
+        else write();
       }
     });
     children.push(child);
@@ -61,6 +68,80 @@ describe('createNexusPool', () => {
     expect(fake.children).toHaveLength(2);
     const reply = await pool.ask('make it pop');
     expect(reply).toBe('result for make it pop');
+    pool.close();
+  });
+
+  it('logs worker wait, Nexus response time and the answering model for each ask', async () => {
+    const fake = fakeClaudeSpawn();
+    const lines: string[] = [];
+    const times = [0, 0, 1000, 1300, 2800];
+    const pool = createNexusPool({
+      cwd: '/project',
+      size: 1,
+      spawnFn: fake.spawnFn,
+      log: (line) => lines.push(line),
+      now: () => times.shift() ?? 0,
+    });
+    await pool.ready();
+    await pool.ask('make it pop', 'Bold and high-contrast');
+    const request = lines.find((line) => line.includes('Bold and high-contrast'));
+    expect(request).toContain('wait=300ms');
+    expect(request).toContain('response=1500ms');
+    expect(request).toContain('model=deepseek-v4p1-flash-1214-ultrafast');
+    pool.close();
+  });
+
+  it('logs how long each worker took to warm up', async () => {
+    const fake = fakeClaudeSpawn();
+    const lines: string[] = [];
+    const times = [500, 1750];
+    const pool = createNexusPool({
+      cwd: '/project',
+      size: 1,
+      spawnFn: fake.spawnFn,
+      log: (line) => lines.push(line),
+      now: () => times.shift() ?? 0,
+    });
+    await pool.ready();
+    expect(lines.some((line) => line.includes('warm') && line.includes('1250ms'))).toBe(true);
+    pool.close();
+  });
+
+  it('reports how many workers are warm', async () => {
+    const fake = fakeClaudeSpawn();
+    const pool = createNexusPool({ cwd: '/project', size: 8, spawnFn: fake.spawnFn });
+    expect(pool.status()).toEqual({ warm: 0, total: 8 });
+    await pool.ready();
+    expect(pool.status()).toEqual({ warm: 8, total: 8 });
+    pool.close();
+  });
+
+  it('keeps spare warm workers so a second burst does not wait for replacements', async () => {
+    const fake = fakeClaudeSpawn({ warmupDelayMs: 40 });
+    const lines: string[] = [];
+    const pool = createNexusPool({
+      cwd: '/project',
+      size: 8,
+      spawnFn: fake.spawnFn,
+      log: (line) => lines.push(line),
+    });
+    await pool.ready();
+    const burst = (label: string) =>
+      Promise.all([0, 1, 2, 3].map((i) => pool.ask(`prompt ${i}`, `${label}-${i}`)));
+    const startedAt = Date.now();
+    await burst('first');
+    const secondStartedAt = Date.now();
+    await burst('second');
+    const secondElapsed = Date.now() - secondStartedAt;
+    expect(secondElapsed).toBeLessThan(35);
+    const secondWaits = lines
+      .filter((line) => line.includes('second-'))
+      .map((line) => Number(/wait=(\d+)ms/.exec(line)?.[1] ?? -1));
+    expect(secondWaits).toHaveLength(4);
+    expect(Math.max(...secondWaits)).toBeLessThan(20);
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(0);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(pool.status()).toEqual({ warm: 8, total: 8 });
     pool.close();
   });
 

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   PanResponder,
@@ -9,7 +9,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { errorMessage, showRetry } from './panelText';
+import { errorMessage, showRetry, warmingText } from './panelText';
 import {
   counterText,
   currentVersion,
@@ -18,7 +18,13 @@ import {
   type PreviewAction,
   type PreviewState,
 } from './previewState';
-import { keepVersion, streamRedesign, type VersionPayload } from './redesignClient';
+import {
+  fetchPoolStatus,
+  keepVersion,
+  streamRedesign,
+  type PoolStatus,
+  type VersionPayload,
+} from './redesignClient';
 import { resetComponent, swapComponent } from './registry';
 import type { SwipeImpl, SwipeMeta } from './types';
 
@@ -33,12 +39,37 @@ const SWIPE_THRESHOLD = 36;
 
 export function RedesignPanel({ meta, serverUrl, prepareVersion, onDismiss }: RedesignPanelProps) {
   const [complaint, setComplaint] = useState('');
+  const [pool, setPool] = useState<PoolStatus | null>(null);
   const [preview, dispatch] = useReducer(previewReducer, initialState);
   const [firstReadyMs, setFirstReadyMs] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const stateRef = useRef<PreviewState>(preview);
   stateRef.current = preview;
+  const poolRef = useRef<PoolStatus | null>(pool);
+  poolRef.current = pool;
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const check = async () => {
+      try {
+        const status = await fetchPoolStatus(serverUrl);
+        if (cancelled) return;
+        setPool(status);
+        timer = setTimeout(check, status.ready ? 2000 : 800);
+      } catch (error) {
+        if (cancelled) return;
+        setPool(null);
+        timer = setTimeout(check, 1500);
+      }
+    };
+    void check();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [serverUrl]);
   const implsRef = useRef<Map<number, SwipeImpl>>(new Map());
   const runIdRef = useRef(0);
 
@@ -53,6 +84,7 @@ export function RedesignPanel({ meta, serverUrl, prepareVersion, onDismiss }: Re
     const trimmed = complaint.trim();
     if (
       !trimmed ||
+      (poolRef.current !== null && !poolRef.current.ready) ||
       stateRef.current.status === 'streaming' ||
       stateRef.current.status === 'keeping' ||
       stateRef.current.status === 'kept'
@@ -169,6 +201,7 @@ export function RedesignPanel({ meta, serverUrl, prepareVersion, onDismiss }: Re
   );
 
   const chosen = currentVersion(preview);
+  const warming = pool !== null && !pool.ready;
   const busy = preview.status === 'streaming';
   const keeping = preview.status === 'keeping';
   const kept = preview.status === 'kept';
@@ -196,7 +229,7 @@ export function RedesignPanel({ meta, serverUrl, prepareVersion, onDismiss }: Re
             onChangeText={setComplaint}
             placeholder="What's wrong with it?"
             placeholderTextColor="#9CA3AF"
-            editable={!busy && !keeping && !kept}
+            editable={!busy && !keeping && !kept && !warming}
             returnKeyType="send"
             onSubmitEditing={() => {
               void send();
@@ -205,8 +238,11 @@ export function RedesignPanel({ meta, serverUrl, prepareVersion, onDismiss }: Re
           <Pressable
             testID="redesign-send"
             accessibilityLabel="Send complaint"
-            style={[styles.sendButton, (busy || keeping || kept || !complaint.trim()) && styles.sendDisabled]}
-            disabled={busy || keeping || kept || !complaint.trim()}
+            style={[
+              styles.sendButton,
+              (busy || keeping || kept || warming || !complaint.trim()) && styles.sendDisabled,
+            ]}
+            disabled={busy || keeping || kept || warming || !complaint.trim()}
             onPress={() => {
               void send();
             }}
@@ -219,6 +255,14 @@ export function RedesignPanel({ meta, serverUrl, prepareVersion, onDismiss }: Re
           </Pressable>
         </View>
 
+        {warming && pool ? (
+          <View style={styles.statusRow}>
+            <ActivityIndicator size="small" color="#FDE68A" testID="redesign-warming-spinner" />
+            <Text testID="redesign-warming" style={styles.warming}>
+              {warmingText(pool.warm, pool.total)}
+            </Text>
+          </View>
+        ) : null}
         {busy ? (
           <View style={styles.statusRow}>
             <ActivityIndicator size="small" color="#A7F3D0" testID="redesign-loading" />
@@ -418,6 +462,12 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     color: '#D1D5DB',
     fontSize: 12,
+  },
+  warming: {
+    flexShrink: 1,
+    color: '#FDE68A',
+    fontSize: 12,
+    fontWeight: '700',
   },
   retry: {
     alignSelf: 'flex-start',
