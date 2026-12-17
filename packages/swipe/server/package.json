@@ -1,0 +1,18 @@
+{
+  "name": "swipe-server",
+  "version": "0.0.0",
+  "private": true,
+  "main": "dist/server/src/main.js",
+  "scripts": {
+    "start": "node dist/server/src/main.js",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@babel/core": "^7.29.20",
+    "@babel/parser": "^7.29.20",
+    "@babel/plugin-transform-modules-commonjs": "^7.29.17",
+    "@babel/preset-react": "^7.29.17",
+    "@babel/preset-typescript": "^7.29.17"
+  }
+}

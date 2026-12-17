@@ -1,1 +1,1 @@
-export { hookSignature } from '../../babel/src/hookSignature';
+export { hookSignature } from '../../shared/hookSignature';

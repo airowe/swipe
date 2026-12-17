@@ -1,0 +1,140 @@
+import { resolve } from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from 'bun:test';
+import { createSwipeServer } from './server';
+import type { AskFn } from './redesign';
+
+const ROOT = resolve(import.meta.dir, '../../../../example');
+
+const VALID = `import { View, Text } from 'react-native';
+export function ProductCard() { return <View><Text>hi</Text></View>; }`;
+
+type Deferred = { resolve: (value: string) => void; promise: Promise<string> };
+
+function deferred(): Deferred {
+  let resolve!: (value: string) => void;
+  const promise = new Promise<string>((res) => {
+    resolve = res;
+  });
+  return { resolve, promise };
+}
+
+const servers: Array<{ close: () => void }> = [];
+
+afterEach(() => {
+  for (const server of servers.splice(0)) server.close();
+});
+
+async function start(ask: AskFn, pollTimeoutMs = 50) {
+  const server = createSwipeServer({ root: ROOT, ask, pollTimeoutMs });
+  servers.push({ close: () => server.close() });
+  await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+  const address = server.address() as AddressInfo;
+  return { server, base: `http://127.0.0.1:${address.port}` };
+}
+
+function redesignBody(overrides: Record<string, unknown> = {}) {
+  return {
+    componentId: 'src/components/ProductCard.tsx#ProductCard',
+    relativeFile: 'src/components/ProductCard.tsx',
+    name: 'ProductCard',
+    signature: '',
+    allowedImports: ['react-native', './Badge', './QuantityStepper', '../data/products', '../measureRef'],
+    complaint: 'make it pop',
+    ...overrides,
+  };
+}
+
+describe('swipe server', () => {
+  it('listens on 127.0.0.1 and answers health checks', async () => {
+    const { server, base } = await start(() => Promise.resolve(VALID));
+    const address = server.address() as AddressInfo;
+    expect(address.address).toBe('127.0.0.1');
+    const response = await fetch(`${base}/health`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+  });
+
+  it('starts a redesign job and returns compiled versions when polled', async () => {
+    const { base } = await start(() => Promise.resolve(VALID));
+    const post = await fetch(`${base}/redesign`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(redesignBody()),
+    });
+    expect(post.status).toBe(200);
+    const { jobId } = (await post.json()) as { jobId: string };
+    expect(typeof jobId).toBe('string');
+
+    const poll = await fetch(`${base}/jobs/${jobId}?since=0`);
+    const snapshot = (await poll.json()) as {
+      versions: Array<{ code: string; index: number; name: string; signature: string }>;
+      dropped: number;
+      done: boolean;
+    };
+    expect(snapshot.done).toBe(true);
+    expect(snapshot.dropped).toBe(0);
+    expect(snapshot.versions).toHaveLength(4);
+    expect(snapshot.versions[0].code).toContain('exports.ProductCard');
+    expect(snapshot.versions[0].name).toBe('ProductCard');
+    expect(snapshot.versions[0].signature).toBe('');
+  });
+
+  it('returns only versions at or after the requested index', async () => {
+    const { base } = await start(() => Promise.resolve(VALID));
+    const post = await fetch(`${base}/redesign`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(redesignBody()),
+    });
+    const { jobId } = (await post.json()) as { jobId: string };
+    await fetch(`${base}/jobs/${jobId}?since=0`).then((r) => r.json());
+    const later = (await (await fetch(`${base}/jobs/${jobId}?since=2`)).json()) as {
+      versions: Array<{ index: number }>;
+      done: boolean;
+    };
+    expect(later.done).toBe(true);
+    expect(later.versions.map((v) => v.index)).toEqual([2, 3]);
+  });
+
+  it('streams the first finished version before the others are done', async () => {
+    const asks: Deferred[] = [];
+    const ask: AskFn = (_prompt, direction) => {
+      const d = deferred();
+      asks.push(d);
+      return d.promise;
+    };
+    const { base } = await start(ask, 2000);
+    const post = await fetch(`${base}/redesign`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(redesignBody()),
+    });
+    const { jobId } = (await post.json()) as { jobId: string };
+
+    const started = Date.now();
+    const waiting = fetch(`${base}/jobs/${jobId}?since=0`).then((r) => r.json());
+    await new Promise((r) => setTimeout(r, 30));
+    asks[1].resolve(VALID);
+    const snapshot = (await waiting) as { versions: unknown[]; done: boolean };
+    expect(Date.now() - started).toBeLessThan(1500);
+    expect(snapshot.versions).toHaveLength(1);
+    expect(snapshot.done).toBe(false);
+  });
+
+  it('rejects a file path outside the project root', async () => {
+    const { base } = await start(() => Promise.resolve(VALID));
+    const response = await fetch(`${base}/redesign`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(redesignBody({ relativeFile: '../package.json' })),
+    });
+    expect(response.status).toBe(400);
+  });
+
+  it('returns 404 for an unknown job', async () => {
+    const { base } = await start(() => Promise.resolve(VALID));
+    const response = await fetch(`${base}/jobs/nope?since=0`);
+    expect(response.status).toBe(404);
+  });
+});

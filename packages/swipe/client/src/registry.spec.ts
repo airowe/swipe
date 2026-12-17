@@ -110,6 +110,13 @@ describe('registry', () => {
     expect(getComponent(meta.id)?.current).toBe(implB);
     expect(getComponent(meta.id)?.currentSignature).toBe('useState(1)');
   });
+
+  it('remembers the last props rendered for a component', async () => {
+    const { recordProps, getLastProps } = await freshRegistry();
+    expect(getLastProps(meta.id)).toBeUndefined();
+    recordProps(meta.id, { title: 'hi' });
+    expect(getLastProps(meta.id)).toEqual({ title: 'hi' });
+  });
 });
 
 beforeEach(() => {});

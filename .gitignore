@@ -13,3 +13,4 @@ example/expo-env.d.ts
 
 # Build output
 packages/swipe/babel/dist/
+packages/swipe/server/dist/

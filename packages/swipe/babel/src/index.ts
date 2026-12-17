@@ -1,7 +1,7 @@
 import { basename, extname, isAbsolute, relative, sep } from 'node:path';
 import type { ConfigAPI, NodePath, PluginObj } from '@babel/core';
 import * as t from '@babel/types';
-import { hookSignature } from './hookSignature';
+import { hookSignature } from '../../shared/hookSignature';
 
 export type SwipeBabelOptions = {
   root?: string;

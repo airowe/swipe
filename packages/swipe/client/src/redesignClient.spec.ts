@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'bun:test';
+import {
+  pollRedesign,
+  startRedesign,
+  streamRedesign,
+  type RedesignStartInput,
+  type VersionPayload,
+} from './redesignClient';
+
+const input: RedesignStartInput = {
+  serverUrl: 'http://127.0.0.1:4318',
+  componentId: 'src/components/Card.tsx#Card',
+  relativeFile: 'src/components/Card.tsx',
+  name: 'Card',
+  signature: '',
+  allowedImports: ['react-native'],
+  complaint: 'make it pop',
+};
+
+function version(index: number): VersionPayload {
+  return {
+    index,
+    code: `exports.Card = function Card() { return null; };`,
+    signature: '',
+    name: 'Card',
+    direction: `direction ${index}`,
+  };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+describe('redesign client', () => {
+  it('posts the redesign request and returns the job id', async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      return jsonResponse({ jobId: 'job-1' });
+    }) as typeof fetch;
+    const jobId = await startRedesign(input, fetchFn);
+    expect(jobId).toBe('job-1');
+    expect(calls[0].url).toBe('http://127.0.0.1:4318/redesign');
+    expect(calls[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0].init?.body))).toMatchObject({
+      componentId: input.componentId,
+      relativeFile: input.relativeFile,
+      complaint: input.complaint,
+    });
+  });
+
+  it('polls a job from a given version index', async () => {
+    const urls: string[] = [];
+    const fetchFn = (async (url: string | URL | Request) => {
+      urls.push(String(url));
+      return jsonResponse({ versions: [version(1)], dropped: 0, done: false });
+    }) as typeof fetch;
+    const snapshot = await pollRedesign(input.serverUrl, 'job-1', 1, fetchFn);
+    expect(urls).toEqual(['http://127.0.0.1:4318/jobs/job-1?since=1']);
+    expect(snapshot.versions).toHaveLength(1);
+  });
+
+  it('throws when the server answers with an error', async () => {
+    const fetchFn = (async () => jsonResponse({ error: 'nope' }, 500)) as unknown as typeof fetch;
+    await expect(pollRedesign(input.serverUrl, 'job-1', 0, fetchFn)).rejects.toThrow(/nope|500/);
+  });
+
+  it('streams each version as soon as a poll returns it, then done', async () => {
+    const sinceRequests: string[] = [];
+    let poll = 0;
+    const fetchFn = (async (url: string | URL | Request) => {
+      const href = String(url);
+      if (href.endsWith('/redesign')) return jsonResponse({ jobId: 'job-1' });
+      sinceRequests.push(href);
+      poll += 1;
+      if (poll === 1) return jsonResponse({ versions: [version(0)], dropped: 0, done: false });
+      return jsonResponse({ versions: [version(1), version(2), version(3)], dropped: 1, done: true });
+    }) as typeof fetch;
+
+    const events = [];
+    for await (const event of streamRedesign(input, { fetchFn })) events.push(event);
+
+    expect(sinceRequests).toEqual([
+      'http://127.0.0.1:4318/jobs/job-1?since=0',
+      'http://127.0.0.1:4318/jobs/job-1?since=1',
+    ]);
+    expect(events.map((event) => event.type)).toEqual([
+      'version',
+      'version',
+      'version',
+      'version',
+      'done',
+    ]);
+    expect(events[0]).toMatchObject({ type: 'version', readyCount: 1, dropped: 0 });
+    expect(events[4]).toMatchObject({ type: 'done', readyCount: 4, dropped: 1 });
+  });
+});

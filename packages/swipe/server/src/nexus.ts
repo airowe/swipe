@@ -1,0 +1,278 @@
+import { spawn } from 'node:child_process';
+
+export type NexusOptions = {
+  cwd: string;
+  timeoutMs?: number;
+  spawnFn?: typeof spawn;
+};
+
+const DEFAULT_TIMEOUT_MS = 90_000;
+
+export function nexusArgs(prompt: string): string[] {
+  return [
+    '-p',
+    '--model',
+    'auto',
+    '--tools',
+    '',
+    '--strict-mcp-config',
+    '--no-session-persistence',
+    '--no-chrome',
+    '--disable-slash-commands',
+    '--',
+    prompt,
+  ];
+}
+
+export function nexusStreamArgs(): string[] {
+  return [
+    '-p',
+    '--model',
+    'auto',
+    '--tools',
+    '',
+    '--strict-mcp-config',
+    '--no-session-persistence',
+    '--no-chrome',
+    '--disable-slash-commands',
+    '--input-format',
+    'stream-json',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+  ];
+}
+
+type Worker = {
+  run: (prompt: string, timeoutMs?: number) => Promise<string>;
+  kill: () => void;
+};
+
+const WORKER_TIMEOUT_MS = 60_000;
+
+function createWorker(options: { cwd: string; spawnFn: typeof spawn }): Worker {
+  const child = options.spawnFn('claude', nexusStreamArgs(), {
+    cwd: options.cwd,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: process.env,
+  });
+  let buffer = '';
+  let pending: {
+    resolve: (value: string) => void;
+    reject: (error: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+  } | null = null;
+
+  const settle = (error: Error | null, value?: string) => {
+    if (!pending) return;
+    const current = pending;
+    pending = null;
+    clearTimeout(current.timer);
+    if (error) current.reject(error);
+    else current.resolve(value ?? '');
+  };
+
+  child.stdout?.on('data', (chunk: Buffer | string) => {
+    buffer += chunk.toString();
+    let index: number;
+    while ((index = buffer.indexOf('\n')) !== -1) {
+      const line = buffer.slice(0, index);
+      buffer = buffer.slice(index + 1);
+      let event: { type?: string; result?: unknown; is_error?: boolean };
+      try {
+        event = JSON.parse(line) as typeof event;
+      } catch {
+        continue;
+      }
+      if (event.type !== 'result') continue;
+      if (event.is_error) {
+        settle(new Error(`claude error: ${String(event.result ?? 'unknown')}`));
+      } else {
+        settle(null, String(event.result ?? '').trim());
+      }
+    }
+  });
+  child.stderr?.on('data', () => {
+    // Claude CLI prints plugin permission warnings on stderr; ignore them.
+  });
+  child.on('error', (error) => settle(error));
+  child.on('close', (code) => settle(new Error(`claude exited with code ${code}`)));
+
+  return {
+    run(prompt, timeoutMs = WORKER_TIMEOUT_MS) {
+      return new Promise<string>((resolve, reject) => {
+        if (pending) {
+          reject(new Error('claude worker is busy'));
+          return;
+        }
+        pending = {
+          resolve,
+          reject,
+          timer: setTimeout(() => {
+            child.kill('SIGKILL');
+            settle(new Error(`claude timed out after ${timeoutMs}ms`));
+          }, timeoutMs),
+        };
+        child.stdin?.write(
+          `${JSON.stringify({
+            type: 'user',
+            message: { role: 'user', content: [{ type: 'text', text: prompt }] },
+          })}\n`,
+        );
+      });
+    },
+    kill() {
+      child.kill('SIGKILL');
+    },
+  };
+}
+
+export type NexusPool = {
+  ask: (prompt: string) => Promise<string>;
+  ready: () => Promise<void>;
+  close: () => void;
+};
+
+export type NexusPoolOptions = {
+  cwd: string;
+  size?: number;
+  spawnFn?: typeof spawn;
+  warmupPrompt?: string;
+};
+
+type Slot = {
+  worker: Worker | null;
+  state: 'warming' | 'idle' | 'busy' | 'dead';
+  firstReady: Promise<void>;
+  markReady: () => void;
+};
+
+export function createNexusPool(options: NexusPoolOptions): NexusPool {
+  const size = options.size ?? 4;
+  const spawnFn = options.spawnFn ?? spawn;
+  const warmupPrompt = options.warmupPrompt ?? 'Reply with OK';
+  const waiters: Array<(slot: Slot) => void> = [];
+  let closed = false;
+
+  const serveWaiters = (slot: Slot) => {
+    const waiter = waiters.shift();
+    if (waiter) {
+      slot.state = 'busy';
+      waiter(slot);
+    }
+  };
+
+  const warmSlot = (slot: Slot) => {
+    if (closed) return;
+    const worker = createWorker({ cwd: options.cwd, spawnFn });
+    slot.worker = worker;
+    slot.state = 'warming';
+    worker
+      .run(warmupPrompt)
+      .then(
+        () => {
+          if (closed || slot.worker !== worker) return;
+          slot.state = 'idle';
+          slot.markReady();
+          serveWaiters(slot);
+        },
+        () => {
+          if (closed || slot.worker !== worker) return;
+          worker.kill();
+          slot.worker = null;
+          slot.state = 'dead';
+          setTimeout(() => warmSlot(slot), 500);
+        },
+      );
+  };
+
+  const slots: Slot[] = [];
+  for (let i = 0; i < size; i += 1) {
+    let markReady!: () => void;
+    const firstReady = new Promise<void>((resolve) => {
+      markReady = resolve;
+    });
+    const slot: Slot = { worker: null, state: 'dead', firstReady, markReady };
+    slots.push(slot);
+    warmSlot(slot);
+  }
+
+  const acquire = (): Promise<Slot> => {
+    const idle = slots.find((slot) => slot.state === 'idle');
+    if (idle) {
+      idle.state = 'busy';
+      return Promise.resolve(idle);
+    }
+    return new Promise<Slot>((resolve) => {
+      waiters.push((slot) => resolve(slot));
+    });
+  };
+
+  const retire = (slot: Slot) => {
+    slot.worker?.kill();
+    slot.worker = null;
+    slot.state = 'dead';
+    warmSlot(slot);
+  };
+
+  return {
+    async ask(prompt) {
+      const slot = await acquire();
+      const worker = slot.worker;
+      if (!worker) throw new Error('claude worker unavailable');
+      try {
+        return await worker.run(prompt);
+      } finally {
+        retire(slot);
+      }
+    },
+    ready() {
+      return Promise.all(slots.map((slot) => slot.firstReady)).then(() => undefined);
+    },
+    close() {
+      closed = true;
+      for (const slot of slots) {
+        slot.worker?.kill();
+        slot.worker = null;
+        slot.state = 'dead';
+      }
+    },
+  };
+}
+
+export function askNexus(prompt: string, options: NexusOptions): Promise<string> {
+  const spawnFn = options.spawnFn ?? spawn;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  return new Promise((resolve, reject) => {
+    const child = spawnFn('claude', nexusArgs(prompt), {
+      cwd: options.cwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: process.env,
+    });
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const finish = (error: Error | null, value?: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) reject(error);
+      else resolve(value ?? '');
+    };
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      finish(new Error(`claude timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    child.stdout?.on('data', (chunk: Buffer | string) => {
+      stdout += chunk.toString();
+    });
+    child.stderr?.on('data', (chunk: Buffer | string) => {
+      stderr += chunk.toString();
+    });
+    child.on('error', (error) => finish(error));
+    child.on('close', (code) => {
+      if (code === 0) finish(null, stdout.trim());
+      else finish(new Error(`claude exited with code ${code}: ${stderr.trim().slice(-600)}`));
+    });
+  });
+}

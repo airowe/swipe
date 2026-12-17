@@ -1,0 +1,47 @@
+import type { SwipeImpl, SwipeImport } from './types';
+
+export type ModuleMap = Record<string, Record<string, unknown>>;
+export type RequireFn = (source: string) => Record<string, unknown>;
+
+function wrapModule(module: Record<string, unknown>): Record<string, unknown> {
+  // Inherit from the namespace object instead of copying it so lazy native
+  // module getters only fire for the exports a version actually reads.
+  return Object.create(module, {
+    __esModule: { value: true, enumerable: false },
+    default: { value: module.default ?? module, enumerable: false },
+  }) as Record<string, unknown>;
+}
+
+export function buildRequireMap(
+  imports: readonly SwipeImport[],
+  base: ModuleMap,
+): RequireFn {
+  const modules = new Map<string, Record<string, unknown>>();
+  for (const [source, module] of Object.entries(base)) {
+    if (module) modules.set(source, module);
+  }
+  for (const entry of imports) {
+    if (entry.module) modules.set(entry.source, entry.module);
+  }
+  return (source: string) => {
+    const found = modules.get(source);
+    if (!found) throw new Error(`Swipe: version imported unavailable module ${source}`);
+    return wrapModule(found);
+  };
+}
+
+export function evaluateComponent(
+  compiledCode: string,
+  name: string,
+  requireFn: RequireFn,
+): SwipeImpl {
+  const module = { exports: {} as Record<string, unknown> };
+  const factory = new Function('require', 'module', 'exports', compiledCode);
+  factory(requireFn, module, module.exports);
+  const exports = module.exports;
+  const candidate = exports[name] ?? exports.default ?? exports;
+  if (typeof candidate !== 'function') {
+    throw new Error(`Swipe: version does not export a component named ${name}`);
+  }
+  return candidate as SwipeImpl;
+}

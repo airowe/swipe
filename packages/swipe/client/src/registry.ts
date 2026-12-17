@@ -9,6 +9,15 @@ export type SwipeEntry = {
 
 const entries = new Map<string, SwipeEntry>();
 const listeners = new Set<() => void>();
+const lastProps = new Map<string, Record<string, unknown>>();
+
+export function recordProps(id: string, props: Record<string, unknown>): void {
+  lastProps.set(id, props);
+}
+
+export function getLastProps(id: string): Record<string, unknown> | undefined {
+  return lastProps.get(id);
+}
 
 function notify(): void {
   for (const listener of listeners) listener();

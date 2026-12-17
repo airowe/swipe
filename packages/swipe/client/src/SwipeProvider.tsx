@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -9,8 +10,18 @@ import {
   type ReactNode,
 } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { silenceRenderErrorDialog } from './errorDialog';
+import { buildRequireMap, evaluateComponent } from './evaluate';
 import { inspectAtPoint, type InspectResult } from './inspector';
 import { SwipeOverlay } from './Overlay';
+import { RedesignPanel } from './RedesignPanel';
+import { getLastProps, swapComponent } from './registry';
+import type { VersionPayload } from './redesignClient';
+import { baseModules } from './runtimeModules';
+import type { SwipeImpl, SwipeMeta } from './types';
+import { VersionProbe } from './VersionProbe';
+
+export const DEFAULT_SERVER_URL = 'http://127.0.0.1:4318';
 
 export type SwipeContextValue = {
   enabled: boolean;
@@ -26,15 +37,60 @@ export function useSwipe(): SwipeContextValue {
   return value;
 }
 
-type SwipeProviderProps = {
-  children: ReactNode;
+type ProbeState = {
+  key: number;
+  impl: SwipeImpl;
+  props: Record<string, unknown>;
+  finish: (ok: boolean) => void;
 };
 
-export function SwipeProvider({ children }: SwipeProviderProps) {
+type SwipeProviderProps = {
+  children: ReactNode;
+  serverUrl?: string;
+};
+
+export function SwipeProvider({ children, serverUrl = DEFAULT_SERVER_URL }: SwipeProviderProps) {
   const rootRef = useRef<ComponentRef<typeof View>>(null);
   const [enabled, setEnabled] = useState(false);
   const [selection, setSelection] = useState<InspectResult | null>(null);
   const [missed, setMissed] = useState(false);
+  const [probe, setProbe] = useState<ProbeState | null>(null);
+  const probeKeyRef = useRef(0);
+  const silencedConsoleRef = useRef<typeof console.error | null>(null);
+  const restoreDialogRef = useRef<(() => void) | null>(null);
+
+  const silenceRenderErrors = useCallback(() => {
+    if (!silencedConsoleRef.current) {
+      silencedConsoleRef.current = console.error;
+      console.error = () => {};
+    }
+    if (!restoreDialogRef.current) {
+      restoreDialogRef.current = silenceRenderErrorDialog();
+    }
+  }, []);
+
+  const restoreConsole = useCallback((delayMs: number) => {
+    setTimeout(() => {
+      if (silencedConsoleRef.current) {
+        console.error = silencedConsoleRef.current;
+        silencedConsoleRef.current = null;
+      }
+      restoreDialogRef.current?.();
+      restoreDialogRef.current = null;
+    }, delayMs);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (silencedConsoleRef.current) {
+        console.error = silencedConsoleRef.current;
+        silencedConsoleRef.current = null;
+      }
+      restoreDialogRef.current?.();
+      restoreDialogRef.current = null;
+    },
+    [],
+  );
 
   const inspect = useCallback(async (x: number, y: number): Promise<InspectResult | null> => {
     const result = await inspectAtPoint(rootRef.current, x, y);
@@ -42,6 +98,39 @@ export function SwipeProvider({ children }: SwipeProviderProps) {
     setMissed(result === null);
     return result;
   }, []);
+
+  const applyVersion = useCallback(
+    async (meta: SwipeMeta, version: VersionPayload): Promise<boolean> => {
+      let impl: SwipeImpl;
+      try {
+        const requireFn = buildRequireMap(meta.imports, baseModules());
+        impl = evaluateComponent(version.code, meta.name, requireFn);
+      } catch (error) {
+        console.warn('[swipe] version failed to evaluate:', (error as Error).message);
+        return false;
+      }
+      const passed = await new Promise<boolean>((resolve) => {
+        probeKeyRef.current += 1;
+        silenceRenderErrors();
+        setProbe({
+          key: probeKeyRef.current,
+          impl,
+          props: getLastProps(meta.id) ?? {},
+          finish: (ok) => {
+            restoreConsole(500);
+            resolve(ok);
+          },
+        });
+      });
+      if (!passed) {
+        console.warn('[swipe] version dropped: render threw');
+        return false;
+      }
+      swapComponent(meta.id, impl, version.signature);
+      return true;
+    },
+    [silenceRenderErrors, restoreConsole],
+  );
 
   const contextValue = useMemo<SwipeContextValue>(
     () => ({ enabled, selection, inspect }),
@@ -63,6 +152,26 @@ export function SwipeProvider({ children }: SwipeProviderProps) {
         </View>
         {enabled ? (
           <SwipeOverlay selection={selection} missed={missed} onTouchPoint={handleTouchPoint} />
+        ) : null}
+        {enabled && selection ? (
+          <RedesignPanel
+            key={selection.meta.id}
+            meta={selection.meta}
+            serverUrl={serverUrl}
+            applyVersion={applyVersion}
+          />
+        ) : null}
+        {probe ? (
+          <VersionProbe
+            key={probe.key}
+            impl={probe.impl}
+            props={probe.props}
+            onResult={(ok) => {
+              const current = probe;
+              setProbe(null);
+              current.finish(ok);
+            }}
+          />
         ) : null}
         <Pressable
           testID="swipe-toggle"

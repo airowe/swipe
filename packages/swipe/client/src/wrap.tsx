@@ -1,8 +1,15 @@
 import { useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
-import { getCurrentImpl, getCurrentSignature, registerComponent, subscribe } from './registry';
+import {
+  getCurrentImpl,
+  getCurrentSignature,
+  recordProps,
+  registerComponent,
+  subscribe,
+} from './registry';
 import type { SwipeImpl, SwipeMeta } from './types';
 
 type SwipeHostProps = {
+  componentId: string;
   impl: SwipeImpl;
   props: Record<string, unknown>;
 };
@@ -10,7 +17,8 @@ type SwipeHostProps = {
 // Calls the implementation as a plain function so its hooks belong to this
 // stable host. Swapping the implementation keeps state while the hook
 // signature matches, and the key remounts it when the signature changes.
-function SwipeHost({ impl, props }: SwipeHostProps): ReactNode {
+function SwipeHost({ componentId, impl, props }: SwipeHostProps): ReactNode {
+  recordProps(componentId, props);
   return impl(props) as ReactNode;
 }
 
@@ -30,7 +38,14 @@ export function swipeWrap<P extends object>(
       subscribe,
       () => getCurrentSignature(meta.id) ?? meta.signature,
     );
-    return <SwipeHost key={signature} impl={current} props={props as Record<string, unknown>} />;
+    return (
+      <SwipeHost
+        key={signature}
+        componentId={meta.id}
+        impl={current}
+        props={props as Record<string, unknown>}
+      />
+    );
   }
 
   SwipeWrapped.displayName = `Swipe(${meta.name})`;

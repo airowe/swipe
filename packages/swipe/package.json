@@ -6,7 +6,7 @@
   "types": "client/src/index.ts",
   "exports": {
     ".": "./client/src/index.ts",
-    "./babel": "./babel/dist/index.js"
+    "./babel": "./babel/dist/babel/src/index.js"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit"
@@ -14,5 +14,8 @@
   "peerDependencies": {
     "react": ">=19",
     "react-native": ">=0.80"
+  },
+  "dependencies": {
+    "@babel/types": "^7.29.20"
   }
 }

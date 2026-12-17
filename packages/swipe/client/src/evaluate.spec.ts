@@ -1,0 +1,92 @@
+import { describe, expect, it } from 'bun:test';
+import { validateVersion } from '../../server/src/extract';
+import { buildRequireMap, evaluateComponent } from './evaluate';
+
+const jsxRuntime = {
+  jsx: (type: unknown, props: Record<string, unknown>) => ({ type, props }),
+  jsxs: (type: unknown, props: Record<string, unknown>) => ({ type, props }),
+  Fragment: 'Fragment',
+};
+
+function compile(code: string): string {
+  const result = validateVersion({
+    code,
+    name: 'Card',
+    allowedImports: ['react', 'react-native', './Badge'],
+    expectedSignature: '',
+    filename: 'Card.tsx',
+  });
+  if (!result.ok) throw new Error(result.reason);
+  return result.compiled;
+}
+
+describe('evaluateComponent', () => {
+  it('turns compiled version code into a renderable component using supplied modules', () => {
+    const compiled = compile(`
+      import { View, Text } from 'react-native';
+      import { Badge } from './Badge';
+      export function Card() {
+        return <View><Badge label="hi" /><Text>Card</Text></View>;
+      }
+    `);
+    const requireFn = buildRequireMap(
+      [{ source: './Badge', module: { Badge: 'BadgeComponent' } }],
+      {
+        react: {},
+        'react/jsx-runtime': jsxRuntime,
+        'react-native': { View: 'View', Text: 'Text' },
+      },
+    );
+    const Card = evaluateComponent(compiled, 'Card', requireFn);
+    const tree = Card({}) as { type: string; props: { children: unknown[] } };
+    expect(tree.type).toBe('View');
+    expect(tree.props.children).toEqual([
+      { type: 'BadgeComponent', props: { label: 'hi' } },
+      { type: 'Text', props: { children: 'Card' } },
+    ]);
+  });
+
+  it('supports default exports', () => {
+    const compiled = compile(`
+      import { Text } from 'react-native';
+      export default function Card() { return <Text>hi</Text>; }
+    `);
+    const requireFn = buildRequireMap([], {
+      react: {},
+      'react/jsx-runtime': jsxRuntime,
+      'react-native': { Text: 'Text' },
+    });
+    const Card = evaluateComponent(compiled, 'Card', requireFn);
+    expect((Card({}) as { type: string }).type).toBe('Text');
+  });
+
+  it('throws when the component is missing', () => {
+    const compiled = `exports.SomethingElse = function SomethingElse() { return null; };`;
+    const requireFn = buildRequireMap([], {
+      react: {},
+      'react/jsx-runtime': jsxRuntime,
+      'react-native': { Text: 'Text' },
+    });
+    expect(() => evaluateComponent(compiled, 'Card', requireFn)).toThrow(/Card/);
+  });
+
+  it('throws for an import that is not in the map', () => {
+    const requireFn = buildRequireMap([], {
+      react: {},
+      'react/jsx-runtime': jsxRuntime,
+      'react-native': { Text: 'Text' },
+    });
+    expect(() => requireFn('lodash')).toThrow(/lodash/);
+  });
+
+  it('gives every module an __esModule marker and a default export', () => {
+    const requireFn = buildRequireMap(
+      [{ source: './Badge', module: { Badge: 'BadgeComponent' } }],
+      { react: { useState: 'useState' }, 'react/jsx-runtime': jsxRuntime, 'react-native': {} },
+    );
+    expect(requireFn('./Badge').__esModule).toBe(true);
+    expect(requireFn('./Badge').Badge).toBe('BadgeComponent');
+    expect(requireFn('react').useState).toBe('useState');
+    expect(requireFn('react').default).toBeDefined();
+  });
+});
