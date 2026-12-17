@@ -9,19 +9,26 @@ import {
   type ComponentRef,
   type ReactNode,
 } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Dimensions, Pressable, StyleSheet, Text, View } from 'react-native';
 import { silenceRenderErrorDialog } from './errorDialog';
 import { buildRequireMap, evaluateComponent } from './evaluate';
 import { inspectAtPoint, type InspectResult } from './inspector';
 import { SwipeOverlay } from './Overlay';
 import { RedesignPanel } from './RedesignPanel';
-import { getLastProps } from './registry';
+import { getLastProps, resetComponent } from './registry';
 import type { VersionPayload } from './redesignClient';
 import { baseModules } from './runtimeModules';
+import {
+  DEFAULT_SERVER_URL,
+  currentScriptUrl,
+  metroOriginFromScriptUrl,
+  serverUrlFromScriptUrl,
+} from './serverUrl';
+import { scrollIntoView } from './scrollIntoView';
 import type { SwipeImpl, SwipeMeta } from './types';
 import { VersionProbe } from './VersionProbe';
 
-export const DEFAULT_SERVER_URL = 'http://127.0.0.1:4318';
+export { DEFAULT_SERVER_URL };
 
 export type SwipeContextValue = {
   enabled: boolean;
@@ -50,12 +57,22 @@ type SwipeProviderProps = {
   serverUrl?: string;
 };
 
-export function SwipeProvider({ children, serverUrl = DEFAULT_SERVER_URL }: SwipeProviderProps) {
+export function SwipeProvider({ children, serverUrl: serverUrlProp }: SwipeProviderProps) {
+  const [discovery] = useState(() => {
+    const scriptUrl = currentScriptUrl();
+    return {
+      initialServerUrl: serverUrlProp ?? serverUrlFromScriptUrl(scriptUrl),
+      metroOrigin: metroOriginFromScriptUrl(scriptUrl),
+    };
+  });
+  const [serverUrl, setServerUrl] = useState(discovery.initialServerUrl);
+  const { metroOrigin } = discovery;
   const rootRef = useRef<ComponentRef<typeof View>>(null);
   const [enabled, setEnabled] = useState(false);
   const [selection, setSelection] = useState<InspectResult | null>(null);
   const [missed, setMissed] = useState(false);
   const [versionsShowing, setVersionsShowing] = useState(false);
+  const [barHeight, setBarHeight] = useState(0);
   const [probe, setProbe] = useState<ProbeState | null>(null);
   const probeKeyRef = useRef(0);
   const silencedConsoleRef = useRef<typeof console.error | null>(null);
@@ -94,12 +111,33 @@ export function SwipeProvider({ children, serverUrl = DEFAULT_SERVER_URL }: Swip
     [],
   );
 
+  const selectionRef = useRef<InspectResult | null>(selection);
+  selectionRef.current = selection;
+
   const inspect = useCallback(async (x: number, y: number): Promise<InspectResult | null> => {
     const result = await inspectAtPoint(rootRef.current, x, y);
+    const previous = selectionRef.current;
+    if (previous && previous.meta.id !== result?.meta.id) resetComponent(previous.meta.id);
+    selectionRef.current = result;
     setSelection(result);
     setMissed(result === null);
     return result;
   }, []);
+  const barHeightRef = useRef(barHeight);
+  barHeightRef.current = barHeight;
+
+  const scrollSelectionIntoView = useCallback(() => {
+    const current = selectionRef.current;
+    if (!current?.fiber) return;
+    const visibleBottom = Dimensions.get('window').height - barHeightRef.current - 16;
+    setTimeout(() => {
+      void scrollIntoView(current.fiber, { visibleTop: 62, visibleBottom });
+    }, 150);
+  }, []);
+
+  useEffect(() => {
+    if (versionsShowing) scrollSelectionIntoView();
+  }, [versionsShowing, barHeight, scrollSelectionIntoView]);
 
   const prepareVersion = useCallback(
     async (meta: SwipeMeta, version: VersionPayload): Promise<SwipeImpl | null> => {
@@ -164,12 +202,16 @@ export function SwipeProvider({ children, serverUrl = DEFAULT_SERVER_URL }: Swip
             key={selection.meta.id}
             meta={selection.meta}
             serverUrl={serverUrl}
+            metroOrigin={metroOrigin}
+            onServerUrlChange={setServerUrl}
             prepareVersion={prepareVersion}
             onDismiss={() => {
               setSelection(null);
               setVersionsShowing(false);
             }}
             onVersionsShowingChange={setVersionsShowing}
+            onBarHeightChange={setBarHeight}
+            onVersionShown={scrollSelectionIntoView}
           />
         ) : null}
         {probe ? (

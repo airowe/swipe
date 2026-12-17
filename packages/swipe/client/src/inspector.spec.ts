@@ -67,11 +67,12 @@ describe('inspectAtPoint', () => {
     const view = { fakeView: true };
     const result = await inspectAtPoint(view, 42, 84, { hook });
     expect(calls).toEqual([{ view, x: 42, y: 84 }]);
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       meta: cardMeta,
       frame: { left: 10, top: 20, width: 100, height: 50 },
       hierarchy: ['View', 'Card'],
     });
+    expect(result?.fiber).toBeDefined();
   });
 
   it('returns null when the tapped view has no swipe component', async () => {

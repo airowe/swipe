@@ -33,6 +33,7 @@ export type RedesignStartInput = {
   allowedImports: string[];
   complaint: string;
   baseSource?: string;
+  token?: string;
 };
 
 export type StreamEvent =
@@ -42,6 +43,25 @@ export type StreamEvent =
 export type StreamOptions = {
   fetchFn?: typeof fetch;
 };
+
+function authHeaders(token?: string): Record<string, string> {
+  return token ? { 'x-swipe-token': token } : {};
+}
+
+export async function fetchSwipeToken(
+  metroOrigin: string | null,
+  fetchFn: typeof fetch = fetch,
+): Promise<string | null> {
+  if (!metroOrigin) return null;
+  try {
+    const response = await fetchFn(`${metroOrigin}/swipe-token`);
+    if (!response.ok) return null;
+    const token = (await response.text()).trim();
+    return token.length > 0 ? token : null;
+  } catch {
+    return null;
+  }
+}
 
 async function readError(response: Response): Promise<string> {
   try {
@@ -57,10 +77,10 @@ export async function startRedesign(
   input: RedesignStartInput,
   fetchFn: typeof fetch = fetch,
 ): Promise<string> {
-  const { serverUrl, ...payload } = input;
+  const { serverUrl, token, ...payload } = input;
   const response = await fetchFn(`${serverUrl}/redesign`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...authHeaders(token) },
     body: JSON.stringify(payload),
   });
   if (!response.ok) throw new Error(`Swipe: redesign failed: ${await readError(response)}`);
@@ -74,8 +94,11 @@ export async function pollRedesign(
   jobId: string,
   since: number,
   fetchFn: typeof fetch = fetch,
+  token?: string,
 ): Promise<JobSnapshot> {
-  const response = await fetchFn(`${serverUrl}/jobs/${encodeURIComponent(jobId)}?since=${since}`);
+  const response = await fetchFn(`${serverUrl}/jobs/${encodeURIComponent(jobId)}?since=${since}`, {
+    headers: authHeaders(token),
+  });
   if (!response.ok) throw new Error(`Swipe: polling failed: ${await readError(response)}`);
   return (await response.json()) as JobSnapshot;
 }
@@ -83,8 +106,9 @@ export async function pollRedesign(
 export async function fetchPoolStatus(
   serverUrl: string,
   fetchFn: typeof fetch = fetch,
+  token?: string,
 ): Promise<PoolStatus> {
-  const response = await fetchFn(`${serverUrl}/health`);
+  const response = await fetchFn(`${serverUrl}/health`, { headers: authHeaders(token) });
   if (!response.ok) throw new Error(`Swipe: health failed: ${await readError(response)}`);
   const body = (await response.json()) as { ready?: boolean; warm?: number; total?: number };
   return { ready: body.ready !== false, warm: body.warm ?? 0, total: body.total ?? 0 };
@@ -95,10 +119,11 @@ export async function keepVersion(
   jobId: string,
   versionIndex: number,
   fetchFn: typeof fetch = fetch,
+  token?: string,
 ): Promise<KeepResult> {
   const response = await fetchFn(`${serverUrl}/keep`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...authHeaders(token) },
     body: JSON.stringify({ jobId, versionIndex }),
   });
   if (!response.ok) throw new Error(`Swipe: keep failed: ${await readError(response)}`);
@@ -114,7 +139,7 @@ export async function* streamRedesign(
   let since = 0;
   let dropped = 0;
   for (;;) {
-    const snapshot = await pollRedesign(input.serverUrl, jobId, since, fetchFn);
+    const snapshot = await pollRedesign(input.serverUrl, jobId, since, fetchFn, input.token);
     dropped = snapshot.dropped;
     for (const version of snapshot.versions) {
       since = Math.max(since, version.index + 1);

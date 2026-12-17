@@ -9,6 +9,7 @@ More screenshots from each build stage are in [`docs/`](docs).
 ## Requirements
 
 - macOS with Xcode and an iOS simulator (built and tested on an iPhone 18 Pro simulator, iOS 27.2)
+- Optional: an iPhone on the same Wi-Fi as the Mac with Expo Go for SDK 58
 - Node.js 20 or newer and npm (tested with Node 26.0.0, npm 11.12.1)
 - [Bun](https://bun.sh) 1.4.2 or newer, for the test suite only
 - [Claude Code](https://claude.com/claude-code) CLI (`claude` on your `PATH`)
@@ -57,6 +58,25 @@ More screenshots from each build stage are in [`docs/`](docs).
    4. Versions appear as they finish. Swipe left or right on the Swipe bar to move between them. Quantity and note stay put.
    5. Tap **Keep**. The file changes on disk, the diff appears in the app and in the server terminal, and the app still shows quantity 2 and the note. **Discard** restores the original and leaves the file untouched.
 
+### On a phone (LAN mode)
+
+The server stays on `127.0.0.1` by default. To use Swipe from a real phone on the same Wi-Fi, start it in opt-in LAN mode instead of `npm run server`:
+
+```sh
+npm run server:phone
+```
+
+LAN mode listens on `0.0.0.0:4318`, creates a new random token at every start, writes it to `.swipe-token` (gitignored) and prints the Mac's LAN address. Every request — health, redesign, polling and Keep — must send that token or the server answers 401.
+
+Start Metro in LAN mode in a second terminal:
+
+```sh
+cd example
+npx expo start --lan
+```
+
+Open the project in Expo Go on the phone by scanning the QR code. The app works out the Mac's address from the Metro bundle URL it loaded from (`http://<mac-ip>:4318`) and reads the token from Metro's `/swipe-token` route (served from `.swipe-token` by `example/metro.config.js`), so nothing is hardcoded. On a simulator it falls back to `127.0.0.1:4318` when the LAN address is not reachable. If the phone cannot reach the server, the panel says so and suggests `npm run server:phone` on the same Wi-Fi. Restarting the server changes the token; reload the app in Expo Go after restarting it.
+
 Run the checks at any time:
 
 ```sh
@@ -78,7 +98,7 @@ The flow:
 1. **Tap to component.** `getInspectorDataForViewAtPoint` returns the tapped view. The client walks up React's internal fiber tree to the nearest Swipe host, which knows its file path, name and imports.
 2. **Ask for four versions.** The server reads the file, builds four prompts (Bold and high-contrast, Warm and editorial, Playful and compact, Minimal and premium) and sends them to warm `claude` workers in parallel.
 3. **Check each version.** Before a version is offered it must parse, compile, import only modules the original file already imports (plus `react` and `react-native`), export the same component name and keep the same hook signature. The app also test-renders each version offscreen and drops any that throw, without showing the red error screen.
-4. **Stream and swap.** Versions are streamed over long-poll as they finish. The app evaluates the compiled code in memory and swaps it into a stable host component keyed by the hook signature, so React state survives when the hooks match. State is kept across all four versions in the demo.
+4. **Stream and swap.** Versions are streamed over long-poll as they finish. The app evaluates the compiled code in memory and swaps it into a stable host component keyed by the hook signature, so React state survives when the hooks match. State is kept across all four versions in the demo. The swipe bar shows the counter, the direction name and the time to the first version. While versions are showing, the top panel and the selection highlight are hidden, and if the swipe bar would cover the selected component the Swipe package scrolls its nearest scroll view to bring it into view.
 5. **Keep or Discard.** Keep asks the server to write the chosen version's raw TSX to the original file, but only if the file is unchanged since the versions were made. The server returns `git diff` for the file, prints it, and the app shows it. Metro hot-reloads the file and the app keeps its state. Discard only restores the original in memory.
 
 The example app also has a `Stage 1 checks` button that re-runs the tap-to-source check for five components. It is hidden by default; start Metro with `EXPO_PUBLIC_STAGE1_CHECKS=1 npx expo start --ios` to show it.
@@ -96,7 +116,7 @@ Workers are persistent `stream-json` processes that are retired after each turn 
 
 ## Measured timings
 
-All measurements are from the iPhone 18 Pro simulator (iOS 27.2) running the app in Expo Go, with the server on the same Mac. The server logs `[swipe] nexus <direction>: wait=<ms>ms response=<ms>ms model=<model>` for every Nexus call and `[swipe] worker warm: warmup=<ms>ms model=<model>` for every worker.
+Unless noted, measurements are from the iPhone 18 Pro simulator (iOS 27.2) running the app in Expo Go, with the server on the same Mac. The server logs `[swipe] nexus <direction>: wait=<ms>ms response=<ms>ms model=<model>` for every Nexus call and `[swipe] worker warm: warmup=<ms>ms model=<model>` for every worker.
 
 **20-request benchmark** (10 ProductCard, 10 Header; bursts of 3–6 requests, with 150 s idle between bursts). A script posted to `/redesign` and polled `/jobs/:id?since=n`; "first version" is the time from POST to the first version arriving, "all four" is until the job is done:
 
@@ -123,9 +143,35 @@ Warmup at server start was 3.3–3.7 s for 4 workers and 5.1–6.1 s for 8. Both
 
 **In the app** (stage 3 and 4 runs, logged as `[swipe] first version ready in Nms` from pressing Send to the first version applied): 2.3–2.6 s on the ProductCard demo runs, 5.1 s for a "More like this" request, and 23–30 s during the slow Nexus window above. Keep → hot reload took effect on the next Metro bundle (about 28 ms of bundling) with quantity 2, the note and the total preserved.
 
+**5 requests in the app** (1 Send + 4 More like this taps, ProductCard, simulator with the default local server). Logged as `[swipe] first version ready in Nms` and `[swipe] all versions ready in Nms` from the send press; server timestamps and per-call logs alongside:
+
+| Request | First version | All versions | Worker wait | Nexus response |
+|---|---|---|---|---|
+| 1 | 2292 ms | 5282 ms | 0 ms | 2155–5236 ms |
+| 2 | 2720 ms | 5678 ms | 0 ms | 2688–5637 ms |
+| 3 | 3054 ms | 5511 ms | 0 ms | 3022–5474 ms |
+| 4 | 2483 ms | 3780 ms | 0 ms | 2424–3708 ms |
+| 5 | 2435 ms | 3402 ms | 0 ms | 2395–3357 ms |
+
+First version median 2483 ms (2.3–3.1 s); all four median 5282 ms (3.4–5.7 s). Calls answered by `deepseek-v4p1-flash-1214-ultrafast` took 2.2–3.7 s; requests 1–3 each had one to three calls answered by `glm-5p3-flash`, which took 5.0–5.6 s.
+
+**On a real iPhone** (iPhone 16 Pro, iOS 27.3, Expo Go over `npx expo start --lan` and `npm run server:phone`): the app derived the Mac's address from Metro, fetched the token from Metro, and ran the whole flow — setup, selecting a component, Send, swiping, More like this and Keep (diff shown on the phone, file written, typecheck passed). One early request took 2514 ms to first version and 8751 ms for all four because three calls went to `glm-5p3-flash` (6.1–8.6 s); another had one `glm-5p3-flash` call at 57.3 s.
+
+**5 requests on the real iPhone** (1 Send + 4 More like this taps, ProductCard, LAN mode):
+
+| Request | First version | All versions | Worker wait | Nexus response |
+|---|---|---|---|---|
+| 1 | 2399 ms | 3180 ms | 0–1 ms | 2298–3071 ms |
+| 2 | 2500 ms | 2725 ms | 0–1 ms | 2328–2647 ms |
+| 3 | 2350 ms | 2889 ms | 0 ms | 2255–2771 ms |
+| 4 | 2407 ms | 3282 ms | 0 ms | 2320–3174 ms |
+| 5 | 2760 ms | 3041 ms | 0–1 ms | 2628–2951 ms |
+
+All 20 calls were answered by `deepseek-v4p1-flash-1214-ultrafast`. First version median 2407 ms (2.35–2.76 s); all four median 3041 ms (2.73–3.28 s).
+
 ## Known limits
 
-- **Not tested on a real iPhone.** Everything was run in Expo Go on the iOS simulator. The server binds `127.0.0.1` only, so a physical phone cannot reach it without changing that.
+- **Real iPhone tested through the full flow, not every component.** The ProductCard flow (Send, swiping, More like this, Keep) and the five-request measurement were run on an iPhone 16 Pro in Expo Go with LAN mode and the token; other components were checked on the simulator. A physical phone needs `npm run server:phone` and `npx expo start --lan` on the same Wi-Fi.
 - **Not tested on Android.** Android is out of scope.
 - **Development mode only.** Production builds are not supported; the Babel plugin turns itself off in production.
 - **Pinned stack.** Built against Expo SDK 58, React 19.3 and React Native 0.88.2. Tap-to-source and hiding the render error dialog rely on React Native internals and may break on other versions.
@@ -133,7 +179,7 @@ Warmup at server start was 3.3–3.7 s for 4 workers and 5.1–6.1 s for 8. Both
 - **Hooks must match.** A version keeps the original's hook signature. If they differ, the version is dropped (and state would reset if it were shown).
 - **Keep needs an unchanged file and git.** Keep refuses with HTTP 409 if the file changed since the versions were made. Without git the file is still written, but the diff is empty.
 - **Requires `claude` and `nexus` on your `PATH`** with Nexus connected; the server shells out to `claude` for every version. Scripts use POSIX `VAR=value` syntax, so Windows is untested.
-- **Nexus latency is variable.** First versions are usually 2–4 s, but one session saw 23–30 s while Nexus itself was slow.
+- **Nexus latency is variable.** First versions are usually 2–4 s, but one session saw 23–30 s while Nexus itself was slow, and Nexus Auto sometimes picks `glm-5p3-flash` instead of `deepseek-v4p1-flash-1214-ultrafast`; those calls took 5–57 s.
 - **The example's Stage 1 checks** are hidden by default (`EXPO_PUBLIC_STAGE1_CHECKS=1` shows them) and cover tap-to-source only, not redesigns.
 
 ## Credits

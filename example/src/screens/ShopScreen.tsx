@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -6,21 +6,17 @@ import {
   Text,
   View,
 } from 'react-native';
-import { revealOffset, useSwipe } from 'swipe';
 import { GiftNote } from '../components/GiftNote';
 import { Header } from '../components/Header';
 import { ProductCard } from '../components/ProductCard';
 import { TotalBar } from '../components/TotalBar';
-import { PRODUCTS, type Product } from '../data/products';
+import { PRODUCTS } from '../data/products';
 import { Stage1Checks, type CheckTarget } from '../dev/Stage1Checks';
 import type { ViewRefObject } from '../measureRef';
 
 const SHOW_STAGE1_CHECKS = process.env.EXPO_PUBLIC_STAGE1_CHECKS === '1';
-const TOP_INSET = 20;
 
 export function ShopScreen() {
-  const { selection, versionsShowing } = useSwipe();
-  const listRef = useRef<FlatList<Product>>(null);
   const [quantities, setQuantities] = useState<Record<string, number>>({
     p1: 1,
     p2: 1,
@@ -34,16 +30,6 @@ export function ShopScreen() {
   const badgeRef = useRef(null) as ViewRefObject;
   const stepperRef = useRef(null) as ViewRefObject;
   const noteRef = useRef(null) as ViewRefObject;
-
-  useEffect(() => {
-    if (!versionsShowing || !selection) return;
-    const offset = revealOffset(selection.frame.top, TOP_INSET);
-    if (offset <= 0) return;
-    const timer = setTimeout(() => {
-      listRef.current?.scrollToOffset({ offset, animated: false });
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [selection, versionsShowing]);
 
   const setQuantity = useCallback((id: string, next: number) => {
     setQuantities((current) => ({ ...current, [id]: next }));
@@ -97,11 +83,16 @@ export function ShopScreen() {
   return (
     <View style={styles.safe}>
       <FlatList
-        ref={listRef}
-        data={versionsShowing ? PRODUCTS.slice(0, 1) : PRODUCTS}
+        data={PRODUCTS}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={[styles.content, versionsShowing && styles.contentPreviewing]}
-        ListHeaderComponent={<Header ref={headerRef} />}
+        contentContainerStyle={styles.content}
+        ListHeaderComponent={
+          <View style={styles.top}>
+            <Header ref={headerRef} />
+            <GiftNote ref={noteRef} value={note} onChange={setNote} />
+            <TotalBar total={total} itemCount={itemCount} />
+          </View>
+        }
         renderItem={({ item }) => (
           <ProductCard
             ref={item.id === 'p1' ? cardRef : undefined}
@@ -113,12 +104,6 @@ export function ShopScreen() {
           />
         )}
         ItemSeparatorComponent={() => <View style={styles.separator} />}
-        ListFooterComponent={
-          <View style={styles.footer}>
-            <GiftNote ref={noteRef} value={note} onChange={setNote} />
-            <TotalBar total={total} itemCount={itemCount} />
-          </View>
-        }
       />
 
       {SHOW_STAGE1_CHECKS ? (
@@ -146,15 +131,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingBottom: 96,
   },
-  contentPreviewing: {
-    paddingBottom: 220,
-  },
   separator: {
     height: 12,
   },
-  footer: {
-    gap: 14,
-    paddingTop: 16,
+  top: {
+    gap: 12,
+    paddingBottom: 16,
   },
   checksButton: {
     position: 'absolute',

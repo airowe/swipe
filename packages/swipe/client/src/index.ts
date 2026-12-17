@@ -6,6 +6,7 @@ export { hookSignature } from './hookSignature';
 export { buildRequireMap, evaluateComponent, type ModuleMap, type RequireFn } from './evaluate';
 export {
   fetchPoolStatus,
+  fetchSwipeToken,
   keepVersion,
   pollRedesign,
   startRedesign,
@@ -31,8 +32,12 @@ export {
   swapComponent,
   type SwipeEntry,
 } from './registry';
-export { errorMessage, showRetry, warmingText } from './panelText';
-export { revealOffset } from './demoLayout';
+export { errorMessage, firstReadyText, showRetry, warmingText } from './panelText';
+export {
+  currentScriptUrl,
+  metroOriginFromScriptUrl,
+  serverUrlFromScriptUrl,
+} from './serverUrl';
 export {
   counterText,
   currentVersion,

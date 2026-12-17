@@ -1,0 +1,142 @@
+import type { FiberLike } from './fiberWalk';
+
+export type ScrollBounds = {
+  frameTop: number;
+  frameBottom: number;
+  visibleTop: number;
+  visibleBottom: number;
+};
+
+export function scrollAdjustment(bounds: ScrollBounds): number {
+  const { frameTop, frameBottom, visibleTop, visibleBottom } = bounds;
+  if (frameTop < visibleTop) return frameTop - visibleTop;
+  if (frameBottom > visibleBottom) return frameBottom - visibleBottom;
+  return 0;
+}
+
+type ScrollableInstance = {
+  scrollTo?: (options: { x?: number; y: number; animated?: boolean }) => void;
+  getInnerViewNode?: () => number | null;
+  getInnerViewRef?: () => { __nativeTag?: number } | null;
+  getNativeScrollRef?: () => { __nativeTag?: number; nativeTag?: number } | null;
+  getScrollableNode?: () => number | null;
+};
+
+type FiberNode = FiberLike & {
+  stateNode?: unknown;
+  child?: FiberNode | null;
+  sibling?: FiberNode | null;
+  tag?: number;
+};
+
+type Rect = { x: number; y: number; width: number; height: number };
+
+function isScrollable(value: unknown): value is ScrollableInstance {
+  return (
+    (typeof value === 'object' || typeof value === 'function') &&
+    value !== null &&
+    typeof (value as ScrollableInstance).scrollTo === 'function'
+  );
+}
+
+function hostTag(stateNode: unknown): number | null {
+  const sn = stateNode as
+    | { canonical?: { publicInstance?: { __nativeTag?: number }; nativeTag?: number }; __nativeTag?: number }
+    | null;
+  const tag = sn?.canonical?.publicInstance?.__nativeTag ?? sn?.canonical?.nativeTag ?? sn?.__nativeTag;
+  return typeof tag === 'number' ? tag : null;
+}
+
+function findHostTag(start: FiberNode): number | null {
+  const stack: FiberNode[] = [];
+  if (start.child) stack.push(start.child);
+  const visited = new Set<FiberNode>();
+  while (stack.length > 0) {
+    const node = stack.pop() as FiberNode;
+    if (visited.has(node)) continue;
+    visited.add(node);
+    const tag = hostTag(node.stateNode);
+    if (tag !== null) return tag;
+    if (node.sibling) stack.push(node.sibling);
+    if (node.child) stack.push(node.child);
+  }
+  return null;
+}
+
+function uiManager(): typeof import('react-native').UIManager {
+  return (require('react-native') as typeof import('react-native')).UIManager;
+}
+
+function measureInWindow(tag: number): Promise<Rect | null> {
+  return new Promise((resolve) => {
+    uiManager().measureInWindow(tag, (x, y, width, height) => resolve({ x, y, width, height }));
+  });
+}
+
+function measureInContent(tag: number, ancestorTag: number): Promise<Rect | null> {
+  return new Promise((resolve) => {
+    uiManager().measureLayout(
+      tag,
+      ancestorTag,
+      () => resolve(null),
+      (x, y, width, height) => resolve({ x, y, width, height }),
+    );
+  });
+}
+
+export type ScrollIntoViewOptions = {
+  visibleTop: number;
+  visibleBottom: number;
+};
+
+export async function scrollIntoView(
+  fiber: FiberLike | null | undefined,
+  options: ScrollIntoViewOptions,
+): Promise<boolean> {
+  if (!fiber) return false;
+  let anchor: FiberNode | null = null;
+  let scroll: ScrollableInstance | null = null;
+  const visited = new Set<FiberLike>();
+  let current: FiberNode | null | undefined = fiber as FiberNode;
+  while (current && !visited.has(current)) {
+    visited.add(current);
+    if (!anchor && readMeta(current)) anchor = current;
+    if (!scroll && isScrollable(current.stateNode)) scroll = current.stateNode;
+    current = current.return as FiberNode | null | undefined;
+  }
+  if (!scroll) return false;
+  const tag = findHostTag(anchor ?? (fiber as FiberNode));
+  const innerTag = scroll.getInnerViewNode?.() ?? scroll.getInnerViewRef?.()?.__nativeTag ?? null;
+  const nativeScroll = scroll.getNativeScrollRef?.();
+  const scrollTag = nativeScroll?.__nativeTag ?? nativeScroll?.nativeTag ?? scroll.getScrollableNode?.() ?? null;
+  if (tag === null || typeof innerTag !== 'number' || typeof scrollTag !== 'number') return false;
+  const [content, frame, viewport] = await Promise.all([
+    measureInContent(tag, innerTag),
+    measureInWindow(tag),
+    measureInWindow(scrollTag),
+  ]);
+  if (!content || !frame || !viewport) return false;
+  const currentOffset = content.y - (frame.y - viewport.y);
+  const delta = scrollAdjustment({
+    frameTop: frame.y,
+    frameBottom: frame.y + frame.height,
+    visibleTop: options.visibleTop,
+    visibleBottom: options.visibleBottom,
+  });
+  if (Math.abs(delta) < 2) return false;
+  scroll.scrollTo?.({ x: 0, y: Math.max(0, currentOffset + delta), animated: true });
+  return true;
+}
+
+function readMeta(fiber: FiberNode): unknown {
+  for (const candidate of [fiber.type, fiber.elementType]) {
+    if (
+      (typeof candidate === 'function' || typeof candidate === 'object') &&
+      candidate !== null &&
+      '__swipeMeta' in candidate
+    ) {
+      return (candidate as { __swipeMeta?: unknown }).__swipeMeta;
+    }
+  }
+  return null;
+}

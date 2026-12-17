@@ -9,7 +9,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { errorMessage, showRetry, warmingText } from './panelText';
+import { errorMessage, firstReadyText, showRetry, warmingText } from './panelText';
+import { DEFAULT_SERVER_URL } from './serverUrl';
 import {
   counterText,
   currentVersion,
@@ -21,6 +22,7 @@ import {
 } from './previewState';
 import {
   fetchPoolStatus,
+  fetchSwipeToken,
   keepVersion,
   streamRedesign,
   type PoolStatus,
@@ -32,9 +34,13 @@ import type { SwipeImpl, SwipeMeta } from './types';
 type RedesignPanelProps = {
   meta: SwipeMeta;
   serverUrl: string;
+  metroOrigin: string | null;
+  onServerUrlChange: (url: string) => void;
   prepareVersion: (meta: SwipeMeta, version: VersionPayload) => Promise<SwipeImpl | null>;
   onDismiss: () => void;
   onVersionsShowingChange: (showing: boolean) => void;
+  onBarHeightChange: (height: number) => void;
+  onVersionShown: () => void;
 };
 
 const SWIPE_THRESHOLD = 36;
@@ -43,12 +49,17 @@ const PANEL = '#111827';
 export function RedesignPanel({
   meta,
   serverUrl,
+  metroOrigin,
+  onServerUrlChange,
   prepareVersion,
   onDismiss,
   onVersionsShowingChange,
+  onBarHeightChange,
+  onVersionShown,
 }: RedesignPanelProps) {
   const [complaint, setComplaint] = useState('');
   const [pool, setPool] = useState<PoolStatus | null>(null);
+  const [unreachable, setUnreachable] = useState<string | null>(null);
   const [preview, dispatch] = useReducer(previewReducer, initialState);
   const [firstReadyMs, setFirstReadyMs] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -70,14 +81,30 @@ export function RedesignPanel({
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const check = async () => {
+      let token: string | null = null;
       try {
-        const status = await fetchPoolStatus(serverUrl);
+        token = await fetchSwipeToken(metroOrigin);
+        const status = await fetchPoolStatus(serverUrl, fetch, token ?? undefined);
         if (cancelled) return;
         setPool(status);
+        setUnreachable(null);
         timer = setTimeout(check, status.ready ? 2000 : 800);
-      } catch {
+      } catch (error) {
         if (cancelled) return;
+        if (serverUrl !== DEFAULT_SERVER_URL) {
+          try {
+            const localStatus = await fetchPoolStatus(DEFAULT_SERVER_URL, fetch, token ?? undefined);
+            if (cancelled) return;
+            onServerUrlChange(DEFAULT_SERVER_URL);
+            setPool(localStatus);
+            setUnreachable(null);
+            return;
+          } catch {
+            // fall through to the unreachable message
+          }
+        }
         setPool(null);
+        setUnreachable(errorMessage(error, serverUrl));
         timer = setTimeout(check, 1500);
       }
     };
@@ -86,7 +113,7 @@ export function RedesignPanel({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [serverUrl]);
+  }, [serverUrl, metroOrigin, onServerUrlChange]);
   const implsRef = useRef<Map<number, SwipeImpl>>(new Map());
   const runIdRef = useRef(0);
 
@@ -115,8 +142,10 @@ export function RedesignPanel({
     commit({ type: 'start' });
     const startedAt = Date.now();
     try {
+      const token = await fetchSwipeToken(metroOrigin);
       for await (const event of streamRedesign({
         serverUrl,
+        ...(token ? { token } : {}),
         componentId: meta.id,
         relativeFile: meta.relativeFile,
         name: meta.name,
@@ -142,7 +171,10 @@ export function RedesignPanel({
           });
           const chosen = currentVersion(next);
           const chosenImpl = chosen ? implsRef.current.get(chosen.index) : undefined;
-          if (chosen && chosenImpl) swapComponent(meta.id, chosenImpl, chosen.signature);
+          if (chosen && chosenImpl) {
+            swapComponent(meta.id, chosenImpl, chosen.signature);
+            onVersionShownRef.current();
+          }
           setFirstReadyMs((previous) => {
             if (previous !== null) return previous;
             const elapsed = Date.now() - startedAt;
@@ -151,13 +183,16 @@ export function RedesignPanel({
           });
         } else {
           commit({ type: 'done', jobId: event.jobId, dropped: event.dropped });
+          console.log(`[swipe] all versions ready in ${Date.now() - startedAt}ms`);
         }
       }
     } catch (error) {
       if (runIdRef.current !== runId) return;
       commit({ type: 'streamError', error: errorMessage(error, serverUrl) });
     }
-  }, [commit, complaint, meta, prepareVersion, serverUrl]);
+  }, [commit, complaint, meta, metroOrigin, prepareVersion, serverUrl]);
+  const onVersionShownRef = useRef(onVersionShown);
+  onVersionShownRef.current = onVersionShown;
 
   const moreLikeThis = useCallback(() => {
     const chosen = currentVersion(stateRef.current);
@@ -169,7 +204,10 @@ export function RedesignPanel({
       const next = commit({ type: 'move', delta });
       const chosen = currentVersion(next);
       const impl = chosen ? implsRef.current.get(chosen.index) : undefined;
-      if (chosen && impl) swapComponent(meta.id, impl, chosen.signature);
+      if (chosen && impl) {
+        swapComponent(meta.id, impl, chosen.signature);
+        onVersionShownRef.current();
+      }
     },
     [commit, meta.id],
   );
@@ -180,12 +218,13 @@ export function RedesignPanel({
     if (!state.jobId || !chosen) return;
     commit({ type: 'keepStart' });
     try {
-      const result = await keepVersion(serverUrl, state.jobId, chosen.index);
+      const token = await fetchSwipeToken(metroOrigin);
+      const result = await keepVersion(serverUrl, state.jobId, chosen.index, fetch, token ?? undefined);
       commit({ type: 'keepDone', file: result.file, diff: result.diff });
     } catch (error) {
       commit({ type: 'keepError', error: errorMessage(error, serverUrl) });
     }
-  }, [commit, serverUrl]);
+  }, [commit, metroOrigin, serverUrl]);
 
   const discard = useCallback(() => {
     runIdRef.current += 1;
@@ -266,6 +305,11 @@ export function RedesignPanel({
           {preview.error}
         </Text>
       ) : null}
+      {unreachable && !preview.error ? (
+        <Text testID="redesign-unreachable" style={styles.error}>
+          {unreachable}
+        </Text>
+      ) : null}
       {showRetry(preview) ? (
         <Pressable testID="redesign-retry" accessibilityLabel="Try again" style={styles.retry} onPress={() => void send()}>
           <Text style={styles.retryText}>Try again</Text>
@@ -336,18 +380,27 @@ export function RedesignPanel({
 
       {versionsActive ? (
         <View style={styles.bottomStack}>
-          <View style={styles.bar} testID="swipe-bar">
+          <View
+            style={styles.bar}
+            testID="swipe-bar"
+            onLayout={(event) => onBarHeightChange(event.nativeEvent.layout.height)}
+          >
             <View style={styles.barHeader}>
               <Text testID="swipe-counter" style={styles.counterText}>
                 {counterText(preview)}
               </Text>
+              {firstReadyText(firstReadyMs) ? (
+                <Text testID="swipe-first-ready" style={styles.firstReady}>
+                  {firstReadyText(firstReadyMs)}
+                </Text>
+              ) : null}
               <Text testID="swipe-direction" style={styles.directionText} numberOfLines={1}>
                 {chosen.direction}
               </Text>
             </View>
 
             <View style={styles.track} testID="swipe-track" {...panResponder.panHandlers}>
-              <Pressable testID="swipe-prev" accessibilityLabel="Previous version" onPress={() => move(-1)} hitSlop={10}>
+              <Pressable testID="swipe-prev" accessibilityRole="button" accessibilityLabel="Previous version" onPress={() => move(-1)} hitSlop={10}>
                 <Text style={styles.arrow}>‹</Text>
               </Pressable>
               <View style={styles.dots}>
@@ -359,7 +412,7 @@ export function RedesignPanel({
                 ))}
               </View>
               <Text style={styles.hint}>Swipe left or right</Text>
-              <Pressable testID="swipe-next" accessibilityLabel="Next version" onPress={() => move(1)} hitSlop={10}>
+              <Pressable testID="swipe-next" accessibilityRole="button" accessibilityLabel="Next version" onPress={() => move(1)} hitSlop={10}>
                 <Text style={styles.arrow}>›</Text>
               </Pressable>
             </View>
@@ -373,6 +426,7 @@ export function RedesignPanel({
             <View style={styles.actions}>
               <Pressable
                 testID="swipe-more"
+                accessibilityRole="button"
                 accessibilityLabel="More like this"
                 style={[styles.actionButton, styles.moreButton, preview.status !== 'ready' && styles.sendDisabled]}
                 disabled={preview.status !== 'ready'}
@@ -382,6 +436,7 @@ export function RedesignPanel({
               </Pressable>
               <Pressable
                 testID="swipe-discard"
+                accessibilityRole="button"
                 accessibilityLabel="Discard"
                 style={[styles.actionButton, styles.discardButton]}
                 disabled={keeping}
@@ -391,6 +446,7 @@ export function RedesignPanel({
               </Pressable>
               <Pressable
                 testID="swipe-keep"
+                accessibilityRole="button"
                 accessibilityLabel="Keep"
                 style={[styles.actionButton, styles.keepButton, keeping && styles.sendDisabled]}
                 disabled={keeping}
@@ -452,7 +508,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 10,
     right: 10,
-    bottom: 8,
+    bottom: 24,
     zIndex: 30,
     gap: 4,
   },
@@ -543,10 +599,10 @@ const styles = StyleSheet.create({
   },
   bar: {
     zIndex: 30,
-    padding: 8,
-    borderRadius: 12,
+    padding: 12,
+    borderRadius: 16,
     backgroundColor: PANEL,
-    gap: 4,
+    gap: 8,
   },
   barHeader: {
     flexDirection: 'row',
@@ -556,61 +612,69 @@ const styles = StyleSheet.create({
   },
   counterText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '800',
+  },
+  firstReady: {
+    color: '#9CA3AF',
+    fontSize: 12,
+    fontWeight: '600',
   },
   directionText: {
     flexShrink: 1,
+    marginLeft: 'auto',
     color: '#FDE68A',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
   track: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
+    gap: 10,
+    minHeight: 48,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    borderRadius: 12,
     backgroundColor: '#1F2937',
   },
   arrow: {
     color: '#FFFFFF',
-    fontSize: 16,
+    fontSize: 24,
     fontWeight: '700',
-    paddingHorizontal: 4,
+    paddingHorizontal: 6,
   },
   dots: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
   dot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
+    width: 9,
+    height: 9,
+    borderRadius: 5,
     backgroundColor: '#6B7280',
   },
   dotActive: {
-    width: 16,
+    width: 20,
     backgroundColor: '#FF5A1F',
   },
   hint: {
-    color: '#9CA3AF',
-    fontSize: 11,
+    color: '#D1D5DB',
+    fontSize: 13,
     fontWeight: '600',
   },
   actions: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 10,
   },
   actionButton: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 6,
-    borderRadius: 8,
+    minHeight: 48,
+    paddingVertical: 14,
+    borderRadius: 12,
   },
   moreButton: {
     backgroundColor: '#1F2937',
@@ -623,17 +687,17 @@ const styles = StyleSheet.create({
   },
   moreText: {
     color: '#A7F3D0',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '700',
   },
   discardText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '700',
   },
   keepText: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 15,
     fontWeight: '800',
   },
   diffSheet: {

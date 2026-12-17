@@ -17,6 +17,7 @@ export type SwipeServerOptions = {
   ask?: AskFn;
   pollTimeoutMs?: number;
   poolStatus?: () => PoolStatus;
+  token?: string;
 };
 
 const DEFAULT_POLL_TIMEOUT_MS = 15_000;
@@ -198,6 +199,10 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   return createServer((req, res) => {
     void (async () => {
       try {
+        if (options.token && req.headers['x-swipe-token'] !== options.token) {
+          sendJson(res, 401, { error: 'unauthorized: missing or invalid token' });
+          return;
+        }
         const url = new URL(req.url ?? '/', 'http://127.0.0.1');
         if (req.method === 'GET' && url.pathname === '/health') {
           const { warm, total } = poolStatus();

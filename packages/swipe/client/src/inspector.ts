@@ -34,6 +34,7 @@ export type InspectResult = {
   meta: SwipeMeta;
   frame: InspectorFrame;
   hierarchy: string[];
+  fiber?: FiberLike;
 };
 
 export type InspectOptions = {
@@ -104,6 +105,7 @@ export function inspectAtPoint(
           hierarchy: viewData.hierarchy
             .map((item) => item.name)
             .filter((name): name is string => typeof name === 'string'),
+          fiber: viewData.closestInstance as FiberLike | undefined,
         });
         return true;
       });

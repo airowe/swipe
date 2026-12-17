@@ -1,4 +1,5 @@
-import { resolve } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createSwipeServer, type SwipeServerOptions } from './server';
@@ -172,6 +173,62 @@ export function ProductCard() { return <View><Text>current version</Text></View>
       body: JSON.stringify(redesignBody({ baseSource: 42 })),
     });
     expect(post.status).toBe(400);
+  });
+
+  it('requires the configured token on every request', async () => {
+    const { base } = await start(() => Promise.resolve(VALID), 50, { token: 'secret-token' });
+    const auth = { 'x-swipe-token': 'secret-token' };
+
+    const healthNoToken = await fetch(`${base}/health`);
+    expect(healthNoToken.status).toBe(401);
+    const healthWrong = await fetch(`${base}/health`, { headers: { 'x-swipe-token': 'nope' } });
+    expect(healthWrong.status).toBe(401);
+    expect((await fetch(`${base}/health`, { headers: auth })).status).toBe(200);
+
+    const redesignNoToken = await fetch(`${base}/redesign`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(redesignBody()),
+    });
+    expect(redesignNoToken.status).toBe(401);
+
+    const post = await fetch(`${base}/redesign`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...auth },
+      body: JSON.stringify(redesignBody()),
+    });
+    expect(post.status).toBe(200);
+    const { jobId } = (await post.json()) as { jobId: string };
+
+    expect((await fetch(`${base}/jobs/${jobId}?since=0`)).status).toBe(401);
+    const job = await fetch(`${base}/jobs/${jobId}?since=0`, { headers: auth });
+    expect(job.status).toBe(200);
+    const snapshot = (await job.json()) as { versions: Array<{ index: number }> };
+
+    expect(
+      (
+        await fetch(`${base}/keep`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ jobId, versionIndex: snapshot.versions[0].index }),
+        })
+      ).status,
+    ).toBe(401);
+    const cardPath = join(ROOT, 'src/components/ProductCard.tsx');
+    const originalCard = readFileSync(cardPath, 'utf8');
+    try {
+      expect(
+        (
+          await fetch(`${base}/keep`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', ...auth },
+            body: JSON.stringify({ jobId, versionIndex: snapshot.versions[0].index }),
+          })
+        ).status,
+      ).toBe(200);
+    } finally {
+      writeFileSync(cardPath, originalCard, 'utf8');
+    }
   });
 
   it('rejects a file path outside the project root', async () => {

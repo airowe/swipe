@@ -5,10 +5,18 @@ const PREFIX = /^Swipe: (?:redesign|polling|keep) failed: /;
 
 export function errorMessage(error: unknown, serverUrl: string): string {
   const raw = error instanceof Error ? error.message : String(error);
+  if (/unauthorized/i.test(raw)) {
+    return 'Swipe server rejected the token. Restart npm run server:phone and reload the app.';
+  }
   if (UNREACHABLE.test(raw)) {
-    return `Can't reach the Swipe server at ${serverUrl}. Is it running?`;
+    return `Can't reach the Swipe server at ${serverUrl}. Is it running? On a phone, start it with npm run server:phone on the same Wi-Fi.`;
   }
   return raw.replace(PREFIX, '');
+}
+
+export function firstReadyText(ms: number | null): string | null {
+  if (ms === null) return null;
+  return `first in ${(ms / 1000).toFixed(1)}s`;
 }
 
 export function warmingText(warm: number, total: number): string {

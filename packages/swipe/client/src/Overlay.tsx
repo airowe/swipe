@@ -1,4 +1,6 @@
+import { useRef } from 'react';
 import { StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
+import { isTap, type Point } from './gesture';
 import type { InspectResult } from './inspector';
 
 type SwipeOverlayProps = {
@@ -11,6 +13,7 @@ type SwipeOverlayProps = {
 const LABEL_WIDTH = 280;
 
 export function SwipeOverlay({ selection, missed, showHighlight, onTouchPoint }: SwipeOverlayProps) {
+  const startRef = useRef<Point | null>(null);
   const handleTouch = (event: GestureResponderEvent) => {
     const touch = event.nativeEvent.touches[0] ?? event.nativeEvent;
     onTouchPoint(touch.locationX, touch.locationY);
@@ -27,7 +30,15 @@ export function SwipeOverlay({ selection, missed, showHighlight, onTouchPoint }:
       onStartShouldSetResponder={() => {
         return true;
       }}
-      onResponderRelease={handleTouch}
+      onResponderGrant={(event) => {
+        startRef.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
+      }}
+      onResponderRelease={(event) => {
+        const start = startRef.current;
+        startRef.current = null;
+        const end = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
+        if (!start || isTap(start, end)) handleTouch(event);
+      }}
     >
       {selection && frame && showHighlight ? (
         <>

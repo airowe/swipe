@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { errorMessage, showRetry, warmingText } from './panelText';
+import { errorMessage, firstReadyText, showRetry, warmingText } from './panelText';
 import { initialState, previewReducer, type PreviewState } from './previewState';
 
 const SERVER = 'http://127.0.0.1:4318';
@@ -12,7 +12,9 @@ describe('errorMessage', () => {
     'connect ECONNREFUSED 127.0.0.1:4318',
   ])('explains how to fix an unreachable server for %p', (raw) => {
     const message = errorMessage(new Error(raw), SERVER);
-    expect(message).toBe(`Can't reach the Swipe server at ${SERVER}. Is it running?`);
+    expect(message).toBe(
+      `Can't reach the Swipe server at ${SERVER}. Is it running? On a phone, start it with npm run server:phone on the same Wi-Fi.`,
+    );
   });
 
   it('strips the internal prefix from server errors', () => {
@@ -24,9 +26,29 @@ describe('errorMessage', () => {
     );
   });
 
+  it('explains a rejected token', () => {
+    expect(
+      errorMessage(new Error('Swipe: redesign failed: unauthorized: missing or invalid token'), SERVER),
+    ).toBe('Swipe server rejected the token. Restart npm run server:phone and reload the app.');
+  });
+
   it('falls back to the raw message for unknown errors', () => {
     expect(errorMessage(new Error('something odd'), SERVER)).toBe('something odd');
     expect(errorMessage('plain string', SERVER)).toBe('plain string');
+  });
+});
+
+describe('firstReadyText', () => {
+  it.each([
+    [2444, 'first in 2.4s'],
+    [2500, 'first in 2.5s'],
+    [5133, 'first in 5.1s'],
+  ])('formats %d ms as %p', (ms, expected) => {
+    expect(firstReadyText(ms)).toBe(expected);
+  });
+
+  it('returns null when no timing was recorded', () => {
+    expect(firstReadyText(null)).toBeNull();
   });
 });
 

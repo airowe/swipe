@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import {
   fetchPoolStatus,
+  fetchSwipeToken,
   keepVersion,
   pollRedesign,
   startRedesign,
@@ -134,6 +135,55 @@ describe('redesign client', () => {
     }) as typeof fetch;
     expect(await fetchPoolStatus(input.serverUrl, fetchFn)).toEqual({ ready: false, warm: 2, total: 8 });
     expect(urls).toEqual(['http://127.0.0.1:4318/health']);
+  });
+
+  it('sends the token header on every request when a token is given', async () => {
+    const headers: Array<Record<string, string>> = [];
+    const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+      headers.push((init?.headers ?? {}) as Record<string, string>);
+      const href = String(url);
+      if (href.endsWith('/redesign')) return jsonResponse({ jobId: 'job-1' });
+      if (href.endsWith('/keep')) return jsonResponse({ file: 'src/Card.tsx', diff: '' });
+      if (href.endsWith('/health')) return jsonResponse({ ok: true, ready: true, warm: 8, total: 8 });
+      return jsonResponse({ versions: [version(0)], dropped: 0, done: true });
+    }) as typeof fetch;
+
+    await startRedesign({ ...input, token: 'tok' }, fetchFn);
+    await pollRedesign(input.serverUrl, 'job-1', 0, fetchFn, 'tok');
+    await keepVersion(input.serverUrl, 'job-1', 0, fetchFn, 'tok');
+    await fetchPoolStatus(input.serverUrl, fetchFn, 'tok');
+    expect(headers).toHaveLength(4);
+    for (const header of headers) expect(header['x-swipe-token']).toBe('tok');
+  });
+
+  it('omits the token header when no token is given', async () => {
+    const headers: Array<Record<string, string>> = [];
+    const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
+      headers.push((init?.headers ?? {}) as Record<string, string>);
+      return jsonResponse({ jobId: 'job-1' });
+    }) as typeof fetch;
+    await startRedesign(input, fetchFn);
+    expect(headers[0]).not.toHaveProperty('x-swipe-token');
+  });
+
+  it('reads the LAN token from the Metro dev server', async () => {
+    const urls: string[] = [];
+    const fetchFn = (async (url: string | URL | Request) => {
+      urls.push(String(url));
+      return new Response('abc123\n', { status: 200 });
+    }) as typeof fetch;
+    expect(await fetchSwipeToken('http://192.168.86.43:8081', fetchFn)).toBe('abc123');
+    expect(urls).toEqual(['http://192.168.86.43:8081/swipe-token']);
+  });
+
+  it('returns null when Metro has no token or cannot be reached', async () => {
+    const missing = (async () => new Response('', { status: 404 })) as unknown as typeof fetch;
+    expect(await fetchSwipeToken('http://127.0.0.1:8081', missing)).toBeNull();
+    const broken = (async () => {
+      throw new Error('network down');
+    }) as unknown as typeof fetch;
+    expect(await fetchSwipeToken('http://127.0.0.1:8081', broken)).toBeNull();
+    expect(await fetchSwipeToken(null)).toBeNull();
   });
 
   it('throws when the health check fails', async () => {
