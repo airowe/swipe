@@ -123,6 +123,37 @@ describe('swipe server', () => {
     expect(snapshot.done).toBe(false);
   });
 
+  it('uses baseSource as the version to build on when provided', async () => {
+    const prompts: string[] = [];
+    const { base } = await start((prompt) => {
+      prompts.push(prompt);
+      return Promise.resolve(VALID);
+    });
+    const baseSource = `import { View, Text } from 'react-native';
+export function ProductCard() { return <View><Text>current version</Text></View>; }`;
+    const post = await fetch(`${base}/redesign`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(redesignBody({ baseSource })),
+    });
+    expect(post.status).toBe(200);
+    expect(prompts).toHaveLength(4);
+    for (const prompt of prompts) {
+      expect(prompt).toContain(baseSource);
+      expect(prompt).not.toContain('export function ProductCard() { return <View><Text>hi</Text></View>; }');
+    }
+  });
+
+  it('rejects a non-string baseSource', async () => {
+    const { base } = await start(() => Promise.resolve(VALID));
+    const post = await fetch(`${base}/redesign`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(redesignBody({ baseSource: 42 })),
+    });
+    expect(post.status).toBe(400);
+  });
+
   it('rejects a file path outside the project root', async () => {
     const { base } = await start(() => Promise.resolve(VALID));
     const response = await fetch(`${base}/redesign`, {

@@ -81,6 +81,9 @@ function parseRequest(body: unknown): RedesignRequest | string {
   if (!record.allowedImports.every((item) => typeof item === 'string')) {
     return 'allowedImports must contain strings';
   }
+  if (record.baseSource !== undefined && typeof record.baseSource !== 'string') {
+    return 'baseSource must be a string';
+  }
   return {
     componentId: record.componentId as string,
     relativeFile: record.relativeFile as string,
@@ -88,6 +91,7 @@ function parseRequest(body: unknown): RedesignRequest | string {
     signature: record.signature as string,
     allowedImports: record.allowedImports as string[],
     complaint: (record.complaint as string).trim(),
+    ...(typeof record.baseSource === 'string' ? { baseSource: record.baseSource } : {}),
   };
 }
 

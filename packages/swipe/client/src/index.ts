@@ -29,6 +29,7 @@ export {
   swapComponent,
   type SwipeEntry,
 } from './registry';
+export { errorMessage, showRetry } from './panelText';
 export {
   counterText,
   currentVersion,

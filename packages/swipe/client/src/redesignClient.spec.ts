@@ -54,6 +54,17 @@ describe('redesign client', () => {
     });
   });
 
+  it('sends baseSource when building on a current version', async () => {
+    const bodies: unknown[] = [];
+    const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return jsonResponse({ jobId: 'job-1' });
+    }) as typeof fetch;
+    await startRedesign({ ...input, baseSource: 'export function Card() { return null; }' }, fetchFn);
+    expect(bodies[0]).toMatchObject({ baseSource: 'export function Card() { return null; }' });
+    expect(bodies[0]).not.toHaveProperty('serverUrl');
+  });
+
   it('polls a job from a given version index', async () => {
     const urls: string[] = [];
     const fetchFn = (async (url: string | URL | Request) => {

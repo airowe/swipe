@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'bun:test';
+import { errorMessage, showRetry } from './panelText';
+import { initialState, previewReducer, type PreviewState } from './previewState';
+
+const SERVER = 'http://127.0.0.1:4318';
+
+describe('errorMessage', () => {
+  it.each([
+    'Network request failed',
+    'fetch failed',
+    'Unable to connect',
+    'connect ECONNREFUSED 127.0.0.1:4318',
+  ])('explains how to fix an unreachable server for %p', (raw) => {
+    const message = errorMessage(new Error(raw), SERVER);
+    expect(message).toBe(`Can't reach the Swipe server at ${SERVER}. Is it running?`);
+  });
+
+  it('strips the internal prefix from server errors', () => {
+    expect(errorMessage(new Error('Swipe: redesign failed: complaint is required'), SERVER)).toBe(
+      'complaint is required',
+    );
+    expect(errorMessage(new Error('Swipe: keep failed: Card.tsx changed'), SERVER)).toBe(
+      'Card.tsx changed',
+    );
+  });
+
+  it('falls back to the raw message for unknown errors', () => {
+    expect(errorMessage(new Error('something odd'), SERVER)).toBe('something odd');
+    expect(errorMessage('plain string', SERVER)).toBe('plain string');
+  });
+});
+
+describe('showRetry', () => {
+  function stateWith(patch: Partial<PreviewState>): PreviewState {
+    return { ...initialState, ...patch };
+  }
+
+  it('offers a retry when the stream failed or came back empty', () => {
+    expect(showRetry(stateWith({ status: 'error', error: 'boom' }))).toBe(true);
+    expect(showRetry(stateWith({ status: 'ready', versions: [] }))).toBe(true);
+  });
+
+  it('does not offer a retry while busy or when there are versions to swipe', () => {
+    expect(showRetry(stateWith({ status: 'streaming' }))).toBe(false);
+    expect(showRetry(stateWith({ status: 'keeping' }))).toBe(false);
+    const withVersion = previewReducer(
+      stateWith({ status: 'streaming' }),
+      {
+        type: 'version',
+        jobId: 'j',
+        dropped: 0,
+        version: {
+          index: 0,
+          code: '',
+          source: '',
+          signature: '',
+          name: 'Card',
+          direction: 'Bold',
+        },
+      },
+    );
+    expect(showRetry(previewReducer(withVersion, { type: 'done', jobId: 'j', dropped: 0 }))).toBe(false);
+  });
+});

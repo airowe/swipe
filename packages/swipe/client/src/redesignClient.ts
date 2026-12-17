@@ -26,6 +26,7 @@ export type RedesignStartInput = {
   signature: string;
   allowedImports: string[];
   complaint: string;
+  baseSource?: string;
 };
 
 export type StreamEvent =

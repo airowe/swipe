@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { errorMessage, showRetry } from './panelText';
 import {
   counterText,
   currentVersion,
@@ -48,9 +49,14 @@ export function RedesignPanel({ meta, serverUrl, prepareVersion, onDismiss }: Re
     return next;
   }, []);
 
-  const send = useCallback(async () => {
+  const send = useCallback(async (baseSource?: string) => {
     const trimmed = complaint.trim();
-    if (!trimmed || stateRef.current.status === 'streaming' || stateRef.current.status === 'keeping') {
+    if (
+      !trimmed ||
+      stateRef.current.status === 'streaming' ||
+      stateRef.current.status === 'keeping' ||
+      stateRef.current.status === 'kept'
+    ) {
       return;
     }
     const runId = ++runIdRef.current;
@@ -68,6 +74,7 @@ export function RedesignPanel({ meta, serverUrl, prepareVersion, onDismiss }: Re
         signature: meta.signature,
         allowedImports: meta.imports.map((entry) => entry.source),
         complaint: trimmed,
+        ...(baseSource !== undefined ? { baseSource } : {}),
       })) {
         if (runIdRef.current !== runId) return;
         if (event.type === 'version') {
@@ -99,9 +106,14 @@ export function RedesignPanel({ meta, serverUrl, prepareVersion, onDismiss }: Re
       }
     } catch (error) {
       if (runIdRef.current !== runId) return;
-      commit({ type: 'streamError', error: (error as Error).message });
+      commit({ type: 'streamError', error: errorMessage(error, serverUrl) });
     }
   }, [commit, complaint, meta, prepareVersion, serverUrl]);
+
+  const moreLikeThis = useCallback(() => {
+    const chosen = currentVersion(stateRef.current);
+    if (chosen) void send(chosen.source);
+  }, [send]);
 
   const move = useCallback(
     (delta: number) => {
@@ -122,7 +134,7 @@ export function RedesignPanel({ meta, serverUrl, prepareVersion, onDismiss }: Re
       const result = await keepVersion(serverUrl, state.jobId, chosen.index);
       commit({ type: 'keepDone', file: result.file, diff: result.diff });
     } catch (error) {
-      commit({ type: 'keepError', error: (error as Error).message });
+      commit({ type: 'keepError', error: errorMessage(error, serverUrl) });
     }
   }, [commit, serverUrl]);
 
@@ -208,13 +220,18 @@ export function RedesignPanel({ meta, serverUrl, prepareVersion, onDismiss }: Re
         </View>
 
         {busy ? (
-          <Text testID="redesign-status" style={styles.status}>
-            Asking for four redesigns… {readyCount > 0 ? `${readyCount} ready so far` : 'waiting for the first'}
-          </Text>
+          <View style={styles.statusRow}>
+            <ActivityIndicator size="small" color="#A7F3D0" testID="redesign-loading" />
+            <Text testID="redesign-status" style={styles.status}>
+              Asking for four redesigns… {readyCount > 0 ? `${readyCount} ready so far` : 'waiting for the first'}
+            </Text>
+          </View>
         ) : null}
         {preview.status === 'ready' ? (
           <Text testID="redesign-status" style={styles.status}>
-            {readyCount > 0 ? `${readyCount} version${readyCount === 1 ? '' : 's'} ready` : 'No usable versions came back'}
+            {readyCount > 0
+              ? `${readyCount} version${readyCount === 1 ? '' : 's'} ready`
+              : 'No usable versions came back. Try again or reword the complaint.'}
             {firstReadyMs !== null ? ` · first in ${(firstReadyMs / 1000).toFixed(1)}s` : ''}
           </Text>
         ) : null}
@@ -232,6 +249,11 @@ export function RedesignPanel({ meta, serverUrl, prepareVersion, onDismiss }: Re
           <Text testID="redesign-status" style={styles.error}>
             {preview.error}
           </Text>
+        ) : null}
+        {showRetry(preview) ? (
+          <Pressable testID="redesign-retry" accessibilityLabel="Try again" style={styles.retry} onPress={() => void send()}>
+            <Text style={styles.retryText}>Try again</Text>
+          </Pressable>
         ) : null}
         {notice && preview.status === 'idle' ? (
           <Text testID="redesign-status" style={styles.status}>
@@ -268,6 +290,12 @@ export function RedesignPanel({ meta, serverUrl, prepareVersion, onDismiss }: Re
               <Text style={styles.arrow}>›</Text>
             </Pressable>
           </View>
+
+          {preview.status === 'ready' ? (
+            <Pressable testID="swipe-more" accessibilityLabel="More like this" style={styles.more} onPress={moreLikeThis}>
+              <Text style={styles.moreText}>More like this</Text>
+            </Pressable>
+          ) : null}
 
           <View style={styles.actions}>
             <Pressable
@@ -381,9 +409,27 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
   },
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   status: {
+    flexShrink: 1,
     color: '#D1D5DB',
     fontSize: 12,
+  },
+  retry: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  retryText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
   },
   keptStatus: {
     color: '#A7F3D0',
@@ -457,6 +503,17 @@ const styles = StyleSheet.create({
     color: '#9CA3AF',
     fontSize: 11,
     fontWeight: '600',
+  },
+  more: {
+    alignSelf: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  moreText: {
+    color: '#A7F3D0',
+    fontSize: 12,
+    fontWeight: '700',
+    textDecorationLine: 'underline',
   },
   actions: {
     flexDirection: 'row',

@@ -31,6 +31,15 @@ describe('buildPrompt', () => {
     expect(prompt).toMatch(/typecheck/i);
   });
 
+  it('builds on the current version instead of the original when baseSource is given', () => {
+    const current = `import { View } from 'react-native';
+export function ProductCard() { return <View><Text>current version</Text></View>; }`;
+    const prompt = buildPrompt({ ...baseInput, direction: 'Warm', baseSource: current });
+    expect(prompt).toContain(current);
+    expect(prompt).not.toContain('export function ProductCard() { return <View />; }');
+    expect(prompt).toMatch(/current version/i);
+  });
+
   it('asks for code only and names the four directions', () => {
     expect(DIRECTIONS).toHaveLength(4);
     const prompt = buildPrompt({ ...baseInput, direction: DIRECTIONS[0] });

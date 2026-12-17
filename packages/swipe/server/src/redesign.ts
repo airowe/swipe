@@ -8,6 +8,7 @@ export type RedesignRequest = {
   signature: string;
   allowedImports: string[];
   complaint: string;
+  baseSource?: string;
 };
 
 export type VersionEvent = {
@@ -82,6 +83,7 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
       allowedImports,
       signature: input.request.signature,
       direction,
+      baseSource: input.request.baseSource,
     });
     input
       .ask(prompt, direction)
