@@ -9,6 +9,7 @@ import {
 import { GiftNote } from '../components/GiftNote';
 import { Header } from '../components/Header';
 import { ProductCard } from '../components/ProductCard';
+import { TagRow } from '../components/TagRow';
 import { TotalBar } from '../components/TotalBar';
 import { PRODUCTS } from '../data/products';
 import { Stage1Checks, type CheckTarget } from '../dev/Stage1Checks';
@@ -91,6 +92,7 @@ export function ShopScreen() {
             <Header ref={headerRef} />
             <GiftNote ref={noteRef} value={note} onChange={setNote} />
             <TotalBar total={total} itemCount={itemCount} />
+            <TagRow />
           </View>
         }
         renderItem={({ item }) => (

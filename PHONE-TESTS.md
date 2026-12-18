@@ -1,9 +1,10 @@
 # Phone tests still to run
 
-The steps below match the bottom strip + pull-up sheet UI from UX rework batch 1.
-That UI has been verified on the iPhone 18 Pro simulator; the earlier panel/bar
-walkthrough was run on a real iPhone (iPhone 16 Pro, iOS 27.3, Expo Go, LAN
-mode) on 2026-12-18 and the steps below still need a physical-phone pass.
+The steps below match the bottom strip + pull-up sheet UI from UX rework batch 1
+and the Adjust mode from batch 2. Both have been verified on the iPhone 18 Pro
+simulator; the earlier panel/bar walkthrough was run on a real iPhone (iPhone 16
+Pro, iOS 27.3, Expo Go, LAN mode) on 2026-12-18 and the steps below still need a
+physical-phone pass.
 
 ## Setup
 
@@ -44,3 +45,20 @@ mode) on 2026-12-18 and the steps below still need a physical-phone pass.
 ## Timings with an image attached
 
 22. With an image attached, run 5 requests (one **Send** plus four **More like this** taps) on ProductCard. Record **first in X.Xs** from the strip for each, and note the model for every Nexus call from the Mac server log (`[swipe] nexus <label>: ... model=<model>`). Add the table to the README.
+
+## Adjust mode
+
+The Adjust UI below was verified on the iPhone 18 Pro simulator; it has not yet
+been run on a physical phone. The example app's `TagRow` component renders its
+children with `.map()`, so it exercises the unsupported-reorder message.
+
+23. Tap **Swipe**, tap a product card, and tap **Adjust** in the sheet. Confirm the sheet switches to the Adjust tabs **Color | Size | Reorder**, the selected card stays fully visible above the sheet, and **Reset** and **Keep** are disabled until something changes.
+24. On **Color**, confirm there is a chip for each color the card's styles use (`Background · #FFFFFF`, `Text · #111827`, `Text · #4B5563`, `Accent · #E5E7EB`). Pick **Background**, tap or drag on the wheel and confirm the card's background changes live while the wheel thumb, hex value and chip label follow. Drag **Brightness** and confirm the color darkens or lightens live.
+25. Pick the **Text · #111827** chip and pick a new color. Confirm both the product name and the price change together (they share one color). Pick **Accent**, pick a color, and confirm the card border changes.
+26. Open **Size**. Confirm **Padding**, **Gap** and **Corner radius** sliders start at the card's values (16, 10, 12) and dragging each changes the card live. Confirm the **Width** and **Height** readouts follow the card's measured size.
+27. Drag the **↔** handle on the right edge of the selection outline and confirm the card's width follows the finger live; drag the **↕** handle on the bottom edge and confirm its height follows live. Confirm the handles stay on the outline after the card resizes.
+28. Open **Reorder**. Confirm the three rows **View · topRow**, **Text · blurb**, **View · bottomRow**. Long-press **View · bottomRow** until it lifts, drag it above the first row, and release. Confirm the card now shows the price row first and the row list shows the new order. Confirm a quick drag without the long press does not reorder.
+29. Tap **Keep**. Confirm the diff is not shown, **Kept** `src/components/ProductCard.tsx` appears with **View diff** and **Done**, and **View diff** shows only the edited lines (color values, width/padding and the moved JSX children). Confirm `example/src/components/ProductCard.tsx` changed, then restore it with `git checkout example/src/components/ProductCard.tsx`.
+30. Repeat a color and a slider change and tap **Reset**; confirm the card and sliders return to their original values and **Reset**/**Keep** disable again. Repeat a change and tap **Discard**; confirm the panel closes, the card is unchanged and the file was not written.
+31. With an Adjust change previewed, tap **Ask**; confirm the card returns to its original look and the chat controls are back. Switch to **Adjust** while versions are showing and confirm the versions are discarded.
+32. Tap the tag row (`New in`, `Small batch`, `Gift ready`), open **Adjust → Reorder**, and confirm it says `Reordering isn't supported here — these children are rendered from data (map).` No rows are shown.

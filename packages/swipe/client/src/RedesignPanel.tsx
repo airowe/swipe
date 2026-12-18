@@ -23,6 +23,15 @@ import {
   sheetExpandedHeight,
 } from './bottomSheet';
 import {
+  buildAdjustChanges,
+  initialAdjustValues,
+  type AdjustChange,
+  type AdjustModel,
+  type AdjustValues,
+} from '../../shared/adjust';
+import { AdjustControls, type AdjustTab } from './AdjustControls';
+import { fetchAdjustModel, keepAdjust, previewAdjust } from './adjustClient';
+import {
   aspectMatches,
   overlayBox,
   overlayClip,
@@ -83,6 +92,7 @@ type RedesignPanelProps = {
   onBarHeightChange: (height: number) => void;
   onOverlayVisibleChange?: (visible: boolean) => void;
   onVersionShown: () => void;
+  onAdjustShown?: () => void;
   pickImage?: (source: 'library' | 'camera') => Promise<ReferenceImage | null>;
   voice?: VoiceRecorder;
 };
@@ -108,6 +118,10 @@ const SHEET_GAP = 8;
 const SHEET_HANDLE_HEIGHT = 24;
 const SHEET_CHROME_WITH_HANDLE = SHEET_PADDING * 2 + SHEET_HANDLE_HEIGHT + SHEET_GAP * 2;
 const SHEET_CHROME_NO_HANDLE = SHEET_PADDING * 2 + SHEET_GAP;
+const SIZE_HANDLE = 28;
+const MIN_ADJUST_WIDTH = 40;
+const MIN_ADJUST_HEIGHT = 24;
+const PANEL_MODES = ['Ask', 'Adjust'] as const;
 
 export function RedesignPanel({
   meta,
@@ -121,6 +135,7 @@ export function RedesignPanel({
   onBarHeightChange,
   onOverlayVisibleChange,
   onVersionShown,
+  onAdjustShown,
   pickImage,
   voice,
 }: RedesignPanelProps) {
@@ -147,6 +162,16 @@ export function RedesignPanel({
   const [transcribing, setTranscribing] = useState(false);
   const [sheetScrollHeight, setSheetScrollHeight] = useState(0);
   const [sheetFooterHeight, setSheetFooterHeight] = useState(0);
+  const [sheetMeasuredHeight, setSheetMeasuredHeight] = useState(0);
+  const [panelMode, setPanelMode] = useState<(typeof PANEL_MODES)[number]>('Ask');
+  const [adjustModel, setAdjustModel] = useState<AdjustModel | null>(null);
+  const [adjustLoading, setAdjustLoading] = useState(false);
+  const [adjustError, setAdjustError] = useState<string | null>(null);
+  const [adjustValues, setAdjustValues] = useState<AdjustValues>(initialAdjustValues);
+  const [adjustTab, setAdjustTab] = useState<AdjustTab>('Color');
+  const [adjustNotice, setAdjustNotice] = useState<string | null>(null);
+  const [adjustKeeping, setAdjustKeeping] = useState(false);
+  const [reorderDragging, setReorderDragging] = useState(false);
 
   const stateRef = useRef<PreviewState>(preview);
   stateRef.current = preview;
@@ -163,6 +188,21 @@ export function RedesignPanel({
   const messageIdRef = useRef(0);
   const lastRequestRef = useRef<string | null>(null);
   const chatRef = useRef<ScrollViewInstance>(null);
+  const adjustModeRef = useRef(false);
+  const adjustModelRef = useRef<AdjustModel | null>(null);
+  adjustModelRef.current = adjustModel;
+  const adjustValuesRef = useRef<AdjustValues>(adjustValues);
+  adjustValuesRef.current = adjustValues;
+  const adjustSourceRef = useRef<string | null>(null);
+  const adjustFrameRef = useRef(frame);
+  adjustFrameRef.current = frame;
+  const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingChangesRef = useRef<AdjustChange[]>([]);
+  const previewSeqRef = useRef(0);
+  const widthDragStartRef = useRef(0);
+  const heightDragStartRef = useRef(0);
+  const onAdjustShownRef = useRef(onAdjustShown);
+  onAdjustShownRef.current = onAdjustShown;
 
   const addMessage = useCallback((role: ChatMessage['role'], text: string, imageUri?: string) => {
     messageIdRef.current += 1;
@@ -175,9 +215,15 @@ export function RedesignPanel({
   const readyCount = preview.versions.length;
   const kept = preview.status === 'kept';
   const versionsActive = readyCount > 0 && chosen !== null && !kept;
+  const adjustMode = panelMode === 'Adjust';
   const focusNeeded = attached !== null && !aspectMatches(frame, attached);
   const overlayEligible = attached !== null && !focusNeeded;
-  const showingOverlay = overlayShowing(overlayEligible, overlayVisible, preview.status);
+  const showingOverlay =
+    !adjustMode && overlayShowing(overlayEligible, overlayVisible, preview.status);
+  const adjustChanges = useMemo(
+    () => (adjustModel ? buildAdjustChanges(adjustModel, adjustValues) : []),
+    [adjustModel, adjustValues],
+  );
   const onOverlayVisibleChangeRef = useRef(onOverlayVisibleChange);
   onOverlayVisibleChangeRef.current = onOverlayVisibleChange;
   useEffect(() => {
@@ -215,6 +261,13 @@ export function RedesignPanel({
   const availableAboveChrome =
     windowHeight - bottomOffset(keyboardHeight) - (versionsActive ? STRIP_HEIGHT + 6 : 0) - 40;
   const sheetCap = Math.max(160, Math.min(maxSheetHeight(windowHeight), availableAboveChrome));
+  const adjustSheetCap = Math.max(
+    200,
+    Math.min(
+      sheetCap,
+      windowHeight - bottomOffset(keyboardHeight) - (frame.top + frame.height) - 16,
+    ),
+  );
   const naturalSheetHeight =
     (versionsActive ? SHEET_CHROME_WITH_HANDLE : SHEET_CHROME_NO_HANDLE) +
     sheetScrollHeight +
@@ -255,7 +308,9 @@ export function RedesignPanel({
 
   const chromeHeight = versionsActive
     ? (sheetOpen ? expandedHeight : SHEET_COLLAPSED_HEIGHT) + 6 + STRIP_HEIGHT
-    : 0;
+    : adjustMode
+      ? sheetMeasuredHeight + 6
+      : 0;
   useEffect(() => {
     onBarHeightChange(chromeHeight);
   }, [chromeHeight, onBarHeightChange]);
@@ -309,6 +364,12 @@ export function RedesignPanel({
 
   const onVersionShownRef = useRef(onVersionShown);
   onVersionShownRef.current = onVersionShown;
+
+  useEffect(() => {
+    if (!adjustMode) return;
+    const timer = setTimeout(() => onVersionShownRef.current(), 120);
+    return () => clearTimeout(timer);
+  }, [adjustMode, adjustTab, adjustModel]);
 
   const runJob = useCallback(async (
     text: string,
@@ -592,6 +653,204 @@ export function RedesignPanel({
     setNotice('Discarded · file unchanged');
   }, [commit, meta.id]);
 
+  const refreshAdjustFrame = useCallback(() => {
+    onAdjustShownRef.current?.();
+    setTimeout(() => onAdjustShownRef.current?.(), 250);
+    setTimeout(() => onAdjustShownRef.current?.(), 600);
+  }, []);
+
+  const runAdjustPreview = useCallback(
+    async (changes: AdjustChange[]) => {
+      const seq = ++previewSeqRef.current;
+      if (changes.length === 0) {
+        resetComponent(meta.id);
+        adjustSourceRef.current = null;
+        setAdjustNotice(null);
+        refreshAdjustFrame();
+        return;
+      }
+      try {
+        const token = await fetchSwipeToken(metroOrigin);
+        const result = await previewAdjust({
+          serverUrl,
+          relativeFile: meta.relativeFile,
+          name: meta.name,
+          signature: meta.signature,
+          allowedImports: meta.imports.map((entry) => entry.source),
+          changes,
+          ...(token ? { token } : {}),
+        });
+        if (seq !== previewSeqRef.current || !adjustModeRef.current) return;
+        adjustSourceRef.current = result.baseSource;
+        if (result.ok && result.code) {
+          const impl = await prepareVersion(meta, {
+            index: -1,
+            code: result.code,
+            source: result.source,
+            signature: meta.signature,
+            name: meta.name,
+            direction: 'adjust',
+          });
+          if (seq !== previewSeqRef.current || !adjustModeRef.current) return;
+          if (impl) {
+            swapComponent(meta.id, impl, meta.signature);
+            refreshAdjustFrame();
+          }
+          setAdjustNotice(
+            result.unsupported.length > 0
+              ? 'Previewed the literal values. Keep will ask Nexus for the rest.'
+              : null,
+          );
+        } else {
+          const reason = result.unsupported[0]?.reason ?? 'the change cannot be previewed';
+          setAdjustNotice(
+            `Live preview isn't available: ${reason} Keep will ask Nexus for the exact values.`,
+          );
+        }
+      } catch (error) {
+        if (seq !== previewSeqRef.current || !adjustModeRef.current) return;
+        setAdjustNotice(errorMessage(error, serverUrl));
+      }
+    },
+    [meta, metroOrigin, prepareVersion, refreshAdjustFrame, serverUrl],
+  );
+
+  const schedulePreviewRef = useRef<(changes: AdjustChange[]) => void>(() => {});
+  const schedulePreview = useCallback(
+    (changes: AdjustChange[]) => {
+      pendingChangesRef.current = changes;
+      if (previewTimerRef.current) return;
+      previewTimerRef.current = setTimeout(() => {
+        previewTimerRef.current = null;
+        const next = pendingChangesRef.current;
+        void runAdjustPreview(next).finally(() => {
+          if (JSON.stringify(pendingChangesRef.current) !== JSON.stringify(next)) {
+            schedulePreviewRef.current(pendingChangesRef.current);
+          }
+        });
+      }, 70);
+    },
+    [runAdjustPreview],
+  );
+  schedulePreviewRef.current = schedulePreview;
+
+  useEffect(
+    () => () => {
+      if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
+      previewSeqRef.current += 1;
+    },
+    [],
+  );
+
+  const applyAdjustValues = useCallback((next: AdjustValues) => {
+    adjustValuesRef.current = next;
+    setAdjustValues(next);
+    const model = adjustModelRef.current;
+    if (model) schedulePreviewRef.current(buildAdjustChanges(model, next));
+  }, []);
+
+  const clearAdjustPreview = useCallback(() => {
+    previewSeqRef.current += 1;
+    pendingChangesRef.current = [];
+    if (previewTimerRef.current) {
+      clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+    resetComponent(meta.id);
+    refreshAdjustFrame();
+  }, [meta.id, refreshAdjustFrame]);
+
+  const resetAdjust = useCallback(() => {
+    clearAdjustPreview();
+    adjustValuesRef.current = initialAdjustValues();
+    setAdjustValues(initialAdjustValues());
+    setAdjustNotice(null);
+    setAdjustError(null);
+    adjustSourceRef.current = null;
+  }, [clearAdjustPreview]);
+
+  const enterAdjustMode = useCallback(() => {
+    runIdRef.current += 1;
+    implsRef.current = new Map();
+    resetComponent(meta.id);
+    commit({ type: 'discard' });
+    setFirstReadyMs(null);
+    setNotice(null);
+    setDiffOpen(false);
+    setPanelMode('Adjust');
+    adjustModeRef.current = true;
+    setAdjustNotice(null);
+    setAdjustError(null);
+    adjustSourceRef.current = null;
+    adjustValuesRef.current = initialAdjustValues();
+    setAdjustValues(initialAdjustValues());
+    if (adjustModel) return;
+    setAdjustLoading(true);
+    void (async () => {
+      try {
+        const token = await fetchSwipeToken(metroOrigin);
+        const model = await fetchAdjustModel(
+          serverUrl,
+          { relativeFile: meta.relativeFile, name: meta.name },
+          fetch,
+          token ?? undefined,
+        );
+        if (!adjustModeRef.current) return;
+        setAdjustModel(model);
+      } catch (error) {
+        if (!adjustModeRef.current) return;
+        setAdjustError(errorMessage(error, serverUrl));
+      } finally {
+        setAdjustLoading(false);
+      }
+    })();
+  }, [adjustModel, commit, meta, metroOrigin, serverUrl]);
+
+  const enterAskMode = useCallback(() => {
+    if (panelMode !== 'Adjust') return;
+    adjustModeRef.current = false;
+    clearAdjustPreview();
+    adjustValuesRef.current = initialAdjustValues();
+    setAdjustValues(initialAdjustValues());
+    setAdjustNotice(null);
+    setAdjustError(null);
+    adjustSourceRef.current = null;
+    setPanelMode('Ask');
+  }, [clearAdjustPreview, panelMode]);
+
+  const keepAdjustChanges = useCallback(async () => {
+    const model = adjustModelRef.current;
+    if (!model || adjustKeeping) return;
+    const changes = buildAdjustChanges(model, adjustValuesRef.current);
+    if (changes.length === 0) return;
+    previewSeqRef.current += 1;
+    if (previewTimerRef.current) {
+      clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+    setAdjustKeeping(true);
+    setAdjustError(null);
+    try {
+      const token = await fetchSwipeToken(metroOrigin);
+      const baseSource = adjustSourceRef.current;
+      const result = await keepAdjust({
+        serverUrl,
+        relativeFile: meta.relativeFile,
+        name: meta.name,
+        signature: meta.signature,
+        allowedImports: meta.imports.map((entry) => entry.source),
+        changes,
+        ...(baseSource ? { baseSource } : {}),
+        ...(token ? { token } : {}),
+      });
+      commit({ type: 'keepDone', file: result.file, diff: result.diff });
+    } catch (error) {
+      setAdjustError(errorMessage(error, serverUrl));
+    } finally {
+      setAdjustKeeping(false);
+    }
+  }, [adjustKeeping, commit, meta, metroOrigin, serverUrl]);
+
   const canSwipe =
     preview.versions.length > 1 &&
     (preview.status === 'streaming' || preview.status === 'ready' || preview.status === 'error');
@@ -656,6 +915,34 @@ export function RedesignPanel({
       }),
     [animateSheet, sheetHeightAnim],
   );
+
+  const resizeHandle = useCallback(
+    (axis: 'width' | 'height') =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: () => {
+          const model = adjustModelRef.current;
+          const values = adjustValuesRef.current;
+          const startRef = axis === 'width' ? widthDragStartRef : heightDragStartRef;
+          const measured =
+            axis === 'width' ? adjustFrameRef.current.width : adjustFrameRef.current.height;
+          const declared =
+            axis === 'width' ? values.width ?? model?.width?.value : values.height ?? model?.height?.value;
+          startRef.current = declared ?? Math.round(measured);
+        },
+        onPanResponderMove: (_, gesture) => {
+          const delta = axis === 'width' ? gesture.dx : gesture.dy;
+          const min = axis === 'width' ? MIN_ADJUST_WIDTH : MIN_ADJUST_HEIGHT;
+          const startRef = axis === 'width' ? widthDragStartRef : heightDragStartRef;
+          const next = Math.max(min, Math.round(startRef.current + delta));
+          applyAdjustValues({ ...adjustValuesRef.current, [axis]: next });
+        },
+      }),
+    [applyAdjustValues],
+  );
+  const widthHandlePan = useMemo(() => resizeHandle('width'), [resizeHandle]);
+  const heightHandlePan = useMemo(() => resizeHandle('height'), [resizeHandle]);
 
   const warming = pool !== null && !pool.ready;
   const busy = preview.status === 'streaming';
@@ -971,6 +1258,124 @@ export function RedesignPanel({
           ? imageContent
           : linkContent;
 
+  const panelModeSwitcher = (
+    <View style={styles.segmented} testID="panel-modes">
+      {PANEL_MODES.map((mode) => {
+        const selected = panelMode === mode;
+        return (
+          <Pressable
+            key={mode}
+            testID={`panel-mode-${mode.toLowerCase()}`}
+            accessibilityRole="button"
+            accessibilityLabel={`${mode} mode`}
+            accessibilityState={{ selected }}
+            style={[styles.segment, selected && styles.segmentActive]}
+            onPress={() => {
+              if (mode === 'Adjust') enterAdjustMode();
+              else enterAskMode();
+            }}
+          >
+            <Text style={[styles.segmentText, selected && styles.segmentTextActive]}>{mode}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+
+  const adjustScrollContent = (
+    <>
+      {adjustLoading ? (
+        <View style={styles.statusRow}>
+          <ActivityIndicator size="small" color="#A7F3D0" />
+          <Text testID="adjust-loading" style={styles.status}>
+            Reading {meta.name} styles…
+          </Text>
+        </View>
+      ) : null}
+      {adjustError && !adjustModel ? (
+        <Text testID="adjust-error" style={styles.error}>
+          {adjustError}
+        </Text>
+      ) : null}
+      {adjustModel ? (
+        <AdjustControls
+          model={adjustModel}
+          values={adjustValues}
+          onChange={applyAdjustValues}
+          tab={adjustTab}
+          onTabChange={setAdjustTab}
+          disabled={adjustKeeping}
+          frameSize={{ width: frame.width, height: frame.height }}
+          onReorderDragChange={setReorderDragging}
+        />
+      ) : null}
+    </>
+  );
+
+  const adjustFooter = (
+    <>
+      {adjustNotice ? (
+        <Text testID="adjust-status" style={styles.status}>
+          {adjustNotice}
+        </Text>
+      ) : null}
+      {adjustError && adjustModel ? (
+        <Text testID="adjust-error" style={styles.error}>
+          {adjustError}
+        </Text>
+      ) : null}
+      <View style={styles.adjustActions}>
+        <Pressable
+          testID="adjust-reset"
+          accessibilityRole="button"
+          accessibilityLabel="Reset adjustments"
+          style={[
+            styles.adjustButton,
+            styles.discardButton,
+            (adjustKeeping || adjustChanges.length === 0) && styles.sendDisabled,
+          ]}
+          disabled={adjustKeeping || adjustChanges.length === 0}
+          onPress={resetAdjust}
+        >
+          <Text style={styles.discardText}>Reset</Text>
+        </Pressable>
+        <Pressable
+          testID="adjust-discard"
+          accessibilityRole="button"
+          accessibilityLabel="Discard adjustments"
+          style={[styles.adjustButton, styles.discardButton, adjustKeeping && styles.sendDisabled]}
+          disabled={adjustKeeping}
+          onPress={() => {
+            resetAdjust();
+            onDismiss();
+          }}
+        >
+          <Text style={styles.discardText}>Discard</Text>
+        </Pressable>
+        <Pressable
+          testID="adjust-keep"
+          accessibilityRole="button"
+          accessibilityLabel="Keep adjustments"
+          style={[
+            styles.adjustButton,
+            styles.keepButton,
+            (adjustKeeping || adjustChanges.length === 0) && styles.sendDisabled,
+          ]}
+          disabled={adjustKeeping || adjustChanges.length === 0}
+          onPress={() => {
+            void keepAdjustChanges();
+          }}
+        >
+          {adjustKeeping ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
+          ) : (
+            <Text style={styles.keepText}>Keep</Text>
+          )}
+        </Pressable>
+      </View>
+    </>
+  );
+
   const sheetScrollContent = (
     <>
       <View style={styles.headerRow}>
@@ -983,6 +1388,9 @@ export function RedesignPanel({
           </Text>
         ) : null}
       </View>
+      {panelModeSwitcher}
+      {adjustMode ? adjustScrollContent : (
+        <>
       {messages.length > 0 ? (
         <ScrollView
           ref={chatRef}
@@ -1005,10 +1413,14 @@ export function RedesignPanel({
       ) : null}
       {attachedPreview}
       {statusLines}
+        </>
+      )}
     </>
   );
 
-  const sheetInputArea = (
+  const sheetInputArea = adjustMode ? (
+    adjustFooter
+  ) : (
     <>
       {modeSwitcher}
       {modeContent}
@@ -1053,6 +1465,46 @@ export function RedesignPanel({
         </View>
       ) : null}
 
+      {adjustMode &&
+      !kept &&
+      adjustTab === 'Size' &&
+      adjustModel?.spacingSupported &&
+      adjustModel.width &&
+      adjustModel.height ? (
+        <>
+          <View
+            testID="size-handle-width"
+            accessibilityRole="adjustable"
+            accessibilityLabel="Drag to change width"
+            style={[
+              styles.sizeHandle,
+              {
+                left: frame.left + frame.width - SIZE_HANDLE / 2,
+                top: frame.top + frame.height / 2 - SIZE_HANDLE / 2,
+              },
+            ]}
+            {...widthHandlePan.panHandlers}
+          >
+            <Text style={styles.sizeHandleText}>↔</Text>
+          </View>
+          <View
+            testID="size-handle-height"
+            accessibilityRole="adjustable"
+            accessibilityLabel="Drag to change height"
+            style={[
+              styles.sizeHandle,
+              {
+                left: frame.left + frame.width / 2 - SIZE_HANDLE / 2,
+                top: frame.top + frame.height - SIZE_HANDLE / 2,
+              },
+            ]}
+            {...heightHandlePan.panHandlers}
+          >
+            <Text style={styles.sizeHandleText}>↕</Text>
+          </View>
+        </>
+      ) : null}
+
       {!kept ? (
         <View
           style={[styles.bottomChrome, { bottom: bottomOffset(keyboardHeight) }]}
@@ -1090,6 +1542,7 @@ export function RedesignPanel({
                 style={styles.sheetScroll}
                 contentContainerStyle={styles.sheetContent}
                 keyboardShouldPersistTaps="handled"
+                scrollEnabled={!reorderDragging}
                 onContentSizeChange={(_, height) => setSheetScrollHeight(height)}
               >
                 {sheetScrollContent}
@@ -1102,11 +1555,19 @@ export function RedesignPanel({
               </View>
             </Animated.View>
           ) : (
-            <View style={[styles.sheet, { maxHeight: sheetCap }]} testID="swipe-sheet">
+            <View
+              style={[
+                styles.sheet,
+                { maxHeight: adjustMode ? adjustSheetCap : sheetCap },
+              ]}
+              testID="swipe-sheet"
+              onLayout={(event) => setSheetMeasuredHeight(Math.round(event.nativeEvent.layout.height))}
+            >
               <ScrollView
                 style={styles.sheetScroll}
                 contentContainerStyle={styles.sheetContent}
                 keyboardShouldPersistTaps="handled"
+                scrollEnabled={!reorderDragging}
               >
                 {sheetScrollContent}
               </ScrollView>
@@ -1585,6 +2046,34 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',
+  },
+  adjustActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  adjustButton: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 44,
+    borderRadius: 12,
+  },
+  sizeHandle: {
+    position: 'absolute',
+    zIndex: 15,
+    width: SIZE_HANDLE,
+    height: SIZE_HANDLE,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: SIZE_HANDLE / 2,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    backgroundColor: '#FF5A1F',
+  },
+  sizeHandleText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
   },
   strip: {
     height: STRIP_HEIGHT,

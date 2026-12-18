@@ -67,6 +67,39 @@ export {
 } from './imageFocus';
 export { INPUT_MODES, modeAfterTranscription, type InputMode } from './inputModes';
 export {
+  COLOR_ROLES,
+  REORDER_MAP_REASON,
+  buildAdjustChanges,
+  dragTargetIndex,
+  hasAdjustChanges,
+  initialAdjustValues,
+  isPermutation,
+  isReorderIdentity,
+  normalizeHex,
+  reorderList,
+  type AdjustChange,
+  type AdjustModel,
+  type AdjustValues,
+  type ColorControl,
+  type ColorRole,
+  type NumberControl,
+  type ReorderChange,
+  type ReorderChild,
+  type ReorderInfo,
+  type StyleChange,
+  type StyleTarget,
+} from '../../shared/adjust';
+export {
+  fetchAdjustModel,
+  keepAdjust,
+  previewAdjust,
+  type AdjustInspectInput,
+  type AdjustKeepInput,
+  type AdjustKeepResult,
+  type AdjustPreviewInput,
+  type AdjustPreviewResult,
+} from './adjustClient';
+export {
   bottomOffset,
   cleanTranscript,
   errorMessage,

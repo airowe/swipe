@@ -260,6 +260,7 @@ export function SwipeProvider({
             onBarHeightChange={setBarHeight}
             onOverlayVisibleChange={setOverlayTracking}
             onVersionShown={scrollSelectionIntoView}
+            onAdjustShown={refreshSelectionFrame}
             pickImage={pickImage}
             voice={voice}
           />
