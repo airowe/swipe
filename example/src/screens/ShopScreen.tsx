@@ -14,10 +14,12 @@ import { TotalBar } from '../components/TotalBar';
 import { PRODUCTS } from '../data/products';
 import { Stage1Checks, type CheckTarget } from '../dev/Stage1Checks';
 import type { ViewRefObject } from '../measureRef';
+import { useTheme } from '../themeRuntime';
 
 const SHOW_STAGE1_CHECKS = process.env.EXPO_PUBLIC_STAGE1_CHECKS === '1';
 
 export function ShopScreen() {
+  const { colors } = useTheme();
   const [quantities, setQuantities] = useState<Record<string, number>>({
     p1: 1,
     p2: 1,
@@ -82,7 +84,7 @@ export function ShopScreen() {
   );
 
   return (
-    <View style={styles.safe}>
+    <View style={[styles.safe, { backgroundColor: colors.background }]}>
       <FlatList
         data={PRODUCTS}
         keyExtractor={(item) => item.id}
@@ -111,10 +113,10 @@ export function ShopScreen() {
       {SHOW_STAGE1_CHECKS ? (
         <Pressable
           testID="open-checks"
-          style={styles.checksButton}
+          style={[styles.checksButton, { backgroundColor: colors.surfaceAlt }]}
           onPress={() => setChecksOpen(true)}
         >
-          <Text style={styles.checksButtonText}>Stage 1 checks</Text>
+          <Text style={[styles.checksButtonText, { color: colors.text }]}>Stage 1 checks</Text>
         </Pressable>
       ) : null}
 
@@ -127,7 +129,6 @@ const styles = StyleSheet.create({
   safe: {
     flex: 1,
     paddingTop: 62,
-    backgroundColor: '#FAFAF9',
   },
   content: {
     paddingHorizontal: 16,
@@ -147,11 +148,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: 999,
-    backgroundColor: '#E5E7EB',
   },
   checksButtonText: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#111827',
   },
 });
