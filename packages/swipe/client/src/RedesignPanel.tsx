@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Dimensions,
+  Easing,
   Image,
   Keyboard,
   PanResponder,
@@ -12,7 +15,22 @@ import {
   View,
   type ScrollViewInstance,
 } from 'react-native';
-import { overlayBox, overlayClip, overlayShowing, type OverlayFrame } from './designOverlay';
+import {
+  SHEET_COLLAPSED_HEIGHT,
+  dragSheetHeight,
+  maxSheetHeight,
+  settleSheetHeight,
+  sheetExpandedHeight,
+} from './bottomSheet';
+import {
+  aspectMatches,
+  overlayBox,
+  overlayClip,
+  overlayShowing,
+  type OverlayFrame,
+} from './designOverlay';
+import { IMAGE_FOCUS_OPTIONS, withImageFocus, type ImageFocus } from './imageFocus';
+import { INPUT_MODES, modeAfterTranscription, type InputMode } from './inputModes';
 import { fetchLinkScreenshot, linkHost, parseLinkMessage } from './linkClient';
 import { OpacitySlider } from './OpacitySlider';
 import {
@@ -26,10 +44,10 @@ import {
   warmingText,
 } from './panelText';
 import {
-  counterText,
   currentVersion,
   initialState,
   previewReducer,
+  stripLabel,
   versionsShowing,
   type PreviewAction,
   type PreviewState,
@@ -63,7 +81,6 @@ type RedesignPanelProps = {
   onDismiss: () => void;
   onVersionsShowingChange: (showing: boolean) => void;
   onBarHeightChange: (height: number) => void;
-  onPanelHeightChange?: (height: number) => void;
   onOverlayVisibleChange?: (visible: boolean) => void;
   onVersionShown: () => void;
   pickImage?: (source: 'library' | 'camera') => Promise<ReferenceImage | null>;
@@ -84,6 +101,13 @@ type ChatMessage = {
 
 const SWIPE_THRESHOLD = 36;
 const PANEL = '#111827';
+const STRIP_HEIGHT = 110;
+const STRIP_ROW_HEIGHT = 44;
+const SHEET_PADDING = 12;
+const SHEET_GAP = 8;
+const SHEET_HANDLE_HEIGHT = 24;
+const SHEET_CHROME_WITH_HANDLE = SHEET_PADDING * 2 + SHEET_HANDLE_HEIGHT + SHEET_GAP * 2;
+const SHEET_CHROME_NO_HANDLE = SHEET_PADDING * 2 + SHEET_GAP;
 
 export function RedesignPanel({
   meta,
@@ -95,13 +119,17 @@ export function RedesignPanel({
   onDismiss,
   onVersionsShowingChange,
   onBarHeightChange,
-  onPanelHeightChange,
   onOverlayVisibleChange,
   onVersionShown,
   pickImage,
   voice,
 }: RedesignPanelProps) {
   const [complaint, setComplaint] = useState('');
+  const [linkInput, setLinkInput] = useState('');
+  const [inputMode, setInputMode] = useState<InputMode>('Type');
+  const [sheetOpen, setSheetOpen] = useState(true);
+  const [diffOpen, setDiffOpen] = useState(false);
+  const [imageFocus, setImageFocus] = useState<ImageFocus | null>(null);
   const [pool, setPool] = useState<PoolStatus | null>(null);
   const [unreachable, setUnreachable] = useState<string | null>(null);
   const [preview, dispatch] = useReducer(previewReducer, initialState);
@@ -117,6 +145,8 @@ export function RedesignPanel({
   const [statusNotice, setStatusNotice] = useState<StatusNotice | null>(null);
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
+  const [sheetScrollHeight, setSheetScrollHeight] = useState(0);
+  const [sheetFooterHeight, setSheetFooterHeight] = useState(0);
 
   const stateRef = useRef<PreviewState>(preview);
   stateRef.current = preview;
@@ -126,6 +156,10 @@ export function RedesignPanel({
   messagesRef.current = messages;
   const attachedRef = useRef<ReferenceImage | null>(attached);
   attachedRef.current = attached;
+  const frameRef = useRef(frame);
+  frameRef.current = frame;
+  const imageFocusRef = useRef<ImageFocus | null>(imageFocus);
+  imageFocusRef.current = imageFocus;
   const messageIdRef = useRef(0);
   const lastRequestRef = useRef<string | null>(null);
   const chatRef = useRef<ScrollViewInstance>(null);
@@ -137,7 +171,13 @@ export function RedesignPanel({
     setMessages(messagesRef.current);
   }, []);
 
-  const showingOverlay = overlayShowing(attached !== null, overlayVisible, preview.status);
+  const chosen = currentVersion(preview);
+  const readyCount = preview.versions.length;
+  const kept = preview.status === 'kept';
+  const versionsActive = readyCount > 0 && chosen !== null && !kept;
+  const focusNeeded = attached !== null && !aspectMatches(frame, attached);
+  const overlayEligible = attached !== null && !focusNeeded;
+  const showingOverlay = overlayShowing(overlayEligible, overlayVisible, preview.status);
   const onOverlayVisibleChangeRef = useRef(onOverlayVisibleChange);
   onOverlayVisibleChangeRef.current = onOverlayVisibleChange;
   useEffect(() => {
@@ -163,6 +203,62 @@ export function RedesignPanel({
     onShowingChangeRef.current(showing);
   }, [showing]);
   useEffect(() => () => onShowingChangeRef.current(false), []);
+
+  const previousVersionsActiveRef = useRef(versionsActive);
+  useEffect(() => {
+    if (previousVersionsActiveRef.current === versionsActive) return;
+    previousVersionsActiveRef.current = versionsActive;
+    setSheetOpen(!versionsActive);
+  }, [versionsActive]);
+
+  const windowHeight = Dimensions.get('window').height;
+  const availableAboveChrome =
+    windowHeight - bottomOffset(keyboardHeight) - (versionsActive ? STRIP_HEIGHT + 6 : 0) - 40;
+  const sheetCap = Math.max(160, Math.min(maxSheetHeight(windowHeight), availableAboveChrome));
+  const naturalSheetHeight =
+    (versionsActive ? SHEET_CHROME_WITH_HANDLE : SHEET_CHROME_NO_HANDLE) +
+    sheetScrollHeight +
+    sheetFooterHeight;
+  const expandedHeight = sheetExpandedHeight(naturalSheetHeight, sheetCap);
+  const sheetHeightAnim = useRef(new Animated.Value(SHEET_COLLAPSED_HEIGHT)).current;
+  const currentSheetHeightRef = useRef(SHEET_COLLAPSED_HEIGHT);
+  const dragStartHeightRef = useRef(SHEET_COLLAPSED_HEIGHT);
+  const draggingSheetRef = useRef(false);
+  const expandedHeightRef = useRef(expandedHeight);
+  expandedHeightRef.current = expandedHeight;
+  const sheetOpenRef = useRef(sheetOpen);
+  sheetOpenRef.current = sheetOpen;
+
+  useEffect(() => {
+    const id = sheetHeightAnim.addListener(({ value }) => {
+      currentSheetHeightRef.current = value;
+    });
+    return () => sheetHeightAnim.removeListener(id);
+  }, [sheetHeightAnim]);
+
+  const animateSheet = useCallback(
+    (target: number) => {
+      Animated.timing(sheetHeightAnim, {
+        toValue: target,
+        duration: 180,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }).start();
+    },
+    [sheetHeightAnim],
+  );
+
+  useEffect(() => {
+    if (!versionsActive || draggingSheetRef.current) return;
+    animateSheet(sheetOpen ? expandedHeight : SHEET_COLLAPSED_HEIGHT);
+  }, [versionsActive, sheetOpen, expandedHeight, animateSheet]);
+
+  const chromeHeight = versionsActive
+    ? (sheetOpen ? expandedHeight : SHEET_COLLAPSED_HEIGHT) + 6 + STRIP_HEIGHT
+    : 0;
+  useEffect(() => {
+    onBarHeightChange(chromeHeight);
+  }, [chromeHeight, onBarHeightChange]);
 
   useEffect(() => {
     let cancelled = false;
@@ -231,9 +327,13 @@ export function RedesignPanel({
         }));
     const baseSource = fresh ? undefined : currentVersion(stateRef.current)?.source;
     const imageUri = image ? `data:${image.mimeType};base64,${image.base64}` : undefined;
+    const requestText =
+      image && !aspectMatches(frameRef.current, image)
+        ? withImageFocus(text, imageFocusRef.current)
+        : text.trim();
 
     lastRequestRef.current = text;
-    addMessage('user', text, imageUri);
+    addMessage('user', requestText, imageUri);
     if (clearComplaint) setComplaint('');
 
     const runId = ++runIdRef.current;
@@ -252,7 +352,7 @@ export function RedesignPanel({
         name: meta.name,
         signature: meta.signature,
         allowedImports: meta.imports.map((entry) => entry.source),
-        complaint: text,
+        complaint: requestText,
         ...(baseSource !== undefined ? { baseSource } : {}),
         ...(history.length > 0 ? { history } : {}),
         ...(versions.length > 0 ? { versions } : {}),
@@ -283,10 +383,10 @@ export function RedesignPanel({
             version: event.version,
             dropped: event.dropped,
           });
-          const chosen = currentVersion(next);
-          const chosenImpl = chosen ? implsRef.current.get(chosen.index) : undefined;
-          if (chosen && chosenImpl) {
-            swapComponent(meta.id, chosenImpl, chosen.signature);
+          const nextChosen = currentVersion(next);
+          const chosenImpl = nextChosen ? implsRef.current.get(nextChosen.index) : undefined;
+          if (nextChosen && chosenImpl) {
+            swapComponent(meta.id, chosenImpl, nextChosen.signature);
             onVersionShownRef.current();
           }
           setFirstReadyMs((previous) => {
@@ -310,7 +410,7 @@ export function RedesignPanel({
     textOverride?: string,
     imageOverride?: ReferenceImage | null,
     fresh = false,
-  ) => {
+  ): Promise<boolean> => {
     const text = (textOverride ?? complaint).trim();
     if (
       !text ||
@@ -320,21 +420,23 @@ export function RedesignPanel({
       stateRef.current.status === 'keeping' ||
       stateRef.current.status === 'kept'
     ) {
-      return;
+      return false;
     }
-    setStatusNotice(null);
     const link = imageOverride === undefined ? parseLinkMessage(text) : null;
     if (!link) {
       const image = imageOverride !== undefined ? imageOverride : attachedRef.current;
+      if (image && !aspectMatches(frameRef.current, image) && !imageFocusRef.current) return false;
       await runJob(text, image, fresh, textOverride === undefined);
-      return;
+      return true;
     }
+    setStatusNotice(null);
     setLinking(true);
     setStatusNotice({ kind: 'link', text: 'Screenshotting link…' });
     try {
       const token = await fetchSwipeToken(metroOrigin);
       const image = await fetchLinkScreenshot(serverUrl, link.url, token ?? undefined);
       setAttached(image);
+      setImageFocus(null);
       setOverlayVisible(true);
       setOverlayOpacity(0.5);
       onVersionShownRef.current();
@@ -348,12 +450,14 @@ export function RedesignPanel({
           kind: 'link',
           text: 'Screenshot attached — add a message or tap Match this',
         });
-        return;
+        return true;
       }
       setStatusNotice({ kind: 'link', text: `Screenshot of ${host} attached` });
       await runJob(link.rest, image, fresh, textOverride === undefined);
+      return true;
     } catch (error) {
       setStatusNotice({ kind: 'link', text: errorMessage(error, serverUrl) });
+      return false;
     } finally {
       setLinking(false);
     }
@@ -367,6 +471,7 @@ export function RedesignPanel({
         const image = await pickImage(source);
         if (image) {
           setAttached(image);
+          setImageFocus(null);
           setOverlayVisible(true);
           setOverlayOpacity(0.5);
           onVersionShownRef.current();
@@ -378,11 +483,24 @@ export function RedesignPanel({
     [attaching, pickImage],
   );
 
+  const removeImage = useCallback(() => {
+    setAttached(null);
+    setImageFocus(null);
+  }, []);
+
   const matchThis = useCallback(() => {
     const image = attachedRef.current;
     if (!image) return;
+    if (!aspectMatches(frameRef.current, image) && !imageFocusRef.current) return;
     void send('Match this reference image', image, true);
   }, [send]);
+
+  const submitLink = useCallback(async () => {
+    const text = linkInput.trim();
+    if (!text) return;
+    const ok = await send(text);
+    if (ok) setLinkInput('');
+  }, [linkInput, send]);
 
   const toggleVoice = useCallback(async () => {
     if (!voice || transcribing) return;
@@ -419,6 +537,7 @@ export function RedesignPanel({
       const result = await transcribeVoice(serverUrl, clip, token ?? undefined);
       const transcript = cleanTranscript(result.text);
       if (transcript) setComplaint(transcript);
+      setInputMode(modeAfterTranscription(transcript));
       setStatusNotice({ kind: 'voice', text: transcriptionNotice(result) });
       console.log(
         `[swipe] transcribed in ${result.durationMs}ms model=${result.model} bytes=${clip.bytes.length}`,
@@ -431,18 +550,18 @@ export function RedesignPanel({
   }, [voice, transcribing, recording, serverUrl, metroOrigin]);
 
   const moreLikeThis = useCallback(() => {
-    const chosen = currentVersion(stateRef.current);
+    const version = currentVersion(stateRef.current);
     const last = repeatRequest(lastRequestRef.current);
-    if (chosen && last) void send(last);
+    if (version && last) void send(last);
   }, [send]);
 
   const move = useCallback(
     (delta: number) => {
       const next = commit({ type: 'move', delta });
-      const chosen = currentVersion(next);
-      const impl = chosen ? implsRef.current.get(chosen.index) : undefined;
-      if (chosen && impl) {
-        swapComponent(meta.id, impl, chosen.signature);
+      const version = currentVersion(next);
+      const impl = version ? implsRef.current.get(version.index) : undefined;
+      if (version && impl) {
+        swapComponent(meta.id, impl, version.signature);
         onVersionShownRef.current();
       }
     },
@@ -451,12 +570,13 @@ export function RedesignPanel({
 
   const keep = useCallback(async () => {
     const state = stateRef.current;
-    const chosen = currentVersion(state);
-    if (!state.jobId || !chosen) return;
+    const version = currentVersion(state);
+    if (!state.jobId || !version) return;
+    setDiffOpen(false);
     commit({ type: 'keepStart' });
     try {
       const token = await fetchSwipeToken(metroOrigin);
-      const result = await keepVersion(serverUrl, state.jobId, chosen.index, fetch, token ?? undefined);
+      const result = await keepVersion(serverUrl, state.jobId, version.index, fetch, token ?? undefined);
       commit({ type: 'keepDone', file: result.file, diff: result.diff });
     } catch (error) {
       commit({ type: 'keepError', error: errorMessage(error, serverUrl) });
@@ -480,7 +600,7 @@ export function RedesignPanel({
   const moveRef = useRef(move);
   moveRef.current = move;
 
-  const panResponder = useMemo(
+  const stripPan = useMemo(
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => false,
@@ -495,23 +615,56 @@ export function RedesignPanel({
     [],
   );
 
-  const chosen = currentVersion(preview);
+  const versionsActiveRef = useRef(versionsActive);
+  versionsActiveRef.current = versionsActive;
+  const sheetPan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_, gesture) =>
+          versionsActiveRef.current &&
+          Math.abs(gesture.dy) > 4 &&
+          Math.abs(gesture.dy) > Math.abs(gesture.dx),
+        onPanResponderGrant: () => {
+          draggingSheetRef.current = true;
+          dragStartHeightRef.current = currentSheetHeightRef.current;
+        },
+        onPanResponderMove: (_, gesture) => {
+          if (!versionsActiveRef.current) return;
+          sheetHeightAnim.setValue(
+            dragSheetHeight(dragStartHeightRef.current, gesture.dy, expandedHeightRef.current),
+          );
+        },
+        onPanResponderRelease: (_, gesture) => {
+          draggingSheetRef.current = false;
+          if (!versionsActiveRef.current) return;
+          const target = settleSheetHeight(
+            dragStartHeightRef.current,
+            gesture.dy,
+            gesture.vy,
+            expandedHeightRef.current,
+          );
+          setSheetOpen(target === expandedHeightRef.current);
+          animateSheet(target);
+        },
+        onPanResponderTerminate: () => {
+          draggingSheetRef.current = false;
+          animateSheet(
+            sheetOpenRef.current ? expandedHeightRef.current : SHEET_COLLAPSED_HEIGHT,
+          );
+        },
+      }),
+    [animateSheet, sheetHeightAnim],
+  );
+
   const warming = pool !== null && !pool.ready;
   const busy = preview.status === 'streaming';
   const keeping = preview.status === 'keeping';
-  const kept = preview.status === 'kept';
-  const readyCount = preview.versions.length;
-  const versionsActive = readyCount > 0 && chosen !== null && !kept;
-  const sendDisabled =
-    busy ||
-    keeping ||
-    kept ||
-    warming ||
-    linking ||
-    recording ||
-    transcribing ||
-    !complaint.trim();
-  const lastAssistant = [...messages].reverse().find((message) => message.role === 'assistant');
+  const inputLocked = busy || keeping || kept || warming || linking || recording || transcribing;
+  const focusChosen = !focusNeeded || imageFocus !== null;
+  const sendDisabled = inputLocked || !complaint.trim() || !focusChosen;
+  const linkSendDisabled = busy || keeping || kept || warming || linking || !linkInput.trim();
+  const matchDisabled = !focusChosen;
 
   const statusLines = (
     <>
@@ -544,11 +697,6 @@ export function RedesignPanel({
       {keeping ? (
         <Text testID="redesign-status" style={styles.status}>
           Writing {meta.relativeFile}…
-        </Text>
-      ) : null}
-      {kept && preview.kept ? (
-        <Text testID="redesign-status" style={styles.keptStatus}>
-          Kept {preview.kept.file}
         </Text>
       ) : null}
       {preview.error ? (
@@ -589,82 +737,99 @@ export function RedesignPanel({
           accessibilityRole="button"
           accessibilityLabel="Remove image"
           style={styles.attachedRemove}
-          onPress={() => setAttached(null)}
+          onPress={removeImage}
         >
           <Text style={styles.attachedRemoveText}>×</Text>
         </Pressable>
       </View>
-      <View style={styles.overlayControls}>
-        <Pressable
-          testID="overlay-toggle"
-          accessibilityRole="button"
-          accessibilityLabel={overlayVisible ? 'Hide overlay' : 'Show overlay'}
-          style={styles.overlayToggle}
-          onPress={() => setOverlayVisible((visible) => !visible)}
-        >
-          <Text style={styles.overlayToggleText}>{overlayVisible ? 'Hide overlay' : 'Show overlay'}</Text>
-        </Pressable>
-        <OpacitySlider value={overlayOpacity} onChange={setOverlayOpacity} />
-        <Text testID="overlay-opacity" style={styles.overlayPercent}>
-          {Math.round(overlayOpacity * 100)}%
-        </Text>
-        <Pressable
-          testID="match-this"
-          accessibilityRole="button"
-          accessibilityLabel="Match this"
-          style={styles.matchButton}
-          onPress={matchThis}
-        >
-          <Text style={styles.matchText}>Match this</Text>
-        </Pressable>
-      </View>
+      {focusNeeded ? (
+        <View style={styles.focusBlock} testID="image-focus">
+          <Text style={styles.focusQuestion}>
+            This image has a different shape from {meta.name}. What should I take from it?
+          </Text>
+          <View style={styles.focusRow}>
+            {IMAGE_FOCUS_OPTIONS.map((option) => {
+              const selected = imageFocus === option;
+              return (
+                <Pressable
+                  key={option}
+                  testID={`focus-${option.toLowerCase()}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={option}
+                  accessibilityState={{ selected }}
+                  style={[styles.focusChip, selected && styles.focusChipActive]}
+                  onPress={() => setImageFocus(option)}
+                >
+                  <Text style={[styles.focusChipText, selected && styles.focusChipTextActive]}>
+                    {option}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Pressable
+            testID="match-this"
+            accessibilityRole="button"
+            accessibilityLabel="Match this"
+            style={[styles.matchButton, matchDisabled && styles.sendDisabled]}
+            disabled={matchDisabled}
+            onPress={matchThis}
+          >
+            <Text style={styles.matchText}>Match this</Text>
+          </Pressable>
+        </View>
+      ) : (
+        <View style={styles.overlayControls}>
+          <Pressable
+            testID="overlay-toggle"
+            accessibilityRole="button"
+            accessibilityLabel={overlayVisible ? 'Hide overlay' : 'Show overlay'}
+            style={styles.overlayToggle}
+            onPress={() => setOverlayVisible((visible) => !visible)}
+          >
+            <Text style={styles.overlayToggleText}>{overlayVisible ? 'Hide overlay' : 'Show overlay'}</Text>
+          </Pressable>
+          <OpacitySlider value={overlayOpacity} onChange={setOverlayOpacity} />
+          <Text testID="overlay-opacity" style={styles.overlayPercent}>
+            {Math.round(overlayOpacity * 100)}%
+          </Text>
+          <Pressable
+            testID="match-this"
+            accessibilityRole="button"
+            accessibilityLabel="Match this"
+            style={styles.matchButton}
+            onPress={matchThis}
+          >
+            <Text style={styles.matchText}>Match this</Text>
+          </Pressable>
+        </View>
+      )}
     </View>
   ) : null;
 
-  const inputRow = (
+  const modeSwitcher = (
+    <View style={styles.segmented} testID="input-modes">
+      {INPUT_MODES.map((mode) => {
+        const selected = inputMode === mode;
+        return (
+          <Pressable
+            key={mode}
+            testID={`mode-${mode.toLowerCase()}`}
+            accessibilityRole="button"
+            accessibilityLabel={`${mode} mode`}
+            accessibilityState={{ selected }}
+            style={[styles.segment, selected && styles.segmentActive]}
+            onPress={() => setInputMode(mode)}
+          >
+            <Text style={[styles.segmentText, selected && styles.segmentTextActive]}>{mode}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+
+  const typeContent = (
     <View style={styles.inputRow}>
-      {voice ? (
-        <Pressable
-          testID="voice-button"
-          accessibilityRole="button"
-          accessibilityLabel={recording ? 'Stop recording' : 'Record voice'}
-          style={[
-            styles.attachButton,
-            recording && styles.voiceActive,
-            transcribing && styles.sendDisabled,
-          ]}
-          disabled={transcribing}
-          onPress={() => void toggleVoice()}
-        >
-          <Text style={styles.attachText}>
-            {recording ? 'Stop' : transcribing ? '…' : 'Mic'}
-          </Text>
-        </Pressable>
-      ) : null}
-      {pickImage ? (
-        <>
-          <Pressable
-            testID="attach-photo"
-            accessibilityRole="button"
-            accessibilityLabel="Attach photo"
-            style={[styles.attachButton, attaching && styles.sendDisabled]}
-            disabled={attaching}
-            onPress={() => void attach('library')}
-          >
-            <Text style={styles.attachText}>Photo</Text>
-          </Pressable>
-          <Pressable
-            testID="attach-camera"
-            accessibilityRole="button"
-            accessibilityLabel="Take photo"
-            style={[styles.attachButton, attaching && styles.sendDisabled]}
-            disabled={attaching}
-            onPress={() => void attach('camera')}
-          >
-            <Text style={styles.attachText}>Camera</Text>
-          </Pressable>
-        </>
-      ) : null}
       <TextInput
         testID="redesign-input"
         style={styles.input}
@@ -672,9 +837,7 @@ export function RedesignPanel({
         onChangeText={setComplaint}
         placeholder="Describe the change…"
         placeholderTextColor="#9CA3AF"
-        editable={
-          !busy && !keeping && !kept && !warming && !linking && !recording && !transcribing
-        }
+        editable={!inputLocked}
         returnKeyType="send"
         onSubmitEditing={() => {
           void send();
@@ -699,23 +862,170 @@ export function RedesignPanel({
     </View>
   );
 
-  const inputArea = (
-    <View>
-      {inputRow}
-      {statusNotice ? (
-        <Text testID={`${statusNotice.kind}-status`} style={styles.status}>
-          {statusNotice.text}
+  const speakContent = (
+    <View style={styles.speakRow}>
+      {voice ? (
+        <Pressable
+          testID="voice-button"
+          accessibilityRole="button"
+          accessibilityLabel={recording ? 'Stop recording' : 'Record voice'}
+          style={[
+            styles.voiceButton,
+            recording && styles.voiceActive,
+            transcribing && styles.sendDisabled,
+          ]}
+          disabled={transcribing}
+          onPress={() => void toggleVoice()}
+        >
+          {transcribing ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
+          ) : (
+            <Text style={styles.voiceButtonText}>{recording ? 'Stop recording' : 'Start recording'}</Text>
+          )}
+        </Pressable>
+      ) : (
+        <Text style={styles.modeHint}>Voice input is not available in this app.</Text>
+      )}
+      {voice ? (
+        <Text style={styles.modeHint}>
+          {recording ? 'Recording… tap to stop and transcribe.' : 'Tap to record, then stop to transcribe.'}
         </Text>
       ) : null}
     </View>
   );
 
-  const overlayLayout = attached ? overlayBox(frame, attached) : null;
-  const overlayClipBox = attached && overlayLayout ? overlayClip(frame, overlayLayout) : null;
+  const imageContent = (
+    <View style={styles.imageRow}>
+      {pickImage ? (
+        <>
+          <Pressable
+            testID="attach-photo"
+            accessibilityRole="button"
+            accessibilityLabel="Attach photo"
+            style={[styles.modeButton, attaching && styles.sendDisabled]}
+            disabled={attaching}
+            onPress={() => void attach('library')}
+          >
+            <Text style={styles.modeButtonText}>Photo</Text>
+          </Pressable>
+          <Pressable
+            testID="attach-camera"
+            accessibilityRole="button"
+            accessibilityLabel="Take photo"
+            style={[styles.modeButton, attaching && styles.sendDisabled]}
+            disabled={attaching}
+            onPress={() => void attach('camera')}
+          >
+            <Text style={styles.modeButtonText}>Camera</Text>
+          </Pressable>
+        </>
+      ) : (
+        <Text style={styles.modeHint}>Images are not available in this app.</Text>
+      )}
+    </View>
+  );
+
+  const linkContent = (
+    <View style={styles.inputRow}>
+      <TextInput
+        testID="link-input"
+        style={styles.input}
+        value={linkInput}
+        onChangeText={setLinkInput}
+        placeholder="Paste a link…"
+        placeholderTextColor="#9CA3AF"
+        autoCapitalize="none"
+        autoCorrect={false}
+        keyboardType="url"
+        editable={!busy && !keeping && !kept && !warming && !linking}
+        returnKeyType="send"
+        onSubmitEditing={() => {
+          void submitLink();
+        }}
+      />
+      <Pressable
+        testID="link-send"
+        accessibilityRole="button"
+        accessibilityLabel="Send link"
+        style={[styles.sendButton, linkSendDisabled && styles.sendDisabled]}
+        disabled={linkSendDisabled}
+        onPress={() => {
+          void submitLink();
+        }}
+      >
+        {linking ? (
+          <ActivityIndicator size="small" color="#FFFFFF" />
+        ) : (
+          <Text style={styles.sendText}>Send</Text>
+        )}
+      </Pressable>
+    </View>
+  );
+
+  const modeContent =
+    inputMode === 'Type'
+      ? typeContent
+      : inputMode === 'Speak'
+        ? speakContent
+        : inputMode === 'Image'
+          ? imageContent
+          : linkContent;
+
+  const sheetScrollContent = (
+    <>
+      <View style={styles.headerRow}>
+        <Text style={styles.title} numberOfLines={1}>
+          {meta.name}
+        </Text>
+        {readyCount > 0 ? (
+          <Text testID="redesign-counter" style={styles.counter}>
+            {readyCount} ready{preview.dropped > 0 ? ` · ${preview.dropped} dropped` : ''}
+          </Text>
+        ) : null}
+      </View>
+      {messages.length > 0 ? (
+        <ScrollView
+          ref={chatRef}
+          style={styles.chat}
+          contentContainerStyle={styles.chatContent}
+          testID="chat-log"
+          keyboardShouldPersistTaps="handled"
+          onContentSizeChange={() => chatRef.current?.scrollToEnd({ animated: false })}
+        >
+          {messages.map((message) => (
+            <View
+              key={message.id}
+              style={[styles.bubble, message.role === 'user' ? styles.userBubble : styles.assistantBubble]}
+            >
+              {message.imageUri ? <Image source={{ uri: message.imageUri }} style={styles.bubbleImage} /> : null}
+              <Text style={message.role === 'user' ? styles.userText : styles.assistantText}>{message.text}</Text>
+            </View>
+          ))}
+        </ScrollView>
+      ) : null}
+      {attachedPreview}
+      {statusLines}
+    </>
+  );
+
+  const sheetInputArea = (
+    <>
+      {modeSwitcher}
+      {modeContent}
+      {statusNotice ? (
+        <Text testID={`${statusNotice.kind}-status`} style={styles.status}>
+          {statusNotice.text}
+        </Text>
+      ) : null}
+    </>
+  );
+
+  const overlayLayout = overlayEligible && attached ? overlayBox(frame, attached) : null;
+  const overlayClipBox = overlayEligible && attached && overlayLayout ? overlayClip(frame, overlayLayout) : null;
 
   return (
     <>
-      {attached && overlayVisible && overlayLayout && overlayClipBox && !kept ? (
+      {showingOverlay && attached && overlayLayout && overlayClipBox ? (
         <View
           pointerEvents="none"
           testID="design-overlay-clip"
@@ -742,152 +1052,183 @@ export function RedesignPanel({
           />
         </View>
       ) : null}
-      {!versionsActive ? (
+
+      {!kept ? (
         <View
-          style={styles.panel}
-          testID="redesign-panel"
-          onLayout={(event) => onPanelHeightChange?.(event.nativeEvent.layout.height)}
+          style={[styles.bottomChrome, { bottom: bottomOffset(keyboardHeight) }]}
+          pointerEvents="box-none"
         >
-          <View style={styles.headerRow}>
-            <Text style={styles.title} numberOfLines={1}>
-              {meta.name}
-            </Text>
-            {readyCount > 0 ? (
-              <Text testID="redesign-counter" style={styles.counter}>
-                {readyCount} ready{preview.dropped > 0 ? ` · ${preview.dropped} dropped` : ''}
-              </Text>
-            ) : null}
-          </View>
-          {messages.length > 0 ? (
-            <ScrollView
-              ref={chatRef}
-              style={styles.chat}
-              contentContainerStyle={styles.chatContent}
-              testID="chat-log"
-              onContentSizeChange={() => chatRef.current?.scrollToEnd({ animated: false })}
+          {versionsActive ? (
+            <Animated.View
+              style={[styles.sheet, styles.sheetAnimated, { height: sheetHeightAnim }]}
+              testID="swipe-sheet"
             >
-              {messages.map((message) => (
-                <View
-                  key={message.id}
-                  style={[styles.bubble, message.role === 'user' ? styles.userBubble : styles.assistantBubble]}
+              <View style={styles.sheetHandleRow} testID="sheet-handle" {...sheetPan.panHandlers}>
+                <Pressable
+                  testID="sheet-toggle"
+                  accessibilityRole="button"
+                  accessibilityLabel={sheetOpen ? 'Hide chat' : 'Open chat'}
+                  style={styles.sheetHandleButton}
+                  onPress={() => setSheetOpen((open) => !open)}
                 >
-                  {message.imageUri ? <Image source={{ uri: message.imageUri }} style={styles.bubbleImage} /> : null}
-                  <Text style={message.role === 'user' ? styles.userText : styles.assistantText}>{message.text}</Text>
-                </View>
-              ))}
-            </ScrollView>
-          ) : null}
-          {attachedPreview}
-          <View style={styles.topInputArea}>{inputArea}</View>
-          {statusLines}
-        </View>
-      ) : null}
-
-      {versionsActive ? (
-        <View style={[styles.bottomStack, { bottom: bottomOffset(keyboardHeight) }]}>
-          <View style={styles.chatStrip} testID="chat-strip">
-            {lastAssistant ? (
-              <Text style={styles.chatStripText} numberOfLines={1} testID="chat-latest">
-                {lastAssistant.text}
-              </Text>
-            ) : null}
-            {attachedPreview}
-            {inputArea}
-          </View>
-
-          <View
-            style={styles.bar}
-            testID="swipe-bar"
-            onLayout={(event) => onBarHeightChange(event.nativeEvent.layout.height)}
-          >
-            <View style={styles.barHeader}>
-              <Text testID="swipe-counter" style={styles.counterText}>
-                {counterText(preview)}
-              </Text>
-              {firstReadyText(firstReadyMs) ? (
-                <Text testID="swipe-first-ready" style={styles.firstReady}>
-                  {firstReadyText(firstReadyMs)}
-                </Text>
-              ) : null}
-              <Text testID="swipe-direction" style={styles.directionText} numberOfLines={1}>
-                {chosen.direction}
-              </Text>
-            </View>
-
-            <View style={styles.track} testID="swipe-track" {...panResponder.panHandlers}>
-              <Pressable testID="swipe-prev" accessibilityRole="button" accessibilityLabel="Previous version" onPress={() => move(-1)} hitSlop={10}>
-                <Text style={styles.arrow}>‹</Text>
-              </Pressable>
-              <View style={styles.dots}>
-                {preview.versions.map((version, index) => (
-                  <View
-                    key={version.index}
-                    style={[styles.dot, index === preview.selected && styles.dotActive]}
-                  />
-                ))}
+                  <View style={styles.grabber} />
+                  <Text style={styles.sheetHandleText}>Chat</Text>
+                </Pressable>
+                {sheetOpen ? (
+                  <Pressable
+                    testID="sheet-close"
+                    accessibilityRole="button"
+                    accessibilityLabel="Close chat"
+                    style={styles.sheetCloseButton}
+                    onPress={() => setSheetOpen(false)}
+                  >
+                    <Text style={styles.sheetCloseText}>Close</Text>
+                  </Pressable>
+                ) : null}
               </View>
-              <Text style={styles.hint}>Swipe left or right</Text>
-              <Pressable testID="swipe-next" accessibilityRole="button" accessibilityLabel="Next version" onPress={() => move(1)} hitSlop={10}>
-                <Text style={styles.arrow}>›</Text>
-              </Pressable>
+              <ScrollView
+                style={styles.sheetScroll}
+                contentContainerStyle={styles.sheetContent}
+                keyboardShouldPersistTaps="handled"
+                onContentSizeChange={(_, height) => setSheetScrollHeight(height)}
+              >
+                {sheetScrollContent}
+              </ScrollView>
+              <View
+                style={styles.sheetFooter}
+                onLayout={(event) => setSheetFooterHeight(event.nativeEvent.layout.height)}
+              >
+                {sheetInputArea}
+              </View>
+            </Animated.View>
+          ) : (
+            <View style={[styles.sheet, { maxHeight: sheetCap }]} testID="swipe-sheet">
+              <ScrollView
+                style={styles.sheetScroll}
+                contentContainerStyle={styles.sheetContent}
+                keyboardShouldPersistTaps="handled"
+              >
+                {sheetScrollContent}
+              </ScrollView>
+              <View style={styles.sheetFooter}>{sheetInputArea}</View>
             </View>
+          )}
 
-            {preview.error ? (
-              <Text testID="redesign-status" style={styles.error}>
-                {preview.error}
-              </Text>
-            ) : null}
-
-            <View style={styles.actions}>
-              <Pressable
-                testID="swipe-more"
-                accessibilityRole="button"
-                accessibilityLabel="More like this"
-                style={[styles.actionButton, styles.moreButton, preview.status !== 'ready' && styles.sendDisabled]}
-                disabled={preview.status !== 'ready'}
-                onPress={moreLikeThis}
-              >
-                <Text style={styles.moreText}>More like this</Text>
-              </Pressable>
-              <Pressable
-                testID="swipe-discard"
-                accessibilityRole="button"
-                accessibilityLabel="Discard"
-                style={[styles.actionButton, styles.discardButton]}
-                disabled={keeping}
-                onPress={discard}
-              >
-                <Text style={styles.discardText}>Discard</Text>
-              </Pressable>
-              <Pressable
-                testID="swipe-keep"
-                accessibilityRole="button"
-                accessibilityLabel="Keep"
-                style={[styles.actionButton, styles.keepButton, keeping && styles.sendDisabled]}
-                disabled={keeping}
-                onPress={() => {
-                  void keep();
-                }}
-              >
-                {keeping ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Text style={styles.keepText}>Keep</Text>
-                )}
-              </Pressable>
+          {versionsActive ? (
+            <View style={styles.strip} testID="swipe-strip" {...stripPan.panHandlers}>
+              <View style={styles.stripNav}>
+                <Pressable
+                  testID="swipe-prev"
+                  accessibilityRole="button"
+                  accessibilityLabel="Previous version"
+                  style={styles.stripArrowButton}
+                  onPress={() => move(-1)}
+                >
+                  <Text style={styles.stripArrow}>‹</Text>
+                </Pressable>
+                <View style={styles.stripLabelWrap}>
+                  <Text testID="swipe-label" style={styles.stripLabel} numberOfLines={1}>
+                    {stripLabel(preview)}
+                  </Text>
+                  <Text testID="swipe-first-ready" style={styles.stripSub} numberOfLines={1}>
+                    {firstReadyText(firstReadyMs) ?? ' '}
+                  </Text>
+                </View>
+                <Pressable
+                  testID="swipe-next"
+                  accessibilityRole="button"
+                  accessibilityLabel="Next version"
+                  style={styles.stripArrowButton}
+                  onPress={() => move(1)}
+                >
+                  <Text style={styles.stripArrow}>›</Text>
+                </Pressable>
+              </View>
+              <View style={styles.stripActions}>
+                <Pressable
+                  testID="swipe-more"
+                  accessibilityRole="button"
+                  accessibilityLabel="More like this"
+                  style={[styles.actionButton, styles.moreButton, preview.status !== 'ready' && styles.sendDisabled]}
+                  disabled={preview.status !== 'ready'}
+                  onPress={moreLikeThis}
+                >
+                  <Text style={styles.moreText}>More like this</Text>
+                </Pressable>
+                <Pressable
+                  testID="swipe-discard"
+                  accessibilityRole="button"
+                  accessibilityLabel="Discard"
+                  style={[styles.actionButton, styles.discardButton]}
+                  disabled={keeping}
+                  onPress={discard}
+                >
+                  <Text style={styles.discardText}>Discard</Text>
+                </Pressable>
+                <Pressable
+                  testID="swipe-keep"
+                  accessibilityRole="button"
+                  accessibilityLabel="Keep"
+                  style={[styles.actionButton, styles.keepButton, keeping && styles.sendDisabled]}
+                  disabled={keeping}
+                  onPress={() => {
+                    void keep();
+                  }}
+                >
+                  {keeping ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.keepText}>Keep</Text>
+                  )}
+                </Pressable>
+              </View>
             </View>
+          ) : null}
+        </View>
+      ) : null}
+
+      {kept && preview.kept && !diffOpen ? (
+        <View style={[styles.keptCard, { bottom: bottomOffset(keyboardHeight) }]} testID="swipe-kept">
+          <Text style={styles.keptTitle} numberOfLines={1} testID="kept-title">
+            Kept {preview.kept.file}
+          </Text>
+          <View style={styles.keptActions}>
+            <Pressable
+              testID="view-diff"
+              accessibilityRole="button"
+              accessibilityLabel="View diff"
+              style={styles.viewDiffButton}
+              onPress={() => setDiffOpen(true)}
+            >
+              <Text style={styles.viewDiffText}>View diff</Text>
+            </Pressable>
+            <Pressable
+              testID="swipe-done"
+              accessibilityRole="button"
+              accessibilityLabel="Done"
+              style={styles.doneButton}
+              onPress={onDismiss}
+            >
+              <Text style={styles.doneText}>Done</Text>
+            </Pressable>
           </View>
         </View>
       ) : null}
 
-      {kept && preview.kept ? (
+      {kept && preview.kept && diffOpen ? (
         <View style={styles.diffSheet} testID="swipe-diff">
           <View style={styles.diffHeader}>
             <Text style={styles.diffTitle} numberOfLines={1}>
-              Kept {preview.kept.file}
+              Diff · {preview.kept.file}
             </Text>
-            <Pressable testID="swipe-done" accessibilityRole="button" accessibilityLabel="Done" style={styles.doneButton} onPress={onDismiss}>
-              <Text style={styles.doneText}>Done</Text>
+            <Pressable
+              testID="diff-close"
+              accessibilityRole="button"
+              accessibilityLabel="Close diff"
+              style={styles.doneButton}
+              onPress={() => setDiffOpen(false)}
+            >
+              <Text style={styles.doneText}>Close</Text>
             </Pressable>
           </View>
           <ScrollView style={styles.diffScroll} contentContainerStyle={styles.diffContent}>
@@ -904,24 +1245,66 @@ export function RedesignPanel({
 }
 
 const styles = StyleSheet.create({
-  panel: {
-    position: 'absolute',
-    top: 52,
-    left: 12,
-    right: 12,
-    zIndex: 30,
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: PANEL,
-    gap: 8,
-  },
-  bottomStack: {
+  bottomChrome: {
     position: 'absolute',
     left: 10,
     right: 10,
-    bottom: 24,
     zIndex: 30,
     gap: 6,
+  },
+  sheet: {
+    padding: 12,
+    borderRadius: 16,
+    backgroundColor: PANEL,
+    gap: 8,
+  },
+  sheetAnimated: {
+    overflow: 'hidden',
+  },
+  sheetHandleRow: {
+    height: 24,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetHandleButton: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  sheetHandleText: {
+    color: '#D1D5DB',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  sheetScroll: {
+    flexShrink: 1,
+  },
+  sheetContent: {
+    gap: 8,
+    paddingBottom: 4,
+  },
+  sheetFooter: {
+    gap: 8,
+  },
+  grabber: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#6B7280',
+  },
+  sheetCloseButton: {
+    position: 'absolute',
+    right: 0,
+    top: -4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  sheetCloseText: {
+    color: '#9CA3AF',
+    fontSize: 12,
+    fontWeight: '700',
   },
   headerRow: {
     flexDirection: 'row',
@@ -975,39 +1358,35 @@ const styles = StyleSheet.create({
     height: 44,
     borderRadius: 8,
   },
-  chatStrip: {
-    padding: 8,
-    borderRadius: 12,
-    backgroundColor: PANEL,
-    gap: 6,
+  segmented: {
+    flexDirection: 'row',
+    padding: 3,
+    borderRadius: 10,
+    backgroundColor: '#1F2937',
+    gap: 3,
   },
-  chatStripText: {
-    color: '#D1D5DB',
+  segment: {
+    flex: 1,
+    minHeight: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+  },
+  segmentActive: {
+    backgroundColor: '#FF5A1F',
+  },
+  segmentText: {
+    color: '#9CA3AF',
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
   },
-  topInputArea: {
-    marginTop: 32,
+  segmentTextActive: {
+    color: '#FFFFFF',
   },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-  },
-  attachButton: {
-    minHeight: 40,
-    justifyContent: 'center',
-    paddingHorizontal: 8,
-    borderRadius: 10,
-    backgroundColor: '#1F2937',
-  },
-  voiceActive: {
-    backgroundColor: '#B91C1C',
-  },
-  attachText: {
-    color: '#A7F3D0',
-    fontSize: 12,
-    fontWeight: '700',
   },
   input: {
     flex: 1,
@@ -1033,6 +1412,45 @@ const styles = StyleSheet.create({
   },
   sendText: {
     color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  speakRow: {
+    gap: 6,
+  },
+  voiceButton: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    backgroundColor: '#1F2937',
+  },
+  voiceActive: {
+    backgroundColor: '#B91C1C',
+  },
+  voiceButtonText: {
+    color: '#A7F3D0',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  modeHint: {
+    color: '#9CA3AF',
+    fontSize: 12,
+  },
+  imageRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  modeButton: {
+    flex: 1,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    backgroundColor: '#1F2937',
+  },
+  modeButtonText: {
+    color: '#A7F3D0',
     fontSize: 14,
     fontWeight: '700',
   },
@@ -1071,7 +1489,39 @@ const styles = StyleSheet.create({
     fontSize: 12,
     textAlign: 'right',
   },
+  focusBlock: {
+    gap: 6,
+    paddingTop: 2,
+  },
+  focusQuestion: {
+    color: '#D1D5DB',
+    fontSize: 12,
+  },
+  focusRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  focusChip: {
+    minHeight: 34,
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    backgroundColor: '#1F2937',
+  },
+  focusChipActive: {
+    backgroundColor: '#FF5A1F',
+  },
+  focusChipText: {
+    color: '#D1D5DB',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  focusChipTextActive: {
+    color: '#FFFFFF',
+  },
   matchButton: {
+    alignSelf: 'flex-start',
     minHeight: 32,
     justifyContent: 'center',
     paddingHorizontal: 10,
@@ -1120,11 +1570,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
-  keptStatus: {
-    color: '#A7F3D0',
-    fontSize: 12,
-    fontWeight: '700',
-  },
   error: {
     color: '#FCA5A5',
     fontSize: 12,
@@ -1141,83 +1586,61 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
-  bar: {
-    zIndex: 30,
-    padding: 12,
+  strip: {
+    height: STRIP_HEIGHT,
+    padding: 8,
     borderRadius: 16,
     backgroundColor: PANEL,
-    gap: 8,
+    justifyContent: 'space-between',
+    overflow: 'hidden',
   },
-  barHeader: {
+  stripNav: {
+    height: STRIP_ROW_HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
+    gap: 6,
   },
-  counterText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  firstReady: {
-    color: '#9CA3AF',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  directionText: {
-    flexShrink: 1,
-    marginLeft: 'auto',
-    color: '#FDE68A',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  track: {
-    flexDirection: 'row',
+  stripArrowButton: {
+    width: 56,
+    height: STRIP_ROW_HEIGHT,
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    minHeight: 48,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
+    justifyContent: 'center',
     borderRadius: 12,
     backgroundColor: '#1F2937',
   },
-  arrow: {
+  stripArrow: {
     color: '#FFFFFF',
-    fontSize: 24,
+    fontSize: 28,
     fontWeight: '700',
-    paddingHorizontal: 6,
+    lineHeight: 32,
   },
-  dots: {
-    flexDirection: 'row',
+  stripLabelWrap: {
+    flex: 1,
     alignItems: 'center',
-    gap: 8,
+    justifyContent: 'center',
+    gap: 1,
   },
-  dot: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-    backgroundColor: '#6B7280',
+  stripLabel: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
   },
-  dotActive: {
-    width: 20,
-    backgroundColor: '#FF5A1F',
-  },
-  hint: {
-    color: '#D1D5DB',
-    fontSize: 13,
+  stripSub: {
+    height: 14,
+    color: '#9CA3AF',
+    fontSize: 11,
     fontWeight: '600',
   },
-  actions: {
+  stripActions: {
+    height: STRIP_ROW_HEIGHT,
     flexDirection: 'row',
-    gap: 10,
+    gap: 8,
   },
   actionButton: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 48,
-    paddingVertical: 14,
+    height: STRIP_ROW_HEIGHT,
     borderRadius: 12,
   },
   moreButton: {
@@ -1231,18 +1654,50 @@ const styles = StyleSheet.create({
   },
   moreText: {
     color: '#A7F3D0',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '700',
   },
   discardText: {
     color: '#FFFFFF',
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
   },
   keepText: {
     color: '#FFFFFF',
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '800',
+  },
+  keptCard: {
+    position: 'absolute',
+    left: 10,
+    right: 10,
+    zIndex: 30,
+    padding: 14,
+    borderRadius: 16,
+    backgroundColor: PANEL,
+    gap: 10,
+  },
+  keptTitle: {
+    color: '#A7F3D0',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  keptActions: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  viewDiffButton: {
+    flex: 1,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    backgroundColor: '#1F2937',
+  },
+  viewDiffText: {
+    color: '#A7F3D0',
+    fontSize: 14,
+    fontWeight: '700',
   },
   diffSheet: {
     position: 'absolute',

@@ -126,3 +126,9 @@ export function counterText(state: PreviewState): string {
   if (state.versions.length === 0 || state.selected < 0) return '';
   return `${state.selected + 1} / ${state.versions.length}`;
 }
+
+export function stripLabel(state: PreviewState): string {
+  const version = currentVersion(state);
+  if (!version) return '';
+  return `${state.selected + 1} of ${state.versions.length} · ${version.direction}`;
+}
