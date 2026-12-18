@@ -215,8 +215,8 @@ describe('redesign client', () => {
       urls.push(String(url));
       return new Response('abc123\n', { status: 200 });
     }) as typeof fetch;
-    expect(await fetchSwipeToken('http://192.168.86.43:8081', fetchFn)).toBe('abc123');
-    expect(urls).toEqual(['http://192.168.86.43:8081/swipe-token']);
+    expect(await fetchSwipeToken('http://192.168.1.20:8081', fetchFn)).toBe('abc123');
+    expect(urls).toEqual(['http://192.168.1.20:8081/swipe-token']);
   });
 
   it('returns null when Metro has no token or cannot be reached', async () => {

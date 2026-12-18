@@ -7,7 +7,7 @@ import {
 
 describe('serverUrlFromScriptUrl', () => {
   it.each([
-    ['http://192.168.86.43:8081/index.bundle?platform=ios&dev=true', 'http://192.168.86.43:4318'],
+    ['http://192.168.1.20:8081/index.bundle?platform=ios&dev=true', 'http://192.168.1.20:4318'],
     ['http://10.0.0.7:8082/index.bundle', 'http://10.0.0.7:4318'],
     ['http://127.0.0.1:8081/index.bundle', DEFAULT_SERVER_URL],
     ['http://localhost:8081/index.bundle', DEFAULT_SERVER_URL],
@@ -22,8 +22,8 @@ describe('serverUrlFromScriptUrl', () => {
 
 describe('metroOriginFromScriptUrl', () => {
   it('keeps the metro host and port', () => {
-    expect(metroOriginFromScriptUrl('http://192.168.86.43:8081/index.bundle')).toBe(
-      'http://192.168.86.43:8081',
+    expect(metroOriginFromScriptUrl('http://192.168.1.20:8081/index.bundle')).toBe(
+      'http://192.168.1.20:8081',
     );
     expect(metroOriginFromScriptUrl('http://127.0.0.1:8081/index.bundle')).toBe(
       'http://127.0.0.1:8081',
