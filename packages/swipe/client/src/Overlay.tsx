@@ -27,9 +27,8 @@ export function SwipeOverlay({ selection, missed, showHighlight, onTouchPoint }:
     <View
       testID="swipe-overlay"
       style={styles.overlay}
-      onStartShouldSetResponder={() => {
-        return true;
-      }}
+      pointerEvents={showHighlight ? 'auto' : 'none'}
+      onStartShouldSetResponder={() => showHighlight}
       onResponderGrant={(event) => {
         startRef.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
       }}

@@ -35,6 +35,10 @@ export function transcriptionNotice(result: { text: string; durationMs: number }
   return `Transcribed in ${(result.durationMs / 1000).toFixed(1)}s`;
 }
 
+export function bottomOffset(keyboardHeight: number): number {
+  return keyboardHeight > 0 ? keyboardHeight + 8 : 24;
+}
+
 export function showRetry(state: PreviewState): boolean {
   if (state.status === 'error') return true;
   return state.status === 'ready' && state.versions.length === 0 && !state.question;

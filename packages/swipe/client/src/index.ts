@@ -44,6 +44,7 @@ export {
 } from './registry';
 export { overlayBox, overlayClip, opacityFromPosition, type OverlayFrame } from './designOverlay';
 export {
+  bottomOffset,
   cleanTranscript,
   errorMessage,
   firstReadyText,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { cleanTranscript, errorMessage, firstReadyText, showRetry, transcriptionNotice, warmingText } from './panelText';
+import { bottomOffset, cleanTranscript, errorMessage, firstReadyText, showRetry, transcriptionNotice, warmingText } from './panelText';
 import { initialState, previewReducer, type PreviewState } from './previewState';
 
 const SERVER = 'http://127.0.0.1:4318';
@@ -126,5 +126,15 @@ describe('cleanTranscript', () => {
 
   it('keeps real speech trimmed', () => {
     expect(cleanTranscript('  make it warmer ')).toBe('make it warmer');
+  });
+});
+
+describe('bottomOffset', () => {
+  it('rests above the home indicator when the keyboard is closed', () => {
+    expect(bottomOffset(0)).toBe(24);
+  });
+
+  it('lifts the bottom stack above the keyboard', () => {
+    expect(bottomOffset(336)).toBe(344);
   });
 });

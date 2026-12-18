@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import {
   ActivityIndicator,
   Image,
+  Keyboard,
   PanResponder,
   Pressable,
   ScrollView,
@@ -15,6 +16,7 @@ import { overlayBox, overlayClip, type OverlayFrame } from './designOverlay';
 import { fetchLinkScreenshot, linkHost, parseLinkMessage } from './linkClient';
 import { OpacitySlider } from './OpacitySlider';
 import {
+  bottomOffset,
   cleanTranscript,
   errorMessage,
   firstReadyText,
@@ -102,6 +104,7 @@ export function RedesignPanel({
   const [attaching, setAttaching] = useState(false);
   const [overlayVisible, setOverlayVisible] = useState(true);
   const [overlayOpacity, setOverlayOpacity] = useState(0.5);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [linking, setLinking] = useState(false);
   const [linkNotice, setLinkNotice] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
@@ -124,6 +127,17 @@ export function RedesignPanel({
     const message: ChatMessage = { id: messageIdRef.current, role, text, imageUri };
     messagesRef.current = [...messagesRef.current, message];
     setMessages(messagesRef.current);
+  }, []);
+
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardWillShow', (event) =>
+      setKeyboardHeight(event.endCoordinates.height),
+    );
+    const hide = Keyboard.addListener('keyboardWillHide', () => setKeyboardHeight(0));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
   }, []);
 
   const showing = versionsShowing(preview);
@@ -305,6 +319,7 @@ export function RedesignPanel({
       setAttached(image);
       setOverlayVisible(true);
       setOverlayOpacity(0.5);
+      onVersionShownRef.current();
       const host = linkHost(link.url);
       console.log(`[swipe] link screenshot ready for ${host}`);
       if (!link.rest) {
@@ -333,6 +348,7 @@ export function RedesignPanel({
           setAttached(image);
           setOverlayVisible(true);
           setOverlayOpacity(0.5);
+          onVersionShownRef.current();
         }
       } finally {
         setAttaching(false);
@@ -745,13 +761,13 @@ export function RedesignPanel({
             </ScrollView>
           ) : null}
           {attachedPreview}
-          {inputArea}
+          <View style={styles.topInputArea}>{inputArea}</View>
           {statusLines}
         </View>
       ) : null}
 
       {versionsActive ? (
-        <View style={styles.bottomStack}>
+        <View style={[styles.bottomStack, { bottom: bottomOffset(keyboardHeight) }]}>
           <View style={styles.chatStrip} testID="chat-strip">
             {lastAssistant ? (
               <Text style={styles.chatStripText} numberOfLines={1} testID="chat-latest">
@@ -952,6 +968,9 @@ const styles = StyleSheet.create({
     color: '#D1D5DB',
     fontSize: 12,
     fontWeight: '600',
+  },
+  topInputArea: {
+    marginTop: 32,
   },
   inputRow: {
     flexDirection: 'row',
