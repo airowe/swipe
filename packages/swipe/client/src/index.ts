@@ -43,12 +43,21 @@ export {
   type SwipeEntry,
 } from './registry';
 export {
+  OVERLAY_ASPECT_TOLERANCE,
+  aspectMatches,
   overlayBox,
   overlayClip,
   overlayShowing,
   opacityFromPosition,
+  relativeAspectDifference,
   type OverlayFrame,
 } from './designOverlay';
+export {
+  IMAGE_FOCUS_OPTIONS,
+  withImageFocus,
+  type ImageFocus,
+} from './imageFocus';
+export { INPUT_MODES, modeAfterTranscription, type InputMode } from './inputModes';
 export {
   bottomOffset,
   cleanTranscript,
@@ -76,6 +85,7 @@ export {
   currentVersion,
   initialState,
   previewReducer,
+  stripLabel,
   versionsShowing,
   type KeptVersion,
   type PreviewAction,

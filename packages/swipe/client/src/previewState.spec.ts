@@ -5,6 +5,7 @@ import {
   currentVersion,
   initialState,
   previewReducer,
+  stripLabel,
   versionsShowing,
   type PreviewState,
 } from './previewState';
@@ -158,6 +159,21 @@ describe('preview state', () => {
     expect(questioned.question).toBe('Which part?');
     expect(questioned.versions).toEqual([]);
     expect(questioned.status).toBe('ready');
+  });
+
+  it('labels the strip with the position and version name', () => {
+    const state = apply(
+      started,
+      { type: 'version', jobId: 'job-1', version: version(0, 'Bold and high-contrast'), dropped: 0 },
+      { type: 'version', jobId: 'job-1', version: version(1, 'Warm and editorial'), dropped: 0 },
+      { type: 'done', jobId: 'job-1', dropped: 0 },
+    );
+    expect(stripLabel(state)).toBe('2 of 2 · Warm and editorial');
+    expect(stripLabel(previewReducer(state, { type: 'move', delta: 1 }))).toBe(
+      '1 of 2 · Bold and high-contrast',
+    );
+    expect(stripLabel(started)).toBe('');
+    expect(stripLabel(initialState)).toBe('');
   });
 
   it('records a stream error and keeps arrived versions selectable', () => {

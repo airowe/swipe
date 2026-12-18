@@ -185,16 +185,6 @@ export function SwipeProvider({
     return () => clearInterval(timer);
   }, [overlayTracking, selection, refreshSelectionFrame]);
 
-  const panelHeightRef = useRef(0);
-  const handlePanelHeight = useCallback(
-    (height: number) => {
-      if (Math.abs(height - panelHeightRef.current) < 4) return;
-      panelHeightRef.current = height;
-      scrollSelectionIntoView(height + 8);
-    },
-    [scrollSelectionIntoView],
-  );
-
   const prepareVersion = useCallback(
     async (meta: SwipeMeta, version: VersionPayload): Promise<SwipeImpl | null> => {
       let impl: SwipeImpl;
@@ -268,7 +258,6 @@ export function SwipeProvider({
             }}
             onVersionsShowingChange={setVersionsShowing}
             onBarHeightChange={setBarHeight}
-            onPanelHeightChange={handlePanelHeight}
             onOverlayVisibleChange={setOverlayTracking}
             onVersionShown={scrollSelectionIntoView}
             pickImage={pickImage}
