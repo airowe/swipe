@@ -1,7 +1,7 @@
 import type { PreviewState } from './previewState';
 
 const UNREACHABLE = /network request failed|fetch failed|unable to connect|econnrefused/i;
-const PREFIX = /^Swipe: (?:redesign|polling|keep) failed: /;
+const PREFIX = /^Swipe: (?:redesign|polling|keep|transcription) failed: /;
 
 export function errorMessage(error: unknown, serverUrl: string): string {
   const raw = error instanceof Error ? error.message : String(error);
@@ -21,6 +21,18 @@ export function firstReadyText(ms: number | null): string | null {
 
 export function warmingText(warm: number, total: number): string {
   return `Warming up Nexus… ${warm} of ${total} workers ready`;
+}
+
+const NON_SPEECH_MARKER = /^\[(?:BLANK_AUDIO|SILENCE|MUSIC|NOISE|INAUDIBLE)\]$/i;
+
+export function cleanTranscript(text: string): string {
+  const trimmed = text.trim();
+  return NON_SPEECH_MARKER.test(trimmed) ? '' : trimmed;
+}
+
+export function transcriptionNotice(result: { text: string; durationMs: number }): string {
+  if (!cleanTranscript(result.text)) return 'No speech detected — try again.';
+  return `Transcribed in ${(result.durationMs / 1000).toFixed(1)}s`;
 }
 
 export function showRetry(state: PreviewState): boolean {

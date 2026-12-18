@@ -6,6 +6,12 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { askNexus, type NexusImage } from './nexus';
 import { startRedesignJob, type AskFn, type RedesignJob, type RedesignRequest } from './redesign';
+import {
+  transcribeAudio,
+  TranscribeError,
+  type AudioFormat,
+  type TranscribeResult,
+} from './transcribe';
 
 export type PoolStatus = {
   warm: number;
@@ -18,12 +24,24 @@ export type SwipeServerOptions = {
   pollTimeoutMs?: number;
   poolStatus?: () => PoolStatus;
   token?: string;
+  transcribe?: (audio: Buffer, format: AudioFormat) => Promise<TranscribeResult>;
 };
 
 const DEFAULT_POLL_TIMEOUT_MS = 15_000;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
+const AUDIO_TYPES: Record<string, AudioFormat> = {
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/wave': 'wav',
+  'audio/flac': 'flac',
+  'audio/x-flac': 'flac',
+  'audio/mpeg': 'mp3',
+  'audio/mp3': 'mp3',
+  'audio/ogg': 'ogg',
+};
 const execFileAsync = promisify(execFile);
 
 type JobEntry = {
@@ -64,6 +82,20 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
     'content-length': Buffer.byteLength(payload),
   });
   res.end(payload);
+}
+
+class BodyTooLargeError extends Error {}
+
+async function readRawBody(req: IncomingMessage, limit: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+    if (size > limit) throw new BodyTooLargeError('request body too large');
+    chunks.push(buffer);
+  }
+  return Buffer.concat(chunks);
 }
 
 async function readJsonBody(req: IncomingMessage): Promise<unknown> {
@@ -171,6 +203,14 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   const pollTimeoutMs = options.pollTimeoutMs ?? DEFAULT_POLL_TIMEOUT_MS;
   const poolStatus = options.poolStatus ?? (() => ({ warm: 0, total: 0 }));
   const ask: AskFn = options.ask ?? ((prompt) => askNexus(prompt, { cwd: root }));
+  const transcribe =
+    options.transcribe ??
+    ((audio: Buffer, format: AudioFormat) =>
+      transcribeAudio({
+        audio,
+        format,
+        log: (line) => console.log(`${new Date().toISOString()} ${line}`),
+      }));
   const jobs = new Map<string, JobEntry>();
 
   const handleRedesign = async (req: IncomingMessage, res: ServerResponse) => {
@@ -240,6 +280,47 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     sendJson(res, 200, { file: entry.request.relativeFile, diff });
   };
 
+  const handleTranscribe = async (req: IncomingMessage, res: ServerResponse) => {
+    const contentType = (req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+    const format = AUDIO_TYPES[contentType];
+    if (!format) {
+      sendJson(res, 400, {
+        error: `audio content-type must be one of ${Object.keys(AUDIO_TYPES).join(', ')}`,
+      });
+      return;
+    }
+    let audio: Buffer;
+    try {
+      audio = await readRawBody(req, MAX_AUDIO_BYTES);
+    } catch (error) {
+      if (error instanceof BodyTooLargeError) {
+        sendJson(res, 413, { error: 'audio too large (max 10 MB)' });
+        return;
+      }
+      throw error;
+    }
+    if (audio.length === 0) {
+      sendJson(res, 400, { error: 'audio body is empty' });
+      return;
+    }
+    try {
+      const result = await transcribe(audio, format);
+      sendJson(res, 200, result);
+    } catch (error) {
+      if (error instanceof TranscribeError) {
+        const status =
+          error.code === 'missing-cli' || error.code === 'missing-model'
+            ? 503
+            : error.code === 'timeout'
+              ? 504
+              : 500;
+        sendJson(res, status, { error: error.message });
+        return;
+      }
+      throw error;
+    }
+  };
+
   const handleJob = async (jobId: string, since: number, res: ServerResponse) => {
     const entry = jobs.get(jobId);
     if (!entry) {
@@ -269,6 +350,10 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         }
         if (req.method === 'POST' && url.pathname === '/keep') {
           await handleKeep(req, res);
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/transcribe') {
+          await handleTranscribe(req, res);
           return;
         }
         const jobMatch = /^\/jobs\/([^/]+)$/.exec(url.pathname);

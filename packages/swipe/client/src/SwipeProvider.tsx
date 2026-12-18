@@ -14,7 +14,7 @@ import { silenceRenderErrorDialog } from './errorDialog';
 import { buildRequireMap, evaluateComponent } from './evaluate';
 import { inspectAtPoint, type InspectResult } from './inspector';
 import { SwipeOverlay } from './Overlay';
-import { RedesignPanel } from './RedesignPanel';
+import { RedesignPanel, type VoiceRecorder } from './RedesignPanel';
 import { getLastProps, resetComponent } from './registry';
 import type { VersionPayload } from './redesignClient';
 import { baseModules } from './runtimeModules';
@@ -57,9 +57,15 @@ type SwipeProviderProps = {
   children: ReactNode;
   serverUrl?: string;
   pickImage?: (source: 'library' | 'camera') => Promise<ReferenceImage | null>;
+  voice?: VoiceRecorder;
 };
 
-export function SwipeProvider({ children, serverUrl: serverUrlProp, pickImage }: SwipeProviderProps) {
+export function SwipeProvider({
+  children,
+  serverUrl: serverUrlProp,
+  pickImage,
+  voice,
+}: SwipeProviderProps) {
   const [discovery] = useState(() => {
     const scriptUrl = currentScriptUrl();
     return {
@@ -216,6 +222,7 @@ export function SwipeProvider({ children, serverUrl: serverUrlProp, pickImage }:
             onBarHeightChange={setBarHeight}
             onVersionShown={scrollSelectionIntoView}
             pickImage={pickImage}
+            voice={voice}
           />
         ) : null}
         {probe ? (

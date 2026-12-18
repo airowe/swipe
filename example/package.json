@@ -4,6 +4,8 @@
   "main": "index.ts",
   "dependencies": {
     "expo": "~58.1.4",
+    "expo-audio": "~58.0.12",
+    "expo-file-system": "~58.0.18",
     "expo-image-manipulator": "~58.0.16",
     "expo-image-picker": "~58.0.10",
     "expo-status-bar": "~58.0.6",

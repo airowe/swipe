@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createSwipeServer, type SwipeServerOptions } from './server';
 import type { AskFn } from './redesign';
+import { TranscribeError } from './transcribe';
 
 const ROOT = resolve(import.meta.dir, '../../../../example');
 
@@ -303,5 +304,71 @@ export function ProductCard() { return <View><Text>current version</Text></View>
     const { base } = await start(() => Promise.resolve(VALID));
     const response = await fetch(`${base}/jobs/nope?since=0`);
     expect(response.status).toBe(404);
+  });
+
+  it('transcribes uploaded audio and returns the text with timing and model', async () => {
+    const seen: Array<{ bytes: number; format: string }> = [];
+    const { base } = await start(() => Promise.resolve(VALID), 50, {
+      transcribe: async (audio, format) => {
+        seen.push({ bytes: audio.length, format });
+        return { text: 'Make the card warmer', durationMs: 812, model: 'ggml-small.en.bin' };
+      },
+    });
+    const response = await fetch(`${base}/transcribe`, {
+      method: 'POST',
+      headers: { 'content-type': 'audio/wav' },
+      body: Buffer.from('RIFF....WAVE'),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      text: 'Make the card warmer',
+      durationMs: 812,
+      model: 'ggml-small.en.bin',
+    });
+    expect(seen).toEqual([{ bytes: 12, format: 'wav' }]);
+  });
+
+  it('rejects unsupported or empty audio uploads', async () => {
+    const { base } = await start(() => Promise.resolve(VALID));
+    const badType = await fetch(`${base}/transcribe`, {
+      method: 'POST',
+      headers: { 'content-type': 'video/mp4' },
+      body: Buffer.from('data'),
+    });
+    expect(badType.status).toBe(400);
+    expect(((await badType.json()) as { error: string }).error).toMatch(/audio/i);
+
+    const empty = await fetch(`${base}/transcribe`, {
+      method: 'POST',
+      headers: { 'content-type': 'audio/wav' },
+      body: Buffer.alloc(0),
+    });
+    expect(empty.status).toBe(400);
+  });
+
+  it('rejects audio uploads over the size limit', async () => {
+    const { base } = await start(() => Promise.resolve(VALID));
+    const response = await fetch(`${base}/transcribe`, {
+      method: 'POST',
+      headers: { 'content-type': 'audio/wav' },
+      body: Buffer.alloc(10 * 1024 * 1024 + 1),
+    });
+    expect(response.status).toBe(413);
+    expect(((await response.json()) as { error: string }).error).toMatch(/too large/i);
+  });
+
+  it('returns a clear 503 when whisper-cli is missing', async () => {
+    const { base } = await start(() => Promise.resolve(VALID), 50, {
+      transcribe: async () => {
+        throw new TranscribeError('missing-cli', 'whisper-cli is not installed or not on PATH.');
+      },
+    });
+    const response = await fetch(`${base}/transcribe`, {
+      method: 'POST',
+      headers: { 'content-type': 'audio/wav' },
+      body: Buffer.from('RIFF....WAVE'),
+    });
+    expect(response.status).toBe(503);
+    expect(((await response.json()) as { error: string }).error).toContain('whisper-cli');
   });
 });

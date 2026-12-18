@@ -1,5 +1,11 @@
 export { swipeWrap } from './wrap';
 export { SwipeProvider, useSwipe, DEFAULT_SERVER_URL, type SwipeContextValue } from './SwipeProvider';
+export type { VoiceRecorder } from './RedesignPanel';
+export {
+  transcribeVoice,
+  type VoiceClip,
+  type VoiceTranscript,
+} from './voiceClient';
 export { inspectAtPoint, type InspectResult, type InspectorFrame } from './inspector';
 export { findNearestSwipeMeta, type FiberLike } from './fiberWalk';
 export { hookSignature } from './hookSignature';
@@ -36,7 +42,14 @@ export {
   type SwipeEntry,
 } from './registry';
 export { overlayBox, overlayClip, opacityFromPosition, type OverlayFrame } from './designOverlay';
-export { errorMessage, firstReadyText, showRetry, warmingText } from './panelText';
+export {
+  cleanTranscript,
+  errorMessage,
+  firstReadyText,
+  showRetry,
+  transcriptionNotice,
+  warmingText,
+} from './panelText';
 export {
   base64Bytes,
   fitWithin,

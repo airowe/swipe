@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { errorMessage, firstReadyText, showRetry, warmingText } from './panelText';
+import { cleanTranscript, errorMessage, firstReadyText, showRetry, transcriptionNotice, warmingText } from './panelText';
 import { initialState, previewReducer, type PreviewState } from './previewState';
 
 const SERVER = 'http://127.0.0.1:4318';
@@ -24,6 +24,9 @@ describe('errorMessage', () => {
     expect(errorMessage(new Error('Swipe: keep failed: Card.tsx changed'), SERVER)).toBe(
       'Card.tsx changed',
     );
+    expect(
+      errorMessage(new Error('Swipe: transcription failed: whisper-cli is not installed'), SERVER),
+    ).toBe('whisper-cli is not installed');
   });
 
   it('explains a rejected token', () => {
@@ -92,5 +95,33 @@ describe('showRetry', () => {
       },
     );
     expect(showRetry(previewReducer(withVersion, { type: 'done', jobId: 'j', dropped: 0 }))).toBe(false);
+  });
+});
+
+describe('transcriptionNotice', () => {
+  it('shows the transcription time for a transcript', () => {
+    expect(transcriptionNotice({ text: 'make it warmer', durationMs: 1240 })).toBe(
+      'Transcribed in 1.2s',
+    );
+  });
+
+  it('asks to try again when nothing was heard', () => {
+    expect(transcriptionNotice({ text: '   ', durationMs: 400 })).toBe(
+      'No speech detected — try again.',
+    );
+    expect(transcriptionNotice({ text: '[BLANK_AUDIO]', durationMs: 400 })).toBe(
+      'No speech detected — try again.',
+    );
+  });
+});
+
+describe('cleanTranscript', () => {
+  it('treats whisper silence markers as no speech', () => {
+    expect(cleanTranscript(' [BLANK_AUDIO] ')).toBe('');
+    expect(cleanTranscript('[SILENCE]')).toBe('');
+  });
+
+  it('keeps real speech trimmed', () => {
+    expect(cleanTranscript('  make it warmer ')).toBe('make it warmer');
   });
 });

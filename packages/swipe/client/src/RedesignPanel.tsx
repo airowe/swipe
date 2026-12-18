@@ -12,7 +12,14 @@ import {
 } from 'react-native';
 import { overlayBox, overlayClip, type OverlayFrame } from './designOverlay';
 import { OpacitySlider } from './OpacitySlider';
-import { errorMessage, firstReadyText, showRetry, warmingText } from './panelText';
+import {
+  cleanTranscript,
+  errorMessage,
+  firstReadyText,
+  showRetry,
+  transcriptionNotice,
+  warmingText,
+} from './panelText';
 import {
   counterText,
   currentVersion,
@@ -34,6 +41,12 @@ import type { ReferenceImage } from './referenceImage';
 import { resetComponent, swapComponent } from './registry';
 import { DEFAULT_SERVER_URL } from './serverUrl';
 import type { SwipeImpl, SwipeMeta } from './types';
+import { transcribeVoice, type VoiceClip } from './voiceClient';
+
+export type VoiceRecorder = {
+  start: () => Promise<boolean>;
+  stop: () => Promise<VoiceClip | null>;
+};
 
 type RedesignPanelProps = {
   meta: SwipeMeta;
@@ -47,6 +60,7 @@ type RedesignPanelProps = {
   onBarHeightChange: (height: number) => void;
   onVersionShown: () => void;
   pickImage?: (source: 'library' | 'camera') => Promise<ReferenceImage | null>;
+  voice?: VoiceRecorder;
 };
 
 type ChatMessage = {
@@ -71,6 +85,7 @@ export function RedesignPanel({
   onBarHeightChange,
   onVersionShown,
   pickImage,
+  voice,
 }: RedesignPanelProps) {
   const [complaint, setComplaint] = useState('');
   const [pool, setPool] = useState<PoolStatus | null>(null);
@@ -83,6 +98,9 @@ export function RedesignPanel({
   const [attaching, setAttaching] = useState(false);
   const [overlayVisible, setOverlayVisible] = useState(true);
   const [overlayOpacity, setOverlayOpacity] = useState(0.5);
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
 
   const stateRef = useRef<PreviewState>(preview);
   stateRef.current = preview;
@@ -284,6 +302,52 @@ export function RedesignPanel({
     void send('Match this reference image', image, true);
   }, [send]);
 
+  const toggleVoice = useCallback(async () => {
+    if (!voice || transcribing) return;
+    if (!recording) {
+      try {
+        const started = await voice.start();
+        if (started) {
+          setRecording(true);
+          setVoiceNotice(null);
+        } else {
+          setVoiceNotice('Microphone access is needed to record voice.');
+        }
+      } catch (error) {
+        setVoiceNotice(errorMessage(error, serverUrl));
+      }
+      return;
+    }
+    setRecording(false);
+    let clip: VoiceClip | null = null;
+    try {
+      clip = await voice.stop();
+    } catch (error) {
+      setVoiceNotice(errorMessage(error, serverUrl));
+      return;
+    }
+    if (!clip) {
+      setVoiceNotice('Nothing was recorded — try again.');
+      return;
+    }
+    setTranscribing(true);
+    setVoiceNotice('Transcribing…');
+    try {
+      const token = await fetchSwipeToken(metroOrigin);
+      const result = await transcribeVoice(serverUrl, clip, token ?? undefined);
+      const transcript = cleanTranscript(result.text);
+      if (transcript) setComplaint(transcript);
+      setVoiceNotice(transcriptionNotice(result));
+      console.log(
+        `[swipe] transcribed in ${result.durationMs}ms model=${result.model} bytes=${clip.bytes.length}`,
+      );
+    } catch (error) {
+      setVoiceNotice(errorMessage(error, serverUrl));
+    } finally {
+      setTranscribing(false);
+    }
+  }, [voice, transcribing, recording, serverUrl, metroOrigin]);
+
   const moreLikeThis = useCallback(() => {
     const chosen = currentVersion(stateRef.current);
     if (chosen) void send();
@@ -355,7 +419,8 @@ export function RedesignPanel({
   const kept = preview.status === 'kept';
   const readyCount = preview.versions.length;
   const versionsActive = readyCount > 0 && chosen !== null && !kept;
-  const sendDisabled = busy || keeping || kept || warming || !complaint.trim();
+  const sendDisabled =
+    busy || keeping || kept || warming || recording || transcribing || !complaint.trim();
   const lastAssistant = [...messages].reverse().find((message) => message.role === 'assistant');
 
   const statusLines = (
@@ -468,6 +533,24 @@ export function RedesignPanel({
 
   const inputRow = (
     <View style={styles.inputRow}>
+      {voice ? (
+        <Pressable
+          testID="voice-button"
+          accessibilityRole="button"
+          accessibilityLabel={recording ? 'Stop recording' : 'Record voice'}
+          style={[
+            styles.attachButton,
+            recording && styles.voiceActive,
+            transcribing && styles.sendDisabled,
+          ]}
+          disabled={transcribing}
+          onPress={() => void toggleVoice()}
+        >
+          <Text style={styles.attachText}>
+            {recording ? 'Stop' : transcribing ? '…' : 'Mic'}
+          </Text>
+        </Pressable>
+      ) : null}
       {pickImage ? (
         <>
           <Pressable
@@ -499,7 +582,7 @@ export function RedesignPanel({
         onChangeText={setComplaint}
         placeholder="Describe the change…"
         placeholderTextColor="#9CA3AF"
-        editable={!busy && !keeping && !kept && !warming}
+        editable={!busy && !keeping && !kept && !warming && !recording && !transcribing}
         returnKeyType="send"
         onSubmitEditing={() => {
           void send();
@@ -521,6 +604,17 @@ export function RedesignPanel({
           <Text style={styles.sendText}>Send</Text>
         )}
       </Pressable>
+    </View>
+  );
+
+  const inputArea = (
+    <View>
+      {inputRow}
+      {voiceNotice ? (
+        <Text testID="voice-status" style={styles.status}>
+          {voiceNotice}
+        </Text>
+      ) : null}
     </View>
   );
 
@@ -582,7 +676,7 @@ export function RedesignPanel({
             </ScrollView>
           ) : null}
           {attachedPreview}
-          {inputRow}
+          {inputArea}
           {statusLines}
         </View>
       ) : null}
@@ -596,7 +690,7 @@ export function RedesignPanel({
               </Text>
             ) : null}
             {attachedPreview}
-            {inputRow}
+            {inputArea}
           </View>
 
           <View
@@ -801,6 +895,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     borderRadius: 10,
     backgroundColor: '#1F2937',
+  },
+  voiceActive: {
+    backgroundColor: '#B91C1C',
   },
   attachText: {
     color: '#A7F3D0',

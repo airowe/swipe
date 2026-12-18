@@ -24,6 +24,13 @@ Everything below has been verified on the iPhone 18 Pro simulator only and is
 11. Tap **Match this**. Confirm the plan mentions the reference image and four versions appear while the overlay stays visible for comparison.
 12. Remove the image with the × button and confirm the overlay disappears.
 
+## Voice
+
+13. Tap **Mic**, allow microphone access, say `make the card warmer and add a soft shadow`, then tap **Stop**. Confirm the transcript appears in the chat box within a few seconds, is editable, and **Send** becomes enabled.
+14. Confirm the Mac server logs `[swipe] whisper: transcribe=...ms model=...` for the request, and note the time shown in the panel (`Transcribed in X.Xs`).
+15. Record a short silent clip and confirm the panel says **No speech detected — try again.** and the chat box is not filled.
+16. Stop the server, restart it with `SWIPE_WHISPER_CLI=/nonexistent npm run server:phone`, record and stop, and confirm the panel shows the clear `whisper-cli` missing message. Restart normally afterwards.
+
 ## Timings with an image attached
 
-13. With an image attached, run 5 requests (one **Send** plus four **More like this** taps) on ProductCard. Record **first in X.Xs** from the swipe bar for each, and note the model for every Nexus call from the Mac server log (`[swipe] nexus <label>: ... model=<model>`). Add the table to the README.
+17. With an image attached, run 5 requests (one **Send** plus four **More like this** taps) on ProductCard. Record **first in X.Xs** from the swipe bar for each, and note the model for every Nexus call from the Mac server log (`[swipe] nexus <label>: ... model=<model>`). Add the table to the README.
