@@ -1,7 +1,10 @@
 # Phone tests still to run
 
-Everything below has been verified on the iPhone 18 Pro simulator only and is
-**untested on device**. Run the steps in order on a real iPhone in Expo Go.
+Everything below has been verified on the iPhone 18 Pro simulator and was run
+in order on a real iPhone (iPhone 16 Pro, iOS 27.3, Expo Go, LAN mode) on
+2026-12-18; all 22 steps passed. The voice step used real speech on the phone
+and the silent clip returned whisper sound annotations, which led to the
+sound-annotation fixes in `cleanTranscript`.
 
 ## Setup
 

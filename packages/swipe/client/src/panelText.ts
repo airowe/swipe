@@ -23,11 +23,10 @@ export function warmingText(warm: number, total: number): string {
   return `Warming up Nexus… ${warm} of ${total} workers ready`;
 }
 
-const NON_SPEECH_MARKER = /^[\[(][^\])]*[\])]$/;
+const SOUND_ANNOTATION = /[\[(][^\])]*[\])]/g;
 
 export function cleanTranscript(text: string): string {
-  const trimmed = text.trim();
-  return NON_SPEECH_MARKER.test(trimmed) ? '' : trimmed;
+  return text.replace(SOUND_ANNOTATION, ' ').replace(/\s+/g, ' ').trim();
 }
 
 export function transcriptionNotice(result: { text: string; durationMs: number }): string {

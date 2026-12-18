@@ -77,7 +77,7 @@ cd example
 npx expo start --lan
 ```
 
-Open the project in Expo Go on the phone by scanning the QR code. The app works out the Mac's address from the Metro bundle URL it loaded from (`http://<mac-ip>:4318`) and reads the token from Metro's `/swipe-token` route (served from `.swipe-token` by `example/metro.config.js`), so nothing is hardcoded. On a simulator it falls back to `127.0.0.1:4318` when the LAN address is not reachable. If the phone cannot reach the server, the panel says so and suggests `npm run server:phone` on the same Wi-Fi. Restarting the server changes the token; reload the app in Expo Go after restarting it.
+Open the project in Expo Go on the phone by scanning the QR code. The app works out the Mac's address from the Metro bundle URL it loaded from (`http://<mac-ip>:4318`) and reads the token from Metro's `/swipe-token` route (served from `.swipe-token` by `example/metro.config.js`), so nothing is hardcoded. On a simulator it falls back to `127.0.0.1:4318` when the LAN address is not reachable. If the phone cannot reach the server, the panel says so and suggests `npm run server:phone` on the same Wi-Fi. Restarting the server changes the token, and the app fetches the current token from Metro on every request, so no reload is needed after restarting it.
 
 Run the checks at any time:
 
@@ -185,6 +185,18 @@ All 20 calls were answered by `deepseek-v4p1-flash-1214-ultrafast`. First versio
 
 All 25 calls (plan plus four versions per request) were answered by `deepseek-v4p1-flash-1214-ultrafast`. First version median 2255 ms (2.2–2.4 s); all four median 3102 ms (2.9–4.2 s). Two earlier tries with vague prompts ("make it premium", "more premium") returned a clarifying question instead of versions.
 
+**5 requests with an image attached on the real iPhone** (iPhone 16 Pro, iOS 27.3, ProductCard, LAN mode, one Send plus four More like this taps, a reference photo attached before the first request; first version read from the swipe bar):
+
+| Request | First version | All versions | Worker wait | Nexus response | Models |
+|---|---|---|---|---|---|
+| 1 | 2.9 s | 3.0 s | 1–2 ms | 2479–2998 ms | plan `glm-5p3-flash`, versions `deepseek-v4p1-flash-1214-ultrafast` |
+| 2 | 2.4 s | 3.7 s | 0–2 ms | 2333–6994 ms | plan `glm-5p3-flash`, versions `deepseek-v4p1-flash-1214-ultrafast` |
+| 3 | 2.6 s | 3.0 s | 0–2 ms | 2009–3010 ms | all `deepseek-v4p1-flash-1214-ultrafast` |
+| 4 | 2.8 s | 3.6 s | 1–2 ms | 2239–3600 ms | all `deepseek-v4p1-flash-1214-ultrafast` |
+| 5 | 2.6 s | 2.9 s | 0–4 ms | 2063–2887 ms | all `deepseek-v4p1-flash-1214-ultrafast` |
+
+First version median 2.6 s (2.4–2.9 s); all four median 3.0 s (2.9–3.7 s). The two `glm-5p3-flash` plan calls took 2.5 s and 7.0 s; the other 23 calls were `deepseek-v4p1-flash-1214-ultrafast` at 2.0–3.7 s.
+
 **Voice transcription** (simulator, server on the same Mac, `ggml-small.en.bin`): a 3.5 s WAV of spoken text sent straight to `POST /transcribe` took 1332 ms; a 718 KB in-app recording (about 22 s, silent) took 2339 ms from Stop to transcript in the chat box.
 
 **Link screenshots** (simulator, server on the same Mac, headless Google Chrome, 1280x900 PNG): `https://example.com` took 1043 ms and 1568 ms from the app and from `curl`; `https://tailwindcss.com` took 2300–2372 ms. `Match this` with a link screenshot sent the image to Nexus and the agent answered with a clarifying question because the page was not a product-card design; with a photo the same action returned a plan and four versions.
@@ -192,7 +204,7 @@ All 25 calls (plan plus four versions per request) were answered by `deepseek-v4
 ## Known limits
 
 - **Real iPhone tested through the full flow, not every component.** The ProductCard flow (Send, swiping, More like this, Keep) and the five-request measurement were run on an iPhone 16 Pro in Expo Go with LAN mode and the token; other components were checked on the simulator. A physical phone needs `npm run server:phone` and `npx expo start --lan` on the same Wi-Fi.
-- **Chat, reference images, design overlay, Match this, voice input and link screenshots are untested on device.** They were checked on the iPhone 18 Pro simulator only, including the photo-library picker (not the camera). Voice was checked end to end on the simulator with recorded audio, but the simulator microphone captured silence, so real speech through the mic button still needs a phone. The ordered steps still to run on a real iPhone are in [`PHONE-TESTS.md`](PHONE-TESTS.md).
+- **Phone coverage is ProductCard on one iPhone.** The ordered walkthrough in [`PHONE-TESTS.md`](PHONE-TESTS.md) was run on an iPhone 16 Pro (iOS 27.3) in Expo Go with LAN mode: chat, plan and follow-ups, the clarifying-question flow, Keep and restore, photo-library and camera attach, the design overlay with opacity slider and Hide/Show, Match this, voice (real speech, silence and missing `whisper-cli`), link screenshots (bare link, link with words, private and non-HTTP errors, missing Chrome) and the image-attached timings above. Other components were checked on the simulator only, and the phone run used Expo Go over Wi-Fi, not a standalone build.
 - **Not tested on Android.** Android is out of scope.
 - **Development mode only.** Production builds are not supported; the Babel plugin turns itself off in production.
 - **Pinned stack.** Built against Expo SDK 58, React 19.3 and React Native 0.88.2. Tap-to-source and hiding the render error dialog rely on React Native internals and may break on other versions.
