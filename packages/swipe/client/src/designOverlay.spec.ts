@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { opacityFromPosition, overlayBox, overlayClip } from './designOverlay';
+import { opacityFromPosition, overlayBox, overlayClip, overlayShowing } from './designOverlay';
 
 describe('overlayBox', () => {
   it('fits the image to the component width keeping its aspect ratio', () => {
@@ -34,6 +34,25 @@ describe('overlayClip', () => {
       { width: 370, height: 300 },
     );
     expect(clip).toEqual({ left: 16, top: 100, width: 370, height: 300 });
+  });
+});
+
+describe('overlayShowing', () => {
+  it('shows the overlay when a reference image is attached and visible', () => {
+    expect(overlayShowing(true, true, 'ready')).toBe(true);
+    expect(overlayShowing(true, true, 'streaming')).toBe(true);
+  });
+
+  it('hides the overlay when no reference image is attached', () => {
+    expect(overlayShowing(false, true, 'ready')).toBe(false);
+  });
+
+  it('hides the overlay when the user turns it off', () => {
+    expect(overlayShowing(true, false, 'ready')).toBe(false);
+  });
+
+  it('hides the overlay once the version is kept', () => {
+    expect(overlayShowing(true, true, 'kept')).toBe(false);
   });
 });
 

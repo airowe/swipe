@@ -173,6 +173,18 @@ First version median 2483 ms (2.3–3.1 s); all four median 5282 ms (3.4–5.7 s
 
 All 20 calls were answered by `deepseek-v4p1-flash-1214-ultrafast`. First version median 2407 ms (2.35–2.76 s); all four median 3041 ms (2.73–3.28 s).
 
+**5 requests with an image attached** (simulator, ProductCard, one Send plus four More like this taps, a reference image attached before the first request):
+
+| Request | First version | All versions | Worker wait | Nexus response |
+|---|---|---|---|---|
+| 1 | 2388 ms | 3640 ms | 0 ms | 2240–3616 ms |
+| 2 | 2255 ms | 4206 ms | 0–1 ms | 2211–3580 ms |
+| 3 | 2367 ms | 2878 ms | 0–2 ms | 2593–3629 ms |
+| 4 | 2251 ms | 2920 ms | 0–2 ms | 2183–2814 ms |
+| 5 | 2200 ms | 3102 ms | 0–2 ms | 2049–2854 ms |
+
+All 25 calls (plan plus four versions per request) were answered by `deepseek-v4p1-flash-1214-ultrafast`. First version median 2255 ms (2.2–2.4 s); all four median 3102 ms (2.9–4.2 s). Two earlier tries with vague prompts ("make it premium", "more premium") returned a clarifying question instead of versions.
+
 **Voice transcription** (simulator, server on the same Mac, `ggml-small.en.bin`): a 3.5 s WAV of spoken text sent straight to `POST /transcribe` took 1332 ms; a 718 KB in-app recording (about 22 s, silent) took 2339 ms from Stop to transcript in the chat box.
 
 **Link screenshots** (simulator, server on the same Mac, headless Google Chrome, 1280x900 PNG): `https://example.com` took 1043 ms and 1568 ms from the app and from `curl`; `https://tailwindcss.com` took 2300–2372 ms. `Match this` with a link screenshot sent the image to Nexus and the agent answered with a clarifying question because the page was not a product-card design; with a photo the same action returned a plan and four versions.
@@ -187,7 +199,9 @@ All 20 calls were answered by `deepseek-v4p1-flash-1214-ultrafast`. First versio
 - **Function components only**, one component at a time, no class components.
 - **Hooks must match.** A version keeps the original's hook signature. If they differ, the version is dropped (and state would reset if it were shown).
 - **Keep needs an unchanged file and git.** Keep refuses with HTTP 409 if the file changed since the versions were made. Without git the file is still written, but the diff is empty.
+- **LAN mode is for trusted Wi-Fi only.** Metro serves the token to any device on the same network at `/swipe-token`, so the token keeps stray devices out of the server but is not a secret from your LAN. Use LAN mode only on a network you trust.
 - **Link screenshots need Google Chrome on the Mac.** Links are screenshotted at 1280x900 (top of the page only) with a 15 s timeout and a 4 MB cap; only `http://` and `https://` are accepted and private or local addresses are refused. Without Chrome the panel says so clearly. No video input.
+- **Link screenshots only check the URL you paste.** Private and local addresses are blocked before Chrome loads the page, but a public page that redirects to a private or local address is not detected.
 - **Voice needs `whisper-cli` and a model.** Voice input requires `whisper-cli` on the server's `PATH` and a `ggml-small.en.bin` or `ggml-medium.en.bin` model in `~/.cache/hyperframes/whisper/models` (or the env overrides above); without them the panel shows a clear error. Uploads are capped at 10 MB; transcription times out after 60 s. Only WAV, FLAC, MP3 and OGG uploads are accepted.
 - **Reference images are downscaled.** The phone sends at most 1280 px on the longest side, JPEG, under 1.5 MB; the server refuses images over 4 MB decoded (image/jpeg, png, webp or gif). The chat keeps the last messages in memory only; closing the panel starts a fresh chat.
 - **Requires `claude` and `nexus` on your `PATH`** with Nexus connected; the server shells out to `claude` for every version. Scripts use POSIX `VAR=value` syntax, so Windows is untested.

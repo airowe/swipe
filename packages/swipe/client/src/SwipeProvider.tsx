@@ -177,6 +177,14 @@ export function SwipeProvider({
     if (versionsShowing) scrollSelectionIntoView();
   }, [versionsShowing, barHeight, scrollSelectionIntoView]);
 
+  const [overlayTracking, setOverlayTracking] = useState(false);
+  useEffect(() => {
+    if (!overlayTracking || !selection) return;
+    void refreshSelectionFrame();
+    const timer = setInterval(() => void refreshSelectionFrame(), 250);
+    return () => clearInterval(timer);
+  }, [overlayTracking, selection, refreshSelectionFrame]);
+
   const panelHeightRef = useRef(0);
   const handlePanelHeight = useCallback(
     (height: number) => {
@@ -261,6 +269,7 @@ export function SwipeProvider({
             onVersionsShowingChange={setVersionsShowing}
             onBarHeightChange={setBarHeight}
             onPanelHeightChange={handlePanelHeight}
+            onOverlayVisibleChange={setOverlayTracking}
             onVersionShown={scrollSelectionIntoView}
             pickImage={pickImage}
             voice={voice}

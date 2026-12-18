@@ -42,12 +42,19 @@ export {
   swapComponent,
   type SwipeEntry,
 } from './registry';
-export { overlayBox, overlayClip, opacityFromPosition, type OverlayFrame } from './designOverlay';
+export {
+  overlayBox,
+  overlayClip,
+  overlayShowing,
+  opacityFromPosition,
+  type OverlayFrame,
+} from './designOverlay';
 export {
   bottomOffset,
   cleanTranscript,
   errorMessage,
   firstReadyText,
+  repeatRequest,
   showRetry,
   transcriptionNotice,
   warmingText,

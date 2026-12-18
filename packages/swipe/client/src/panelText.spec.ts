@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { bottomOffset, cleanTranscript, errorMessage, firstReadyText, showRetry, transcriptionNotice, warmingText } from './panelText';
+import { bottomOffset, cleanTranscript, errorMessage, firstReadyText, repeatRequest, showRetry, transcriptionNotice, warmingText } from './panelText';
 import { initialState, previewReducer, type PreviewState } from './previewState';
 
 const SERVER = 'http://127.0.0.1:4318';
@@ -126,6 +126,20 @@ describe('cleanTranscript', () => {
 
   it('keeps real speech trimmed', () => {
     expect(cleanTranscript('  make it warmer ')).toBe('make it warmer');
+  });
+});
+
+describe('repeatRequest', () => {
+  it('resends the last request text even after the chat box was cleared', () => {
+    expect(repeatRequest('make it warmer')).toBe('make it warmer');
+  });
+
+  it('trims the request before resending it', () => {
+    expect(repeatRequest('  make it warmer \n')).toBe('make it warmer');
+  });
+
+  it.each([null, '', '   '])('has nothing to resend for %p', (last) => {
+    expect(repeatRequest(last)).toBeNull();
   });
 });
 

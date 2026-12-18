@@ -12,7 +12,7 @@ import {
   View,
   type ScrollViewInstance,
 } from 'react-native';
-import { overlayBox, overlayClip, type OverlayFrame } from './designOverlay';
+import { overlayBox, overlayClip, overlayShowing, type OverlayFrame } from './designOverlay';
 import { fetchLinkScreenshot, linkHost, parseLinkMessage } from './linkClient';
 import { OpacitySlider } from './OpacitySlider';
 import {
@@ -20,6 +20,7 @@ import {
   cleanTranscript,
   errorMessage,
   firstReadyText,
+  repeatRequest,
   showRetry,
   transcriptionNotice,
   warmingText,
@@ -63,6 +64,7 @@ type RedesignPanelProps = {
   onVersionsShowingChange: (showing: boolean) => void;
   onBarHeightChange: (height: number) => void;
   onPanelHeightChange?: (height: number) => void;
+  onOverlayVisibleChange?: (visible: boolean) => void;
   onVersionShown: () => void;
   pickImage?: (source: 'library' | 'camera') => Promise<ReferenceImage | null>;
   voice?: VoiceRecorder;
@@ -89,6 +91,7 @@ export function RedesignPanel({
   onVersionsShowingChange,
   onBarHeightChange,
   onPanelHeightChange,
+  onOverlayVisibleChange,
   onVersionShown,
   pickImage,
   voice,
@@ -120,6 +123,7 @@ export function RedesignPanel({
   const attachedRef = useRef<ReferenceImage | null>(attached);
   attachedRef.current = attached;
   const messageIdRef = useRef(0);
+  const lastRequestRef = useRef<string | null>(null);
   const chatRef = useRef<ScrollViewInstance>(null);
 
   const addMessage = useCallback((role: ChatMessage['role'], text: string, imageUri?: string) => {
@@ -128,6 +132,14 @@ export function RedesignPanel({
     messagesRef.current = [...messagesRef.current, message];
     setMessages(messagesRef.current);
   }, []);
+
+  const showingOverlay = overlayShowing(attached !== null, overlayVisible, preview.status);
+  const onOverlayVisibleChangeRef = useRef(onOverlayVisibleChange);
+  onOverlayVisibleChangeRef.current = onOverlayVisibleChange;
+  useEffect(() => {
+    onOverlayVisibleChangeRef.current?.(showingOverlay);
+  }, [showingOverlay]);
+  useEffect(() => () => onOverlayVisibleChangeRef.current?.(false), []);
 
   useEffect(() => {
     const show = Keyboard.addListener('keyboardWillShow', (event) =>
@@ -216,6 +228,7 @@ export function RedesignPanel({
     const baseSource = fresh ? undefined : currentVersion(stateRef.current)?.source;
     const imageUri = image ? `data:${image.mimeType};base64,${image.base64}` : undefined;
 
+    lastRequestRef.current = text;
     addMessage('user', text, imageUri);
     if (clearComplaint) setComplaint('');
 
@@ -411,7 +424,8 @@ export function RedesignPanel({
 
   const moreLikeThis = useCallback(() => {
     const chosen = currentVersion(stateRef.current);
-    if (chosen) void send();
+    const last = repeatRequest(lastRequestRef.current);
+    if (chosen && last) void send(last);
   }, [send]);
 
   const move = useCallback(

@@ -39,6 +39,11 @@ export function bottomOffset(keyboardHeight: number): number {
   return keyboardHeight > 0 ? keyboardHeight + 8 : 24;
 }
 
+export function repeatRequest(lastRequest: string | null): string | null {
+  const trimmed = lastRequest?.trim() ?? '';
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 export function showRetry(state: PreviewState): boolean {
   if (state.status === 'error') return true;
   return state.status === 'ready' && state.versions.length === 0 && !state.question;

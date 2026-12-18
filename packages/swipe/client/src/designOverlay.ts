@@ -1,3 +1,5 @@
+import type { PreviewStatus } from './previewState';
+
 export type OverlayFrame = {
   left: number;
   top: number;
@@ -27,6 +29,14 @@ export function overlayClip(frame: OverlayFrame, fitted: ImageSize): OverlayFram
     width: fitted.width,
     height: Math.min(fitted.height, frame.height),
   };
+}
+
+export function overlayShowing(
+  hasReference: boolean,
+  visible: boolean,
+  status: PreviewStatus,
+): boolean {
+  return hasReference && visible && status !== 'kept';
 }
 
 export function opacityFromPosition(x: number, width: number): number {
