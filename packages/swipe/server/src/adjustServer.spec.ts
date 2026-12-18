@@ -1,0 +1,403 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { analyzeComponent } from './adjust';
+import { createSwipeServer } from './server';
+import type { AskFn } from './redesign';
+
+const CARD = `import { StyleSheet, Text, View } from 'react-native';
+
+export function Card({ name }: { name: string }) {
+  return (
+    <View style={styles.card}>
+      <View style={styles.topRow}>
+        <Text style={styles.name}>{name}</Text>
+      </View>
+      <Text style={styles.blurb}>Hello there</Text>
+      <View style={styles.bottomRow}>
+        <Text style={styles.price}>$28</Text>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    padding: 16,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    gap: 10,
+  },
+  topRow: {
+    gap: 12,
+  },
+  name: {
+    color: '#111827',
+  },
+  blurb: {
+    color: '#4B5563',
+  },
+  price: {
+    color: '#111827',
+  },
+  bottomRow: {
+    flexDirection: 'row',
+  },
+});
+`;
+
+const TOKENS = `import { StyleSheet, Text, View } from 'react-native';
+import { colors } from './tokens';
+
+export function Pill({ label }: { label: string }) {
+  return (
+    <View style={styles.pill}>
+      <Text style={styles.text}>{label}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  pill: {
+    backgroundColor: colors.brand,
+    borderRadius: 999,
+  },
+  text: {
+    color: '#111827',
+  },
+});
+`;
+
+const HOOKED = `import { useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+
+export function Counter() {
+  const [count] = useState(0);
+  return (
+    <View style={styles.box}>
+      <Text style={styles.text}>{count}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  box: {
+    padding: 8,
+    backgroundColor: '#FFFFFF',
+  },
+  text: {
+    color: '#111827',
+  },
+});
+`;
+
+const cleanup: Array<() => void> = [];
+
+afterEach(() => {
+  for (const fn of cleanup.splice(0).reverse()) fn();
+});
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', ['-C', cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
+    encoding: 'utf8',
+  });
+}
+
+function makeRepo(): string {
+  const root = mkdtempSync(join(tmpdir(), 'swipe-adjust-'));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'src/components'), { recursive: true });
+  writeFileSync(join(root, 'src/components/Card.tsx'), CARD);
+  writeFileSync(join(root, 'src/components/Pill.tsx'), TOKENS);
+  writeFileSync(join(root, 'src/components/Counter.tsx'), HOOKED);
+  git(root, 'init', '-q');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'initial');
+  return root;
+}
+
+type StartOptions = { ask?: AskFn };
+
+async function start(root: string, options: StartOptions = {}) {
+  const server = createSwipeServer({
+    root,
+    ask: options.ask ?? (() => Promise.resolve('')),
+    pollTimeoutMs: 50,
+  });
+  cleanup.push(() => server.close());
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address() as AddressInfo;
+  return { base: `http://127.0.0.1:${address.port}`, root };
+}
+
+async function post(base: string, path: string, body: unknown) {
+  return fetch(`${base}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+const CARD_BASE = {
+  relativeFile: 'src/components/Card.tsx',
+  name: 'Card',
+  signature: '',
+  allowedImports: ['react-native'],
+};
+
+describe('adjust inspect', () => {
+  it('returns the style and reorder model for a component', async () => {
+    const root = makeRepo();
+    const { base } = await start(root);
+    const response = await post(base, '/adjust/inspect', {
+      relativeFile: 'src/components/Card.tsx',
+      name: 'Card',
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { model: unknown };
+    expect(body.model).toEqual(analyzeComponent(CARD, 'Card'));
+  });
+
+  it('rejects malformed bodies, paths outside the root and missing files', async () => {
+    const root = makeRepo();
+    const { base } = await start(root);
+    expect((await post(base, '/adjust/inspect', { relativeFile: 4, name: 'Card' })).status).toBe(400);
+    expect((await post(base, '/adjust/inspect', { relativeFile: '../outside.tsx', name: 'Card' })).status).toBe(400);
+    expect((await post(base, '/adjust/inspect', { relativeFile: 'src/components/Nope.tsx', name: 'Nope' })).status).toBe(404);
+  });
+});
+
+describe('adjust preview', () => {
+  it('applies literal style changes deterministically and returns compiled code', async () => {
+    const root = makeRepo();
+    const { base } = await start(root);
+    const changes = [
+      { kind: 'style', styleName: 'card', property: 'backgroundColor', value: '#FDE68A' },
+      { kind: 'style', styleName: 'card', property: 'padding', value: 24 },
+      { kind: 'style', styleName: 'card', property: 'width', value: 320 },
+      { kind: 'reorder', order: [2, 0, 1] },
+    ];
+    const response = await post(base, '/adjust/preview', { ...CARD_BASE, changes });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      ok: boolean;
+      baseSource: string;
+      source: string;
+      code: string | null;
+      applied: unknown[];
+      unsupported: unknown[];
+    };
+    expect(body.ok).toBe(true);
+    expect(body.baseSource).toBe(CARD);
+    expect(body.applied).toEqual(changes);
+    expect(body.unsupported).toEqual([]);
+    expect(body.source).toContain("backgroundColor: '#FDE68A',");
+    expect(body.source).toContain('padding: 24,');
+    expect(body.source).toContain('width: 320,');
+    expect(body.source.indexOf('<View style={styles.bottomRow}>')).toBeLessThan(
+      body.source.indexOf('<View style={styles.topRow}>'),
+    );
+    expect(body.code).toContain('react-native');
+    expect(readFileSync(join(root, 'src/components/Card.tsx'), 'utf8')).toBe(CARD);
+  });
+
+  it('reports unsupported changes alongside the ones it could preview', async () => {
+    const root = makeRepo();
+    const { base } = await start(root);
+    const response = await post(base, '/adjust/preview', {
+      relativeFile: 'src/components/Pill.tsx',
+      name: 'Pill',
+      signature: '',
+      allowedImports: ['react-native', './tokens'],
+      changes: [
+        { kind: 'style', styleName: 'pill', property: 'backgroundColor', value: '#FF5A1F' },
+        { kind: 'style', styleName: 'pill', property: 'borderRadius', value: 12 },
+      ],
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      ok: boolean;
+      source: string;
+      code: string | null;
+      applied: unknown[];
+      unsupported: Array<{ change: unknown; reason: string }>;
+    };
+    expect(body.ok).toBe(true);
+    expect(body.applied).toEqual([{ kind: 'style', styleName: 'pill', property: 'borderRadius', value: 12 }]);
+    expect(body.unsupported).toHaveLength(1);
+    expect(body.unsupported[0].reason).toMatch(/not a literal/);
+    expect(body.source).toContain('backgroundColor: colors.brand,');
+    expect(body.code).not.toBeNull();
+  });
+
+  it('returns ok false when nothing can be previewed deterministically', async () => {
+    const root = makeRepo();
+    const { base } = await start(root);
+    const response = await post(base, '/adjust/preview', {
+      relativeFile: 'src/components/Pill.tsx',
+      name: 'Pill',
+      signature: '',
+      allowedImports: ['react-native', './tokens'],
+      changes: [{ kind: 'style', styleName: 'pill', property: 'backgroundColor', value: '#FF5A1F' }],
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      ok: boolean;
+      baseSource: string;
+      source: string;
+      code: string | null;
+      applied: unknown[];
+      unsupported: unknown[];
+    };
+    expect(body.ok).toBe(false);
+    expect(body.code).toBeNull();
+    expect(body.baseSource).toBe(TOKENS);
+    expect(body.applied).toEqual([]);
+    expect(body.unsupported).toHaveLength(1);
+  });
+
+  it('rejects an edit that fails the same checks as versions', async () => {
+    const root = makeRepo();
+    const { base } = await start(root);
+    const response = await post(base, '/adjust/preview', {
+      relativeFile: 'src/components/Counter.tsx',
+      name: 'Counter',
+      signature: '',
+      allowedImports: ['react', 'react-native'],
+      changes: [{ kind: 'style', styleName: 'box', property: 'padding', value: 4 }],
+    });
+    expect(response.status).toBe(422);
+    const body = (await response.json()) as { error: string };
+    expect(body.error).toMatch(/hook signature mismatch/);
+  });
+
+  it('rejects malformed change lists', async () => {
+    const root = makeRepo();
+    const { base } = await start(root);
+    expect((await post(base, '/adjust/preview', { ...CARD_BASE, changes: 'nope' })).status).toBe(400);
+    expect(
+      (await post(base, '/adjust/preview', { ...CARD_BASE, changes: [{ kind: 'style', styleName: 'card' }] })).status,
+    ).toBe(400);
+    expect(
+      (await post(base, '/adjust/preview', { ...CARD_BASE, changes: [{ kind: 'reorder', order: 'x' }] })).status,
+    ).toBe(400);
+    expect(
+      (await post(base, '/adjust/preview', { ...CARD_BASE, changes: [{ kind: 'other' }] })).status,
+    ).toBe(400);
+  });
+});
+
+describe('adjust keep', () => {
+  it('writes literal changes with the deterministic AST edit and returns the diff', async () => {
+    const root = makeRepo();
+    const askCalls: string[] = [];
+    const { base } = await start(root, {
+      ask: (prompt) => {
+        askCalls.push(prompt);
+        return Promise.resolve('');
+      },
+    });
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    cleanup.push(() => log.mockRestore());
+
+    const changes = [
+      { kind: 'style', styleName: 'card', property: 'backgroundColor', value: '#FDE68A' },
+      { kind: 'style', styleName: 'card', property: 'width', value: 320 },
+      { kind: 'reorder', order: [2, 0, 1] },
+    ];
+    const response = await post(base, '/adjust/keep', { ...CARD_BASE, changes, baseSource: CARD });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { file: string; diff: string; method: string };
+    expect(body.file).toBe('src/components/Card.tsx');
+    expect(body.method).toBe('ast');
+    expect(body.diff).toContain("+    backgroundColor: '#FDE68A',");
+    expect(body.diff).toContain('+    width: 320,');
+    expect(body.diff).not.toContain('Pill.tsx');
+    expect(askCalls).toEqual([]);
+    const written = readFileSync(join(root, 'src/components/Card.tsx'), 'utf8');
+    expect(written.endsWith('\n')).toBe(true);
+    expect(git(root, 'diff', '--name-only').trim()).toBe('src/components/Card.tsx');
+    const printed = log.mock.calls.map((call) => call.map(String).join(' ')).join('\n');
+    expect(printed).toContain(body.diff);
+  });
+
+  it('refuses to write when the file changed since the preview', async () => {
+    const root = makeRepo();
+    const { base } = await start(root);
+    const response = await post(base, '/adjust/keep', {
+      ...CARD_BASE,
+      changes: [{ kind: 'style', styleName: 'card', property: 'padding', value: 24 }],
+      baseSource: `${CARD}// edited\n`,
+    });
+    expect(response.status).toBe(409);
+    expect(readFileSync(join(root, 'src/components/Card.tsx'), 'utf8')).toBe(CARD);
+  });
+
+  it('asks Nexus once with the exact values when a value is not a literal and writes the reply', async () => {
+    const root = makeRepo();
+    const askCalls: Array<{ prompt: string; direction: string }> = [];
+    const edited = TOKENS.replace('backgroundColor: colors.brand,', "backgroundColor: '#FF5A1F',");
+    const { base } = await start(root, {
+      ask: (prompt, direction) => {
+        askCalls.push({ prompt, direction });
+        return Promise.resolve(`\`\`\`tsx\n${edited}\`\`\``);
+      },
+    });
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    cleanup.push(() => log.mockRestore());
+
+    const changes = [
+      { kind: 'style', styleName: 'pill', property: 'backgroundColor', value: '#FF5A1F' },
+      { kind: 'style', styleName: 'pill', property: 'borderRadius', value: 12 },
+    ];
+    const response = await post(base, '/adjust/keep', {
+      relativeFile: 'src/components/Pill.tsx',
+      name: 'Pill',
+      signature: '',
+      allowedImports: ['react-native', './tokens'],
+      changes,
+      baseSource: TOKENS,
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { file: string; diff: string; method: string };
+    expect(body.method).toBe('nexus');
+    expect(askCalls).toHaveLength(1);
+    expect(askCalls[0].direction).toBe('adjust');
+    expect(askCalls[0].prompt).toContain("styles.pill.backgroundColor = '#FF5A1F'");
+    expect(askCalls[0].prompt).not.toContain('styles.pill.borderRadius');
+    expect(askCalls[0].prompt).toContain('borderRadius: 12,');
+    expect(body.diff).toContain("+    backgroundColor: '#FF5A1F',");
+    expect(readFileSync(join(root, 'src/components/Pill.tsx'), 'utf8')).toBe(edited);
+  });
+
+  it('rejects a Nexus reply that fails the version checks without writing', async () => {
+    const root = makeRepo();
+    const { base } = await start(root, {
+      ask: () =>
+        Promise.resolve(
+          "import { View } from 'expo-linear-gradient';\nexport function Pill() { return <View />; }\n",
+        ),
+    });
+    const response = await post(base, '/adjust/keep', {
+      relativeFile: 'src/components/Pill.tsx',
+      name: 'Pill',
+      signature: '',
+      allowedImports: ['react-native', './tokens'],
+      changes: [{ kind: 'style', styleName: 'pill', property: 'backgroundColor', value: '#FF5A1F' }],
+      baseSource: TOKENS,
+    });
+    expect(response.status).toBe(422);
+    const body = (await response.json()) as { error: string };
+    expect(body.error).toMatch(/import not allowed/);
+    expect(readFileSync(join(root, 'src/components/Pill.tsx'), 'utf8')).toBe(TOKENS);
+  });
+
+  it('rejects a malformed keep body', async () => {
+    const root = makeRepo();
+    const { base } = await start(root);
+    expect((await post(base, '/adjust/keep', { relativeFile: 'src/components/Card.tsx', name: 'Card' })).status).toBe(400);
+  });
+});

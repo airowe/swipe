@@ -6,6 +6,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { askNexus, type NexusImage } from './nexus';
 import { startRedesignJob, type AskFn, type RedesignJob, type RedesignRequest } from './redesign';
+import { analyzeComponent, applyChanges, buildAdjustPrompt } from './adjust';
+import { extractCode, validateVersion } from './extract';
+import type { AdjustChange } from '../../shared/adjust';
 import {
   transcribeAudio,
   TranscribeError,
@@ -68,6 +71,80 @@ async function gitDiff(root: string, relativeFile: string): Promise<string> {
   } catch {
     return '';
   }
+}
+
+type AdjustBaseRequest = {
+  relativeFile: string;
+  name: string;
+  signature: string;
+  allowedImports: string[];
+  changes: AdjustChange[];
+  baseSource?: string;
+};
+
+function parseAdjustInspect(body: unknown): { relativeFile: string; name: string } | string {
+  if (typeof body !== 'object' || body === null) return 'body must be a JSON object';
+  const record = body as Record<string, unknown>;
+  if (typeof record.relativeFile !== 'string' || !record.relativeFile) return 'relativeFile must be a string';
+  if (typeof record.name !== 'string' || !record.name) return 'name must be a string';
+  return { relativeFile: record.relativeFile, name: record.name };
+}
+
+function parseAdjustChanges(value: unknown): AdjustChange[] | string {
+  if (!Array.isArray(value)) return 'changes must be an array';
+  const changes: AdjustChange[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null) return 'changes entries must be objects';
+    const record = entry as Record<string, unknown>;
+    if (record.kind === 'style') {
+      if (typeof record.styleName !== 'string' || !record.styleName) return 'styleName must be a string';
+      if (typeof record.property !== 'string' || !record.property) return 'property must be a string';
+      if (typeof record.value !== 'string' && typeof record.value !== 'number') {
+        return 'value must be a string or number';
+      }
+      changes.push({
+        kind: 'style',
+        styleName: record.styleName,
+        property: record.property,
+        value: record.value,
+      });
+    } else if (record.kind === 'reorder') {
+      if (
+        !Array.isArray(record.order) ||
+        !record.order.every((value) => typeof value === 'number' && Number.isInteger(value))
+      ) {
+        return 'order must be an array of integers';
+      }
+      changes.push({ kind: 'reorder', order: record.order as number[] });
+    } else {
+      return 'change kind must be style or reorder';
+    }
+  }
+  return changes;
+}
+
+function parseAdjustRequest(body: unknown): AdjustBaseRequest | string {
+  if (typeof body !== 'object' || body === null) return 'body must be a JSON object';
+  const record = body as Record<string, unknown>;
+  if (typeof record.relativeFile !== 'string' || !record.relativeFile) return 'relativeFile must be a string';
+  if (typeof record.name !== 'string' || !record.name) return 'name must be a string';
+  if (typeof record.signature !== 'string') return 'signature must be a string';
+  if (!Array.isArray(record.allowedImports) || !record.allowedImports.every((item) => typeof item === 'string')) {
+    return 'allowedImports must contain strings';
+  }
+  const changes = parseAdjustChanges(record.changes);
+  if (typeof changes === 'string') return changes;
+  if (record.baseSource !== undefined && typeof record.baseSource !== 'string') {
+    return 'baseSource must be a string';
+  }
+  return {
+    relativeFile: record.relativeFile,
+    name: record.name,
+    signature: record.signature,
+    allowedImports: record.allowedImports as string[],
+    changes,
+    ...(typeof record.baseSource === 'string' ? { baseSource: record.baseSource } : {}),
+  };
 }
 
 function parseKeepRequest(body: unknown): { jobId: string; versionIndex: number } | string {
@@ -284,6 +361,174 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     sendJson(res, 200, { file: entry.request.relativeFile, diff });
   };
 
+  const handleAdjustInspect = async (req: IncomingMessage, res: ServerResponse) => {
+    let body: unknown;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { error: `invalid JSON: ${(error as Error).message}` });
+      return;
+    }
+    const parsed = parseAdjustInspect(body);
+    if (typeof parsed === 'string') {
+      sendJson(res, 400, { error: parsed });
+      return;
+    }
+    const target = resolveInsideRoot(root, parsed.relativeFile);
+    if (!target) {
+      sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
+      return;
+    }
+    let source: string;
+    try {
+      source = await readFile(target, 'utf8');
+    } catch {
+      sendJson(res, 404, { error: `source file not found: ${parsed.relativeFile}` });
+      return;
+    }
+    sendJson(res, 200, { model: analyzeComponent(source, parsed.name) });
+  };
+
+  const handleAdjustPreview = async (req: IncomingMessage, res: ServerResponse) => {
+    let body: unknown;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { error: `invalid JSON: ${(error as Error).message}` });
+      return;
+    }
+    const request = parseAdjustRequest(body);
+    if (typeof request === 'string') {
+      sendJson(res, 400, { error: request });
+      return;
+    }
+    const target = resolveInsideRoot(root, request.relativeFile);
+    if (!target) {
+      sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
+      return;
+    }
+    let source: string;
+    try {
+      source = await readFile(target, 'utf8');
+    } catch {
+      sendJson(res, 404, { error: `source file not found: ${request.relativeFile}` });
+      return;
+    }
+    const result = applyChanges(source, request.name, request.changes);
+    if (result.applied.length === 0) {
+      sendJson(res, 200, {
+        ok: false,
+        baseSource: source,
+        source,
+        code: null,
+        applied: result.applied,
+        unsupported: result.unsupported,
+      });
+      return;
+    }
+    const check = validateVersion({
+      code: result.source,
+      name: request.name,
+      allowedImports: request.allowedImports,
+      expectedSignature: request.signature,
+      filename: request.relativeFile,
+    });
+    if (!check.ok) {
+      sendJson(res, 422, { error: `edit failed checks: ${check.reason}` });
+      return;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      baseSource: source,
+      source: result.source,
+      code: check.compiled,
+      applied: result.applied,
+      unsupported: result.unsupported,
+    });
+  };
+
+  const handleAdjustKeep = async (req: IncomingMessage, res: ServerResponse) => {
+    let body: unknown;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { error: `invalid JSON: ${(error as Error).message}` });
+      return;
+    }
+    const request = parseAdjustRequest(body);
+    if (typeof request === 'string') {
+      sendJson(res, 400, { error: request });
+      return;
+    }
+    const target = resolveInsideRoot(root, request.relativeFile);
+    if (!target) {
+      sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
+      return;
+    }
+    let source: string;
+    try {
+      source = await readFile(target, 'utf8');
+    } catch {
+      sendJson(res, 404, { error: `source file not found: ${request.relativeFile}` });
+      return;
+    }
+    if (request.baseSource !== undefined && source !== request.baseSource) {
+      sendJson(res, 409, { error: `${request.relativeFile} changed since the preview` });
+      return;
+    }
+    const deterministic = applyChanges(source, request.name, request.changes);
+    let finalSource = deterministic.source;
+    let method: 'ast' | 'nexus' = 'ast';
+    if (deterministic.unsupported.length > 0) {
+      method = 'nexus';
+      const prompt = buildAdjustPrompt({
+        name: request.name,
+        source: finalSource,
+        changes: deterministic.unsupported.map((entry) => entry.change),
+        signature: request.signature,
+        allowedImports: request.allowedImports,
+      });
+      let reply: string;
+      try {
+        reply = await ask(prompt, 'adjust');
+      } catch (error) {
+        sendJson(res, 502, { error: `Nexus request failed: ${(error as Error).message}` });
+        return;
+      }
+      const code = extractCode(reply);
+      const check = validateVersion({
+        code,
+        name: request.name,
+        allowedImports: request.allowedImports,
+        expectedSignature: request.signature,
+        filename: request.relativeFile,
+      });
+      if (!check.ok) {
+        sendJson(res, 422, { error: `Nexus edit failed checks: ${check.reason}` });
+        return;
+      }
+      finalSource = check.source;
+    } else {
+      const check = validateVersion({
+        code: finalSource,
+        name: request.name,
+        allowedImports: request.allowedImports,
+        expectedSignature: request.signature,
+        filename: request.relativeFile,
+      });
+      if (!check.ok) {
+        sendJson(res, 422, { error: `edit failed checks: ${check.reason}` });
+        return;
+      }
+      finalSource = check.source;
+    }
+    const content = finalSource.endsWith('\n') ? finalSource : `${finalSource}\n`;
+    await writeFile(target, content, 'utf8');
+    const diff = await gitDiff(root, request.relativeFile);
+    if (diff) console.log(diff);
+    sendJson(res, 200, { file: request.relativeFile, diff, method });
+  };
+
   const handleTranscribe = async (req: IncomingMessage, res: ServerResponse) => {
     const contentType = (req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
     const format = AUDIO_TYPES[contentType];
@@ -400,6 +645,18 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         }
         if (req.method === 'POST' && url.pathname === '/keep') {
           await handleKeep(req, res);
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/adjust/inspect') {
+          await handleAdjustInspect(req, res);
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/adjust/preview') {
+          await handleAdjustPreview(req, res);
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/adjust/keep') {
+          await handleAdjustKeep(req, res);
           return;
         }
         if (req.method === 'POST' && url.pathname === '/transcribe') {

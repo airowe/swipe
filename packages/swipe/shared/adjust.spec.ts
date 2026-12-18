@@ -1,0 +1,160 @@
+import { describe, expect, it } from 'bun:test';
+import {
+  buildAdjustChanges,
+  dragTargetIndex,
+  hasAdjustChanges,
+  initialAdjustValues,
+  isPermutation,
+  isReorderIdentity,
+  normalizeHex,
+  reorderList,
+  type AdjustModel,
+  type AdjustValues,
+} from './adjust';
+
+const MODEL: AdjustModel = {
+  colors: [
+    {
+      id: 'background:#FFFFFF',
+      role: 'background',
+      value: '#FFFFFF',
+      display: '#FFFFFF',
+      literal: true,
+      targets: [{ styleName: 'card', property: 'backgroundColor' }],
+    },
+    {
+      id: 'text:#111827',
+      role: 'text',
+      value: '#111827',
+      display: '#111827',
+      literal: true,
+      targets: [
+        { styleName: 'name', property: 'color' },
+        { styleName: 'price', property: 'color' },
+      ],
+    },
+  ],
+  spacingSupported: true,
+  padding: { styleName: 'card', property: 'padding', value: 16, literal: true },
+  gap: { styleName: 'card', property: 'gap', value: 10, literal: true },
+  radius: { styleName: 'card', property: 'borderRadius', value: 12, literal: true },
+  width: { styleName: 'card', property: 'width', value: null, literal: true },
+  height: { styleName: 'card', property: 'height', value: null, literal: true },
+  reorder: {
+    reorderable: true,
+    children: [
+      { index: 0, label: 'View · topRow' },
+      { index: 1, label: 'Text · blurb' },
+      { index: 2, label: 'View · bottomRow' },
+    ],
+  },
+};
+
+function values(overrides: Partial<AdjustValues> = {}): AdjustValues {
+  return { ...initialAdjustValues(), ...overrides };
+}
+
+describe('normalizeHex', () => {
+  it('normalizes #rrggbb and #rgb to uppercase six-digit hex', () => {
+    expect(normalizeHex('#ffffff')).toBe('#FFFFFF');
+    expect(normalizeHex(' #Fde68A ')).toBe('#FDE68A');
+    expect(normalizeHex('#abc')).toBe('#AABBCC');
+  });
+
+  it('returns null for values that are not hex colors', () => {
+    expect(normalizeHex(null)).toBeNull();
+    expect(normalizeHex('white')).toBeNull();
+    expect(normalizeHex('rgba(0,0,0,0.5)')).toBeNull();
+    expect(normalizeHex('#12345')).toBeNull();
+  });
+});
+
+describe('buildAdjustChanges', () => {
+  it('returns no changes for initial values', () => {
+    expect(buildAdjustChanges(MODEL, initialAdjustValues())).toEqual([]);
+    expect(hasAdjustChanges([])).toBe(false);
+  });
+
+  it('emits a style change for every target of a changed color', () => {
+    expect(buildAdjustChanges(MODEL, values({ colors: { 'background:#FFFFFF': '#fde68a' } }))).toEqual([
+      { kind: 'style', styleName: 'card', property: 'backgroundColor', value: '#FDE68A' },
+    ]);
+    expect(buildAdjustChanges(MODEL, values({ colors: { 'text:#111827': '#0F766E' } }))).toEqual([
+      { kind: 'style', styleName: 'name', property: 'color', value: '#0F766E' },
+      { kind: 'style', styleName: 'price', property: 'color', value: '#0F766E' },
+    ]);
+  });
+
+  it('ignores a color that matches the model value in any case', () => {
+    expect(buildAdjustChanges(MODEL, values({ colors: { 'background:#FFFFFF': '#ffffff' } }))).toEqual([]);
+  });
+
+  it('emits numeric style changes only when the value differs from the model', () => {
+    expect(buildAdjustChanges(MODEL, values({ padding: 16, gap: 10, radius: 12 }))).toEqual([]);
+    expect(
+      buildAdjustChanges(MODEL, values({ padding: 24, gap: 0, radius: 0, width: 320, height: 180 })),
+    ).toEqual([
+      { kind: 'style', styleName: 'card', property: 'padding', value: 24 },
+      { kind: 'style', styleName: 'card', property: 'gap', value: 0 },
+      { kind: 'style', styleName: 'card', property: 'borderRadius', value: 0 },
+      { kind: 'style', styleName: 'card', property: 'width', value: 320 },
+      { kind: 'style', styleName: 'card', property: 'height', value: 180 },
+    ]);
+  });
+
+  it('skips spacing values when the model has no control for them', () => {
+    const model: AdjustModel = { ...MODEL, spacingSupported: false, padding: null, gap: null, radius: null, width: null, height: null };
+    expect(buildAdjustChanges(model, values({ padding: 24, gap: 4, radius: 8, width: 100 }))).toEqual([]);
+  });
+
+  it('emits a reorder change only for a real permutation', () => {
+    expect(buildAdjustChanges(MODEL, values({ order: [0, 1, 2] }))).toEqual([]);
+    expect(buildAdjustChanges(MODEL, values({ order: [2, 0, 1] }))).toEqual([
+      { kind: 'reorder', order: [2, 0, 1] },
+    ]);
+    expect(buildAdjustChanges(MODEL, values({ order: [0, 0, 1] }))).toEqual([]);
+  });
+
+  it('skips reorder when the component does not support it', () => {
+    const model: AdjustModel = {
+      ...MODEL,
+      reorder: { reorderable: false, reason: 'Reordering isn\'t supported here.' },
+    };
+    expect(buildAdjustChanges(model, values({ order: [1, 0, 2] }))).toEqual([]);
+  });
+
+  it('combines color, size and reorder changes in a stable order', () => {
+    const changes = buildAdjustChanges(
+      MODEL,
+      values({ colors: { 'background:#FFFFFF': '#000000' }, radius: 4, order: [1, 2, 0] }),
+    );
+    expect(changes.map((change) => change.kind)).toEqual(['style', 'style', 'reorder']);
+  });
+});
+
+describe('reorder helpers', () => {
+  it('reorders a list by moving one item to a new index', () => {
+    expect(reorderList(['a', 'b', 'c', 'd'], 0, 2)).toEqual(['b', 'c', 'a', 'd']);
+    expect(reorderList(['a', 'b', 'c', 'd'], 3, 1)).toEqual(['a', 'd', 'b', 'c']);
+    expect(reorderList(['a', 'b'], 0, 9)).toEqual(['a', 'b']);
+    expect(reorderList(['a', 'b'], -1, 1)).toEqual(['a', 'b']);
+  });
+
+  it('maps a vertical drag distance to a target index clamped to the list', () => {
+    expect(dragTargetIndex(0, 0, 40, 3)).toBe(0);
+    expect(dragTargetIndex(0, 45, 40, 3)).toBe(1);
+    expect(dragTargetIndex(0, 95, 40, 3)).toBe(2);
+    expect(dragTargetIndex(0, 400, 40, 3)).toBe(2);
+    expect(dragTargetIndex(2, -90, 40, 3)).toBe(0);
+    expect(dragTargetIndex(1, -5, 40, 3)).toBe(1);
+  });
+
+  it('recognizes the identity order and valid permutations', () => {
+    expect(isReorderIdentity([0, 1, 2])).toBe(true);
+    expect(isReorderIdentity([1, 0, 2])).toBe(false);
+    expect(isPermutation([2, 0, 1], 3)).toBe(true);
+    expect(isPermutation([0, 1], 3)).toBe(false);
+    expect(isPermutation([0, 0, 1], 3)).toBe(false);
+    expect(isPermutation([0, 1, 3], 3)).toBe(false);
+  });
+});
