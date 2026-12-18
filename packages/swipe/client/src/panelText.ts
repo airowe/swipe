@@ -25,5 +25,5 @@ export function warmingText(warm: number, total: number): string {
 
 export function showRetry(state: PreviewState): boolean {
   if (state.status === 'error') return true;
-  return state.status === 'ready' && state.versions.length === 0;
+  return state.status === 'ready' && state.versions.length === 0 && !state.question;
 }

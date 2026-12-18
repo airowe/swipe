@@ -54,8 +54,8 @@ More screenshots from each build stage are in [`docs/`](docs).
 5. In the app:
    1. Add a product (tap `+`), set the quantity to 2 and type a gift note.
    2. Tap **Swipe** (bottom right), then tap the plain product card. It highlights and shows `ProductCard` and `src/components/ProductCard.tsx`.
-   3. Type "plain and cramped, make me want to buy it" and press **Send**.
-   4. Versions appear as they finish. Swipe left or right on the Swipe bar to move between them. Quantity and note stay put.
+   3. In the chat box at the top, type "plain and cramped, make me want to buy it" and press **Send**. The agent replies with a one-line plan and four versions. To use a reference picture, tap **Photo** or **Camera** first; the image is downscaled on the phone and attached to the message. The attached image is also drawn semi-transparently over the selected component, fitted to its width, with an opacity slider and a **Hide overlay / Show overlay** toggle. **Match this** sends the image as the reference for four versions.
+   4. Versions appear as they finish. Swipe left or right on the Swipe bar to move between them. Quantity and note stay put. Send follow-up messages in the chat strip above the bar — for example `like 2 but darker` refers to the second version shown. If the request is truly unclear the agent asks one question in the chat instead of drawing versions.
    5. Tap **Keep**. The file changes on disk, the diff appears in the app and in the server terminal, and the app still shows quantity 2 and the note. **Discard** restores the original and leaves the file untouched.
 
 ### On a phone (LAN mode)
@@ -66,7 +66,7 @@ The server stays on `127.0.0.1` by default. To use Swipe from a real phone on th
 npm run server:phone
 ```
 
-LAN mode listens on `0.0.0.0:4318`, creates a new random token at every start, writes it to `.swipe-token` (gitignored) and prints the Mac's LAN address. Every request — health, redesign, polling and Keep — must send that token or the server answers 401.
+LAN mode listens on `0.0.0.0:4318`, creates a new random token at every start, writes it to `.swipe-token` (gitignored) and prints the Mac's LAN address. Every request — health, redesign, polling and Keep — must send that token or the server answers 401. Metro serves that token to any device on the same network at `/swipe-token`, so the token keeps stray devices out of the server but is not a secret from your LAN: use LAN mode only on a Wi-Fi network you trust.
 
 Start Metro in LAN mode in a second terminal:
 
@@ -89,14 +89,14 @@ npm run typecheck # TypeScript across all workspaces
 Three parts in one npm-workspaces repo, plus the example app:
 
 - **`packages/swipe/babel`** — a development-only Babel plugin. It wraps each exported component with `__swipeWrap` and records its id, file path, export name, imported modules and a normalised hook signature (computed at build time, because Hermes does not keep function source).
-- **`packages/swipe/client`** — the in-app button, tap overlay, prompt panel, swipe bar and stable host component.
+- **`packages/swipe/client`** — the in-app button, tap overlay, chat panel with reference-image overlay and opacity slider, swipe bar and stable host component.
 - **`packages/swipe/server`** — a local Node process that reads the source file, asks Nexus for four versions in parallel, validates and streams them, and writes the kept one.
 - **`example/`** — the Swipe Shop demo app.
 
 The flow:
 
 1. **Tap to component.** `getInspectorDataForViewAtPoint` returns the tapped view. The client walks up React's internal fiber tree to the nearest Swipe host, which knows its file path, name and imports.
-2. **Ask for four versions.** The server reads the file, builds four prompts (Bold and high-contrast, Warm and editorial, Playful and compact, Minimal and premium) and sends them to warm `claude` workers in parallel.
+2. **Plan, then ask for four versions.** The server reads the file and sends a plan prompt plus four version prompts (Bold and high-contrast, Warm and editorial, Playful and compact, Minimal and premium) to warm `claude` workers in parallel. The plan call returns either a one-line plan or — only when the request is truly unclear — a single clarifying question instead of versions. Chat history and the numbered versions currently shown are included in the prompts, so a follow-up like "like 2 but darker" builds on that version's code. An attached image is sent to Nexus as a base64 image block with the plan call and all four version calls. The phone downscales the image to at most 1280 px on its longest side and compresses it as JPEG (quality 0.7 down to 0.3) until it is under 1.5 MB; the server rejects images over 4 MB decoded or of an unsupported type.
 3. **Check each version.** Before a version is offered it must parse, compile, import only modules the original file already imports (plus `react` and `react-native`), export the same component name and keep the same hook signature. The app also test-renders each version offscreen and drops any that throw, without showing the red error screen.
 4. **Stream and swap.** Versions are streamed over long-poll as they finish. The app evaluates the compiled code in memory and swaps it into a stable host component keyed by the hook signature, so React state survives when the hooks match. State is kept across all four versions in the demo. The swipe bar shows the counter, the direction name and the time to the first version. While versions are showing, the top panel and the selection highlight are hidden, and if the swipe bar would cover the selected component the Swipe package scrolls its nearest scroll view to bring it into view.
 5. **Keep or Discard.** Keep asks the server to write the chosen version's raw TSX to the original file, but only if the file is unchanged since the versions were made. The server returns `git diff` for the file, prints it, and the app shows it. Metro hot-reloads the file and the app keeps its state. Discard only restores the original in memory.
@@ -172,12 +172,14 @@ All 20 calls were answered by `deepseek-v4p1-flash-1214-ultrafast`. First versio
 ## Known limits
 
 - **Real iPhone tested through the full flow, not every component.** The ProductCard flow (Send, swiping, More like this, Keep) and the five-request measurement were run on an iPhone 16 Pro in Expo Go with LAN mode and the token; other components were checked on the simulator. A physical phone needs `npm run server:phone` and `npx expo start --lan` on the same Wi-Fi.
+- **Chat, reference images, design overlay and Match this are untested on device.** They were checked on the iPhone 18 Pro simulator only, including the photo-library picker (not the camera). The ordered steps still to run on a real iPhone are in [`PHONE-TESTS.md`](PHONE-TESTS.md).
 - **Not tested on Android.** Android is out of scope.
 - **Development mode only.** Production builds are not supported; the Babel plugin turns itself off in production.
 - **Pinned stack.** Built against Expo SDK 58, React 19.3 and React Native 0.88.2. Tap-to-source and hiding the render error dialog rely on React Native internals and may break on other versions.
 - **Function components only**, one component at a time, no class components.
 - **Hooks must match.** A version keeps the original's hook signature. If they differ, the version is dropped (and state would reset if it were shown).
 - **Keep needs an unchanged file and git.** Keep refuses with HTTP 409 if the file changed since the versions were made. Without git the file is still written, but the diff is empty.
+- **Reference images are downscaled.** The phone sends at most 1280 px on the longest side, JPEG, under 1.5 MB; the server refuses images over 4 MB decoded (image/jpeg, png, webp or gif). The chat keeps the last messages in memory only; closing the panel starts a fresh chat.
 - **Requires `claude` and `nexus` on your `PATH`** with Nexus connected; the server shells out to `claude` for every version. Scripts use POSIX `VAR=value` syntax, so Windows is untested.
 - **Nexus latency is variable.** First versions are usually 2–4 s, but one session saw 23–30 s while Nexus itself was slow, and Nexus Auto sometimes picks `glm-5p3-flash` instead of `deepseek-v4p1-flash-1214-ultrafast`; those calls took 5–57 s.
 - **The example's Stage 1 checks** are hidden by default (`EXPO_PUBLIC_STAGE1_CHECKS=1` shows them) and cover tap-to-source only, not redesigns.

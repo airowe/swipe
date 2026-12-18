@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { buildPrompt, DIRECTIONS } from './prompt';
+import { buildPlanPrompt, buildPrompt, DIRECTIONS, parsePlanResponse } from './prompt';
 
 const baseInput = {
   name: 'ProductCard',
@@ -8,6 +8,35 @@ const baseInput = {
   allowedImports: ['react', 'react-native', './Badge'],
   signature: 'useState("")|useMemo(1)',
 };
+
+describe('parsePlanResponse', () => {
+  it('parses a plan JSON reply', () => {
+    expect(parsePlanResponse('{"type":"plan","text":"Warm up the card and enlarge the price"}')).toEqual({
+      type: 'plan',
+      text: 'Warm up the card and enlarge the price',
+    });
+  });
+
+  it('parses a question JSON reply wrapped in fences', () => {
+    expect(parsePlanResponse('```json\n{"type":"question","text":"Which product should look darker?"}\n```')).toEqual({
+      type: 'question',
+      text: 'Which product should look darker?',
+    });
+  });
+
+  it('falls back to the first line as a plan when the reply is not JSON', () => {
+    expect(parsePlanResponse('Make it warm.\nSecond line')).toEqual({ type: 'plan', text: 'Make it warm.' });
+  });
+});
+
+describe('buildPlanPrompt', () => {
+  it('asks for a one-line plan or a single clarifying question as JSON', () => {
+    const prompt = buildPlanPrompt({ ...baseInput, direction: '', history: [{ role: 'user', text: 'hi' }] });
+    expect(prompt).toContain('JSON');
+    expect(prompt).toMatch(/question/i);
+    expect(prompt).toContain('plain and cramped');
+  });
+});
 
 describe('buildPrompt', () => {
   it('includes the complaint, original source, allowed imports, hook signature and export name', () => {
@@ -38,6 +67,27 @@ export function ProductCard() { return <View><Text>current version</Text></View>
     expect(prompt).toContain(current);
     expect(prompt).not.toContain('export function ProductCard() { return <View />; }');
     expect(prompt).toMatch(/current version/i);
+  });
+
+  it('includes chat history and referenced version code', () => {
+    const prompt = buildPrompt({
+      ...baseInput,
+      direction: 'Warm',
+      baseSource: 'export function ProductCard() { return <View>current</View>; }',
+      history: [
+        { role: 'user', text: 'plain and cramped' },
+        { role: 'assistant', text: 'Add a warm card with a bigger price' },
+      ],
+      versions: [
+        { direction: 'Bold and high-contrast', source: 'export function ProductCard() { return <View>bold two</View>; }' },
+        { direction: 'Warm and editorial', source: 'export function ProductCard() { return <View>warm two</View>; }' },
+      ],
+      complaint: 'like 2 but darker',
+    });
+    expect(prompt).toContain('plain and cramped');
+    expect(prompt).toContain('Add a warm card with a bigger price');
+    expect(prompt).toContain('like 2 but darker');
+    expect(prompt).toContain('warm two');
   });
 
   it('asks for code only and names the four directions', () => {

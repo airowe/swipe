@@ -71,6 +71,26 @@ describe('createNexusPool', () => {
     pool.close();
   });
 
+  it('sends an attached image as an image block in the user message', async () => {
+    const fake = fakeClaudeSpawn();
+    const pool = createNexusPool({ cwd: '/project', size: 1, spawnFn: fake.spawnFn });
+    await pool.ready();
+    const written: string[] = [];
+    const child = fake.children[fake.children.length - 1];
+    child.stdin.on('data', (chunk: Buffer) => written.push(chunk.toString()));
+    await pool.ask('describe this', 'plan', { base64: 'aGVsbG8=', mimeType: 'image/jpeg' });
+    const message = written
+      .join('')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { message: { content: unknown[] } })[0];
+    expect(message.message.content).toEqual([
+      { type: 'text', text: 'describe this' },
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'aGVsbG8=' } },
+    ]);
+    pool.close();
+  });
+
   it('logs worker wait, Nexus response time and the answering model for each ask', async () => {
     const fake = fakeClaudeSpawn();
     const lines: string[] = [];

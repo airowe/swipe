@@ -16,10 +16,14 @@ export type PreviewState = {
   dropped: number;
   error: string | null;
   kept: KeptVersion | null;
+  plan: string | null;
+  question: string | null;
 };
 
 export type PreviewAction =
   | { type: 'start' }
+  | { type: 'plan'; plan: string }
+  | { type: 'question'; question: string }
   | { type: 'version'; jobId: string; version: VersionPayload; dropped: number }
   | { type: 'done'; jobId: string; dropped: number }
   | { type: 'drop' }
@@ -39,6 +43,8 @@ export const initialState: PreviewState = {
   dropped: 0,
   error: null,
   kept: null,
+  plan: null,
+  question: null,
 };
 
 function wrap(index: number, count: number): number {
@@ -49,6 +55,18 @@ export function previewReducer(state: PreviewState, action: PreviewAction): Prev
   switch (action.type) {
     case 'start':
       return { ...initialState, status: 'streaming' };
+    case 'plan':
+      return { ...state, plan: action.plan };
+    case 'question':
+      return {
+        ...state,
+        question: action.question,
+        plan: null,
+        versions: [],
+        selected: -1,
+        userMoved: false,
+        status: 'ready',
+      };
     case 'version': {
       if (state.status === 'kept') return state;
       const versions = [...state.versions, action.version];

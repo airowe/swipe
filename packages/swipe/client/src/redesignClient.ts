@@ -22,6 +22,23 @@ export type JobSnapshot = {
   versions: VersionPayload[];
   dropped: number;
   done: boolean;
+  plan?: string | null;
+  question?: string | null;
+};
+
+export type PromptHistoryEntry = {
+  role: 'user' | 'assistant';
+  text: string;
+};
+
+export type PromptVersion = {
+  direction: string;
+  source: string;
+};
+
+export type AttachedImage = {
+  base64: string;
+  mimeType: string;
 };
 
 export type RedesignStartInput = {
@@ -33,10 +50,15 @@ export type RedesignStartInput = {
   allowedImports: string[];
   complaint: string;
   baseSource?: string;
+  history?: PromptHistoryEntry[];
+  versions?: PromptVersion[];
+  image?: AttachedImage;
   token?: string;
 };
 
 export type StreamEvent =
+  | { type: 'plan'; jobId: string; plan: string }
+  | { type: 'question'; jobId: string; question: string }
   | { type: 'version'; jobId: string; version: VersionPayload; readyCount: number; dropped: number }
   | { type: 'done'; jobId: string; readyCount: number; dropped: number };
 
@@ -138,9 +160,19 @@ export async function* streamRedesign(
   const jobId = await startRedesign(input, fetchFn);
   let since = 0;
   let dropped = 0;
+  let planSeen = false;
+  let questionSeen = false;
   for (;;) {
     const snapshot = await pollRedesign(input.serverUrl, jobId, since, fetchFn, input.token);
     dropped = snapshot.dropped;
+    if (snapshot.plan && !planSeen) {
+      planSeen = true;
+      yield { type: 'plan', jobId, plan: snapshot.plan };
+    }
+    if (snapshot.question && !questionSeen) {
+      questionSeen = true;
+      yield { type: 'question', jobId, question: snapshot.question };
+    }
     for (const version of snapshot.versions) {
       since = Math.max(since, version.index + 1);
       yield { type: 'version', jobId, version, readyCount: since, dropped };

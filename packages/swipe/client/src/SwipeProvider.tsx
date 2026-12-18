@@ -24,6 +24,7 @@ import {
   metroOriginFromScriptUrl,
   serverUrlFromScriptUrl,
 } from './serverUrl';
+import type { ReferenceImage } from './referenceImage';
 import { scrollIntoView } from './scrollIntoView';
 import type { SwipeImpl, SwipeMeta } from './types';
 import { VersionProbe } from './VersionProbe';
@@ -55,9 +56,10 @@ type ProbeState = {
 type SwipeProviderProps = {
   children: ReactNode;
   serverUrl?: string;
+  pickImage?: (source: 'library' | 'camera') => Promise<ReferenceImage | null>;
 };
 
-export function SwipeProvider({ children, serverUrl: serverUrlProp }: SwipeProviderProps) {
+export function SwipeProvider({ children, serverUrl: serverUrlProp, pickImage }: SwipeProviderProps) {
   const [discovery] = useState(() => {
     const scriptUrl = currentScriptUrl();
     return {
@@ -201,6 +203,7 @@ export function SwipeProvider({ children, serverUrl: serverUrlProp }: SwipeProvi
           <RedesignPanel
             key={selection.meta.id}
             meta={selection.meta}
+            frame={selection.frame}
             serverUrl={serverUrl}
             metroOrigin={metroOrigin}
             onServerUrlChange={setServerUrl}
@@ -212,6 +215,7 @@ export function SwipeProvider({ children, serverUrl: serverUrlProp }: SwipeProvi
             onVersionsShowingChange={setVersionsShowing}
             onBarHeightChange={setBarHeight}
             onVersionShown={scrollSelectionIntoView}
+            pickImage={pickImage}
           />
         ) : null}
         {probe ? (

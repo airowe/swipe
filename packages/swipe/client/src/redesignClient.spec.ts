@@ -67,6 +67,49 @@ describe('redesign client', () => {
     expect(bodies[0]).not.toHaveProperty('serverUrl');
   });
 
+  it('sends history, referenced versions and an attached image', async () => {
+    const bodies: unknown[] = [];
+    const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return jsonResponse({ jobId: 'job-1' });
+    }) as typeof fetch;
+    await startRedesign(
+      {
+        ...input,
+        complaint: 'like 2 but darker',
+        history: [{ role: 'user', text: 'plain' }],
+        versions: [{ direction: 'Warm and editorial', source: 'export function Card() { return null; }' }],
+        image: { base64: 'aGVsbG8=', mimeType: 'image/jpeg' },
+      },
+      fetchFn,
+    );
+    expect(bodies[0]).toMatchObject({
+      complaint: 'like 2 but darker',
+      history: [{ role: 'user', text: 'plain' }],
+      versions: [{ direction: 'Warm and editorial' }],
+      image: { base64: 'aGVsbG8=', mimeType: 'image/jpeg' },
+    });
+  });
+
+  it('yields the plan and question events when the server sends them', async () => {
+    let poll = 0;
+    const fetchFn = (async (url: string | URL | Request) => {
+      const href = String(url);
+      if (href.endsWith('/redesign')) return jsonResponse({ jobId: 'job-1' });
+      poll += 1;
+      if (poll === 1) return jsonResponse({ versions: [], dropped: 0, done: false, plan: 'Make it warmer', question: null });
+      return jsonResponse({ versions: [], dropped: 0, done: true, plan: 'Make it warmer', question: 'Which part?' });
+    }) as typeof fetch;
+
+    const events = [];
+    for await (const event of streamRedesign(input, { fetchFn })) events.push(event);
+    expect(events).toMatchObject([
+      { type: 'plan', plan: 'Make it warmer' },
+      { type: 'question', question: 'Which part?' },
+      { type: 'done', readyCount: 0 },
+    ]);
+  });
+
   it('polls a job from a given version index', async () => {
     const urls: string[] = [];
     const fetchFn = (async (url: string | URL | Request) => {

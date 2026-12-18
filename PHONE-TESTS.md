@@ -1,0 +1,29 @@
+# Phone tests still to run
+
+Everything below has been verified on the iPhone 18 Pro simulator only and is
+**untested on device**. Run the steps in order on a real iPhone in Expo Go.
+
+## Setup
+
+1. On the Mac, run `npm run server:phone` (LAN mode) and `npx expo start --lan` in `example/`, on a Wi-Fi network you trust.
+2. Open the project in Expo Go on the phone (scan the QR code) and wait for **Swipe Shop** to load.
+3. Tap **Swipe**, tap a product card, and confirm the chat panel opens at the top with **Photo**, **Camera**, the text box and **Send**.
+
+## Chat
+
+4. Type `make it plain and cramped` and tap **Send**. Confirm a one-line plan appears in the chat and four versions appear with **first in X.Xs** in the swipe bar.
+5. Type `like 2 but darker` in the chat strip above the swipe bar and tap **Send**. Confirm the plan mentions version 2 and the versions are darker.
+6. Type a genuinely unclear request (for example `do something nice`) and confirm the agent replies with one question instead of four versions.
+7. Swipe through the versions and confirm **Keep** shows the diff sheet and writes `example/src/components/ProductCard.tsx`; then restore the file (`git checkout example/src/components/ProductCard.tsx`).
+
+## Image attach and design overlay
+
+8. Tap **Photo**, allow photo-library access, and pick an image. Confirm the thumbnail appears under **Reference image**, the overlay is drawn over the selected card fitted to its width, and it does not spill onto other cards.
+9. Drag the opacity slider and confirm the percentage and overlay opacity change; tap **Hide overlay** and **Show overlay** and confirm the overlay hides and returns.
+10. Tap **Camera**, allow camera access, take a photo, and confirm it attaches and shows as the reference image.
+11. Tap **Match this**. Confirm the plan mentions the reference image and four versions appear while the overlay stays visible for comparison.
+12. Remove the image with the × button and confirm the overlay disappears.
+
+## Timings with an image attached
+
+13. With an image attached, run 5 requests (one **Send** plus four **More like this** taps) on ProductCard. Record **first in X.Xs** from the swipe bar for each, and note the model for every Nexus call from the Mac server log (`[swipe] nexus <label>: ... model=<model>`). Add the table to the README.

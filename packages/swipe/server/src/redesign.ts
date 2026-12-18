@@ -1,5 +1,13 @@
 import { extractCode, validateVersion } from './extract';
-import { buildPrompt, DIRECTIONS } from './prompt';
+import type { NexusImage } from './nexus';
+import {
+  buildPlanPrompt,
+  buildPrompt,
+  DIRECTIONS,
+  parsePlanResponse,
+  type PromptHistoryEntry,
+  type PromptVersion,
+} from './prompt';
 
 export type RedesignRequest = {
   componentId: string;
@@ -9,6 +17,9 @@ export type RedesignRequest = {
   allowedImports: string[];
   complaint: string;
   baseSource?: string;
+  history?: PromptHistoryEntry[];
+  versions?: PromptVersion[];
+  image?: NexusImage;
 };
 
 export type VersionEvent = {
@@ -24,10 +35,12 @@ export type JobSnapshot = {
   versions: VersionEvent[];
   dropped: number;
   done: boolean;
+  plan: string | null;
+  question: string | null;
   error?: string;
 };
 
-export type AskFn = (prompt: string, direction: string) => Promise<string>;
+export type AskFn = (prompt: string, direction: string, image?: NexusImage) => Promise<string>;
 
 export type StartJobInput = {
   source: string;
@@ -57,24 +70,68 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
   const waiters = new Set<Waiter>();
   let dropped = 0;
   let done = false;
+  let plan: string | null = null;
+  let question: string | null = null;
+  let planDelivered = false;
+  let ignoreVersions = false;
   let resolveFinished!: () => void;
   const finished = new Promise<void>((resolve) => {
     resolveFinished = resolve;
   });
 
-  const snapshot = (): JobSnapshot => ({ versions: [...versions], dropped, done });
+  const snapshot = (): JobSnapshot => ({ versions: [...versions], dropped, done, plan, question });
+
+  const hasUnseenPlan = () => (plan !== null || question !== null) && !planDelivered;
 
   const notify = () => {
     for (const waiter of waiters) {
-      if (versions.length > waiter.since || done) {
+      if (versions.length > waiter.since || hasUnseenPlan() || done) {
         waiters.delete(waiter);
         clearTimeout(waiter.timer);
+        if (hasUnseenPlan()) planDelivered = true;
         waiter.resolve(snapshot());
       }
     }
   };
 
-  let remaining = directions.length;
+  let remaining = directions.length + 1;
+  const settleOne = () => {
+    remaining -= 1;
+    if (remaining === 0) {
+      done = true;
+      resolveFinished();
+    }
+    notify();
+  };
+
+  const planPrompt = buildPlanPrompt({
+    name: input.request.name,
+    source: input.source,
+    complaint: input.request.complaint,
+    allowedImports,
+    signature: input.request.signature,
+    baseSource: input.request.baseSource,
+    history: input.request.history,
+    versions: input.request.versions,
+  });
+  input
+    .ask(planPrompt, 'plan', input.request.image)
+    .then((reply) => {
+      const parsed = parsePlanResponse(reply);
+      if (parsed.type === 'question') {
+        question = parsed.text;
+        plan = null;
+        ignoreVersions = true;
+        versions.length = 0;
+      } else {
+        plan = parsed.text;
+      }
+    })
+    .catch(() => {
+      // versions can still arrive without a plan
+    })
+    .finally(settleOne);
+
   for (const direction of directions) {
     const prompt = buildPrompt({
       name: input.request.name,
@@ -84,10 +141,13 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
       signature: input.request.signature,
       direction,
       baseSource: input.request.baseSource,
+      history: input.request.history,
+      versions: input.request.versions,
     });
     input
-      .ask(prompt, direction)
+      .ask(prompt, direction, input.request.image)
       .then((reply) => {
+        if (ignoreVersions) return;
         const code = extractCode(reply);
         const result = validateVersion({
           code,
@@ -110,27 +170,26 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
         });
       })
       .catch(() => {
-        dropped += 1;
+        if (!ignoreVersions) dropped += 1;
       })
-      .finally(() => {
-        remaining -= 1;
-        if (remaining === 0) {
-          done = true;
-          resolveFinished();
-        }
-        notify();
-      });
+      .finally(settleOne);
   }
 
   return {
     snapshot,
     finished,
     waitForVersions(since, timeoutMs) {
-      if (versions.length > since || done) return Promise.resolve(snapshot());
+      if (versions.length > since || hasUnseenPlan() || done) {
+        if (hasUnseenPlan()) planDelivered = true;
+        return Promise.resolve(snapshot());
+      }
       return new Promise<JobSnapshot>((resolve) => {
         const waiter: Waiter = {
           since,
-          resolve,
+          resolve: (value) => {
+            if (hasUnseenPlan()) planDelivered = true;
+            resolve(value);
+          },
           timer: setTimeout(() => {
             waiters.delete(waiter);
             resolve(snapshot());

@@ -33,6 +33,7 @@ describe('startRedesignJob', () => {
       source: 'export function Card() {}',
       request,
       ask: (prompt, direction) => {
+        if (direction === 'plan') return Promise.resolve('{"type":"plan","text":"Plan"}');
         prompts.push({ prompt, direction });
         const d = deferred();
         asks.push(d);
@@ -61,6 +62,61 @@ describe('startRedesignJob', () => {
     expect(job.snapshot().dropped).toBe(0);
   });
 
+  it('asks for a one-line plan alongside the four versions and streams it', async () => {
+    const calls: Array<{ direction: string; prompt: string }> = [];
+    const job = startRedesignJob({
+      source: 'export function Card() {}',
+      request,
+      ask: (prompt, direction) => {
+        calls.push({ prompt, direction });
+        if (direction === 'plan') {
+          return Promise.resolve('{"type":"plan","text":"Make the card warmer"}');
+        }
+        return Promise.resolve(VALID);
+      },
+    });
+    await job.finished;
+    expect(calls).toHaveLength(5);
+    expect(calls.some((call) => call.direction === 'plan')).toBe(true);
+    expect(job.snapshot().plan).toBe('Make the card warmer');
+    expect(job.snapshot().question).toBeNull();
+    expect(job.snapshot().versions).toHaveLength(4);
+  });
+
+  it('returns a clarifying question instead of versions when the request is unclear', async () => {
+    const job = startRedesignJob({
+      source: 'export function Card() {}',
+      request: { ...request, complaint: 'make it better' },
+      ask: (_prompt, direction) =>
+        Promise.resolve(
+          direction === 'plan'
+            ? '{"type":"question","text":"What should feel better about it?"}'
+            : VALID,
+        ),
+    });
+    await job.finished;
+    expect(job.snapshot().question).toBe('What should feel better about it?');
+    expect(job.snapshot().plan).toBeNull();
+    expect(job.snapshot().versions).toEqual([]);
+    expect(job.snapshot().done).toBe(true);
+  });
+
+  it('forwards the attached image to the plan and version calls', async () => {
+    const images: Array<{ direction: string; image: unknown }> = [];
+    const image = { base64: 'aGVsbG8=', mimeType: 'image/jpeg' };
+    const job = startRedesignJob({
+      source: 'export function Card() {}',
+      request: { ...request, image },
+      ask: (_prompt, direction, attached) => {
+        images.push({ direction, image: attached });
+        return Promise.resolve(direction === 'plan' ? '{"type":"plan","text":"Plan"}' : VALID);
+      },
+    });
+    await job.finished;
+    expect(images).toHaveLength(5);
+    for (const call of images) expect(call.image).toEqual(image);
+  });
+
   it('drops versions that fail compile, import or hook checks and counts them', async () => {
     const replies = [
       'export function Card() { return <View>; }',
@@ -72,7 +128,8 @@ describe('startRedesignJob', () => {
     const job = startRedesignJob({
       source: 'x',
       request,
-      ask: () => Promise.resolve(replies[call++]),
+      ask: (_prompt, direction) =>
+        Promise.resolve(direction === 'plan' ? '{"type":"plan","text":"Plan"}' : replies[call++]),
     });
     await job.finished;
     expect(job.snapshot().versions).toHaveLength(1);
@@ -111,7 +168,8 @@ describe('startRedesignJob', () => {
     const job = startRedesignJob({
       source: 'x',
       request,
-      ask: async () => {
+      ask: async (_prompt, direction) => {
+        if (direction === 'plan') return '{"type":"plan","text":"Plan"}';
         askCount += 1;
         if (askCount === 1) {
           await gate;

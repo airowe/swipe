@@ -43,13 +43,18 @@ export function nexusStreamArgs(): string[] {
   ];
 }
 
+export type NexusImage = {
+  base64: string;
+  mimeType: string;
+};
+
 type WorkerResult = {
   text: string;
   model: string | null;
 };
 
 type Worker = {
-  run: (prompt: string, timeoutMs?: number) => Promise<WorkerResult>;
+  run: (prompt: string, image?: NexusImage, timeoutMs?: number) => Promise<WorkerResult>;
   kill: () => void;
 };
 
@@ -113,7 +118,7 @@ function createWorker(options: { cwd: string; spawnFn: typeof spawn }): Worker {
   child.on('close', (code) => settle(new Error(`claude exited with code ${code}`)));
 
   return {
-    run(prompt, timeoutMs = WORKER_TIMEOUT_MS) {
+    run(prompt, image, timeoutMs = WORKER_TIMEOUT_MS) {
       model = null;
       return new Promise<WorkerResult>((resolve, reject) => {
         if (pending) {
@@ -128,11 +133,15 @@ function createWorker(options: { cwd: string; spawnFn: typeof spawn }): Worker {
             settle(new Error(`claude timed out after ${timeoutMs}ms`));
           }, timeoutMs),
         };
+        const content: Array<Record<string, unknown>> = [{ type: 'text', text: prompt }];
+        if (image) {
+          content.push({
+            type: 'image',
+            source: { type: 'base64', media_type: image.mimeType, data: image.base64 },
+          });
+        }
         child.stdin?.write(
-          `${JSON.stringify({
-            type: 'user',
-            message: { role: 'user', content: [{ type: 'text', text: prompt }] },
-          })}\n`,
+          `${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`,
         );
       });
     },
@@ -148,7 +157,7 @@ export type NexusPoolStatus = {
 };
 
 export type NexusPool = {
-  ask: (prompt: string, label?: string) => Promise<string>;
+  ask: (prompt: string, label?: string, image?: NexusImage) => Promise<string>;
   ready: () => Promise<void>;
   status: () => NexusPoolStatus;
   close: () => void;
@@ -194,7 +203,7 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
     slot.state = 'warming';
     const startedAt = now();
     worker
-      .run(warmupPrompt)
+      .run(warmupPrompt, undefined)
       .then(
         (result) => {
           if (closed || slot.worker !== worker) return;
@@ -243,14 +252,14 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
   };
 
   return {
-    async ask(prompt, label) {
+    async ask(prompt, label, image) {
       const startedAt = now();
       const slot = await acquire();
       const acquiredAt = now();
       const worker = slot.worker;
       if (!worker) throw new Error('claude worker unavailable');
       try {
-        const result = await worker.run(prompt);
+        const result = await worker.run(prompt, image);
         const finishedAt = now();
         log(
           `[swipe] nexus${label ? ` ${label}` : ''}: wait=${acquiredAt - startedAt}ms response=${finishedAt - acquiredAt}ms model=${result.model ?? 'unknown'}`,

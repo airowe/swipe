@@ -11,9 +11,12 @@ export {
   pollRedesign,
   startRedesign,
   streamRedesign,
+  type AttachedImage,
   type JobSnapshot,
   type KeepResult,
   type PoolStatus,
+  type PromptHistoryEntry,
+  type PromptVersion,
   type RedesignStartInput,
   type StreamEvent,
   type StreamOptions,
@@ -32,7 +35,15 @@ export {
   swapComponent,
   type SwipeEntry,
 } from './registry';
+export { overlayBox, overlayClip, opacityFromPosition, type OverlayFrame } from './designOverlay';
 export { errorMessage, firstReadyText, showRetry, warmingText } from './panelText';
+export {
+  base64Bytes,
+  fitWithin,
+  MAX_REFERENCE_IMAGE_BYTES,
+  MAX_REFERENCE_IMAGE_DIMENSION,
+  type ReferenceImage,
+} from './referenceImage';
 export {
   currentScriptUrl,
   metroOriginFromScriptUrl,

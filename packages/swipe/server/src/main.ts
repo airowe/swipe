@@ -31,7 +31,7 @@ const pool = createNexusPool({
 });
 const server = createSwipeServer({
   root,
-  ask: (prompt, direction) => pool.ask(prompt, direction),
+  ask: (prompt, direction, image) => pool.ask(prompt, direction, image),
   poolStatus: () => pool.status(),
   token,
 });

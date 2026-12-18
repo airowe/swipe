@@ -158,7 +158,7 @@ export function ProductCard() { return <View><Text>current version</Text></View>
       body: JSON.stringify(redesignBody({ baseSource })),
     });
     expect(post.status).toBe(200);
-    expect(prompts).toHaveLength(4);
+    expect(prompts).toHaveLength(5);
     for (const prompt of prompts) {
       expect(prompt).toContain(baseSource);
       expect(prompt).not.toContain('export function ProductCard() { return <View><Text>hi</Text></View>; }');
@@ -229,6 +229,64 @@ export function ProductCard() { return <View><Text>current version</Text></View>
     } finally {
       writeFileSync(cardPath, originalCard, 'utf8');
     }
+  });
+
+  it('accepts history, referenced versions and an attached image', async () => {
+    const calls: Array<{ prompt: string; direction: string; image?: unknown }> = [];
+    const { base } = await start((prompt, direction, image) => {
+      calls.push({ prompt, direction, image });
+      return Promise.resolve(direction === 'plan' ? '{"type":"plan","text":"Darker warm card"}' : VALID);
+    });
+    const image = { base64: 'aGVsbG8=', mimeType: 'image/jpeg' };
+    const post = await fetch(`${base}/redesign`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(
+        redesignBody({
+          complaint: 'like 2 but darker',
+          history: [
+            { role: 'user', text: 'plain and cramped' },
+            { role: 'assistant', text: 'Make it warmer' },
+          ],
+          versions: [
+            { direction: 'Bold and high-contrast', source: 'export function ProductCard() { return null; }' },
+            { direction: 'Warm and editorial', source: 'export function ProductCard() { return <View>warm two</View>; }' },
+          ],
+          image,
+        }),
+      ),
+    });
+    expect(post.status).toBe(200);
+    const { jobId } = (await post.json()) as { jobId: string };
+    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as {
+      plan: string | null;
+      versions: unknown[];
+    };
+    expect(snapshot.plan).toBe('Darker warm card');
+    expect(calls).toHaveLength(5);
+    for (const call of calls) expect(call.image).toEqual(image);
+    expect(calls.find((call) => call.direction === 'plan')?.prompt).toContain('plain and cramped');
+    expect(calls.find((call) => call.direction === 'Bold and high-contrast')?.prompt).toContain('warm two');
+  });
+
+  it('rejects images that are too large or of an unsupported type', async () => {
+    const { base } = await start(() => Promise.resolve(VALID));
+    const tooLarge = Buffer.alloc(4 * 1024 * 1024 + 10, 1).toString('base64');
+    const large = await fetch(`${base}/redesign`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(redesignBody({ image: { base64: tooLarge, mimeType: 'image/jpeg' } })),
+    });
+    expect(large.status).toBe(400);
+    expect(((await large.json()) as { error: string }).error).toMatch(/too large/i);
+
+    const badType = await fetch(`${base}/redesign`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(redesignBody({ image: { base64: 'aGVsbG8=', mimeType: 'image/tiff' } })),
+    });
+    expect(badType.status).toBe(400);
+    expect(((await badType.json()) as { error: string }).error).toMatch(/image/i);
   });
 
   it('rejects a file path outside the project root', async () => {

@@ -150,6 +150,16 @@ describe('preview state', () => {
     expect(discarded).toEqual(initialState);
   });
 
+  it('stores the plan and a clarifying question from the server', () => {
+    const planned = previewReducer(started, { type: 'plan', plan: 'Make it warmer' });
+    expect(planned.plan).toBe('Make it warmer');
+    expect(planned.question).toBeNull();
+    const questioned = previewReducer(planned, { type: 'question', question: 'Which part?' });
+    expect(questioned.question).toBe('Which part?');
+    expect(questioned.versions).toEqual([]);
+    expect(questioned.status).toBe('ready');
+  });
+
   it('records a stream error and keeps arrived versions selectable', () => {
     const failed = apply(
       started,

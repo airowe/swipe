@@ -68,6 +68,10 @@ describe('showRetry', () => {
     expect(showRetry(stateWith({ status: 'ready', versions: [] }))).toBe(true);
   });
 
+  it('does not offer a retry when the agent asked a clarifying question', () => {
+    expect(showRetry(stateWith({ status: 'ready', versions: [], question: 'Which part?' }))).toBe(false);
+  });
+
   it('does not offer a retry while busy or when there are versions to swipe', () => {
     expect(showRetry(stateWith({ status: 'streaming' }))).toBe(false);
     expect(showRetry(stateWith({ status: 'keeping' }))).toBe(false);

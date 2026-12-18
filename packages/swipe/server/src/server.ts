@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
-import { askNexus } from './nexus';
+import { askNexus, type NexusImage } from './nexus';
 import { startRedesignJob, type AskFn, type RedesignJob, type RedesignRequest } from './redesign';
 
 export type PoolStatus = {
@@ -21,7 +21,9 @@ export type SwipeServerOptions = {
 };
 
 const DEFAULT_POLL_TIMEOUT_MS = 15_000;
-const MAX_BODY_BYTES = 1024 * 1024;
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const execFileAsync = promisify(execFile);
 
 type JobEntry = {
@@ -91,6 +93,12 @@ function parseRequest(body: unknown): RedesignRequest | string {
   if (record.baseSource !== undefined && typeof record.baseSource !== 'string') {
     return 'baseSource must be a string';
   }
+  const history = parseHistory(record.history);
+  if (typeof history === 'string') return history;
+  const versions = parseVersions(record.versions);
+  if (typeof versions === 'string') return versions;
+  const image = parseImage(record.image);
+  if (typeof image === 'string') return image;
   return {
     componentId: record.componentId as string,
     relativeFile: record.relativeFile as string,
@@ -99,7 +107,53 @@ function parseRequest(body: unknown): RedesignRequest | string {
     allowedImports: record.allowedImports as string[],
     complaint: (record.complaint as string).trim(),
     ...(typeof record.baseSource === 'string' ? { baseSource: record.baseSource } : {}),
+    ...(history.length > 0 ? { history } : {}),
+    ...(versions.length > 0 ? { versions } : {}),
+    ...(image ? { image } : {}),
   };
+}
+
+function parseHistory(value: unknown): NonNullable<RedesignRequest['history']> | string {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return 'history must be an array';
+  const entries: Array<{ role: 'user' | 'assistant'; text: string }> = [];
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null) return 'history entries must be objects';
+    const record = entry as Record<string, unknown>;
+    if (record.role !== 'user' && record.role !== 'assistant') return 'history role must be user or assistant';
+    if (typeof record.text !== 'string') return 'history text must be a string';
+    entries.push({ role: record.role, text: record.text });
+  }
+  return entries;
+}
+
+function parseVersions(value: unknown): NonNullable<RedesignRequest['versions']> | string {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return 'versions must be an array';
+  const entries: Array<{ direction: string; source: string }> = [];
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null) return 'versions entries must be objects';
+    const record = entry as Record<string, unknown>;
+    if (typeof record.direction !== 'string' || typeof record.source !== 'string') {
+      return 'versions need direction and source strings';
+    }
+    entries.push({ direction: record.direction, source: record.source });
+  }
+  return entries;
+}
+
+function parseImage(value: unknown): NexusImage | null | string {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object') return 'image must be an object';
+  const record = value as Record<string, unknown>;
+  if (typeof record.base64 !== 'string' || !record.base64) return 'image base64 must be a string';
+  if (typeof record.mimeType !== 'string' || !ALLOWED_IMAGE_TYPES.has(record.mimeType)) {
+    return `image type must be one of ${Array.from(ALLOWED_IMAGE_TYPES).join(', ')}`;
+  }
+  if (Buffer.byteLength(record.base64, 'base64') > MAX_IMAGE_BYTES) {
+    return 'image too large (max 4 MB after downscaling)';
+  }
+  return { base64: record.base64, mimeType: record.mimeType };
 }
 
 function resolveInsideRoot(root: string, relativeFile: string): string | null {

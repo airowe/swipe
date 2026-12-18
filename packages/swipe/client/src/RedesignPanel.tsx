@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   PanResponder,
   Pressable,
   ScrollView,
@@ -9,8 +10,9 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { overlayBox, overlayClip, type OverlayFrame } from './designOverlay';
+import { OpacitySlider } from './OpacitySlider';
 import { errorMessage, firstReadyText, showRetry, warmingText } from './panelText';
-import { DEFAULT_SERVER_URL } from './serverUrl';
 import {
   counterText,
   currentVersion,
@@ -28,11 +30,14 @@ import {
   type PoolStatus,
   type VersionPayload,
 } from './redesignClient';
+import type { ReferenceImage } from './referenceImage';
 import { resetComponent, swapComponent } from './registry';
+import { DEFAULT_SERVER_URL } from './serverUrl';
 import type { SwipeImpl, SwipeMeta } from './types';
 
 type RedesignPanelProps = {
   meta: SwipeMeta;
+  frame: OverlayFrame;
   serverUrl: string;
   metroOrigin: string | null;
   onServerUrlChange: (url: string) => void;
@@ -41,6 +46,14 @@ type RedesignPanelProps = {
   onVersionsShowingChange: (showing: boolean) => void;
   onBarHeightChange: (height: number) => void;
   onVersionShown: () => void;
+  pickImage?: (source: 'library' | 'camera') => Promise<ReferenceImage | null>;
+};
+
+type ChatMessage = {
+  id: number;
+  role: 'user' | 'assistant';
+  text: string;
+  imageUri?: string;
 };
 
 const SWIPE_THRESHOLD = 36;
@@ -48,6 +61,7 @@ const PANEL = '#111827';
 
 export function RedesignPanel({
   meta,
+  frame,
   serverUrl,
   metroOrigin,
   onServerUrlChange,
@@ -56,6 +70,7 @@ export function RedesignPanel({
   onVersionsShowingChange,
   onBarHeightChange,
   onVersionShown,
+  pickImage,
 }: RedesignPanelProps) {
   const [complaint, setComplaint] = useState('');
   const [pool, setPool] = useState<PoolStatus | null>(null);
@@ -63,11 +78,28 @@ export function RedesignPanel({
   const [preview, dispatch] = useReducer(previewReducer, initialState);
   const [firstReadyMs, setFirstReadyMs] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [attached, setAttached] = useState<ReferenceImage | null>(null);
+  const [attaching, setAttaching] = useState(false);
+  const [overlayVisible, setOverlayVisible] = useState(true);
+  const [overlayOpacity, setOverlayOpacity] = useState(0.5);
 
   const stateRef = useRef<PreviewState>(preview);
   stateRef.current = preview;
   const poolRef = useRef<PoolStatus | null>(pool);
   poolRef.current = pool;
+  const messagesRef = useRef<ChatMessage[]>(messages);
+  messagesRef.current = messages;
+  const attachedRef = useRef<ReferenceImage | null>(attached);
+  attachedRef.current = attached;
+  const messageIdRef = useRef(0);
+
+  const addMessage = useCallback((role: ChatMessage['role'], text: string, imageUri?: string) => {
+    messageIdRef.current += 1;
+    const message: ChatMessage = { id: messageIdRef.current, role, text, imageUri };
+    messagesRef.current = [...messagesRef.current, message];
+    setMessages(messagesRef.current);
+  }, []);
 
   const showing = versionsShowing(preview);
   const onShowingChangeRef = useRef(onVersionsShowingChange);
@@ -124,10 +156,17 @@ export function RedesignPanel({
     return next;
   }, []);
 
-  const send = useCallback(async (baseSource?: string) => {
-    const trimmed = complaint.trim();
+  const onVersionShownRef = useRef(onVersionShown);
+  onVersionShownRef.current = onVersionShown;
+
+  const send = useCallback(async (
+    textOverride?: string,
+    imageOverride?: ReferenceImage | null,
+    fresh = false,
+  ) => {
+    const text = (textOverride ?? complaint).trim();
     if (
-      !trimmed ||
+      !text ||
       (poolRef.current !== null && !poolRef.current.ready) ||
       stateRef.current.status === 'streaming' ||
       stateRef.current.status === 'keeping' ||
@@ -135,6 +174,22 @@ export function RedesignPanel({
     ) {
       return;
     }
+    const image = imageOverride !== undefined ? imageOverride : attachedRef.current;
+    const history = fresh
+      ? []
+      : messagesRef.current.map((message) => ({ role: message.role, text: message.text }));
+    const versions = fresh
+      ? []
+      : stateRef.current.versions.map((version) => ({
+          direction: version.direction,
+          source: version.source,
+        }));
+    const baseSource = fresh ? undefined : currentVersion(stateRef.current)?.source;
+    const imageUri = image ? `data:${image.mimeType};base64,${image.base64}` : undefined;
+
+    addMessage('user', text, imageUri);
+    if (textOverride === undefined) setComplaint('');
+
     const runId = ++runIdRef.current;
     implsRef.current = new Map();
     setFirstReadyMs(null);
@@ -151,10 +206,23 @@ export function RedesignPanel({
         name: meta.name,
         signature: meta.signature,
         allowedImports: meta.imports.map((entry) => entry.source),
-        complaint: trimmed,
+        complaint: text,
         ...(baseSource !== undefined ? { baseSource } : {}),
+        ...(history.length > 0 ? { history } : {}),
+        ...(versions.length > 0 ? { versions } : {}),
+        ...(image ? { image: { base64: image.base64, mimeType: image.mimeType } } : {}),
       })) {
         if (runIdRef.current !== runId) return;
+        if (event.type === 'plan') {
+          commit({ type: 'plan', plan: event.plan });
+          addMessage('assistant', event.plan);
+          continue;
+        }
+        if (event.type === 'question') {
+          commit({ type: 'question', question: event.question });
+          addMessage('assistant', event.question);
+          continue;
+        }
         if (event.type === 'version') {
           const impl = await prepareVersion(meta, event.version);
           if (runIdRef.current !== runId) return;
@@ -190,13 +258,35 @@ export function RedesignPanel({
       if (runIdRef.current !== runId) return;
       commit({ type: 'streamError', error: errorMessage(error, serverUrl) });
     }
-  }, [commit, complaint, meta, metroOrigin, prepareVersion, serverUrl]);
-  const onVersionShownRef = useRef(onVersionShown);
-  onVersionShownRef.current = onVersionShown;
+  }, [addMessage, commit, complaint, meta, metroOrigin, prepareVersion, serverUrl]);
+
+  const attach = useCallback(
+    async (source: 'library' | 'camera') => {
+      if (!pickImage || attaching) return;
+      setAttaching(true);
+      try {
+        const image = await pickImage(source);
+        if (image) {
+          setAttached(image);
+          setOverlayVisible(true);
+          setOverlayOpacity(0.5);
+        }
+      } finally {
+        setAttaching(false);
+      }
+    },
+    [attaching, pickImage],
+  );
+
+  const matchThis = useCallback(() => {
+    const image = attachedRef.current;
+    if (!image) return;
+    void send('Match this reference image', image, true);
+  }, [send]);
 
   const moreLikeThis = useCallback(() => {
     const chosen = currentVersion(stateRef.current);
-    if (chosen) void send(chosen.source);
+    if (chosen) void send();
   }, [send]);
 
   const move = useCallback(
@@ -235,7 +325,9 @@ export function RedesignPanel({
     setNotice('Discarded · file unchanged');
   }, [commit, meta.id]);
 
-  const canSwipe = preview.versions.length > 1 && (preview.status === 'streaming' || preview.status === 'ready' || preview.status === 'error');
+  const canSwipe =
+    preview.versions.length > 1 &&
+    (preview.status === 'streaming' || preview.status === 'ready' || preview.status === 'error');
   const canSwipeRef = useRef(canSwipe);
   canSwipeRef.current = canSwipe;
   const moveRef = useRef(move);
@@ -263,6 +355,8 @@ export function RedesignPanel({
   const kept = preview.status === 'kept';
   const readyCount = preview.versions.length;
   const versionsActive = readyCount > 0 && chosen !== null && !kept;
+  const sendDisabled = busy || keeping || kept || warming || !complaint.trim();
+  const lastAssistant = [...messages].reverse().find((message) => message.role === 'assistant');
 
   const statusLines = (
     <>
@@ -278,7 +372,7 @@ export function RedesignPanel({
         <View style={styles.statusRow}>
           <ActivityIndicator size="small" color="#A7F3D0" testID="redesign-loading" />
           <Text testID="redesign-status" style={styles.status}>
-            Asking for four redesigns… {readyCount > 0 ? `${readyCount} ready so far` : 'waiting for the first'}
+            {preview.plan ? 'Planning and drawing four versions…' : 'Thinking…'}
           </Text>
         </View>
       ) : null}
@@ -286,7 +380,9 @@ export function RedesignPanel({
         <Text testID="redesign-status" style={styles.status}>
           {readyCount > 0
             ? `${readyCount} version${readyCount === 1 ? '' : 's'} ready`
-            : 'No usable versions came back. Try again or reword the complaint.'}
+            : preview.question
+              ? 'Reply above to continue'
+              : 'No usable versions came back. Try again or reword the request.'}
           {firstReadyMs !== null ? ` · first in ${(firstReadyMs / 1000).toFixed(1)}s` : ''}
         </Text>
       ) : null}
@@ -323,14 +419,85 @@ export function RedesignPanel({
     </>
   );
 
+  const attachedPreview = attached ? (
+    <View style={styles.attachedBlock} testID="attached-preview">
+      <View style={styles.attachedRow}>
+        <Image
+          source={{ uri: `data:${attached.mimeType};base64,${attached.base64}` }}
+          style={styles.attachedThumb}
+        />
+        <Text style={styles.attachedText} numberOfLines={1}>
+          Reference image
+        </Text>
+        <Pressable
+          testID="remove-image"
+          accessibilityRole="button"
+          accessibilityLabel="Remove image"
+          style={styles.attachedRemove}
+          onPress={() => setAttached(null)}
+        >
+          <Text style={styles.attachedRemoveText}>×</Text>
+        </Pressable>
+      </View>
+      <View style={styles.overlayControls}>
+        <Pressable
+          testID="overlay-toggle"
+          accessibilityRole="button"
+          accessibilityLabel={overlayVisible ? 'Hide overlay' : 'Show overlay'}
+          style={styles.overlayToggle}
+          onPress={() => setOverlayVisible((visible) => !visible)}
+        >
+          <Text style={styles.overlayToggleText}>{overlayVisible ? 'Hide overlay' : 'Show overlay'}</Text>
+        </Pressable>
+        <OpacitySlider value={overlayOpacity} onChange={setOverlayOpacity} />
+        <Text testID="overlay-opacity" style={styles.overlayPercent}>
+          {Math.round(overlayOpacity * 100)}%
+        </Text>
+        <Pressable
+          testID="match-this"
+          accessibilityRole="button"
+          accessibilityLabel="Match this"
+          style={styles.matchButton}
+          onPress={matchThis}
+        >
+          <Text style={styles.matchText}>Match this</Text>
+        </Pressable>
+      </View>
+    </View>
+  ) : null;
+
   const inputRow = (
     <View style={styles.inputRow}>
+      {pickImage ? (
+        <>
+          <Pressable
+            testID="attach-photo"
+            accessibilityRole="button"
+            accessibilityLabel="Attach photo"
+            style={[styles.attachButton, attaching && styles.sendDisabled]}
+            disabled={attaching}
+            onPress={() => void attach('library')}
+          >
+            <Text style={styles.attachText}>Photo</Text>
+          </Pressable>
+          <Pressable
+            testID="attach-camera"
+            accessibilityRole="button"
+            accessibilityLabel="Take photo"
+            style={[styles.attachButton, attaching && styles.sendDisabled]}
+            disabled={attaching}
+            onPress={() => void attach('camera')}
+          >
+            <Text style={styles.attachText}>Camera</Text>
+          </Pressable>
+        </>
+      ) : null}
       <TextInput
         testID="redesign-input"
         style={styles.input}
         value={complaint}
         onChangeText={setComplaint}
-        placeholder="What's wrong with it?"
+        placeholder="Describe the change…"
         placeholderTextColor="#9CA3AF"
         editable={!busy && !keeping && !kept && !warming}
         returnKeyType="send"
@@ -340,12 +507,10 @@ export function RedesignPanel({
       />
       <Pressable
         testID="redesign-send"
-        accessibilityLabel="Send complaint"
-        style={[
-          styles.sendButton,
-          (busy || keeping || kept || warming || !complaintReady(complaint)) && styles.sendDisabled,
-        ]}
-        disabled={busy || keeping || kept || warming || !complaint.trim()}
+        accessibilityRole="button"
+        accessibilityLabel="Send message"
+        style={[styles.sendButton, sendDisabled && styles.sendDisabled]}
+        disabled={sendDisabled}
         onPress={() => {
           void send();
         }}
@@ -359,8 +524,38 @@ export function RedesignPanel({
     </View>
   );
 
+  const overlayLayout = attached ? overlayBox(frame, attached) : null;
+  const overlayClipBox = attached && overlayLayout ? overlayClip(frame, overlayLayout) : null;
+
   return (
     <>
+      {attached && overlayVisible && overlayLayout && overlayClipBox && !kept ? (
+        <View
+          pointerEvents="none"
+          testID="design-overlay-clip"
+          style={[
+            styles.designOverlay,
+            {
+              left: overlayClipBox.left,
+              top: overlayClipBox.top,
+              width: overlayClipBox.width,
+              height: overlayClipBox.height,
+              overflow: 'hidden',
+            },
+          ]}
+        >
+          <Image
+            testID="design-overlay"
+            source={{ uri: `data:${attached.mimeType};base64,${attached.base64}` }}
+            resizeMode="cover"
+            style={{
+              width: overlayLayout.width,
+              height: overlayLayout.height,
+              opacity: overlayOpacity,
+            }}
+          />
+        </View>
+      ) : null}
       {!versionsActive ? (
         <View style={styles.panel} testID="redesign-panel">
           <View style={styles.headerRow}>
@@ -373,6 +568,20 @@ export function RedesignPanel({
               </Text>
             ) : null}
           </View>
+          {messages.length > 0 ? (
+            <ScrollView style={styles.chat} contentContainerStyle={styles.chatContent} testID="chat-log">
+              {messages.map((message) => (
+                <View
+                  key={message.id}
+                  style={[styles.bubble, message.role === 'user' ? styles.userBubble : styles.assistantBubble]}
+                >
+                  {message.imageUri ? <Image source={{ uri: message.imageUri }} style={styles.bubbleImage} /> : null}
+                  <Text style={message.role === 'user' ? styles.userText : styles.assistantText}>{message.text}</Text>
+                </View>
+              ))}
+            </ScrollView>
+          ) : null}
+          {attachedPreview}
           {inputRow}
           {statusLines}
         </View>
@@ -380,6 +589,16 @@ export function RedesignPanel({
 
       {versionsActive ? (
         <View style={styles.bottomStack}>
+          <View style={styles.chatStrip} testID="chat-strip">
+            {lastAssistant ? (
+              <Text style={styles.chatStripText} numberOfLines={1} testID="chat-latest">
+                {lastAssistant.text}
+              </Text>
+            ) : null}
+            {attachedPreview}
+            {inputRow}
+          </View>
+
           <View
             style={styles.bar}
             testID="swipe-bar"
@@ -471,7 +690,7 @@ export function RedesignPanel({
             <Text style={styles.diffTitle} numberOfLines={1}>
               Kept {preview.kept.file}
             </Text>
-            <Pressable testID="swipe-done" accessibilityLabel="Done" style={styles.doneButton} onPress={onDismiss}>
+            <Pressable testID="swipe-done" accessibilityRole="button" accessibilityLabel="Done" style={styles.doneButton} onPress={onDismiss}>
               <Text style={styles.doneText}>Done</Text>
             </Pressable>
           </View>
@@ -486,10 +705,6 @@ export function RedesignPanel({
       ) : null}
     </>
   );
-}
-
-function complaintReady(complaint: string): boolean {
-  return complaint.trim().length > 0;
 }
 
 const styles = StyleSheet.create({
@@ -510,7 +725,7 @@ const styles = StyleSheet.create({
     right: 10,
     bottom: 24,
     zIndex: 30,
-    gap: 4,
+    gap: 6,
   },
   headerRow: {
     flexDirection: 'row',
@@ -529,10 +744,68 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
+  chat: {
+    maxHeight: 170,
+  },
+  chatContent: {
+    gap: 6,
+    paddingVertical: 2,
+  },
+  bubble: {
+    maxWidth: '92%',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 12,
+    gap: 6,
+  },
+  userBubble: {
+    alignSelf: 'flex-end',
+    backgroundColor: '#FF5A1F',
+  },
+  assistantBubble: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#1F2937',
+  },
+  userText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+  },
+  assistantText: {
+    color: '#E5E7EB',
+    fontSize: 13,
+  },
+  bubbleImage: {
+    width: 44,
+    height: 44,
+    borderRadius: 8,
+  },
+  chatStrip: {
+    padding: 8,
+    borderRadius: 12,
+    backgroundColor: PANEL,
+    gap: 6,
+  },
+  chatStripText: {
+    color: '#D1D5DB',
+    fontSize: 12,
+    fontWeight: '600',
+  },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
+  },
+  attachButton: {
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+    borderRadius: 10,
+    backgroundColor: '#1F2937',
+  },
+  attachText: {
+    color: '#A7F3D0',
+    fontSize: 12,
+    fontWeight: '700',
   },
   input: {
     flex: 1,
@@ -544,11 +817,12 @@ const styles = StyleSheet.create({
     color: '#111827',
   },
   sendButton: {
-    minWidth: 64,
+    minWidth: 56,
+    minHeight: 40,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     borderRadius: 10,
     backgroundColor: '#FF5A1F',
   },
@@ -558,6 +832,74 @@ const styles = StyleSheet.create({
   sendText: {
     color: '#FFFFFF',
     fontSize: 14,
+    fontWeight: '700',
+  },
+  designOverlay: {
+    position: 'absolute',
+    zIndex: 5,
+  },
+  attachedBlock: {
+    gap: 4,
+  },
+  attachedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  overlayControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  overlayToggle: {
+    minHeight: 32,
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+    borderRadius: 8,
+    backgroundColor: '#1F2937',
+  },
+  overlayToggleText: {
+    color: '#FDE68A',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  overlayPercent: {
+    width: 36,
+    color: '#D1D5DB',
+    fontSize: 12,
+    textAlign: 'right',
+  },
+  matchButton: {
+    minHeight: 32,
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    backgroundColor: '#FF5A1F',
+  },
+  matchText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  attachedThumb: {
+    width: 36,
+    height: 36,
+    borderRadius: 6,
+  },
+  attachedText: {
+    flex: 1,
+    color: '#D1D5DB',
+    fontSize: 12,
+  },
+  attachedRemove: {
+    minWidth: 32,
+    minHeight: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  attachedRemoveText: {
+    color: '#FCA5A5',
+    fontSize: 18,
     fontWeight: '700',
   },
   statusRow: {

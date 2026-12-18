@@ -5,6 +5,16 @@ export const DIRECTIONS = [
   'Minimal and premium',
 ] as const;
 
+export type PromptHistoryEntry = {
+  role: 'user' | 'assistant';
+  text: string;
+};
+
+export type PromptVersion = {
+  direction: string;
+  source: string;
+};
+
 export type PromptInput = {
   name: string;
   source: string;
@@ -13,14 +23,89 @@ export type PromptInput = {
   signature: string;
   direction: string;
   baseSource?: string;
+  history?: readonly PromptHistoryEntry[];
+  versions?: readonly PromptVersion[];
 };
+
+export type PlanReply = {
+  type: 'plan' | 'question';
+  text: string;
+};
+
+function referencedNumbers(complaint: string, count: number): number[] {
+  const found = new Set<number>();
+  for (const match of complaint.matchAll(/\b([1-9])\d*\b/g)) {
+    const value = Number.parseInt(match[1], 10);
+    if (value >= 1 && value <= count) found.add(value);
+  }
+  return Array.from(found).sort((a, b) => a - b);
+}
+
+function historyLines(history: readonly PromptHistoryEntry[] | undefined): string[] {
+  if (!history || history.length === 0) return [];
+  return [
+    'Conversation so far:',
+    ...history.map((entry) => `${entry.role === 'user' ? 'User' : 'Assistant'}: ${entry.text}`),
+    '',
+  ];
+}
+
+function versionLines(
+  versions: readonly PromptVersion[] | undefined,
+  complaint: string,
+): { context: string[]; referencedSource: string | null } {
+  if (!versions || versions.length === 0) return { context: [], referencedSource: null };
+  const numbers = referencedNumbers(complaint, versions.length);
+  const context = ['Versions currently shown:'];
+  versions.forEach((version, index) => context.push(`${index + 1}. ${version.direction}`));
+  for (const number of numbers) {
+    context.push('', `Version ${number} code:`, versions[number - 1].source);
+  }
+  context.push('');
+  return { context, referencedSource: numbers.length === 1 ? versions[numbers[0] - 1].source : null };
+}
+
+export function buildPlanPrompt(input: Omit<PromptInput, 'direction'>): string {
+  const { context: versionsContext } = versionLines(input.versions, input.complaint);
+  const source = input.baseSource ?? input.source;
+  return [
+    'You are helping redesign one React Native component. Reply with JSON only.',
+    'Decide whether the request is clear enough to redesign right away.',
+    'If it is clear, reply: {"type":"plan","text":"<one short sentence describing the change>"}',
+    'If the request is truly unclear (for example it says to change it without saying how, or refers to a version that does not exist), reply: {"type":"question","text":"<one short question to ask the user>"}',
+    'Ask a question only when you cannot act on the request. Otherwise give a plan.',
+    '',
+    `Component: ${input.name}`,
+    `What the user wants: "${input.complaint}"`,
+    ...(input.history && input.history.length > 0 ? ['', ...historyLines(input.history)] : []),
+    ...(versionsContext.length > 0 ? [...versionsContext] : []),
+    'Current version:',
+    source,
+  ].join('\n');
+}
+
+export function parsePlanResponse(reply: string): PlanReply {
+  const cleaned = reply.trim().replace(/^```[a-zA-Z0-9_-]*\s*/, '').replace(/```$/, '').trim();
+  try {
+    const parsed = JSON.parse(cleaned) as { type?: unknown; text?: unknown };
+    if ((parsed.type === 'plan' || parsed.type === 'question') && typeof parsed.text === 'string' && parsed.text.trim()) {
+      return { type: parsed.type, text: parsed.text.trim() };
+    }
+  } catch {
+    // fall back to plain text
+  }
+  const firstLine = cleaned.split('\n').find((line) => line.trim()) ?? '';
+  return { type: 'plan', text: firstLine.trim().slice(0, 200) || 'Redesign the component' };
+}
 
 export function buildPrompt(input: PromptInput): string {
   const hookRule = input.signature
     ? `Keep exactly the same hooks, in the same order and with the same arguments. The hook signature must match: ${input.signature}`
     : 'The original has no hooks, so do not use any hooks.';
-  const buildingOn = input.baseSource !== undefined;
-  const source = input.baseSource ?? input.source;
+  const { context: versionsContext, referencedSource } = versionLines(input.versions, input.complaint);
+  const base = referencedSource ?? input.baseSource;
+  const buildingOn = base !== undefined;
+  const source = base ?? input.source;
   return [
     'Redesign one React Native component. Return only the complete TSX source, with no explanation and no markdown fences.',
     '',
@@ -30,6 +115,8 @@ export function buildPrompt(input: PromptInput): string {
     ...(buildingOn
       ? ['The source below is the current version to build on. Create a fresh variation in your assigned design direction that keeps what works in it.']
       : []),
+    ...(versionsContext.length > 0 ? ['', ...versionsContext] : []),
+    ...historyLines(input.history),
     '',
     'Rules:',
     `- Export the component as \`export function ${input.name}(...)\` with the same props it accepts now.`,
