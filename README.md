@@ -197,6 +197,18 @@ All 25 calls (plan plus four versions per request) were answered by `deepseek-v4
 
 First version median 2.6 s (2.4–2.9 s); all four median 3.0 s (2.9–3.7 s). The two `glm-5p3-flash` plan calls took 2.5 s and 7.0 s; the other 23 calls were `deepseek-v4p1-flash-1214-ultrafast` at 2.0–3.7 s.
 
+**5 requests with an image attached on the real iPhone, strip UI** (iPhone 16 Pro, iOS 27.3, ProductCard, LAN mode, the `tailwindcss.com` screenshot attached with **Everything** chosen, one Send plus four More like this taps; first version read from the strip):
+
+| Request | First version | All versions | Worker wait | Nexus response | Models |
+|---|---|---|---|---|---|
+| 1 | 4.9 s | 9.3 s | 0–3 ms | 3654–9333 ms | plan `glm-5p3-flash`; versions `deepseek-v4p1-flash-1214-ultrafast` ×3, `glm-5p3-flash` ×1 |
+| 2 | 4.5 s | 5.9 s | 1–5 ms | 2640–5868 ms | plan `deepseek-v4p1-flash-1214-ultrafast`; versions `deepseek-v4p1-flash-1214-ultrafast` ×2, `glm-5p3-flash` ×2 |
+| 3 | 4.5 s | 9.1 s | 1–3 ms | 3331–9071 ms | plan `deepseek-v4p1-flash-1214-ultrafast`; versions `deepseek-v4p1-flash-1214-ultrafast` ×2, `glm-5p3-flash` ×2 |
+| 4 | 4.6 s | 6.0 s | 0–3 ms | 2866–5967 ms | plan `glm-5p3-flash`; versions `deepseek-v4p1-flash-1214-ultrafast` ×3, `glm-5p3-flash` ×1 |
+| 5 | 4.8 s | 9.7 s | 0–2 ms | 3339–9748 ms | plan `deepseek-v4p1-flash-1214-ultrafast`; versions `deepseek-v4p1-flash-1214-ultrafast` ×2, `glm-5p3-flash` ×2 |
+
+First version median 4.6 s (4.5–4.9 s); all four median 9.1 s (5.9–9.7 s). 10 of the 25 calls went to `glm-5p3-flash` (2.9–9.7 s); the other 15 went to `deepseek-v4p1-flash-1214-ultrafast` (2.6–9.7 s).
+
 **Voice transcription** (simulator, server on the same Mac, `ggml-small.en.bin`): a 3.5 s WAV of spoken text sent straight to `POST /transcribe` took 1332 ms; a 718 KB in-app recording (about 22 s, silent) took 2339 ms from Stop to transcript in the chat box.
 
 **Link screenshots** (simulator, server on the same Mac, headless Google Chrome, 1280x900 PNG): `https://example.com` took 1043 ms and 1568 ms from the app and from `curl`; `https://tailwindcss.com` took 2300–2372 ms. `Match this` with a link screenshot sent the image to Nexus and the agent answered with a clarifying question because the page was not a product-card design; with a photo the same action returned a plan and four versions.
