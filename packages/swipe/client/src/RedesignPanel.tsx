@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Dimensions,
+  Easing,
   Image,
   Keyboard,
   PanResponder,
@@ -12,6 +15,13 @@ import {
   View,
   type ScrollViewInstance,
 } from 'react-native';
+import {
+  SHEET_COLLAPSED_HEIGHT,
+  dragSheetHeight,
+  maxSheetHeight,
+  settleSheetHeight,
+  sheetExpandedHeight,
+} from './bottomSheet';
 import {
   aspectMatches,
   overlayBox,
@@ -90,10 +100,14 @@ type ChatMessage = {
 };
 
 const SWIPE_THRESHOLD = 36;
-const SHEET_PULL_THRESHOLD = 24;
 const PANEL = '#111827';
 const STRIP_HEIGHT = 110;
 const STRIP_ROW_HEIGHT = 44;
+const SHEET_PADDING = 12;
+const SHEET_GAP = 8;
+const SHEET_HANDLE_HEIGHT = 24;
+const SHEET_CHROME_WITH_HANDLE = SHEET_PADDING * 2 + SHEET_HANDLE_HEIGHT + SHEET_GAP * 2;
+const SHEET_CHROME_NO_HANDLE = SHEET_PADDING * 2 + SHEET_GAP;
 
 export function RedesignPanel({
   meta,
@@ -131,6 +145,8 @@ export function RedesignPanel({
   const [statusNotice, setStatusNotice] = useState<StatusNotice | null>(null);
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
+  const [sheetScrollHeight, setSheetScrollHeight] = useState(0);
+  const [sheetFooterHeight, setSheetFooterHeight] = useState(0);
 
   const stateRef = useRef<PreviewState>(preview);
   stateRef.current = preview;
@@ -194,6 +210,55 @@ export function RedesignPanel({
     previousVersionsActiveRef.current = versionsActive;
     setSheetOpen(!versionsActive);
   }, [versionsActive]);
+
+  const windowHeight = Dimensions.get('window').height;
+  const availableAboveChrome =
+    windowHeight - bottomOffset(keyboardHeight) - (versionsActive ? STRIP_HEIGHT + 6 : 0) - 40;
+  const sheetCap = Math.max(160, Math.min(maxSheetHeight(windowHeight), availableAboveChrome));
+  const naturalSheetHeight =
+    (versionsActive ? SHEET_CHROME_WITH_HANDLE : SHEET_CHROME_NO_HANDLE) +
+    sheetScrollHeight +
+    sheetFooterHeight;
+  const expandedHeight = sheetExpandedHeight(naturalSheetHeight, sheetCap);
+  const sheetHeightAnim = useRef(new Animated.Value(SHEET_COLLAPSED_HEIGHT)).current;
+  const currentSheetHeightRef = useRef(SHEET_COLLAPSED_HEIGHT);
+  const dragStartHeightRef = useRef(SHEET_COLLAPSED_HEIGHT);
+  const draggingSheetRef = useRef(false);
+  const expandedHeightRef = useRef(expandedHeight);
+  expandedHeightRef.current = expandedHeight;
+  const sheetOpenRef = useRef(sheetOpen);
+  sheetOpenRef.current = sheetOpen;
+
+  useEffect(() => {
+    const id = sheetHeightAnim.addListener(({ value }) => {
+      currentSheetHeightRef.current = value;
+    });
+    return () => sheetHeightAnim.removeListener(id);
+  }, [sheetHeightAnim]);
+
+  const animateSheet = useCallback(
+    (target: number) => {
+      Animated.timing(sheetHeightAnim, {
+        toValue: target,
+        duration: 180,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }).start();
+    },
+    [sheetHeightAnim],
+  );
+
+  useEffect(() => {
+    if (!versionsActive || draggingSheetRef.current) return;
+    animateSheet(sheetOpen ? expandedHeight : SHEET_COLLAPSED_HEIGHT);
+  }, [versionsActive, sheetOpen, expandedHeight, animateSheet]);
+
+  const chromeHeight = versionsActive
+    ? (sheetOpen ? expandedHeight : SHEET_COLLAPSED_HEIGHT) + 6 + STRIP_HEIGHT
+    : 0;
+  useEffect(() => {
+    onBarHeightChange(chromeHeight);
+  }, [chromeHeight, onBarHeightChange]);
 
   useEffect(() => {
     let cancelled = false;
@@ -558,15 +623,38 @@ export function RedesignPanel({
         onStartShouldSetPanResponder: () => false,
         onMoveShouldSetPanResponder: (_, gesture) =>
           versionsActiveRef.current &&
-          Math.abs(gesture.dy) > 8 &&
+          Math.abs(gesture.dy) > 4 &&
           Math.abs(gesture.dy) > Math.abs(gesture.dx),
-        onPanResponderRelease: (_, gesture) => {
+        onPanResponderGrant: () => {
+          draggingSheetRef.current = true;
+          dragStartHeightRef.current = currentSheetHeightRef.current;
+        },
+        onPanResponderMove: (_, gesture) => {
           if (!versionsActiveRef.current) return;
-          if (gesture.dy <= -SHEET_PULL_THRESHOLD) setSheetOpen(true);
-          else if (gesture.dy >= SHEET_PULL_THRESHOLD) setSheetOpen(false);
+          sheetHeightAnim.setValue(
+            dragSheetHeight(dragStartHeightRef.current, gesture.dy, expandedHeightRef.current),
+          );
+        },
+        onPanResponderRelease: (_, gesture) => {
+          draggingSheetRef.current = false;
+          if (!versionsActiveRef.current) return;
+          const target = settleSheetHeight(
+            dragStartHeightRef.current,
+            gesture.dy,
+            gesture.vy,
+            expandedHeightRef.current,
+          );
+          setSheetOpen(target === expandedHeightRef.current);
+          animateSheet(target);
+        },
+        onPanResponderTerminate: () => {
+          draggingSheetRef.current = false;
+          animateSheet(
+            sheetOpenRef.current ? expandedHeightRef.current : SHEET_COLLAPSED_HEIGHT,
+          );
         },
       }),
-    [],
+    [animateSheet, sheetHeightAnim],
   );
 
   const warming = pool !== null && !pool.ready;
@@ -932,13 +1020,6 @@ export function RedesignPanel({
     </>
   );
 
-  const sheetContent = (
-    <>
-      {sheetScrollContent}
-      {sheetInputArea}
-    </>
-  );
-
   const overlayLayout = overlayEligible && attached ? overlayBox(frame, attached) : null;
   const overlayClipBox = overlayEligible && attached && overlayLayout ? overlayClip(frame, overlayLayout) : null;
 
@@ -976,20 +1057,24 @@ export function RedesignPanel({
         <View
           style={[styles.bottomChrome, { bottom: bottomOffset(keyboardHeight) }]}
           pointerEvents="box-none"
-          onLayout={(event) => onBarHeightChange(event.nativeEvent.layout.height)}
         >
           {versionsActive ? (
-            sheetOpen ? (
-              <View
-                style={[
-                  styles.sheet,
-                  styles.sheetPulled,
-                  keyboardHeight > 0 && styles.sheetPulledKeyboard,
-                ]}
-                testID="swipe-sheet"
-              >
-                <View style={styles.sheetHandleRow} testID="sheet-handle" {...sheetPan.panHandlers}>
+            <Animated.View
+              style={[styles.sheet, styles.sheetAnimated, { height: sheetHeightAnim }]}
+              testID="swipe-sheet"
+            >
+              <View style={styles.sheetHandleRow} testID="sheet-handle" {...sheetPan.panHandlers}>
+                <Pressable
+                  testID="sheet-toggle"
+                  accessibilityRole="button"
+                  accessibilityLabel={sheetOpen ? 'Hide chat' : 'Open chat'}
+                  style={styles.sheetHandleButton}
+                  onPress={() => setSheetOpen((open) => !open)}
+                >
                   <View style={styles.grabber} />
+                  <Text style={styles.sheetHandleText}>Chat</Text>
+                </Pressable>
+                {sheetOpen ? (
                   <Pressable
                     testID="sheet-close"
                     accessibilityRole="button"
@@ -999,33 +1084,33 @@ export function RedesignPanel({
                   >
                     <Text style={styles.sheetCloseText}>Close</Text>
                   </Pressable>
-                </View>
-                <ScrollView
-                  style={styles.sheetScroll}
-                  contentContainerStyle={styles.sheetContent}
-                  keyboardShouldPersistTaps="handled"
-                >
-                  {sheetScrollContent}
-                </ScrollView>
-                <View style={styles.sheetFooter}>{sheetInputArea}</View>
+                ) : null}
               </View>
-            ) : (
-              <View style={styles.sheetCollapsed} testID="sheet-handle" {...sheetPan.panHandlers}>
-                <Pressable
-                  testID="sheet-open"
-                  accessibilityRole="button"
-                  accessibilityLabel="Open chat"
-                  style={styles.sheetCollapsedButton}
-                  onPress={() => setSheetOpen(true)}
-                >
-                  <View style={styles.grabber} />
-                  <Text style={styles.sheetCollapsedText}>Chat</Text>
-                </Pressable>
+              <ScrollView
+                style={styles.sheetScroll}
+                contentContainerStyle={styles.sheetContent}
+                keyboardShouldPersistTaps="handled"
+                onContentSizeChange={(_, height) => setSheetScrollHeight(height)}
+              >
+                {sheetScrollContent}
+              </ScrollView>
+              <View
+                style={styles.sheetFooter}
+                onLayout={(event) => setSheetFooterHeight(event.nativeEvent.layout.height)}
+              >
+                {sheetInputArea}
               </View>
-            )
+            </Animated.View>
           ) : (
-            <View style={styles.sheet} testID="swipe-sheet">
-              {sheetContent}
+            <View style={[styles.sheet, { maxHeight: sheetCap }]} testID="swipe-sheet">
+              <ScrollView
+                style={styles.sheetScroll}
+                contentContainerStyle={styles.sheetContent}
+                keyboardShouldPersistTaps="handled"
+              >
+                {sheetScrollContent}
+              </ScrollView>
+              <View style={styles.sheetFooter}>{sheetInputArea}</View>
             </View>
           )}
 
@@ -1173,11 +1258,8 @@ const styles = StyleSheet.create({
     backgroundColor: PANEL,
     gap: 8,
   },
-  sheetPulled: {
-    height: 400,
-  },
-  sheetPulledKeyboard: {
-    height: 220,
+  sheetAnimated: {
+    overflow: 'hidden',
   },
   sheetHandleRow: {
     height: 24,
@@ -1185,8 +1267,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  sheetScroll: {
+  sheetHandleButton: {
     flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  sheetHandleText: {
+    color: '#D1D5DB',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  sheetScroll: {
+    flexShrink: 1,
   },
   sheetContent: {
     gap: 8,
@@ -1210,22 +1303,6 @@ const styles = StyleSheet.create({
   },
   sheetCloseText: {
     color: '#9CA3AF',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  sheetCollapsed: {
-    height: 34,
-    borderRadius: 14,
-    backgroundColor: PANEL,
-  },
-  sheetCollapsedButton: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-  },
-  sheetCollapsedText: {
-    color: '#D1D5DB',
     fontSize: 12,
     fontWeight: '700',
   },

@@ -43,6 +43,14 @@ export {
   type SwipeEntry,
 } from './registry';
 export {
+  SHEET_COLLAPSED_HEIGHT,
+  SHEET_MAX_SCREEN_FRACTION,
+  dragSheetHeight,
+  maxSheetHeight,
+  settleSheetHeight,
+  sheetExpandedHeight,
+} from './bottomSheet';
+export {
   OVERLAY_ASPECT_TOLERANCE,
   aspectMatches,
   overlayBox,

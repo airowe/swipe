@@ -176,6 +176,51 @@ describe('preview state', () => {
     expect(stripLabel(initialState)).toBe('');
   });
 
+  it('shows each version its own name in any arrival order and after a new job', () => {
+    const directions = ['Bold and high-contrast', 'Warm and editorial', 'Playful and compact', 'Minimal and premium'];
+    const firstJob = directions.reduce<PreviewState>(
+      (state, direction, index) =>
+        previewReducer(state, {
+          type: 'version',
+          jobId: 'job-1',
+          version: version(index, direction),
+          dropped: 0,
+        }),
+      previewReducer(initialState, { type: 'start' }),
+    );
+    expect(
+      firstJob.versions.map((_, index) =>
+        stripLabel({ ...firstJob, selected: index }),
+      ),
+    ).toEqual([
+      '1 of 4 · Bold and high-contrast',
+      '2 of 4 · Warm and editorial',
+      '3 of 4 · Playful and compact',
+      '4 of 4 · Minimal and premium',
+    ]);
+
+    const secondJob = ['Minimal and premium', 'Playful and compact', 'Warm and editorial', 'Bold and high-contrast'].reduce<PreviewState>(
+      (state, direction, index) =>
+        previewReducer(state, {
+          type: 'version',
+          jobId: 'job-2',
+          version: version(index, direction),
+          dropped: 0,
+        }),
+      previewReducer(firstJob, { type: 'start' }),
+    );
+    expect(
+      secondJob.versions.map((_, index) =>
+        stripLabel({ ...secondJob, selected: index }),
+      ),
+    ).toEqual([
+      '1 of 4 · Minimal and premium',
+      '2 of 4 · Playful and compact',
+      '3 of 4 · Warm and editorial',
+      '4 of 4 · Bold and high-contrast',
+    ]);
+  });
+
   it('records a stream error and keeps arrived versions selectable', () => {
     const failed = apply(
       started,
