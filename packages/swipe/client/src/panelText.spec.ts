@@ -115,6 +115,9 @@ describe('transcriptionNotice', () => {
     expect(transcriptionNotice({ text: '[BLANK_AUDIO]', durationMs: 400 })).toBe(
       'No speech detected — try again.',
     );
+    expect(transcriptionNotice({ text: '(wind blowing)', durationMs: 700 })).toBe(
+      'No speech detected — try again.',
+    );
   });
 });
 
@@ -124,8 +127,15 @@ describe('cleanTranscript', () => {
     expect(cleanTranscript('[SILENCE]')).toBe('');
   });
 
+  it('treats whisper sound annotations as no speech', () => {
+    expect(cleanTranscript('(wind blowing)')).toBe('');
+    expect(cleanTranscript(' (background noise) ')).toBe('');
+    expect(cleanTranscript('(silence)')).toBe('');
+  });
+
   it('keeps real speech trimmed', () => {
     expect(cleanTranscript('  make it warmer ')).toBe('make it warmer');
+    expect(cleanTranscript('make it (much) warmer')).toBe('make it (much) warmer');
   });
 });
 

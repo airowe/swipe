@@ -23,7 +23,7 @@ export function warmingText(warm: number, total: number): string {
   return `Warming up Nexus… ${warm} of ${total} workers ready`;
 }
 
-const NON_SPEECH_MARKER = /^\[(?:BLANK_AUDIO|SILENCE|MUSIC|NOISE|INAUDIBLE)\]$/i;
+const NON_SPEECH_MARKER = /^[\[(][^\])]*[\])]$/;
 
 export function cleanTranscript(text: string): string {
   const trimmed = text.trim();

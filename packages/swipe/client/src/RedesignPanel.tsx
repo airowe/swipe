@@ -70,6 +70,11 @@ type RedesignPanelProps = {
   voice?: VoiceRecorder;
 };
 
+type StatusNotice = {
+  kind: 'link' | 'voice';
+  text: string;
+};
+
 type ChatMessage = {
   id: number;
   role: 'user' | 'assistant';
@@ -109,10 +114,9 @@ export function RedesignPanel({
   const [overlayOpacity, setOverlayOpacity] = useState(0.5);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [linking, setLinking] = useState(false);
-  const [linkNotice, setLinkNotice] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<StatusNotice | null>(null);
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
-  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
 
   const stateRef = useRef<PreviewState>(preview);
   stateRef.current = preview;
@@ -318,6 +322,7 @@ export function RedesignPanel({
     ) {
       return;
     }
+    setStatusNotice(null);
     const link = imageOverride === undefined ? parseLinkMessage(text) : null;
     if (!link) {
       const image = imageOverride !== undefined ? imageOverride : attachedRef.current;
@@ -325,7 +330,7 @@ export function RedesignPanel({
       return;
     }
     setLinking(true);
-    setLinkNotice('Screenshotting link…');
+    setStatusNotice({ kind: 'link', text: 'Screenshotting link…' });
     try {
       const token = await fetchSwipeToken(metroOrigin);
       const image = await fetchLinkScreenshot(serverUrl, link.url, token ?? undefined);
@@ -339,13 +344,16 @@ export function RedesignPanel({
         addMessage('user', link.url);
         addMessage('assistant', `Screenshot of ${host} attached as the reference image.`);
         if (textOverride === undefined) setComplaint('');
-        setLinkNotice('Screenshot attached — add a message or tap Match this');
+        setStatusNotice({
+          kind: 'link',
+          text: 'Screenshot attached — add a message or tap Match this',
+        });
         return;
       }
-      setLinkNotice(`Screenshot of ${host} attached`);
+      setStatusNotice({ kind: 'link', text: `Screenshot of ${host} attached` });
       await runJob(link.rest, image, fresh, textOverride === undefined);
     } catch (error) {
-      setLinkNotice(errorMessage(error, serverUrl));
+      setStatusNotice({ kind: 'link', text: errorMessage(error, serverUrl) });
     } finally {
       setLinking(false);
     }
@@ -379,16 +387,16 @@ export function RedesignPanel({
   const toggleVoice = useCallback(async () => {
     if (!voice || transcribing) return;
     if (!recording) {
+      setStatusNotice(null);
       try {
         const started = await voice.start();
         if (started) {
           setRecording(true);
-          setVoiceNotice(null);
         } else {
-          setVoiceNotice('Microphone access is needed to record voice.');
+          setStatusNotice({ kind: 'voice', text: 'Microphone access is needed to record voice.' });
         }
       } catch (error) {
-        setVoiceNotice(errorMessage(error, serverUrl));
+        setStatusNotice({ kind: 'voice', text: errorMessage(error, serverUrl) });
       }
       return;
     }
@@ -397,26 +405,26 @@ export function RedesignPanel({
     try {
       clip = await voice.stop();
     } catch (error) {
-      setVoiceNotice(errorMessage(error, serverUrl));
+      setStatusNotice({ kind: 'voice', text: errorMessage(error, serverUrl) });
       return;
     }
     if (!clip) {
-      setVoiceNotice('Nothing was recorded — try again.');
+      setStatusNotice({ kind: 'voice', text: 'Nothing was recorded — try again.' });
       return;
     }
     setTranscribing(true);
-    setVoiceNotice('Transcribing…');
+    setStatusNotice({ kind: 'voice', text: 'Transcribing…' });
     try {
       const token = await fetchSwipeToken(metroOrigin);
       const result = await transcribeVoice(serverUrl, clip, token ?? undefined);
       const transcript = cleanTranscript(result.text);
       if (transcript) setComplaint(transcript);
-      setVoiceNotice(transcriptionNotice(result));
+      setStatusNotice({ kind: 'voice', text: transcriptionNotice(result) });
       console.log(
         `[swipe] transcribed in ${result.durationMs}ms model=${result.model} bytes=${clip.bytes.length}`,
       );
     } catch (error) {
-      setVoiceNotice(errorMessage(error, serverUrl));
+      setStatusNotice({ kind: 'voice', text: errorMessage(error, serverUrl) });
     } finally {
       setTranscribing(false);
     }
@@ -694,14 +702,9 @@ export function RedesignPanel({
   const inputArea = (
     <View>
       {inputRow}
-      {linkNotice ? (
-        <Text testID="link-status" style={styles.status}>
-          {linkNotice}
-        </Text>
-      ) : null}
-      {voiceNotice ? (
-        <Text testID="voice-status" style={styles.status}>
-          {voiceNotice}
+      {statusNotice ? (
+        <Text testID={`${statusNotice.kind}-status`} style={styles.status}>
+          {statusNotice.text}
         </Text>
       ) : null}
     </View>
