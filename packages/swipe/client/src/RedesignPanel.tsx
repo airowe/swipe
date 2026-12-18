@@ -9,8 +9,10 @@ import {
   Text,
   TextInput,
   View,
+  type ScrollViewInstance,
 } from 'react-native';
 import { overlayBox, overlayClip, type OverlayFrame } from './designOverlay';
+import { fetchLinkScreenshot, linkHost, parseLinkMessage } from './linkClient';
 import { OpacitySlider } from './OpacitySlider';
 import {
   cleanTranscript,
@@ -58,6 +60,7 @@ type RedesignPanelProps = {
   onDismiss: () => void;
   onVersionsShowingChange: (showing: boolean) => void;
   onBarHeightChange: (height: number) => void;
+  onPanelHeightChange?: (height: number) => void;
   onVersionShown: () => void;
   pickImage?: (source: 'library' | 'camera') => Promise<ReferenceImage | null>;
   voice?: VoiceRecorder;
@@ -83,6 +86,7 @@ export function RedesignPanel({
   onDismiss,
   onVersionsShowingChange,
   onBarHeightChange,
+  onPanelHeightChange,
   onVersionShown,
   pickImage,
   voice,
@@ -98,6 +102,8 @@ export function RedesignPanel({
   const [attaching, setAttaching] = useState(false);
   const [overlayVisible, setOverlayVisible] = useState(true);
   const [overlayOpacity, setOverlayOpacity] = useState(0.5);
+  const [linking, setLinking] = useState(false);
+  const [linkNotice, setLinkNotice] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
@@ -111,6 +117,7 @@ export function RedesignPanel({
   const attachedRef = useRef<ReferenceImage | null>(attached);
   attachedRef.current = attached;
   const messageIdRef = useRef(0);
+  const chatRef = useRef<ScrollViewInstance>(null);
 
   const addMessage = useCallback((role: ChatMessage['role'], text: string, imageUri?: string) => {
     messageIdRef.current += 1;
@@ -177,22 +184,12 @@ export function RedesignPanel({
   const onVersionShownRef = useRef(onVersionShown);
   onVersionShownRef.current = onVersionShown;
 
-  const send = useCallback(async (
-    textOverride?: string,
-    imageOverride?: ReferenceImage | null,
-    fresh = false,
+  const runJob = useCallback(async (
+    text: string,
+    image: ReferenceImage | null,
+    fresh: boolean,
+    clearComplaint: boolean,
   ) => {
-    const text = (textOverride ?? complaint).trim();
-    if (
-      !text ||
-      (poolRef.current !== null && !poolRef.current.ready) ||
-      stateRef.current.status === 'streaming' ||
-      stateRef.current.status === 'keeping' ||
-      stateRef.current.status === 'kept'
-    ) {
-      return;
-    }
-    const image = imageOverride !== undefined ? imageOverride : attachedRef.current;
     const history = fresh
       ? []
       : messagesRef.current.map((message) => ({ role: message.role, text: message.text }));
@@ -206,7 +203,7 @@ export function RedesignPanel({
     const imageUri = image ? `data:${image.mimeType};base64,${image.base64}` : undefined;
 
     addMessage('user', text, imageUri);
-    if (textOverride === undefined) setComplaint('');
+    if (clearComplaint) setComplaint('');
 
     const runId = ++runIdRef.current;
     implsRef.current = new Map();
@@ -276,7 +273,55 @@ export function RedesignPanel({
       if (runIdRef.current !== runId) return;
       commit({ type: 'streamError', error: errorMessage(error, serverUrl) });
     }
-  }, [addMessage, commit, complaint, meta, metroOrigin, prepareVersion, serverUrl]);
+  }, [addMessage, commit, meta, metroOrigin, prepareVersion, serverUrl]);
+
+  const send = useCallback(async (
+    textOverride?: string,
+    imageOverride?: ReferenceImage | null,
+    fresh = false,
+  ) => {
+    const text = (textOverride ?? complaint).trim();
+    if (
+      !text ||
+      linking ||
+      (poolRef.current !== null && !poolRef.current.ready) ||
+      stateRef.current.status === 'streaming' ||
+      stateRef.current.status === 'keeping' ||
+      stateRef.current.status === 'kept'
+    ) {
+      return;
+    }
+    const link = imageOverride === undefined ? parseLinkMessage(text) : null;
+    if (!link) {
+      const image = imageOverride !== undefined ? imageOverride : attachedRef.current;
+      await runJob(text, image, fresh, textOverride === undefined);
+      return;
+    }
+    setLinking(true);
+    setLinkNotice('Screenshotting link…');
+    try {
+      const token = await fetchSwipeToken(metroOrigin);
+      const image = await fetchLinkScreenshot(serverUrl, link.url, token ?? undefined);
+      setAttached(image);
+      setOverlayVisible(true);
+      setOverlayOpacity(0.5);
+      const host = linkHost(link.url);
+      console.log(`[swipe] link screenshot ready for ${host}`);
+      if (!link.rest) {
+        addMessage('user', link.url);
+        addMessage('assistant', `Screenshot of ${host} attached as the reference image.`);
+        if (textOverride === undefined) setComplaint('');
+        setLinkNotice('Screenshot attached — add a message or tap Match this');
+        return;
+      }
+      setLinkNotice(`Screenshot of ${host} attached`);
+      await runJob(link.rest, image, fresh, textOverride === undefined);
+    } catch (error) {
+      setLinkNotice(errorMessage(error, serverUrl));
+    } finally {
+      setLinking(false);
+    }
+  }, [addMessage, complaint, linking, metroOrigin, runJob, serverUrl]);
 
   const attach = useCallback(
     async (source: 'library' | 'camera') => {
@@ -420,7 +465,14 @@ export function RedesignPanel({
   const readyCount = preview.versions.length;
   const versionsActive = readyCount > 0 && chosen !== null && !kept;
   const sendDisabled =
-    busy || keeping || kept || warming || recording || transcribing || !complaint.trim();
+    busy ||
+    keeping ||
+    kept ||
+    warming ||
+    linking ||
+    recording ||
+    transcribing ||
+    !complaint.trim();
   const lastAssistant = [...messages].reverse().find((message) => message.role === 'assistant');
 
   const statusLines = (
@@ -582,7 +634,9 @@ export function RedesignPanel({
         onChangeText={setComplaint}
         placeholder="Describe the change…"
         placeholderTextColor="#9CA3AF"
-        editable={!busy && !keeping && !kept && !warming && !recording && !transcribing}
+        editable={
+          !busy && !keeping && !kept && !warming && !linking && !recording && !transcribing
+        }
         returnKeyType="send"
         onSubmitEditing={() => {
           void send();
@@ -610,6 +664,11 @@ export function RedesignPanel({
   const inputArea = (
     <View>
       {inputRow}
+      {linkNotice ? (
+        <Text testID="link-status" style={styles.status}>
+          {linkNotice}
+        </Text>
+      ) : null}
       {voiceNotice ? (
         <Text testID="voice-status" style={styles.status}>
           {voiceNotice}
@@ -651,7 +710,11 @@ export function RedesignPanel({
         </View>
       ) : null}
       {!versionsActive ? (
-        <View style={styles.panel} testID="redesign-panel">
+        <View
+          style={styles.panel}
+          testID="redesign-panel"
+          onLayout={(event) => onPanelHeightChange?.(event.nativeEvent.layout.height)}
+        >
           <View style={styles.headerRow}>
             <Text style={styles.title} numberOfLines={1}>
               {meta.name}
@@ -663,7 +726,13 @@ export function RedesignPanel({
             ) : null}
           </View>
           {messages.length > 0 ? (
-            <ScrollView style={styles.chat} contentContainerStyle={styles.chatContent} testID="chat-log">
+            <ScrollView
+              ref={chatRef}
+              style={styles.chat}
+              contentContainerStyle={styles.chatContent}
+              testID="chat-log"
+              onContentSizeChange={() => chatRef.current?.scrollToEnd({ animated: false })}
+            >
               {messages.map((message) => (
                 <View
                   key={message.id}
@@ -839,7 +908,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   chat: {
-    maxHeight: 170,
+    maxHeight: 84,
   },
   chatContent: {
     gap: 6,

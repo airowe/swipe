@@ -31,6 +31,14 @@ Everything below has been verified on the iPhone 18 Pro simulator only and is
 15. Record a short silent clip and confirm the panel says **No speech detected — try again.** and the chat box is not filled.
 16. Stop the server, restart it with `SWIPE_WHISPER_CLI=/nonexistent npm run server:phone`, record and stop, and confirm the panel shows the clear `whisper-cli` missing message. Restart normally afterwards.
 
+## Links
+
+17. Paste `https://example.com` in the chat and tap **Send**. Confirm a screenshot attaches as the reference image with the overlay, and the panel says the screenshot is attached.
+18. Tap **Match this** and confirm the plan or question mentions the image.
+19. Paste `make the card match the style of https://tailwindcss.com` and tap **Send**. Confirm the screenshot attaches and the request is sent with it.
+20. Paste `http://192.168.1.1` and tap **Send**; confirm **Local and private addresses are not allowed.** Paste `ftp://example.com` and confirm **Only http:// and https:// links are supported.**
+21. Restart the server with `SWIPE_CHROME_PATH=/nonexistent npm run server:phone` (or rename Chrome), paste `https://example.com`, and confirm the clear Google Chrome missing message. Restart normally afterwards.
+
 ## Timings with an image attached
 
-17. With an image attached, run 5 requests (one **Send** plus four **More like this** taps) on ProductCard. Record **first in X.Xs** from the swipe bar for each, and note the model for every Nexus call from the Mac server log (`[swipe] nexus <label>: ... model=<model>`). Add the table to the README.
+22. With an image attached, run 5 requests (one **Send** plus four **More like this** taps) on ProductCard. Record **first in X.Xs** from the swipe bar for each, and note the model for every Nexus call from the Mac server log (`[swipe] nexus <label>: ... model=<model>`). Add the table to the README.

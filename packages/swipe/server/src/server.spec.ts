@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { createSwipeServer, type SwipeServerOptions } from './server';
 import type { AskFn } from './redesign';
 import { TranscribeError } from './transcribe';
+import { LinkScreenshotError } from './linkScreenshot';
 
 const ROOT = resolve(import.meta.dir, '../../../../example');
 
@@ -370,5 +371,68 @@ export function ProductCard() { return <View><Text>current version</Text></View>
     });
     expect(response.status).toBe(503);
     expect(((await response.json()) as { error: string }).error).toContain('whisper-cli');
+  });
+
+  it('screenshots a pasted link and returns the reference image', async () => {
+    const seen: string[] = [];
+    const { base } = await start(() => Promise.resolve(VALID), 50, {
+      screenshot: async (url) => {
+        seen.push(url);
+        return {
+          url: 'https://example.com/',
+          base64: 'iVBORw0KGgo=',
+          mimeType: 'image/png',
+          width: 1280,
+          height: 900,
+          durationMs: 1850,
+        };
+      },
+    });
+    const response = await fetch(`${base}/screenshot`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url: 'https://example.com' }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      image: { base64: 'iVBORw0KGgo=', mimeType: 'image/png', width: 1280, height: 900 },
+      url: 'https://example.com/',
+      durationMs: 1850,
+    });
+    expect(seen).toEqual(['https://example.com']);
+  });
+
+  it('rejects a screenshot request without a url string', async () => {
+    const { base } = await start(() => Promise.resolve(VALID));
+    const response = await fetch(`${base}/screenshot`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    expect(response.status).toBe(400);
+  });
+
+  it('maps link screenshot errors to clear statuses', async () => {
+    const cases: Array<{ code: ConstructorParameters<typeof LinkScreenshotError>[0]; status: number }> = [
+      { code: 'invalid-url', status: 400 },
+      { code: 'blocked-address', status: 400 },
+      { code: 'missing-chrome', status: 503 },
+      { code: 'timeout', status: 504 },
+      { code: 'failed', status: 502 },
+    ];
+    for (const entry of cases) {
+      const { base } = await start(() => Promise.resolve(VALID), 50, {
+        screenshot: async () => {
+          throw new LinkScreenshotError(entry.code, `message for ${entry.code}`);
+        },
+      });
+      const response = await fetch(`${base}/screenshot`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url: 'https://example.com' }),
+      });
+      expect(response.status).toBe(entry.status);
+      expect(((await response.json()) as { error: string }).error).toBe(`message for ${entry.code}`);
+    }
   });
 });

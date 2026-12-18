@@ -1,0 +1,72 @@
+import type { ReferenceImage } from './referenceImage';
+
+export type LinkMessage = {
+  url: string;
+  rest: string;
+};
+
+const LINK_PATTERN = /[a-z][a-z0-9+.-]*:\/\/[^\s]+/i;
+const TRAILING_PUNCTUATION = /[.,;:!?)\]}'"]+$/;
+
+export function parseLinkMessage(text: string): LinkMessage | null {
+  const match = LINK_PATTERN.exec(text);
+  if (!match) return null;
+  const url = match[0].replace(TRAILING_PUNCTUATION, '');
+  if (!url) return null;
+  return { url, rest: text.replace(match[0], '').trim() };
+}
+
+export function linkHost(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./i, '') || url;
+  } catch {
+    return url;
+  }
+}
+
+async function readError(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { error?: string };
+    if (body.error) return body.error;
+  } catch {
+    // fall through to the status code
+  }
+  return `HTTP ${response.status}`;
+}
+
+export async function fetchLinkScreenshot(
+  serverUrl: string,
+  url: string,
+  token?: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<ReferenceImage> {
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (token) headers['x-swipe-token'] = token;
+  const response = await fetchFn(`${serverUrl}/screenshot`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ url }),
+  });
+  if (!response.ok) {
+    throw new Error(`Swipe: link failed: ${await readError(response)}`);
+  }
+  const body = (await response.json()) as {
+    image?: { base64?: unknown; mimeType?: unknown; width?: unknown; height?: unknown };
+  };
+  const image = body.image;
+  if (
+    !image ||
+    typeof image.base64 !== 'string' ||
+    typeof image.mimeType !== 'string' ||
+    typeof image.width !== 'number' ||
+    typeof image.height !== 'number'
+  ) {
+    throw new Error('Swipe: link failed: server did not return an image');
+  }
+  return {
+    base64: image.base64,
+    mimeType: image.mimeType,
+    width: image.width,
+    height: image.height,
+  };
+}

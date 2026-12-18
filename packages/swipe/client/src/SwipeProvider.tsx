@@ -15,6 +15,7 @@ import { buildRequireMap, evaluateComponent } from './evaluate';
 import { inspectAtPoint, type InspectResult } from './inspector';
 import { SwipeOverlay } from './Overlay';
 import { RedesignPanel, type VoiceRecorder } from './RedesignPanel';
+import type { OverlayFrame } from './designOverlay';
 import { getLastProps, resetComponent } from './registry';
 import type { VersionPayload } from './redesignClient';
 import { baseModules } from './runtimeModules';
@@ -25,7 +26,7 @@ import {
   serverUrlFromScriptUrl,
 } from './serverUrl';
 import type { ReferenceImage } from './referenceImage';
-import { scrollIntoView } from './scrollIntoView';
+import { measureFiber, scrollIntoView } from './scrollIntoView';
 import type { SwipeImpl, SwipeMeta } from './types';
 import { VersionProbe } from './VersionProbe';
 
@@ -78,6 +79,7 @@ export function SwipeProvider({
   const rootRef = useRef<ComponentRef<typeof View>>(null);
   const [enabled, setEnabled] = useState(false);
   const [selection, setSelection] = useState<InspectResult | null>(null);
+  const [componentFrame, setComponentFrame] = useState<OverlayFrame | null>(null);
   const [missed, setMissed] = useState(false);
   const [versionsShowing, setVersionsShowing] = useState(false);
   const [barHeight, setBarHeight] = useState(0);
@@ -134,18 +136,56 @@ export function SwipeProvider({
   const barHeightRef = useRef(barHeight);
   barHeightRef.current = barHeight;
 
-  const scrollSelectionIntoView = useCallback(() => {
+  const refreshSelectionFrame = useCallback(async () => {
     const current = selectionRef.current;
     if (!current?.fiber) return;
-    const visibleBottom = Dimensions.get('window').height - barHeightRef.current - 16;
-    setTimeout(() => {
-      void scrollIntoView(current.fiber, { visibleTop: 62, visibleBottom });
-    }, 150);
+    const rect = await measureFiber(current.fiber);
+    if (!rect) return;
+    const latest = selectionRef.current;
+    if (!latest || latest.meta.id !== current.meta.id) return;
+    setComponentFrame({ left: rect.x, top: rect.y, width: rect.width, height: rect.height });
   }, []);
+
+  useEffect(() => {
+    setComponentFrame(null);
+    if (!selection) return;
+    let cancelled = false;
+    void measureFiber(selection.fiber).then((rect) => {
+      if (cancelled || !rect) return;
+      setComponentFrame({ left: rect.x, top: rect.y, width: rect.width, height: rect.height });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selection]);
+
+  const scrollSelectionIntoView = useCallback(
+    (visibleTop = 62) => {
+      const current = selectionRef.current;
+      if (!current?.fiber) return;
+      const visibleBottom = Dimensions.get('window').height - barHeightRef.current - 16;
+      setTimeout(() => {
+        void scrollIntoView(current.fiber, { visibleTop, visibleBottom }).then(() => {
+          setTimeout(() => void refreshSelectionFrame(), 350);
+        });
+      }, 150);
+    },
+    [refreshSelectionFrame],
+  );
 
   useEffect(() => {
     if (versionsShowing) scrollSelectionIntoView();
   }, [versionsShowing, barHeight, scrollSelectionIntoView]);
+
+  const panelHeightRef = useRef(0);
+  const handlePanelHeight = useCallback(
+    (height: number) => {
+      if (Math.abs(height - panelHeightRef.current) < 4) return;
+      panelHeightRef.current = height;
+      scrollSelectionIntoView(height + 8);
+    },
+    [scrollSelectionIntoView],
+  );
 
   const prepareVersion = useCallback(
     async (meta: SwipeMeta, version: VersionPayload): Promise<SwipeImpl | null> => {
@@ -209,7 +249,7 @@ export function SwipeProvider({
           <RedesignPanel
             key={selection.meta.id}
             meta={selection.meta}
-            frame={selection.frame}
+            frame={componentFrame ?? selection.frame}
             serverUrl={serverUrl}
             metroOrigin={metroOrigin}
             onServerUrlChange={setServerUrl}
@@ -220,6 +260,7 @@ export function SwipeProvider({
             }}
             onVersionsShowingChange={setVersionsShowing}
             onBarHeightChange={setBarHeight}
+            onPanelHeightChange={handlePanelHeight}
             onVersionShown={scrollSelectionIntoView}
             pickImage={pickImage}
             voice={voice}

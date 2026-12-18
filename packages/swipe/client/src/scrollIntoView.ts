@@ -128,6 +128,26 @@ export async function scrollIntoView(
   return true;
 }
 
+export async function measureFiber(
+  fiber: FiberLike | null | undefined,
+): Promise<Rect | null> {
+  if (!fiber) return null;
+  let anchor: FiberNode | null = null;
+  let current: FiberNode | null | undefined = fiber as FiberNode;
+  const visited = new Set<FiberLike>();
+  while (current && !visited.has(current)) {
+    visited.add(current);
+    if (readMeta(current)) {
+      anchor = current;
+      break;
+    }
+    current = current.return as FiberNode | null | undefined;
+  }
+  const tag = findHostTag(anchor ?? (fiber as FiberNode));
+  if (tag === null) return null;
+  return measureInWindow(tag);
+}
+
 function readMeta(fiber: FiberNode): unknown {
   for (const candidate of [fiber.type, fiber.elementType]) {
     if (

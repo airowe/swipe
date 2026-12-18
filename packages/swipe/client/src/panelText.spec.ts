@@ -27,6 +27,9 @@ describe('errorMessage', () => {
     expect(
       errorMessage(new Error('Swipe: transcription failed: whisper-cli is not installed'), SERVER),
     ).toBe('whisper-cli is not installed');
+    expect(
+      errorMessage(new Error('Swipe: link failed: Local and private addresses are not allowed.'), SERVER),
+    ).toBe('Local and private addresses are not allowed.');
   });
 
   it('explains a rejected token', () => {

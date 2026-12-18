@@ -6,6 +6,7 @@ export {
   type VoiceClip,
   type VoiceTranscript,
 } from './voiceClient';
+export { fetchLinkScreenshot, linkHost, parseLinkMessage } from './linkClient';
 export { inspectAtPoint, type InspectResult, type InspectorFrame } from './inspector';
 export { findNearestSwipeMeta, type FiberLike } from './fiberWalk';
 export { hookSignature } from './hookSignature';

@@ -12,6 +12,11 @@ import {
   type AudioFormat,
   type TranscribeResult,
 } from './transcribe';
+import {
+  screenshotUrl,
+  LinkScreenshotError,
+  type LinkScreenshotResult,
+} from './linkScreenshot';
 
 export type PoolStatus = {
   warm: number;
@@ -25,6 +30,7 @@ export type SwipeServerOptions = {
   poolStatus?: () => PoolStatus;
   token?: string;
   transcribe?: (audio: Buffer, format: AudioFormat) => Promise<TranscribeResult>;
+  screenshot?: (url: string) => Promise<LinkScreenshotResult>;
 };
 
 const DEFAULT_POLL_TIMEOUT_MS = 15_000;
@@ -203,14 +209,12 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   const pollTimeoutMs = options.pollTimeoutMs ?? DEFAULT_POLL_TIMEOUT_MS;
   const poolStatus = options.poolStatus ?? (() => ({ warm: 0, total: 0 }));
   const ask: AskFn = options.ask ?? ((prompt) => askNexus(prompt, { cwd: root }));
+  const log = (line: string) => console.log(`${new Date().toISOString()} ${line}`);
   const transcribe =
     options.transcribe ??
-    ((audio: Buffer, format: AudioFormat) =>
-      transcribeAudio({
-        audio,
-        format,
-        log: (line) => console.log(`${new Date().toISOString()} ${line}`),
-      }));
+    ((audio: Buffer, format: AudioFormat) => transcribeAudio({ audio, format, log }));
+  const screenshot =
+    options.screenshot ?? ((url: string) => screenshotUrl({ url, log }));
   const jobs = new Map<string, JobEntry>();
 
   const handleRedesign = async (req: IncomingMessage, res: ServerResponse) => {
@@ -321,6 +325,52 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     }
   };
 
+  const handleScreenshot = async (req: IncomingMessage, res: ServerResponse) => {
+    let body: unknown;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { error: `invalid JSON: ${(error as Error).message}` });
+      return;
+    }
+    if (typeof body !== 'object' || body === null) {
+      sendJson(res, 400, { error: 'body must be a JSON object' });
+      return;
+    }
+    const url = (body as Record<string, unknown>).url;
+    if (typeof url !== 'string' || !url.trim()) {
+      sendJson(res, 400, { error: 'url must be a string' });
+      return;
+    }
+    try {
+      const result = await screenshot(url.trim());
+      sendJson(res, 200, {
+        image: {
+          base64: result.base64,
+          mimeType: result.mimeType,
+          width: result.width,
+          height: result.height,
+        },
+        url: result.url,
+        durationMs: result.durationMs,
+      });
+    } catch (error) {
+      if (error instanceof LinkScreenshotError) {
+        const status =
+          error.code === 'invalid-url' || error.code === 'blocked-address'
+            ? 400
+            : error.code === 'missing-chrome'
+              ? 503
+              : error.code === 'timeout'
+                ? 504
+                : 502;
+        sendJson(res, status, { error: error.message });
+        return;
+      }
+      throw error;
+    }
+  };
+
   const handleJob = async (jobId: string, since: number, res: ServerResponse) => {
     const entry = jobs.get(jobId);
     if (!entry) {
@@ -354,6 +404,10 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         }
         if (req.method === 'POST' && url.pathname === '/transcribe') {
           await handleTranscribe(req, res);
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/screenshot') {
+          await handleScreenshot(req, res);
           return;
         }
         const jobMatch = /^\/jobs\/([^/]+)$/.exec(url.pathname);
