@@ -31,7 +31,7 @@ export type ValidateResult =
   | { ok: true; compiled: string; source: string }
   | { ok: false; reason: string };
 
-function parseProgram(code: string): Program {
+export function parseProgram(code: string): Program {
   return parse(code, { sourceType: 'module', plugins: ['jsx', 'typescript'] }).program;
 }
 
@@ -75,7 +75,7 @@ function findComponentNode(program: Program, name: string): Node | null {
   return null;
 }
 
-function exportsComponent(program: Program, name: string): boolean {
+export function exportsComponent(program: Program, name: string): boolean {
   for (const statement of program.body) {
     if (statement.type === 'ExportDefaultDeclaration') return true;
     if (statement.type !== 'ExportNamedDeclaration') continue;
@@ -99,7 +99,7 @@ function exportsComponent(program: Program, name: string): boolean {
   return false;
 }
 
-function compile(code: string, filename: string): string {
+export function compileSource(code: string, filename: string): string {
   const result = transformSync(code, {
     filename,
     babelrc: false,
@@ -145,7 +145,7 @@ export function validateVersion(input: ValidateInput): ValidateResult {
   }
 
   try {
-    return { ok: true, compiled: compile(input.code, input.filename), source: input.code };
+    return { ok: true, compiled: compileSource(input.code, input.filename), source: input.code };
   } catch (error) {
     return { ok: false, reason: `compile: ${(error as Error).message}` };
   }

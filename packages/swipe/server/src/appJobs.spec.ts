@@ -1,0 +1,329 @@
+import { describe, expect, it } from 'bun:test';
+import {
+  buildNavigationPrompt,
+  buildThemePrompt,
+  parseCandidateFiles,
+  startAppJob,
+  validateLayoutCode,
+  validateThemeCode,
+  type CandidateValidation,
+} from './appJobs';
+
+const THEME = `export type Theme = {
+  colors: {
+    background: string;
+    surface: string;
+    text: string;
+  };
+};
+
+export const theme: Theme = {
+  colors: {
+    background: '#FAFAF9',
+    surface: '#FFFFFF',
+    text: '#111827',
+  },
+};
+`;
+
+const LAYOUT = `import { NavigationContainer } from '@react-navigation/native';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { useTheme } from './themeRuntime';
+import { ShopScreen } from './screens/ShopScreen';
+
+const Tab = createBottomTabNavigator();
+
+export function RootLayout() {
+  const { colors } = useTheme();
+  return (
+    <NavigationContainer>
+      <Tab.Navigator>
+        <Tab.Screen name="Shop" component={ShopScreen} />
+      </Tab.Navigator>
+    </NavigationContainer>
+  );
+}
+`;
+
+const INSTALLED = ['@react-navigation/native', '@react-navigation/bottom-tabs', '@react-navigation/drawer'];
+const LAYOUT_IMPORTS = [
+  '@react-navigation/native',
+  '@react-navigation/bottom-tabs',
+  '@react-navigation/drawer',
+  './themeRuntime',
+  './screens/ShopScreen',
+];
+
+describe('parseCandidateFiles', () => {
+  it('reads a single fenced block for the default file', () => {
+    const reply = 'Here you go:\n```ts\nexport const theme = {};\n```\n';
+    expect(parseCandidateFiles(reply, 'src/theme.ts')).toEqual([
+      { relativeFile: 'src/theme.ts', source: 'export const theme = {};' },
+    ]);
+  });
+
+  it('reads plain replies without fences', () => {
+    expect(parseCandidateFiles('export const theme = {};', 'src/theme.ts')).toEqual([
+      { relativeFile: 'src/theme.ts', source: 'export const theme = {};' },
+    ]);
+  });
+
+  it('reads multiple files marked with // file: lines', () => {
+    const reply = [
+      '```tsx',
+      '// file: src/RootLayout.tsx',
+      'export function RootLayout() { return null; }',
+      '```',
+      '',
+      '```tsx',
+      '// file: src/Menu.tsx',
+      'export function Menu() { return null; }',
+      '```',
+    ].join('\n');
+    expect(parseCandidateFiles(reply, 'src/RootLayout.tsx')).toEqual([
+      { relativeFile: 'src/RootLayout.tsx', source: 'export function RootLayout() { return null; }' },
+      { relativeFile: 'src/Menu.tsx', source: 'export function Menu() { return null; }' },
+    ]);
+  });
+
+  it('uses the default file for an unmarked block and rejects unsafe or duplicate paths', () => {
+    const reply = ['```tsx', '// file: src/Menu.tsx', 'export const a = 1;', '```', '```tsx', 'export const b = 2;', '```'].join('\n');
+    expect(parseCandidateFiles(reply, 'src/RootLayout.tsx')).toEqual([
+      { relativeFile: 'src/Menu.tsx', source: 'export const a = 1;' },
+      { relativeFile: 'src/RootLayout.tsx', source: 'export const b = 2;' },
+    ]);
+    expect(typeof parseCandidateFiles('// file: ../escape.ts\n```ts\nx\n```', 'src/a.ts')).toBe('string');
+    expect(typeof parseCandidateFiles('// file: /abs.ts\n```ts\nx\n```', 'src/a.ts')).toBe('string');
+    const dup = ['```ts', '// file: src/a.ts', 'export const a = 1;', '```', '```ts', '// file: src/a.ts', 'export const a = 2;', '```'].join('\n');
+    expect(typeof parseCandidateFiles(dup, 'src/a.ts')).toBe('string');
+  });
+});
+
+describe('validateThemeCode', () => {
+  const candidate = (colors: Record<string, string>, extra = '') => `export type Theme = {
+  colors: {
+    background: string;
+    surface: string;
+    text: string;
+  };
+};
+
+export const theme: Theme = {
+  colors: {
+${Object.entries(colors)
+  .map(([key, value]) => `    ${key}: '${value}',`)
+  .join('\n')}
+  },
+};
+${extra}`;
+
+  it('accepts a theme with the same exports, keys and color strings', () => {
+    const result = validateThemeCode({
+      code: candidate({ background: '#0B1220', surface: '#111827', text: '#F9FAFB' }),
+      originalSource: THEME,
+      filename: 'src/theme.ts',
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.source).toContain("background: '#0B1220'");
+      expect(result.compiled).toContain('exports.theme');
+    }
+  });
+
+  it('rejects missing keys, extra keys, non-color values and changed exports', () => {
+    const missing = validateThemeCode({
+      code: candidate({ background: '#000000', surface: '#111111' } as never),
+      originalSource: THEME,
+      filename: 'src/theme.ts',
+    });
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.reason).toMatch(/missing key theme\.colors\.text/);
+
+    const extra = validateThemeCode({
+      code: candidate({ background: '#000000', surface: '#111111', text: '#222222', accent: '#333333' }),
+      originalSource: THEME,
+      filename: 'src/theme.ts',
+    });
+    expect(extra.ok).toBe(false);
+    if (!extra.ok) expect(extra.reason).toMatch(/unexpected key theme\.colors\.accent/);
+
+    const badColor = validateThemeCode({
+      code: candidate({ background: '#000000', surface: '#111111', text: 'not a colour!' }),
+      originalSource: THEME,
+      filename: 'src/theme.ts',
+    });
+    expect(badColor.ok).toBe(false);
+    if (!badColor.ok) expect(badColor.reason).toMatch(/theme\.colors\.text/);
+
+    const renamed = validateThemeCode({
+      code: candidate({ background: '#000000', surface: '#111111', text: '#222222' }).replace(
+        'export const theme',
+        'export const palette',
+      ),
+      originalSource: THEME,
+      filename: 'src/theme.ts',
+    });
+    expect(renamed.ok).toBe(false);
+    if (!renamed.ok) expect(renamed.reason).toMatch(/export/);
+
+    const missingType = validateThemeCode({
+      code: candidate({ background: '#000000', surface: '#111111', text: '#222222' }).replace(
+        /export type Theme[\s\S]*?};\n\n/,
+        '',
+      ),
+      originalSource: THEME,
+      filename: 'src/theme.ts',
+    });
+    expect(missingType.ok).toBe(false);
+  });
+
+  it('rejects package imports and broken syntax', () => {
+    const imported = validateThemeCode({
+      code: `import { x } from 'react-native';\n${candidate({ background: '#000000', surface: '#111111', text: '#222222' })}`,
+      originalSource: THEME,
+      filename: 'src/theme.ts',
+    });
+    expect(imported.ok).toBe(false);
+    if (!imported.ok) expect(imported.reason).toMatch(/import not allowed/);
+
+    const broken = validateThemeCode({ code: 'export const theme = {', originalSource: THEME, filename: 'src/theme.ts' });
+    expect(broken.ok).toBe(false);
+  });
+});
+
+describe('validateLayoutCode', () => {
+  const options = {
+    name: 'RootLayout',
+    allowedImports: LAYOUT_IMPORTS,
+    installed: INSTALLED,
+    filename: 'src/RootLayout.tsx',
+  };
+
+  it('accepts a layout using allowed and installed modules, including hooks', () => {
+    const code = `import { useState } from 'react';
+import { Pressable } from 'react-native';
+import { createDrawerNavigator } from '@react-navigation/drawer';
+import { ShopScreen } from './screens/ShopScreen';
+
+const Drawer = createDrawerNavigator();
+
+export function RootLayout() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Pressable onPress={() => setOpen(!open)} />
+      <Drawer.Navigator>
+        <Drawer.Screen name="Shop" component={ShopScreen} />
+      </Drawer.Navigator>
+    </>
+  );
+}
+`;
+    const result = validateLayoutCode({ ...options, code });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.compiled).toContain('exports.RootLayout');
+  });
+
+  it('rejects imports that are not allowed or not installed and missing exports', () => {
+    const notAllowed = validateLayoutCode({
+      ...options,
+      code: LAYOUT.replace("import { ShopScreen } from './screens/ShopScreen';", "import { ShopScreen } from './screens/ShopScreen';\nimport { AboutScreen } from './screens/AboutScreen';"),
+    });
+    expect(notAllowed.ok).toBe(false);
+    if (!notAllowed.ok) expect(notAllowed.reason).toMatch(/import not allowed: \.\/screens\/AboutScreen/);
+
+    const notInstalled = validateLayoutCode({
+      ...options,
+      allowedImports: [...LAYOUT_IMPORTS, '@react-navigation/material-top-tabs'],
+      code: LAYOUT.replace(
+        "import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';",
+        "import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';\nimport { createMaterialTopTabNavigator } from '@react-navigation/material-top-tabs';",
+      ),
+    });
+    expect(notInstalled.ok).toBe(false);
+    if (!notInstalled.ok) expect(notInstalled.reason).toMatch(/import not installed: @react-navigation\/material-top-tabs/);
+
+    const noExport = validateLayoutCode({
+      ...options,
+      code: LAYOUT.replace('export function RootLayout', 'function RootLayout'),
+    });
+    expect(noExport.ok).toBe(false);
+    if (!noExport.ok) expect(noExport.reason).toMatch(/export/);
+  });
+
+  it('allows extra files to skip the component export requirement', () => {
+    const helper = `import { Text } from 'react-native';\nexport const MenuItem = () => <Text>Menu</Text>;\n`;
+    const result = validateLayoutCode({ ...options, code: helper, requireComponent: false });
+    expect(result.ok).toBe(true);
+  });
+});
+
+describe('prompts', () => {
+  it('builds a theme prompt with the direction, shape rules and source', () => {
+    const prompt = buildThemePrompt({ source: THEME, direction: 'Dark and high-contrast', filename: 'src/theme.ts' });
+    expect(prompt).toContain('Dark and high-contrast');
+    expect(prompt).toContain('src/theme.ts');
+    expect(prompt).toContain('export const theme');
+    expect(prompt).toContain('// file:');
+    expect(prompt).toContain('color string literal');
+  });
+
+  it('builds a navigation prompt with the allowed imports, installed packages and direction', () => {
+    const prompt = buildNavigationPrompt({
+      name: 'RootLayout',
+      source: LAYOUT,
+      direction: 'Drawer menu',
+      filename: 'src/RootLayout.tsx',
+      allowedImports: LAYOUT_IMPORTS,
+      installed: INSTALLED,
+    });
+    expect(prompt).toContain('Drawer menu');
+    expect(prompt).toContain('export function RootLayout');
+    expect(prompt).toContain('@react-navigation/drawer');
+    expect(prompt).toContain('./screens/ShopScreen');
+    expect(prompt).toContain('installed');
+    expect(prompt).toContain('// file:');
+  });
+});
+
+describe('startAppJob', () => {
+  function validation(files: Array<{ relativeFile: string; source: string }>): CandidateValidation {
+    return {
+      ok: true,
+      code: `exports.RootLayout = () => null;`,
+      source: files[0].source,
+      files: files.map((file) => ({ ...file, baseSource: null })),
+    };
+  }
+
+  it('asks for every direction in parallel, streams versions as they finish and counts dropped replies', async () => {
+    const prompts: string[] = [];
+    const resolvers: Array<(reply: string) => void> = [];
+    const job = startAppJob({
+      name: 'RootLayout',
+      directions: ['A', 'B', 'C', 'D'],
+      ask: (prompt, direction) => {
+        prompts.push(`${direction}: ${prompt}`);
+        return new Promise<string>((resolve) => resolvers.push(resolve));
+      },
+      buildPrompt: (direction) => `prompt for ${direction}`,
+      validate: (reply) => Promise.resolve(reply === 'bad' ? { ok: false, reason: 'nope' } : validation([{ relativeFile: 'src/RootLayout.tsx', source: reply }])),
+    });
+    expect(prompts).toEqual(['A: prompt for A', 'B: prompt for B', 'C: prompt for C', 'D: prompt for D']);
+    resolvers[2]('reply C');
+    const first = await job.waitForVersions(0, 100);
+    expect(first.versions.map((version) => version.direction)).toEqual(['C']);
+    expect(first.versions[0].index).toBe(0);
+    expect(first.versions[0].files[0].source).toBe('reply C');
+    resolvers[0]('bad');
+    resolvers[1]('reply B');
+    resolvers[3]('reply D');
+    await job.finished;
+    const final = job.snapshot();
+    expect(final.done).toBe(true);
+    expect(final.dropped).toBe(1);
+    expect(final.versions.map((version) => version.direction)).toEqual(['C', 'B', 'D']);
+    expect(final.plan).toBeNull();
+    expect(final.question).toBeNull();
+  });
+});

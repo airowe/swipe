@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
@@ -9,6 +9,24 @@ import { startRedesignJob, type AskFn, type RedesignJob, type RedesignRequest } 
 import { analyzeComponent, applyChanges, buildAdjustPrompt } from './adjust';
 import { extractCode, validateVersion } from './extract';
 import type { AdjustChange } from '../../shared/adjust';
+import {
+  NAVIGATION_DIRECTIONS,
+  THEME_DIRECTIONS,
+  type CandidateFile,
+  type CandidateFileBase,
+} from '../../shared/app';
+import { inspectAppFiles, readInstalledPackages } from './appFiles';
+import {
+  buildNavigationPrompt,
+  buildThemePrompt,
+  parseCandidateFiles,
+  startAppJob,
+  validateExtraFileCode,
+  validateLayoutCode,
+  validateThemeCode,
+  type AppJob,
+  type CandidateValidation,
+} from './appJobs';
 import {
   transcribeAudio,
   TranscribeError,
@@ -53,24 +71,98 @@ const AUDIO_TYPES: Record<string, AudioFormat> = {
 };
 const execFileAsync = promisify(execFile);
 
-type JobEntry = {
+type ComponentJobEntry = {
+  kind: 'component';
   job: RedesignJob;
   request: RedesignRequest;
   target: string;
   source: string;
 };
 
-async function gitDiff(root: string, relativeFile: string): Promise<string> {
+type AppJobEntry = {
+  kind: 'app';
+  job: AppJob;
+  mainFile: string;
+  target: string;
+  source: string;
+};
+
+type JobEntry = ComponentJobEntry | AppJobEntry;
+
+async function gitDiff(root: string, relativeFiles: string | string[]): Promise<string> {
+  const files = Array.isArray(relativeFiles) ? relativeFiles : [relativeFiles];
+  const untracked: string[] = [];
+  for (const file of files) {
+    try {
+      await execFileAsync('git', ['-C', root, 'ls-files', '--error-unmatch', '--', file]);
+    } catch {
+      untracked.push(file);
+    }
+  }
+  if (untracked.length > 0) {
+    try {
+      await execFileAsync('git', ['-C', root, 'add', '-N', '--', ...untracked]);
+    } catch {
+      // fall through: the diff will omit new files
+    }
+  }
   try {
     const { stdout } = await execFileAsync(
       'git',
-      ['-C', root, 'diff', '--no-color', '--', relativeFile],
+      ['-C', root, 'diff', '--no-color', '--', ...files],
       { maxBuffer: 4 * 1024 * 1024 },
     );
     return stdout;
   } catch {
     return '';
+  } finally {
+    if (untracked.length > 0) {
+      await execFileAsync('git', ['-C', root, 'reset', '-q', '--', ...untracked]).catch(() => {});
+    }
   }
+}
+
+async function captureBaseSources(root: string, files: CandidateFile[]): Promise<CandidateFileBase[]> {
+  const result: CandidateFileBase[] = [];
+  for (const file of files) {
+    const target = resolveInsideRoot(root, file.relativeFile);
+    let baseSource: string | null = null;
+    if (target) {
+      try {
+        baseSource = await readFile(target, 'utf8');
+      } catch {
+        baseSource = null;
+      }
+    }
+    result.push({ relativeFile: file.relativeFile, source: file.source, baseSource });
+  }
+  return result;
+}
+
+function parseAppThemeRequest(body: unknown): { relativeFile: string } | string {
+  if (typeof body !== 'object' || body === null) return 'body must be a JSON object';
+  const record = body as Record<string, unknown>;
+  if (typeof record.relativeFile !== 'string' || !record.relativeFile) return 'relativeFile must be a string';
+  return { relativeFile: record.relativeFile };
+}
+
+function parseAppNavigationRequest(body: unknown): {
+  relativeFile: string;
+  name: string;
+  allowedImports: string[];
+} | string {
+  if (typeof body !== 'object' || body === null) return 'body must be a JSON object';
+  const record = body as Record<string, unknown>;
+  if (typeof record.relativeFile !== 'string' || !record.relativeFile) return 'relativeFile must be a string';
+  if (typeof record.name !== 'string' || !record.name) return 'name must be a string';
+  if (!Array.isArray(record.allowedImports) || !record.allowedImports.every((item) => typeof item === 'string')) {
+    return 'allowedImports must contain strings';
+  }
+  return {
+    relativeFile: record.relativeFile,
+    name: record.name,
+    allowedImports: record.allowedImports as string[],
+  };
 }
 
 type AdjustBaseRequest = {
@@ -320,7 +412,13 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       return;
     }
     const jobId = randomUUID();
-    jobs.set(jobId, { job: startRedesignJob({ source, request, ask }), request, target, source });
+    jobs.set(jobId, {
+      kind: 'component',
+      job: startRedesignJob({ source, request, ask }),
+      request,
+      target,
+      source,
+    });
     sendJson(res, 200, { jobId });
   };
 
@@ -342,23 +440,266 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       sendJson(res, 404, { error: 'unknown job' });
       return;
     }
-    const version = entry.job.snapshot().versions[parsed.versionIndex];
+    const version = entry.job.snapshot().versions[parsed.versionIndex] as
+      | (typeof entry.job.snapshot extends () => infer Snapshot
+          ? Snapshot extends { versions: Array<infer Version> }
+            ? Version
+            : never
+          : never)
+      | undefined;
     if (!version) {
       sendJson(res, 400, { error: `unknown version index: ${parsed.versionIndex}` });
       return;
     }
-    const current = await readFile(entry.target, 'utf8');
-    if (current !== entry.source) {
-      sendJson(res, 409, {
-        error: `${entry.request.relativeFile} changed since the versions were made`,
-      });
+    if (entry.kind === 'component') {
+      const current = await readFile(entry.target, 'utf8');
+      if (current !== entry.source) {
+        sendJson(res, 409, {
+          error: `${entry.request.relativeFile} changed since the versions were made`,
+        });
+        return;
+      }
+      const content = version.source.endsWith('\n') ? version.source : `${version.source}\n`;
+      await writeFile(entry.target, content, 'utf8');
+      const diff = await gitDiff(root, entry.request.relativeFile);
+      if (diff) console.log(diff);
+      sendJson(res, 200, { file: entry.request.relativeFile, diff });
       return;
     }
-    const content = version.source.endsWith('\n') ? version.source : `${version.source}\n`;
-    await writeFile(entry.target, content, 'utf8');
-    const diff = await gitDiff(root, entry.request.relativeFile);
+    const versionFiles = (version as { files?: CandidateFileBase[] }).files;
+    const files: CandidateFileBase[] =
+      versionFiles && versionFiles.length > 0
+        ? versionFiles
+        : [{ relativeFile: entry.mainFile, source: version.source, baseSource: entry.source }];
+    const targets: Array<{ relativeFile: string; source: string; baseSource: string | null; target: string }> = [];
+    for (const file of files) {
+      const target = resolveInsideRoot(root, file.relativeFile);
+      if (!target) {
+        sendJson(res, 400, { error: `candidate file must be inside the project root: ${file.relativeFile}` });
+        return;
+      }
+      targets.push({ ...file, target });
+    }
+    for (const file of targets) {
+      let current: string | null = null;
+      try {
+        current = await readFile(file.target, 'utf8');
+      } catch {
+        current = null;
+      }
+      if (current !== file.baseSource) {
+        sendJson(res, 409, {
+          error: `${file.relativeFile} changed since the versions were made`,
+        });
+        return;
+      }
+    }
+    const temps: string[] = [];
+    try {
+      for (const file of targets) {
+        const content = file.source.endsWith('\n') ? file.source : `${file.source}\n`;
+        const temp = `${file.target}.swipe-tmp-${randomUUID()}`;
+        await writeFile(temp, content, 'utf8');
+        temps.push(temp);
+      }
+    } catch (error) {
+      await Promise.all(temps.map((temp) => unlink(temp).catch(() => {})));
+      sendJson(res, 500, { error: `writing files failed: ${(error as Error).message}` });
+      return;
+    }
+    const written: typeof targets = [];
+    try {
+      for (let index = 0; index < targets.length; index += 1) {
+        await rename(temps[index], targets[index].target);
+        written.push(targets[index]);
+      }
+    } catch (error) {
+      for (const file of written) {
+        if (file.baseSource === null) await unlink(file.target).catch(() => {});
+        else await writeFile(file.target, file.baseSource, 'utf8').catch(() => {});
+      }
+      await Promise.all(temps.map((temp) => unlink(temp).catch(() => {})));
+      sendJson(res, 500, { error: `writing files failed: ${(error as Error).message}` });
+      return;
+    }
+    const relativeFiles = targets.map((file) => file.relativeFile);
+    const diff = await gitDiff(root, relativeFiles);
     if (diff) console.log(diff);
-    sendJson(res, 200, { file: entry.request.relativeFile, diff });
+    sendJson(res, 200, { file: relativeFiles[0], files: relativeFiles, diff });
+  };
+
+  const handleAppInspect = async (req: IncomingMessage, res: ServerResponse) => {
+    try {
+      await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { error: `invalid JSON: ${(error as Error).message}` });
+      return;
+    }
+    const files = await inspectAppFiles(root);
+    sendJson(res, 200, {
+      theme: files.theme ? { relativeFile: files.theme.relativeFile } : null,
+      layout: files.layout ? { relativeFile: files.layout.relativeFile, name: files.layout.name } : null,
+    });
+  };
+
+  const handleAppTheme = async (req: IncomingMessage, res: ServerResponse) => {
+    let body: unknown;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { error: `invalid JSON: ${(error as Error).message}` });
+      return;
+    }
+    const parsed = parseAppThemeRequest(body);
+    if (typeof parsed === 'string') {
+      sendJson(res, 400, { error: parsed });
+      return;
+    }
+    const target = resolveInsideRoot(root, parsed.relativeFile);
+    if (!target) {
+      sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
+      return;
+    }
+    let source: string;
+    try {
+      source = await readFile(target, 'utf8');
+    } catch {
+      sendJson(res, 404, { error: `source file not found: ${parsed.relativeFile}` });
+      return;
+    }
+    const job = startAppJob({
+      name: 'theme',
+      directions: THEME_DIRECTIONS,
+      ask,
+      buildPrompt: (direction) =>
+        buildThemePrompt({ source, direction, filename: parsed.relativeFile }),
+      validate: async (reply): Promise<CandidateValidation> => {
+        const fail = (reason: string): CandidateValidation => {
+          console.log(`[swipe] app candidate dropped: ${reason}`);
+          return { ok: false, reason };
+        };
+        const files = parseCandidateFiles(reply, parsed.relativeFile);
+        if (typeof files === 'string') return fail(files);
+        for (const file of files) {
+          if (!resolveInsideRoot(root, file.relativeFile)) {
+            return fail(`file must be inside the project root: ${file.relativeFile}`);
+          }
+        }
+        const main = files.find((file) => file.relativeFile === parsed.relativeFile);
+        if (!main) return fail(`reply must include ${parsed.relativeFile}`);
+        const extraFiles = files
+          .filter((file) => file.relativeFile !== parsed.relativeFile)
+          .map((file) => file.relativeFile);
+        const check = validateThemeCode({
+          code: main.source,
+          originalSource: source,
+          filename: parsed.relativeFile,
+          extraFiles,
+        });
+        if (!check.ok) return fail(check.reason);
+        for (const file of files) {
+          if (file.relativeFile === parsed.relativeFile) continue;
+          const extra = validateExtraFileCode({
+            code: file.source,
+            filename: file.relativeFile,
+            extraFiles,
+            allowedPackages: ['react', 'react-native'],
+            installed: [],
+          });
+          if (!extra.ok) return fail(`${file.relativeFile}: ${extra.reason}`);
+        }
+        return { ok: true, code: check.compiled, source: main.source, files: await captureBaseSources(root, files) };
+      },
+    });
+    const jobId = randomUUID();
+    jobs.set(jobId, { kind: 'app', job, mainFile: parsed.relativeFile, target, source });
+    sendJson(res, 200, { jobId });
+  };
+
+  const handleAppNavigation = async (req: IncomingMessage, res: ServerResponse) => {
+    let body: unknown;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { error: `invalid JSON: ${(error as Error).message}` });
+      return;
+    }
+    const parsed = parseAppNavigationRequest(body);
+    if (typeof parsed === 'string') {
+      sendJson(res, 400, { error: parsed });
+      return;
+    }
+    const target = resolveInsideRoot(root, parsed.relativeFile);
+    if (!target) {
+      sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
+      return;
+    }
+    let source: string;
+    try {
+      source = await readFile(target, 'utf8');
+    } catch {
+      sendJson(res, 404, { error: `source file not found: ${parsed.relativeFile}` });
+      return;
+    }
+    const installed = await readInstalledPackages(root);
+    const job = startAppJob({
+      name: parsed.name,
+      directions: NAVIGATION_DIRECTIONS,
+      ask,
+      buildPrompt: (direction) =>
+        buildNavigationPrompt({
+          name: parsed.name,
+          source,
+          direction,
+          filename: parsed.relativeFile,
+          allowedImports: parsed.allowedImports,
+          installed,
+        }),
+      validate: async (reply): Promise<CandidateValidation> => {
+        const fail = (reason: string): CandidateValidation => {
+          console.log(`[swipe] app candidate dropped: ${reason}`);
+          return { ok: false, reason };
+        };
+        const files = parseCandidateFiles(reply, parsed.relativeFile);
+        if (typeof files === 'string') return fail(files);
+        for (const file of files) {
+          if (!resolveInsideRoot(root, file.relativeFile)) {
+            return fail(`file must be inside the project root: ${file.relativeFile}`);
+          }
+        }
+        const main = files.find((file) => file.relativeFile === parsed.relativeFile);
+        if (!main) return fail(`reply must include ${parsed.relativeFile}`);
+        const extraFiles = files
+          .filter((file) => file.relativeFile !== parsed.relativeFile)
+          .map((file) => file.relativeFile);
+        const check = validateLayoutCode({
+          code: main.source,
+          name: parsed.name,
+          allowedImports: parsed.allowedImports,
+          installed,
+          filename: parsed.relativeFile,
+          extraFiles,
+        });
+        if (!check.ok) return fail(check.reason);
+        for (const file of files) {
+          if (file.relativeFile === parsed.relativeFile) continue;
+          const extra = validateLayoutCode({
+            code: file.source,
+            name: parsed.name,
+            allowedImports: parsed.allowedImports,
+            installed,
+            filename: file.relativeFile,
+            extraFiles,
+            requireComponent: false,
+          });
+          if (!extra.ok) return fail(`${file.relativeFile}: ${extra.reason}`);
+        }
+        return { ok: true, code: check.compiled, source: main.source, files: await captureBaseSources(root, files) };
+      },
+    });
+    const jobId = randomUUID();
+    jobs.set(jobId, { kind: 'app', job, mainFile: parsed.relativeFile, target, source });
+    sendJson(res, 200, { jobId });
   };
 
   const handleAdjustInspect = async (req: IncomingMessage, res: ServerResponse) => {
@@ -645,6 +986,18 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         }
         if (req.method === 'POST' && url.pathname === '/keep') {
           await handleKeep(req, res);
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/app/inspect') {
+          await handleAppInspect(req, res);
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/app/theme') {
+          await handleAppTheme(req, res);
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/app/navigation') {
+          await handleAppNavigation(req, res);
           return;
         }
         if (req.method === 'POST' && url.pathname === '/adjust/inspect') {
