@@ -883,7 +883,7 @@ export function RedesignPanel({
           ? imageContent
           : linkContent;
 
-  const sheetContent = (
+  const sheetScrollContent = (
     <>
       <View style={styles.headerRow}>
         <Text style={styles.title} numberOfLines={1}>
@@ -917,6 +917,11 @@ export function RedesignPanel({
       ) : null}
       {attachedPreview}
       {statusLines}
+    </>
+  );
+
+  const sheetInputArea = (
+    <>
       {modeSwitcher}
       {modeContent}
       {statusNotice ? (
@@ -924,6 +929,13 @@ export function RedesignPanel({
           {statusNotice.text}
         </Text>
       ) : null}
+    </>
+  );
+
+  const sheetContent = (
+    <>
+      {sheetScrollContent}
+      {sheetInputArea}
     </>
   );
 
@@ -993,8 +1005,9 @@ export function RedesignPanel({
                   contentContainerStyle={styles.sheetContent}
                   keyboardShouldPersistTaps="handled"
                 >
-                  {sheetContent}
+                  {sheetScrollContent}
                 </ScrollView>
+                <View style={styles.sheetFooter}>{sheetInputArea}</View>
               </View>
             ) : (
               <View style={styles.sheetCollapsed} testID="sheet-handle" {...sheetPan.panHandlers}>
@@ -1178,6 +1191,9 @@ const styles = StyleSheet.create({
   sheetContent: {
     gap: 8,
     paddingBottom: 4,
+  },
+  sheetFooter: {
+    gap: 8,
   },
   grabber: {
     width: 36,
