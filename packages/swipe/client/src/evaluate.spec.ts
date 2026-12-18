@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { validateVersion } from '../../server/src/extract';
-import { buildRequireMap, evaluateComponent } from './evaluate';
+import { buildRequireMap, evaluateComponent, evaluateModule } from './evaluate';
 
 const jsxRuntime = {
   jsx: (type: unknown, props: Record<string, unknown>) => ({ type, props }),
@@ -77,6 +77,21 @@ describe('evaluateComponent', () => {
       'react-native': { Text: 'Text' },
     });
     expect(() => requireFn('lodash')).toThrow(/lodash/);
+  });
+
+  it('evaluates a compiled non-component module and returns its exports', () => {
+    const result = validateVersion({
+      code: `export const theme = { colors: { background: '#FFFFFF' } };`,
+      name: 'theme',
+      allowedImports: [],
+      expectedSignature: '',
+      filename: 'theme.ts',
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const requireFn = buildRequireMap([], { react: {}, 'react/jsx-runtime': jsxRuntime });
+    const exports = evaluateModule(result.compiled, requireFn);
+    expect(exports.theme).toEqual({ colors: { background: '#FFFFFF' } });
   });
 
   it('gives every module an __esModule marker and a default export', () => {

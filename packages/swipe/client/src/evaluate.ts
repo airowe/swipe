@@ -30,15 +30,22 @@ export function buildRequireMap(
   };
 }
 
+export function evaluateModule(
+  compiledCode: string,
+  requireFn: RequireFn,
+): Record<string, unknown> {
+  const module = { exports: {} as Record<string, unknown> };
+  const factory = new Function('require', 'module', 'exports', compiledCode);
+  factory(requireFn, module, module.exports);
+  return module.exports;
+}
+
 export function evaluateComponent(
   compiledCode: string,
   name: string,
   requireFn: RequireFn,
 ): SwipeImpl {
-  const module = { exports: {} as Record<string, unknown> };
-  const factory = new Function('require', 'module', 'exports', compiledCode);
-  factory(requireFn, module, module.exports);
-  const exports = module.exports;
+  const exports = evaluateModule(compiledCode, requireFn);
   const candidate = exports[name] ?? exports.default ?? exports;
   if (typeof candidate !== 'function') {
     throw new Error(`Swipe: version does not export a component named ${name}`);
