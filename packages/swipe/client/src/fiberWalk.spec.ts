@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { findNearestSwipeMeta, type FiberLike } from './fiberWalk';
+import { findNearestSwipeMeta, findSwipeRootHost, type FiberLike } from './fiberWalk';
 import type { SwipeMeta } from './types';
 
 function meta(name: string): SwipeMeta {
@@ -19,8 +19,20 @@ function wrappedFiber(componentMeta: SwipeMeta): { type: unknown } {
   return { type: wrapper };
 }
 
-function fiber(type: unknown, parent?: FiberLike | null): FiberLike {
-  return { type, return: parent ?? null };
+function fiber(
+  type: unknown,
+  parent?: FiberLike | null,
+  children: FiberLike[] = [],
+): FiberLike {
+  const node: FiberLike = { type, return: parent ?? null, child: null, sibling: null };
+  let previous: FiberLike | null = null;
+  for (const child of children) {
+    child.return = node;
+    if (previous) previous.sibling = child;
+    else node.child = child;
+    previous = child;
+  }
+  return node;
 }
 
 describe('findNearestSwipeMeta', () => {
@@ -63,5 +75,33 @@ describe('findNearestSwipeMeta', () => {
     const b: FiberLike = { type: undefined, return: a };
     a.return = b;
     expect(findNearestSwipeMeta(a)).toBeNull();
+  });
+});
+
+describe('findSwipeRootHost', () => {
+  it('returns the root host view of the wrapped component, not the tapped child', () => {
+    const card = meta('Card');
+    const wrapper = wrappedFiber(card);
+    const tappedText = fiber('Text');
+    const rootHost = fiber('View', null, [tappedText]);
+    const pressable = fiber(() => null, null, [rootHost]);
+    const swipeHost = fiber(() => null, null, [pressable]);
+    const wrapperFiber = fiber(wrapper.type, null, [swipeHost]);
+    expect(findSwipeRootHost(tappedText)).toBe(rootHost);
+    expect(findSwipeRootHost(tappedText)?.type).toBe('View');
+    expect(findSwipeRootHost(wrapperFiber)).toBe(rootHost);
+  });
+
+  it('returns null when no swipe component encloses the fiber', () => {
+    const start = fiber('Text', fiber('View'));
+    expect(findSwipeRootHost(start)).toBeNull();
+    expect(findSwipeRootHost(null)).toBeNull();
+  });
+
+  it('returns null when the wrapped component has no host view in its subtree', () => {
+    const card = meta('Card');
+    const wrapper = wrappedFiber(card);
+    const wrapperFiber = fiber(wrapper.type, null, [fiber(() => null)]);
+    expect(findSwipeRootHost(wrapperFiber)).toBeNull();
   });
 });

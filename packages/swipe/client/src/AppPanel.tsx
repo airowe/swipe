@@ -38,6 +38,7 @@ type AppPanelProps = {
   prepareVersion: (meta: SwipeMeta, version: VersionPayload) => Promise<SwipeImpl | null>;
   applyTheme?: (exports: Record<string, unknown> | null) => void;
   onDismiss: () => void;
+  onKeptChange?: (kept: boolean) => void;
 };
 
 const PANEL = '#111827';
@@ -54,6 +55,7 @@ export function AppPanel({
   prepareVersion,
   applyTheme,
   onDismiss,
+  onKeptChange,
 }: AppPanelProps) {
   const [preview, dispatch] = useReducer(previewReducer, initialState);
   const [diffOpen, setDiffOpen] = useState(false);
@@ -71,7 +73,15 @@ export function AppPanel({
   layoutMetaRef.current = layoutMeta;
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
+  const onKeptChangeRef = useRef(onKeptChange);
+  onKeptChangeRef.current = onKeptChange;
   const [renderError, setRenderError] = useState<string | null>(null);
+
+  const kept = preview.status === 'kept';
+  useEffect(() => {
+    onKeptChangeRef.current?.(kept);
+  }, [kept]);
+  useEffect(() => () => onKeptChangeRef.current?.(false), []);
 
   const commit = useCallback((action: PreviewAction): PreviewState => {
     const next = previewReducer(stateRef.current, action);
@@ -246,7 +256,6 @@ export function AppPanel({
   }, [commit, kind, metroOrigin, serverUrl]);
 
   const readyCount = preview.versions.length;
-  const kept = preview.status === 'kept';
   const keeping = preview.status === 'keeping';
   const busy = preview.status === 'streaming';
   const error = preview.error ?? renderError;
