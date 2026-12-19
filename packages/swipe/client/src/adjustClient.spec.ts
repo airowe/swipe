@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { fetchAdjustModel, keepAdjust, previewAdjust } from './adjustClient';
+import { fetchAdjustModel, keepAdjust, keepDelete, previewAdjust } from './adjustClient';
 import type { AdjustChange, AdjustModel } from '../../shared/adjust';
 
 const MODEL: AdjustModel = {
@@ -108,5 +108,30 @@ describe('adjust client', () => {
     await expect(keepAdjust(BASE_INPUT, fetchFn)).rejects.toThrow(
       'Swipe: adjust keep failed: src/components/Card.tsx changed since the preview',
     );
+  });
+});
+
+describe('keepDelete', () => {
+  it('posts the component to /delete and returns the written file and diff', async () => {
+    const calls: Array<{ url: string; body: unknown }> = [];
+    const fetchFn = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, body: JSON.parse(String(init?.body)) });
+      return jsonResponse({ file: 'src/screens/ShopScreen.tsx', diff: 'diff --git' });
+    }) as unknown as typeof fetch;
+    const result = await keepDelete(
+      { serverUrl: BASE_INPUT.serverUrl, relativeFile: 'src/components/ProductCard.tsx', name: 'ProductCard', token: 'tok' },
+      fetchFn,
+    );
+    expect(result).toEqual({ file: 'src/screens/ShopScreen.tsx', diff: 'diff --git' });
+    expect(calls[0].url).toBe('http://127.0.0.1:4318/delete');
+    expect(calls[0].body).toEqual({ relativeFile: 'src/components/ProductCard.tsx', name: 'ProductCard' });
+  });
+
+  it('throws the server error message when delete fails', async () => {
+    const fetchFn = (async () =>
+      jsonResponse({ error: 'No parent file renders <Card>.' }, 422)) as unknown as typeof fetch;
+    await expect(
+      keepDelete({ serverUrl: BASE_INPUT.serverUrl, relativeFile: 'src/Card.tsx', name: 'Card' }, fetchFn),
+    ).rejects.toThrow('No parent file renders <Card>.');
   });
 });

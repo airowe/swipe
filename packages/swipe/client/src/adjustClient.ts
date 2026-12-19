@@ -95,3 +95,25 @@ export async function keepAdjust(
   if (!response.ok) throw new Error(`Swipe: adjust keep failed: ${await readError(response)}`);
   return (await response.json()) as AdjustKeepResult;
 }
+
+export type DeleteKeepInput = {
+  serverUrl: string;
+  relativeFile: string;
+  name: string;
+  token?: string;
+};
+
+export type DeleteKeepResult = { file: string; diff: string };
+
+export async function keepDelete(
+  input: DeleteKeepInput,
+  fetchFn: typeof fetch = fetch,
+): Promise<DeleteKeepResult> {
+  const response = await fetchFn(`${input.serverUrl}/delete`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...authHeaders(input.token) },
+    body: JSON.stringify({ relativeFile: input.relativeFile, name: input.name }),
+  });
+  if (!response.ok) throw new Error(`Swipe: delete failed: ${await readError(response)}`);
+  return (await response.json()) as DeleteKeepResult;
+}

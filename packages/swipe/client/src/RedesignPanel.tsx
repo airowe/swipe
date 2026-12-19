@@ -22,7 +22,7 @@ import {
 } from '../../shared/adjust';
 import type { AppAction } from '../../shared/app';
 import { StyleControls } from './StyleControls';
-import { fetchAdjustModel, keepAdjust, previewAdjust } from './adjustClient';
+import { fetchAdjustModel, keepAdjust, keepDelete, previewAdjust } from './adjustClient';
 import {
   aspectMatches,
   overlayBox,
@@ -93,6 +93,7 @@ type RedesignPanelProps = {
   onKeptChange?: (kept: boolean) => void;
   onPillExpandedChange?: (expanded: boolean) => void;
   instanceCount?: number;
+  deleteSignal?: number;
   onSwipeOff?: () => void;
   onAppAction?: (kind: AppAction) => void;
   appLoading?: boolean;
@@ -142,6 +143,7 @@ export function RedesignPanel({
   onKeptChange,
   onPillExpandedChange,
   instanceCount = 1,
+  deleteSignal = 0,
   onSwipeOff,
   onAppAction,
   appLoading,
@@ -181,6 +183,10 @@ export function RedesignPanel({
   const [adjustNotice, setAdjustNotice] = useState<string | null>(null);
   const [adjustKeeping, setAdjustKeeping] = useState(false);
   const [scopeWhole, setScopeWhole] = useState(false);
+  const [deleteMode, setDeleteMode] = useState(false);
+  const [deleteKeeping, setDeleteKeeping] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deleteSignalRef = useRef(deleteSignal);
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const askOpen = pill.active === 'Ask';
   const expanded = pill.active !== null;
@@ -804,6 +810,16 @@ export function RedesignPanel({
     loadAdjustModel();
   }, [loadAdjustModel]);
 
+  useEffect(() => {
+    if (deleteSignal === deleteSignalRef.current) return;
+    deleteSignalRef.current = deleteSignal;
+    if (deleteSignal > 0) {
+      Keyboard.dismiss();
+      setDeleteError(null);
+      setDeleteMode(true);
+    }
+  }, [deleteSignal]);
+
   const enterAdjustMode = useCallback(() => {
     setInAdjust(true);
     adjustModeRef.current = true;
@@ -960,7 +976,30 @@ export function RedesignPanel({
   const linkSendDisabled = busy || keeping || kept || warming || linking || !linkInput.trim();
   const matchDisabled = !focusChosen;
 
+  const keepDeleteChanges = async () => {
+    if (deleteKeeping) return;
+    setDeleteKeeping(true);
+    setDeleteError(null);
+    try {
+      const token = await fetchSwipeToken(metroOrigin);
+      const result = await keepDelete(
+        { serverUrl, relativeFile: meta.relativeFile, name: meta.name, ...(token ? { token } : {}) },
+        fetch,
+      );
+      setDeleteMode(false);
+      commit({ type: 'keepDone', file: result.file, diff: result.diff });
+    } catch (error) {
+      setDeleteError(errorMessage(error, serverUrl));
+    } finally {
+      setDeleteKeeping(false);
+    }
+  };
+
   const handleToolPress = (tool: PillTool) => {
+    if (deleteMode) {
+      setDeleteMode(false);
+      setDeleteError(null);
+    }
     if (pill.active === tool) {
       Keyboard.dismiss();
       pillDispatch({ type: 'pressTool', tool });
@@ -1531,6 +1570,7 @@ export function RedesignPanel({
       {adjustMode &&
       !kept &&
       !versionsActive &&
+      !deleteMode &&
       activeTool !== 'Ask' &&
       adjustModel?.spacingSupported
         ? resizePans.map(({ dir, pan }) => {
@@ -1556,6 +1596,17 @@ export function RedesignPanel({
           })
         : null}
 
+      {deleteMode && !kept ? (
+        <View
+          pointerEvents="none"
+          testID="delete-ghost"
+          style={[
+            styles.deleteGhost,
+            { left: frame.left, top: frame.top, width: frame.width, height: frame.height },
+          ]}
+        />
+      ) : null}
+
       {!kept ? (
         <View
           style={[styles.bottomChrome, { bottom: pillBottom }]}
@@ -1567,10 +1618,50 @@ export function RedesignPanel({
             onLayout={(event) => setPillMeasuredHeight(Math.round(event.nativeEvent.layout.height))}
             {...pillPan.panHandlers}
           >
-            {activeTool === 'Ask' ? askContent : null}
-            {activeTool === 'Style' ? styleContent : null}
-            {activeTool === 'Scope' ? scopeContent : null}
-            {activeTool === 'More' ? moreContent : null}
+            {deleteMode ? (
+              <View style={styles.toolContent} testID="delete-row">
+                <View style={styles.row}>
+                  <View style={[styles.actionIcon, styles.deleteActive]}>
+                    <Icon name="delete" size={20} color="#FFFFFF" />
+                  </View>
+                  <Pressable
+                    testID="delete-undo"
+                    accessibilityRole="button"
+                    accessibilityLabel="Undo"
+                    style={[styles.actionIcon, styles.discardButton]}
+                    onPress={() => {
+                      setDeleteMode(false);
+                      setDeleteError(null);
+                    }}
+                  >
+                    <Icon name="undo" size={20} color="#FFFFFF" />
+                  </Pressable>
+                  <Pressable
+                    testID="delete-keep"
+                    accessibilityRole="button"
+                    accessibilityLabel="Keep"
+                    style={[styles.actionIcon, styles.keepButton, deleteKeeping && styles.sendDisabled]}
+                    disabled={deleteKeeping}
+                    onPress={() => void keepDeleteChanges()}
+                  >
+                    {deleteKeeping ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Icon name="keep" size={20} color="#FFFFFF" />
+                    )}
+                  </Pressable>
+                </View>
+                {deleteError ? (
+                  <Text testID="delete-error" style={styles.error}>
+                    {deleteError}
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
+            {!deleteMode && activeTool === 'Ask' ? askContent : null}
+            {!deleteMode && activeTool === 'Style' ? styleContent : null}
+            {!deleteMode && activeTool === 'Scope' ? scopeContent : null}
+            {!deleteMode && activeTool === 'More' ? moreContent : null}
             {toolbar}
           </View>
         </View>
@@ -2011,6 +2102,18 @@ const styles = StyleSheet.create({
   },
   keepButton: {
     backgroundColor: '#FF5A1F',
+  },
+  deleteGhost: {
+    position: 'absolute',
+    zIndex: 25,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderStyle: 'dashed',
+    borderColor: '#FF5A1F',
+    backgroundColor: 'rgba(250, 250, 249, 0.86)',
+  },
+  deleteActive: {
+    backgroundColor: '#DC2626',
   },
   resizeHit: {
     position: 'absolute',

@@ -7,6 +7,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { askNexus, type NexusImage } from './nexus';
 import { startRedesignJob, type AskFn, type RedesignJob, type RedesignRequest } from './redesign';
 import { analyzeComponent, applyChanges, buildAdjustPrompt } from './adjust';
+import { findUsageFile, removeComponentUsages } from './deleteUsage';
 import { extractCode, validateVersion } from './extract';
 import type { AdjustChange } from '../../shared/adjust';
 import {
@@ -788,6 +789,52 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     });
   };
 
+  const handleDelete = async (req: IncomingMessage, res: ServerResponse) => {
+    let body: unknown;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      sendJson(res, 400, { error: `invalid JSON: ${(error as Error).message}` });
+      return;
+    }
+    const record = (body ?? {}) as { relativeFile?: unknown; name?: unknown };
+    if (typeof record.relativeFile !== 'string' || typeof record.name !== 'string') {
+      sendJson(res, 400, { error: 'relativeFile and name are required' });
+      return;
+    }
+    if (!resolveInsideRoot(root, record.relativeFile)) {
+      sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
+      return;
+    }
+    const usageFile = await findUsageFile(root, record.relativeFile, record.name);
+    if (!usageFile) {
+      sendJson(res, 422, { error: `No parent file renders <${record.name}>.` });
+      return;
+    }
+    const target = resolveInsideRoot(root, usageFile);
+    if (!target) {
+      sendJson(res, 400, { error: 'usage file must be inside the project root' });
+      return;
+    }
+    let source: string;
+    try {
+      source = await readFile(target, 'utf8');
+    } catch {
+      sendJson(res, 404, { error: `source file not found: ${usageFile}` });
+      return;
+    }
+    const result = removeComponentUsages(source, record.name);
+    if (!result.ok) {
+      sendJson(res, 422, { error: result.reason });
+      return;
+    }
+    const content = result.source.endsWith('\n') ? result.source : `${result.source}\n`;
+    await writeFile(target, content, 'utf8');
+    const diff = await gitDiff(root, usageFile);
+    if (diff) console.log(diff);
+    sendJson(res, 200, { file: usageFile, diff });
+  };
+
   const handleAdjustKeep = async (req: IncomingMessage, res: ServerResponse) => {
     let body: unknown;
     try {
@@ -1010,6 +1057,10 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         }
         if (req.method === 'POST' && url.pathname === '/adjust/keep') {
           await handleAdjustKeep(req, res);
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/delete') {
+          await handleDelete(req, res);
           return;
         }
         if (req.method === 'POST' && url.pathname === '/transcribe') {

@@ -105,6 +105,7 @@ export function SwipeProvider({
   const [pillExpanded, setPillExpanded] = useState(false);
   const [instanceCount, setInstanceCount] = useState(1);
   const [otherFrames, setOtherFrames] = useState<InstanceRect[]>([]);
+  const [deleteSignal, setDeleteSignal] = useState(0);
   const otherFramesRef = useRef<InstanceRect[]>([]);
   const [panelKept, setPanelKept] = useState(false);
   const [barHeight, setBarHeight] = useState(0);
@@ -414,6 +415,7 @@ export function SwipeProvider({
             frame={liveFrame}
             count={instanceCount}
             otherFrames={otherFrames}
+            onDelete={() => setDeleteSignal((value) => value + 1)}
             missed={missed}
             showHighlight={overlayInteractive}
             onTouchPoint={handleTouchPoint}
@@ -443,6 +445,7 @@ export function SwipeProvider({
             onKeptChange={setPanelKept}
             onPillExpandedChange={setPillExpanded}
             instanceCount={instanceCount}
+            deleteSignal={deleteSignal}
             onSwipeOff={disableSwipe}
             onAppAction={startAppAction}
             appLoading={appLoading}

@@ -1,6 +1,8 @@
 import { useRef } from 'react';
 import { StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
+import { Pressable } from 'react-native';
 import { isTap, type Point } from './gesture';
+import { Icon } from './Icon';
 import { instanceTag } from './panelText';
 import type { InspectResult, InspectorFrame } from './inspector';
 
@@ -11,6 +13,8 @@ type SwipeOverlayProps = {
   frame: InspectorFrame | null;
   count?: number;
   otherFrames?: InstanceRect[];
+  deleteMode?: boolean;
+  onDelete?: () => void;
   missed: boolean;
   showHighlight: boolean;
   onTouchPoint: (x: number, y: number) => void;
@@ -19,8 +23,8 @@ type SwipeOverlayProps = {
   onDragEnd?: () => void;
 };
 
-const TAG_WIDTH = 170;
-const TAG_HEIGHT = 26;
+const TAG_WIDTH = 190;
+const TAG_HEIGHT = 40;
 const DRAG_THRESHOLD = 8;
 
 type TouchStart = Point & { dragging: boolean };
@@ -30,6 +34,8 @@ export function SwipeOverlay({
   frame,
   count = 1,
   otherFrames = [],
+  deleteMode = false,
+  onDelete,
   missed,
   showHighlight,
   onTouchPoint,
@@ -119,7 +125,7 @@ export function SwipeOverlay({
             ]}
           />
           <View
-            pointerEvents="none"
+            pointerEvents="box-none"
             testID="swipe-label"
             style={[
               styles.tag,
@@ -132,6 +138,17 @@ export function SwipeOverlay({
             <Text testID="swipe-label-name" style={styles.name} numberOfLines={1}>
               {instanceTag(selection.meta.name, count)}
             </Text>
+            {onDelete && !deleteMode ? (
+              <Pressable
+                testID="tag-delete"
+                accessibilityRole="button"
+                accessibilityLabel="Delete"
+                style={styles.tagDelete}
+                onPress={onDelete}
+              >
+                <Icon name="delete" size={18} color="#FFFFFF" />
+              </Pressable>
+            ) : null}
           </View>
         </>
       ) : null}
@@ -172,11 +189,19 @@ const styles = StyleSheet.create({
     position: 'absolute',
     height: TAG_HEIGHT,
     maxWidth: TAG_WIDTH,
-    paddingHorizontal: 10,
-    borderRadius: 8,
+    paddingLeft: 12,
+    paddingRight: 2,
+    borderRadius: 10,
     backgroundColor: '#111827',
     borderWidth: 1,
     borderColor: '#FF5A1F',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  tagDelete: {
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
