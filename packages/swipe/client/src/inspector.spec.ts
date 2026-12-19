@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import type { FiberLike } from './fiberWalk';
 import {
   inspectAtPoint,
   type DevToolsHook,
@@ -97,5 +98,91 @@ describe('inspectAtPoint', () => {
     };
     const result = await inspectAtPoint({}, 1, 1, { hook: hookWith([silent]), timeoutMs: 5 });
     expect(result).toBeNull();
+  });
+});
+
+type MeasureCallback = (
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  pageX: number,
+  pageY: number,
+) => void;
+
+function hostWithMeasure(
+  type: string,
+  measure: ((callback: MeasureCallback) => void) | undefined,
+): FiberLike {
+  return { type, stateNode: measure ? { measure } : undefined, child: null, sibling: null };
+}
+
+function linked(parent: FiberLike, children: FiberLike[]): FiberLike {
+  let previous: FiberLike | null = null;
+  for (const child of children) {
+    child.return = parent;
+    if (previous) previous.sibling = child;
+    else parent.child = child;
+    previous = child;
+  }
+  return parent;
+}
+
+function cardTree(measure: ((callback: MeasureCallback) => void) | undefined): {
+  tappedText: FiberLike;
+  rootHost: FiberLike;
+} {
+  const wrapper = wrappedFiber(cardMeta) as FiberLike;
+  const rootHost = hostWithMeasure('View', measure);
+  const pressed = linked({ type: () => null, return: null, child: null, sibling: null }, [rootHost]);
+  const tappedText = hostWithMeasure('Text', undefined);
+  linked(rootHost, [tappedText]);
+  const swipeHost = linked({ type: () => null, return: null, child: null, sibling: null }, [pressed]);
+  linked(wrapper, [swipeHost]);
+  return { tappedText, rootHost };
+}
+
+function viewDataFor(closestInstance: FiberLike): InspectorViewData {
+  return {
+    closestInstance,
+    frame: { left: 40, top: 441, width: 170, height: 20 },
+    hierarchy: [{ name: 'Text' }, { name: 'View' }, { name: 'Card' }],
+  };
+}
+
+describe('inspectAtPoint root frame', () => {
+  it('outlines the selected component root view instead of the tapped child', async () => {
+    const { tappedText, rootHost } = cardTree((callback) => {
+      callback(0, 0, 380, 144, 11, 417);
+    });
+    const hook = hookWith([rendererReturning(viewDataFor(tappedText))]);
+    const result = await inspectAtPoint({}, 105, 441, { hook });
+    expect(result?.meta).toEqual(cardMeta);
+    expect(result?.frame).toEqual({ left: 11, top: 417, width: 380, height: 144 });
+    expect(result?.fiber).toBe(tappedText);
+    expect(rootHost.type).toBe('View');
+  });
+
+  it('falls back to the tapped frame when the root view cannot be measured', async () => {
+    const { tappedText } = cardTree(undefined);
+    const hook = hookWith([rendererReturning(viewDataFor(tappedText))]);
+    const result = await inspectAtPoint({}, 105, 441, { hook });
+    expect(result?.frame).toEqual({ left: 40, top: 441, width: 170, height: 20 });
+  });
+
+  it('falls back to the tapped frame when measurement reports a zero size', async () => {
+    const { tappedText } = cardTree((callback) => {
+      callback(0, 0, 0, 0, 0, 0);
+    });
+    const hook = hookWith([rendererReturning(viewDataFor(tappedText))]);
+    const result = await inspectAtPoint({}, 105, 441, { hook });
+    expect(result?.frame).toEqual({ left: 40, top: 441, width: 170, height: 20 });
+  });
+
+  it('falls back to the tapped frame when measurement never calls back', async () => {
+    const { tappedText } = cardTree(() => {});
+    const hook = hookWith([rendererReturning(viewDataFor(tappedText))]);
+    const result = await inspectAtPoint({}, 105, 441, { hook });
+    expect(result?.frame).toEqual({ left: 40, top: 441, width: 170, height: 20 });
   });
 });

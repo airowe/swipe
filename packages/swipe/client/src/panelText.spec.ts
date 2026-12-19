@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { bottomOffset, cleanTranscript, errorMessage, firstReadyText, repeatRequest, showRetry, transcriptionNotice, warmingText } from './panelText';
+import { bottomOffset, cleanTranscript, errorMessage, firstReadyText, repeatRequest, showRetry, showToggleRow, transcriptionNotice, warmingText } from './panelText';
 import { initialState, previewReducer, type PreviewState } from './previewState';
 
 const SERVER = 'http://127.0.0.1:4318';
@@ -161,6 +161,20 @@ describe('repeatRequest', () => {
 
   it.each([null, '', '   '])('has nothing to resend for %p', (last) => {
     expect(repeatRequest(last)).toBeNull();
+  });
+});
+
+describe('showToggleRow', () => {
+  it('hides the Swipe and App buttons while a kept card is up', () => {
+    expect(showToggleRow({ appActionActive: false, kept: true })).toBe(false);
+  });
+
+  it('hides the buttons while an app-level job panel is open', () => {
+    expect(showToggleRow({ appActionActive: true, kept: false })).toBe(false);
+  });
+
+  it('shows the buttons otherwise', () => {
+    expect(showToggleRow({ appActionActive: false, kept: false })).toBe(true);
   });
 });
 
