@@ -47,6 +47,7 @@ import {
   warmingText,
 } from './panelText';
 import { initialPillState, pillReducer, type PillTool } from './pillState';
+import { RESIZE_DIRS, resizeFromDrag, resizeHandlePoint, type ResizeDir } from './resizeHandles';
 import {
   currentVersion,
   initialState,
@@ -118,6 +119,7 @@ const PANEL = '#111827';
 const STRIP_HEIGHT = 110;
 const STRIP_ROW_HEIGHT = 44;
 const SIZE_HANDLE = 28;
+const RESIZE_HIT = 40;
 const MIN_ADJUST_WIDTH = 40;
 const MIN_ADJUST_HEIGHT = 24;
 const PILL_BOTTOM = 92;
@@ -171,7 +173,7 @@ export function RedesignPanel({
   const [transcribing, setTranscribing] = useState(false);
   const [pillMeasuredHeight, setPillMeasuredHeight] = useState(0);
   const [pill, pillDispatch] = useReducer(pillReducer, initialPillState);
-  const [inAdjust, setInAdjust] = useState(false);
+  const [inAdjust, setInAdjust] = useState(true);
   const [adjustModel, setAdjustModel] = useState<AdjustModel | null>(null);
   const [adjustLoading, setAdjustLoading] = useState(false);
   const [adjustError, setAdjustError] = useState<string | null>(null);
@@ -198,7 +200,8 @@ export function RedesignPanel({
   const messageIdRef = useRef(0);
   const lastRequestRef = useRef<string | null>(null);
   const chatRef = useRef<ScrollViewInstance>(null);
-  const adjustModeRef = useRef(false);
+  const adjustModeRef = useRef(true);
+  const adjustLoadingRef = useRef(false);
   const adjustModelRef = useRef<AdjustModel | null>(null);
   adjustModelRef.current = adjustModel;
   const adjustValuesRef = useRef<AdjustValues>(adjustValues);
@@ -774,22 +777,9 @@ export function RedesignPanel({
     adjustSourceRef.current = null;
   }, [clearAdjustPreview]);
 
-  const enterAdjustMode = useCallback(() => {
-    runIdRef.current += 1;
-    implsRef.current = new Map();
-    resetComponent(meta.id);
-    commit({ type: 'discard' });
-    setFirstReadyMs(null);
-    setNotice(null);
-    setDiffOpen(false);
-    setInAdjust(true);
-    adjustModeRef.current = true;
-    setAdjustNotice(null);
-    setAdjustError(null);
-    adjustSourceRef.current = null;
-    adjustValuesRef.current = initialAdjustValues();
-    setAdjustValues(initialAdjustValues());
-    if (adjustModel) return;
+  const loadAdjustModel = useCallback(() => {
+    if (adjustModelRef.current || adjustLoadingRef.current) return;
+    adjustLoadingRef.current = true;
     setAdjustLoading(true);
     void (async () => {
       try {
@@ -800,16 +790,41 @@ export function RedesignPanel({
           fetch,
           token ?? undefined,
         );
-        if (!adjustModeRef.current) return;
         setAdjustModel(model);
       } catch (error) {
-        if (!adjustModeRef.current) return;
-        setAdjustError(errorMessage(error, serverUrl));
+        if (adjustModeRef.current) setAdjustError(errorMessage(error, serverUrl));
       } finally {
+        adjustLoadingRef.current = false;
         setAdjustLoading(false);
       }
     })();
-  }, [adjustModel, commit, meta, metroOrigin, serverUrl]);
+  }, [meta.name, meta.relativeFile, metroOrigin, serverUrl]);
+
+  useEffect(() => {
+    loadAdjustModel();
+  }, [loadAdjustModel]);
+
+  const enterAdjustMode = useCallback(() => {
+    setInAdjust(true);
+    adjustModeRef.current = true;
+    if (inAdjust) {
+      loadAdjustModel();
+      return;
+    }
+    runIdRef.current += 1;
+    implsRef.current = new Map();
+    resetComponent(meta.id);
+    commit({ type: 'discard' });
+    setFirstReadyMs(null);
+    setNotice(null);
+    setDiffOpen(false);
+    setAdjustNotice(null);
+    setAdjustError(null);
+    adjustSourceRef.current = null;
+    adjustValuesRef.current = initialAdjustValues();
+    setAdjustValues(initialAdjustValues());
+    loadAdjustModel();
+  }, [commit, inAdjust, loadAdjustModel, meta.id]);
 
   const enterAskMode = useCallback(() => {
     if (!inAdjust) return;
@@ -895,29 +910,36 @@ export function RedesignPanel({
   );
 
   const resizeHandle = useCallback(
-    (axis: 'width' | 'height') =>
+    (dir: ResizeDir) =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => true,
         onMoveShouldSetPanResponder: () => true,
         onPanResponderGrant: () => {
           const model = adjustModelRef.current;
           const values = adjustValuesRef.current;
-          const startRef = axis === 'width' ? widthDragStartRef : heightDragStartRef;
-          const measured =
-            axis === 'width' ? adjustFrameRef.current.width : adjustFrameRef.current.height;
-          const declared =
-            axis === 'width' ? values.width ?? model?.width?.value : values.height ?? model?.height?.value;
-          startRef.current = declared ?? Math.round(measured);
+          widthDragStartRef.current =
+            values.width ?? model?.width?.value ?? Math.round(adjustFrameRef.current.width);
+          heightDragStartRef.current =
+            values.height ?? model?.height?.value ?? Math.round(adjustFrameRef.current.height);
         },
         onPanResponderMove: (_, gesture) => {
-          const delta = axis === 'width' ? gesture.dx : gesture.dy;
-          const min = axis === 'width' ? MIN_ADJUST_WIDTH : MIN_ADJUST_HEIGHT;
-          const startRef = axis === 'width' ? widthDragStartRef : heightDragStartRef;
-          const next = Math.max(min, Math.round(startRef.current + delta));
-          applyAdjustValues({ ...adjustValuesRef.current, [axis]: next });
+          const next = resizeFromDrag({
+            startWidth: widthDragStartRef.current,
+            startHeight: heightDragStartRef.current,
+            minWidth: MIN_ADJUST_WIDTH,
+            minHeight: MIN_ADJUST_HEIGHT,
+            dir,
+            dx: gesture.dx,
+            dy: gesture.dy,
+          });
+          applyAdjustValues({ ...adjustValuesRef.current, width: next.width, height: next.height });
         },
       }),
     [applyAdjustValues],
+  );
+  const resizePans = useMemo(
+    () => RESIZE_DIRS.map((dir) => ({ dir, pan: resizeHandle(dir) })),
+    [resizeHandle],
   );
 
   const warming = pool !== null && !pool.ready;
@@ -1506,6 +1528,34 @@ export function RedesignPanel({
         </View>
       ) : null}
 
+      {adjustMode &&
+      !kept &&
+      !versionsActive &&
+      activeTool !== 'Ask' &&
+      adjustModel?.spacingSupported
+        ? resizePans.map(({ dir, pan }) => {
+            const point = resizeHandlePoint(dir, frame);
+            return (
+              <View
+                key={dir}
+                testID={`resize-handle-${dir}`}
+                accessibilityRole="adjustable"
+                accessibilityLabel={`Resize ${dir}`}
+                style={[
+                  styles.resizeHit,
+                  {
+                    left: point.x - RESIZE_HIT / 2,
+                    top: point.y - RESIZE_HIT / 2,
+                  },
+                ]}
+                {...pan.panHandlers}
+              >
+                <View style={styles.resizeDot} />
+              </View>
+            );
+          })
+        : null}
+
       {!kept ? (
         <View
           style={[styles.bottomChrome, { bottom: pillBottom }]}
@@ -1962,14 +2012,18 @@ const styles = StyleSheet.create({
   keepButton: {
     backgroundColor: '#FF5A1F',
   },
-  sizeHandle: {
+  resizeHit: {
     position: 'absolute',
     zIndex: 15,
-    width: SIZE_HANDLE,
-    height: SIZE_HANDLE,
+    width: RESIZE_HIT,
+    height: RESIZE_HIT,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: SIZE_HANDLE / 2,
+  },
+  resizeDot: {
+    width: 14,
+    height: 14,
+    borderRadius: 4,
     borderWidth: 2,
     borderColor: '#FFFFFF',
     backgroundColor: '#FF5A1F',
