@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { bottomOffset, cleanTranscript, errorMessage, firstReadyText, repeatRequest, showRetry, showToggleRow, transcriptionNotice, warmingText } from './panelText';
+import { bottomOffset, cleanTranscript, errorMessage, firstReadyText, instanceTag, repeatRequest, showRetry, showToggleRow, transcriptionNotice, warmingText } from './panelText';
 import { initialState, previewReducer, type PreviewState } from './previewState';
 
 const SERVER = 'http://127.0.0.1:4318';
@@ -185,5 +185,14 @@ describe('bottomOffset', () => {
 
   it('lifts the bottom stack above the keyboard', () => {
     expect(bottomOffset(336)).toBe(344);
+  });
+});
+
+describe('instanceTag', () => {
+  it('shows a count only when the component appears more than once', () => {
+    expect(instanceTag('ProductCard', 3)).toBe('ProductCard x3');
+    expect(instanceTag('ProductCard', 2)).toBe('ProductCard x2');
+    expect(instanceTag('ProductCard', 1)).toBe('ProductCard');
+    expect(instanceTag('ProductCard', 0)).toBe('ProductCard');
   });
 });

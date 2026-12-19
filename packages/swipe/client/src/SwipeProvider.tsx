@@ -18,7 +18,7 @@ import { loadOnDeviceAssistant, resolveOnDeviceAssistant } from './onDeviceRunti
 import { showToggleRow } from './panelText';
 import { countSwipeInstances } from './fiberWalk';
 import { Icon } from './Icon';
-import { SwipeOverlay } from './Overlay';
+import { SwipeOverlay, type InstanceRect } from './Overlay';
 import { AppPanel } from './AppPanel';
 import { inspectApp } from './appClient';
 import { RedesignPanel, type VoiceRecorder } from './RedesignPanel';
@@ -33,7 +33,13 @@ import {
   serverUrlFromScriptUrl,
 } from './serverUrl';
 import type { ReferenceImage } from './referenceImage';
-import { createDragScroll, measureFiber, scrollIntoView, type DragScroll } from './scrollIntoView';
+import {
+  createDragScroll,
+  measureFiber,
+  measureOtherInstanceFrames,
+  scrollIntoView,
+  type DragScroll,
+} from './scrollIntoView';
 import { frameMoved, outlineFrame, SELECTION_FRAME_POLL_MS } from './selectionFrame';
 import type { SwipeImpl, SwipeMeta } from './types';
 import type { AppAction, AppFilesInspection } from '../../shared/app';
@@ -98,6 +104,8 @@ export function SwipeProvider({
   const [adjustShowing, setAdjustShowing] = useState(false);
   const [pillExpanded, setPillExpanded] = useState(false);
   const [instanceCount, setInstanceCount] = useState(1);
+  const [otherFrames, setOtherFrames] = useState<InstanceRect[]>([]);
+  const otherFramesRef = useRef<InstanceRect[]>([]);
   const [panelKept, setPanelKept] = useState(false);
   const [barHeight, setBarHeight] = useState(0);
   const [appMenuOpen, setAppMenuOpen] = useState(false);
@@ -185,9 +193,26 @@ export function SwipeProvider({
     setComponentFrame(next);
   }, []);
 
+  const refreshOtherFrames = useCallback(async () => {
+    const current = selectionRef.current;
+    if (!current?.fiber) {
+      if (otherFramesRef.current.length > 0) {
+        otherFramesRef.current = [];
+        setOtherFrames([]);
+      }
+      return;
+    }
+    const rects = await measureOtherInstanceFrames(current.fiber, current.meta.id);
+    if (JSON.stringify(rects) !== JSON.stringify(otherFramesRef.current)) {
+      otherFramesRef.current = rects;
+      setOtherFrames(rects);
+    }
+  }, []);
+
   useEffect(() => {
     setInstanceCount(selection ? Math.max(1, countSwipeInstances(selection.fiber, selection.meta.id)) : 1);
-  }, [selection]);
+    void refreshOtherFrames();
+  }, [selection, refreshOtherFrames]);
 
   useEffect(() => {
     setComponentFrame(null);
@@ -223,9 +248,13 @@ export function SwipeProvider({
   useEffect(() => {
     if (!enabled || !selection) return;
     void refreshSelectionFrame();
-    const timer = setInterval(() => void refreshSelectionFrame(), SELECTION_FRAME_POLL_MS);
+    void refreshOtherFrames();
+    const timer = setInterval(() => {
+      void refreshSelectionFrame();
+      void refreshOtherFrames();
+    }, SELECTION_FRAME_POLL_MS);
     return () => clearInterval(timer);
-  }, [enabled, selection, refreshSelectionFrame]);
+  }, [enabled, selection, refreshSelectionFrame, refreshOtherFrames]);
 
   useEffect(() => {
     if (!enabled || !selection) return;
@@ -383,6 +412,8 @@ export function SwipeProvider({
           <SwipeOverlay
             selection={selection}
             frame={liveFrame}
+            count={instanceCount}
+            otherFrames={otherFrames}
             missed={missed}
             showHighlight={overlayInteractive}
             onTouchPoint={handleTouchPoint}

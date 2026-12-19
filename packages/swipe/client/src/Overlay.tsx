@@ -1,11 +1,16 @@
 import { useRef } from 'react';
 import { StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import { isTap, type Point } from './gesture';
+import { instanceTag } from './panelText';
 import type { InspectResult, InspectorFrame } from './inspector';
+
+export type InstanceRect = { x: number; y: number; width: number; height: number };
 
 type SwipeOverlayProps = {
   selection: InspectResult | null;
   frame: InspectorFrame | null;
+  count?: number;
+  otherFrames?: InstanceRect[];
   missed: boolean;
   showHighlight: boolean;
   onTouchPoint: (x: number, y: number) => void;
@@ -23,6 +28,8 @@ type TouchStart = Point & { dragging: boolean };
 export function SwipeOverlay({
   selection,
   frame,
+  count = 1,
+  otherFrames = [],
   missed,
   showHighlight,
   onTouchPoint,
@@ -83,6 +90,19 @@ export function SwipeOverlay({
         startRef.current = null;
       }}
     >
+      {selection && showHighlight
+        ? otherFrames.map((rect, index) => (
+            <View
+              key={index}
+              pointerEvents="none"
+              testID={`swipe-instance-outline-${index}`}
+              style={[
+                styles.instanceOutline,
+                { left: rect.x, top: rect.y, width: rect.width, height: rect.height },
+              ]}
+            />
+          ))
+        : null}
       {selection && frame && showHighlight ? (
         <>
           <View
@@ -110,7 +130,7 @@ export function SwipeOverlay({
             ]}
           >
             <Text testID="swipe-label-name" style={styles.name} numberOfLines={1}>
-              {selection.meta.name}
+              {instanceTag(selection.meta.name, count)}
             </Text>
           </View>
         </>
@@ -138,6 +158,14 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: '#FF5A1F',
     backgroundColor: 'rgba(255, 90, 31, 0.12)',
+    borderRadius: 6,
+  },
+  instanceOutline: {
+    position: 'absolute',
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: '#FF5A1F',
+    backgroundColor: 'rgba(255, 90, 31, 0.05)',
     borderRadius: 6,
   },
   tag: {
