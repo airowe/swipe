@@ -101,7 +101,7 @@ type RedesignPanelProps = {
 };
 
 type StatusNotice = {
-  kind: 'link' | 'voice';
+  kind: 'link' | 'voice' | 'image';
   text: string;
 };
 
@@ -525,6 +525,7 @@ export function RedesignPanel({
     async (source: 'library' | 'camera') => {
       if (!pickImage || attaching) return;
       setAttaching(true);
+      setStatusNotice(null);
       try {
         const image = await pickImage(source);
         if (image) {
@@ -534,11 +535,13 @@ export function RedesignPanel({
           setOverlayOpacity(0.5);
           onVersionShownRef.current();
         }
+      } catch (error) {
+        setStatusNotice({ kind: 'image', text: errorMessage(error, serverUrl) });
       } finally {
         setAttaching(false);
       }
     },
-    [attaching, pickImage],
+    [attaching, pickImage, serverUrl],
   );
 
   const removeImage = useCallback(() => {
@@ -928,6 +931,7 @@ export function RedesignPanel({
     suggestions !== null &&
     suggestions.length > 0 &&
     askOpen &&
+    inputMode === 'Keyboard' &&
     complaint === '' &&
     messages.length === 0 &&
     readyCount === 0 &&
@@ -937,12 +941,18 @@ export function RedesignPanel({
 
   const handleToolPress = (tool: PillTool) => {
     if (pill.active === tool) {
+      Keyboard.dismiss();
       pillDispatch({ type: 'pressTool', tool });
       return;
     }
     if (tool === 'Ask' && inAdjust) enterAskMode();
     if (tool === 'Style' && !inAdjust) enterAdjustMode();
     pillDispatch({ type: 'pressTool', tool });
+    if (tool === 'Ask' && inputMode === 'Keyboard') {
+      setTimeout(() => inputRef.current?.focus(), 120);
+    } else {
+      Keyboard.dismiss();
+    }
   };
 
   const overlayLayout = overlayEligible && attached ? overlayBox(frame, attached) : null;
@@ -1019,29 +1029,22 @@ export function RedesignPanel({
 
   const attachedPreview = attached ? (
     <View style={styles.attachedBlock} testID="attached-preview">
-      <View style={styles.attachedRow}>
-        <Image
-          source={{ uri: `data:${attached.mimeType};base64,${attached.base64}` }}
-          style={styles.attachedThumb}
-        />
-        <Text style={styles.attachedText} numberOfLines={1}>
-          Reference image
-        </Text>
-        <Pressable
-          testID="remove-image"
-          accessibilityRole="button"
-          accessibilityLabel="Remove image"
-          style={styles.attachedRemove}
-          onPress={removeImage}
-        >
-          <Icon name="close" size={16} color="#FFFFFF" />
-        </Pressable>
-      </View>
       {focusNeeded ? (
         <View style={styles.focusBlock} testID="image-focus">
-          <Text style={styles.focusQuestion}>
-            This image has a different shape from {meta.name}. What should I take from it?
-          </Text>
+          <View style={styles.row}>
+            <Text style={styles.focusQuestion}>
+              This image has a different shape from {meta.name}. What should I take from it?
+            </Text>
+            <Pressable
+              testID="remove-image"
+              accessibilityRole="button"
+              accessibilityLabel="Remove image"
+              style={styles.iconButton}
+              onPress={removeImage}
+            >
+              <Icon name="close" size={16} color="#FFFFFF" />
+            </Pressable>
+          </View>
           <View style={styles.focusRow}>
             {IMAGE_FOCUS_OPTIONS.map((option) => {
               const selected = imageFocus === option;
@@ -1097,6 +1100,15 @@ export function RedesignPanel({
           >
             <Text style={styles.matchText}>Match this</Text>
           </Pressable>
+          <Pressable
+            testID="remove-image"
+            accessibilityRole="button"
+            accessibilityLabel="Remove image"
+            style={styles.iconButton}
+            onPress={removeImage}
+          >
+            <Icon name="close" size={16} color="#FFFFFF" />
+          </Pressable>
         </View>
       )}
     </View>
@@ -1135,6 +1147,11 @@ export function RedesignPanel({
           source={{ uri: `data:${attached.mimeType};base64,${attached.base64}` }}
           style={styles.inputThumb}
         />
+      ) : null}
+      {inputMode === 'Link' && linkInput.trim() ? (
+        <View style={styles.inputChip}>
+          <Icon name="link" size={16} color="#111827" />
+        </View>
       ) : null}
       <TextInput
         ref={inputRef}
@@ -1186,11 +1203,11 @@ export function RedesignPanel({
     setInputMode(mode);
     if (mode === 'Keyboard') {
       setTimeout(() => inputRef.current?.focus(), 50);
-    } else if (mode === 'Photo') {
-      void attach('library');
-    } else if (mode === 'Camera') {
-      void attach('camera');
+      return;
     }
+    Keyboard.dismiss();
+    if (mode === 'Photo') void attach('library');
+    else if (mode === 'Camera') void attach('camera');
   };
 
   const inputBar = (
@@ -1245,32 +1262,6 @@ export function RedesignPanel({
             {recording ? 'Recording… tap to stop and transcribe.' : 'Tap to record, then stop to transcribe.'}
           </Text>
         ) : null}
-      </View>
-    ) : inputMode === 'Photo' || inputMode === 'Camera' ? (
-      <View style={styles.row}>
-        <Pressable
-          testID="attach-photo"
-          accessibilityRole="button"
-          accessibilityLabel="Attach photo"
-          style={[styles.iconButton, attaching && styles.sendDisabled]}
-          disabled={attaching}
-          onPress={() => void attach('library')}
-        >
-          <Icon name="photo" size={20} color="#FFFFFF" />
-        </Pressable>
-        <Pressable
-          testID="attach-camera"
-          accessibilityRole="button"
-          accessibilityLabel="Take photo"
-          style={[styles.iconButton, attaching && styles.sendDisabled]}
-          disabled={attaching}
-          onPress={() => void attach('camera')}
-        >
-          <Icon name="camera" size={20} color="#FFFFFF" />
-        </Pressable>
-        <Text style={styles.modeHint} numberOfLines={1}>
-          {attached ? 'Photo attached — add words or send' : 'Choose or take a photo'}
-        </Text>
       </View>
     ) : null;
 
@@ -1776,6 +1767,14 @@ const styles = StyleSheet.create({
     height: 30,
     borderRadius: 8,
   },
+  inputChip: {
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 15,
+    backgroundColor: '#E5E7EB',
+  },
   input: {
     flex: 1,
     minHeight: 44,
@@ -1913,6 +1912,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   focusQuestion: {
+    flex: 1,
     color: '#D1D5DB',
     fontSize: 12,
   },
