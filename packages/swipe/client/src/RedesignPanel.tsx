@@ -1,9 +1,7 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
-  Animated,
   Dimensions,
-  Easing,
   Image,
   Keyboard,
   PanResponder,
@@ -16,20 +14,13 @@ import {
   type ScrollViewInstance,
 } from 'react-native';
 import {
-  SHEET_COLLAPSED_HEIGHT,
-  adjustSheetCap,
-  dragSheetHeight,
-  maxSheetHeight,
-  settleSheetHeight,
-  sheetExpandedHeight,
-} from './bottomSheet';
-import {
   buildAdjustChanges,
   initialAdjustValues,
   type AdjustChange,
   type AdjustModel,
   type AdjustValues,
 } from '../../shared/adjust';
+import type { AppAction } from '../../shared/app';
 import { AdjustControls, type AdjustTab } from './AdjustControls';
 import { fetchAdjustModel, keepAdjust, previewAdjust } from './adjustClient';
 import {
@@ -39,6 +30,7 @@ import {
   overlayShowing,
   type OverlayFrame,
 } from './designOverlay';
+import { Icon, type IconName } from './Icon';
 import { IMAGE_FOCUS_OPTIONS, withImageFocus, type ImageFocus } from './imageFocus';
 import { INPUT_MODES, modeAfterTranscription, type InputMode } from './inputModes';
 import { fetchLinkScreenshot, linkHost, parseLinkMessage } from './linkClient';
@@ -54,6 +46,7 @@ import {
   transcriptionNotice,
   warmingText,
 } from './panelText';
+import { initialPillState, pillReducer, type PillTool } from './pillState';
 import {
   currentVersion,
   initialState,
@@ -97,6 +90,11 @@ type RedesignPanelProps = {
   onAdjustShown?: () => void;
   onAdjustShowingChange?: (showing: boolean) => void;
   onKeptChange?: (kept: boolean) => void;
+  onPillExpandedChange?: (expanded: boolean) => void;
+  onSwipeOff?: () => void;
+  onAppAction?: (kind: AppAction) => void;
+  appLoading?: boolean;
+  appError?: string | null;
   pickImage?: (source: 'library' | 'camera') => Promise<ReferenceImage | null>;
   voice?: VoiceRecorder;
   onDevice?: OnDeviceAssistant | null;
@@ -118,15 +116,11 @@ const SWIPE_THRESHOLD = 36;
 const PANEL = '#111827';
 const STRIP_HEIGHT = 110;
 const STRIP_ROW_HEIGHT = 44;
-const SHEET_PADDING = 12;
-const SHEET_GAP = 8;
-const SHEET_HANDLE_HEIGHT = 24;
-const SHEET_CHROME_WITH_HANDLE = SHEET_PADDING * 2 + SHEET_HANDLE_HEIGHT + SHEET_GAP * 2;
-const SHEET_CHROME_NO_HANDLE = SHEET_PADDING * 2 + SHEET_GAP;
 const SIZE_HANDLE = 28;
 const MIN_ADJUST_WIDTH = 40;
 const MIN_ADJUST_HEIGHT = 24;
-const PANEL_MODES = ['Ask', 'Adjust'] as const;
+const PILL_BOTTOM = 92;
+const PILL_INSET = 10;
 
 export function RedesignPanel({
   meta,
@@ -143,6 +137,11 @@ export function RedesignPanel({
   onAdjustShown,
   onAdjustShowingChange,
   onKeptChange,
+  onPillExpandedChange,
+  onSwipeOff,
+  onAppAction,
+  appLoading,
+  appError,
   pickImage,
   voice,
   onDevice,
@@ -150,8 +149,7 @@ export function RedesignPanel({
   const [complaint, setComplaint] = useState('');
   const [suggestions, setSuggestions] = useState<string[] | null>(null);
   const [linkInput, setLinkInput] = useState('');
-  const [inputMode, setInputMode] = useState<InputMode>('Type');
-  const [sheetOpen, setSheetOpen] = useState(true);
+  const [inputMode, setInputMode] = useState<InputMode>('Keyboard');
   const [diffOpen, setDiffOpen] = useState(false);
   const [imageFocus, setImageFocus] = useState<ImageFocus | null>(null);
   const [pool, setPool] = useState<PoolStatus | null>(null);
@@ -169,10 +167,9 @@ export function RedesignPanel({
   const [statusNotice, setStatusNotice] = useState<StatusNotice | null>(null);
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
-  const [sheetScrollHeight, setSheetScrollHeight] = useState(0);
-  const [sheetFooterHeight, setSheetFooterHeight] = useState(0);
-  const [sheetMeasuredHeight, setSheetMeasuredHeight] = useState(0);
-  const [panelMode, setPanelMode] = useState<(typeof PANEL_MODES)[number]>('Ask');
+  const [pillMeasuredHeight, setPillMeasuredHeight] = useState(0);
+  const [pill, pillDispatch] = useReducer(pillReducer, initialPillState);
+  const [inAdjust, setInAdjust] = useState(false);
   const [adjustModel, setAdjustModel] = useState<AdjustModel | null>(null);
   const [adjustLoading, setAdjustLoading] = useState(false);
   const [adjustError, setAdjustError] = useState<string | null>(null);
@@ -181,6 +178,9 @@ export function RedesignPanel({
   const [adjustNotice, setAdjustNotice] = useState<string | null>(null);
   const [adjustKeeping, setAdjustKeeping] = useState(false);
   const [reorderDragging, setReorderDragging] = useState(false);
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const askOpen = pill.active === 'Ask';
+  const expanded = pill.active !== null;
 
   const stateRef = useRef<PreviewState>(preview);
   stateRef.current = preview;
@@ -224,7 +224,7 @@ export function RedesignPanel({
   const readyCount = preview.versions.length;
   const kept = preview.status === 'kept';
   const versionsActive = readyCount > 0 && chosen !== null && !kept;
-  const adjustMode = panelMode === 'Adjust';
+  const adjustMode = inAdjust;
   const focusNeeded = attached !== null && !aspectMatches(frame, attached);
   const overlayEligible = attached !== null && !focusNeeded;
   const showingOverlay =
@@ -296,60 +296,21 @@ export function RedesignPanel({
   useEffect(() => {
     if (previousVersionsActiveRef.current === versionsActive) return;
     previousVersionsActiveRef.current = versionsActive;
-    setSheetOpen(!versionsActive);
+    if (versionsActive) pillDispatch({ type: 'collapse' });
   }, [versionsActive]);
 
   const windowHeight = Dimensions.get('window').height;
-  const availableAboveChrome =
-    windowHeight - bottomOffset(keyboardHeight) - (versionsActive ? STRIP_HEIGHT + 6 : 0) - 40;
-  const sheetCap = Math.max(160, Math.min(maxSheetHeight(windowHeight), availableAboveChrome));
-  const adjustCap = adjustSheetCap(windowHeight, keyboardHeight);
-  const naturalSheetHeight =
-    (versionsActive ? SHEET_CHROME_WITH_HANDLE : SHEET_CHROME_NO_HANDLE) +
-    sheetScrollHeight +
-    sheetFooterHeight;
-  const expandedHeight = sheetExpandedHeight(naturalSheetHeight, sheetCap);
-  const sheetHeightAnim = useRef(new Animated.Value(SHEET_COLLAPSED_HEIGHT)).current;
-  const currentSheetHeightRef = useRef(SHEET_COLLAPSED_HEIGHT);
-  const dragStartHeightRef = useRef(SHEET_COLLAPSED_HEIGHT);
-  const draggingSheetRef = useRef(false);
-  const expandedHeightRef = useRef(expandedHeight);
-  expandedHeightRef.current = expandedHeight;
-  const sheetOpenRef = useRef(sheetOpen);
-  sheetOpenRef.current = sheetOpen;
-
-  useEffect(() => {
-    const id = sheetHeightAnim.addListener(({ value }) => {
-      currentSheetHeightRef.current = value;
-    });
-    return () => sheetHeightAnim.removeListener(id);
-  }, [sheetHeightAnim]);
-
-  const animateSheet = useCallback(
-    (target: number) => {
-      Animated.timing(sheetHeightAnim, {
-        toValue: target,
-        duration: 180,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: false,
-      }).start();
-    },
-    [sheetHeightAnim],
-  );
-
-  useEffect(() => {
-    if (!versionsActive || draggingSheetRef.current) return;
-    animateSheet(sheetOpen ? expandedHeight : SHEET_COLLAPSED_HEIGHT);
-  }, [versionsActive, sheetOpen, expandedHeight, animateSheet]);
-
-  const chromeHeight = versionsActive
-    ? (sheetOpen ? expandedHeight : SHEET_COLLAPSED_HEIGHT) + 6 + STRIP_HEIGHT
-    : adjustMode
-      ? sheetMeasuredHeight + 6
-      : 0;
+  const chromeHeight = pillMeasuredHeight + (versionsActive ? STRIP_HEIGHT + 6 : 0);
   useEffect(() => {
     onBarHeightChange(chromeHeight);
   }, [chromeHeight, onBarHeightChange]);
+
+  const onPillExpandedChangeRef = useRef(onPillExpandedChange);
+  onPillExpandedChangeRef.current = onPillExpandedChange;
+  useEffect(() => {
+    onPillExpandedChangeRef.current?.(expanded);
+  }, [expanded]);
+  useEffect(() => () => onPillExpandedChangeRef.current?.(false), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -817,7 +778,7 @@ export function RedesignPanel({
     setFirstReadyMs(null);
     setNotice(null);
     setDiffOpen(false);
-    setPanelMode('Adjust');
+    setInAdjust(true);
     adjustModeRef.current = true;
     setAdjustNotice(null);
     setAdjustError(null);
@@ -847,7 +808,7 @@ export function RedesignPanel({
   }, [adjustModel, commit, meta, metroOrigin, serverUrl]);
 
   const enterAskMode = useCallback(() => {
-    if (panelMode !== 'Adjust') return;
+    if (!inAdjust) return;
     adjustModeRef.current = false;
     clearAdjustPreview();
     adjustValuesRef.current = initialAdjustValues();
@@ -855,8 +816,8 @@ export function RedesignPanel({
     setAdjustNotice(null);
     setAdjustError(null);
     adjustSourceRef.current = null;
-    setPanelMode('Ask');
-  }, [clearAdjustPreview, panelMode]);
+    setInAdjust(false);
+  }, [clearAdjustPreview, inAdjust]);
 
   const keepAdjustChanges = useCallback(async () => {
     const model = adjustModelRef.current;
@@ -914,46 +875,19 @@ export function RedesignPanel({
     [],
   );
 
-  const versionsActiveRef = useRef(versionsActive);
-  versionsActiveRef.current = versionsActive;
-  const sheetPan = useMemo(
+  const collapseRef = useRef<() => void>(() => {});
+  collapseRef.current = () => pillDispatch({ type: 'collapse' });
+  const pillPan = useMemo(
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => false,
         onMoveShouldSetPanResponder: (_, gesture) =>
-          versionsActiveRef.current &&
-          Math.abs(gesture.dy) > 4 &&
-          Math.abs(gesture.dy) > Math.abs(gesture.dx),
-        onPanResponderGrant: () => {
-          draggingSheetRef.current = true;
-          dragStartHeightRef.current = currentSheetHeightRef.current;
-        },
-        onPanResponderMove: (_, gesture) => {
-          if (!versionsActiveRef.current) return;
-          sheetHeightAnim.setValue(
-            dragSheetHeight(dragStartHeightRef.current, gesture.dy, expandedHeightRef.current),
-          );
-        },
+          gesture.dy > 12 && gesture.dy > Math.abs(gesture.dx),
         onPanResponderRelease: (_, gesture) => {
-          draggingSheetRef.current = false;
-          if (!versionsActiveRef.current) return;
-          const target = settleSheetHeight(
-            dragStartHeightRef.current,
-            gesture.dy,
-            gesture.vy,
-            expandedHeightRef.current,
-          );
-          setSheetOpen(target === expandedHeightRef.current);
-          animateSheet(target);
-        },
-        onPanResponderTerminate: () => {
-          draggingSheetRef.current = false;
-          animateSheet(
-            sheetOpenRef.current ? expandedHeightRef.current : SHEET_COLLAPSED_HEIGHT,
-          );
+          if (gesture.dy > 24) collapseRef.current();
         },
       }),
-    [animateSheet, sheetHeightAnim],
+    [],
   );
 
   const resizeHandle = useCallback(
@@ -993,13 +927,33 @@ export function RedesignPanel({
   const showSuggestions =
     suggestions !== null &&
     suggestions.length > 0 &&
-    panelMode === 'Ask' &&
+    askOpen &&
     complaint === '' &&
     messages.length === 0 &&
     readyCount === 0 &&
     !kept;
   const linkSendDisabled = busy || keeping || kept || warming || linking || !linkInput.trim();
   const matchDisabled = !focusChosen;
+
+  const handleToolPress = (tool: PillTool) => {
+    if (pill.active === tool) {
+      pillDispatch({ type: 'pressTool', tool });
+      return;
+    }
+    if (tool === 'Ask' && inAdjust) enterAskMode();
+    if (tool === 'Style' && !inAdjust) enterAdjustMode();
+    pillDispatch({ type: 'pressTool', tool });
+  };
+
+  const overlayLayout = overlayEligible && attached ? overlayBox(frame, attached) : null;
+  const overlayClipBox = overlayEligible && attached && overlayLayout ? overlayClip(frame, overlayLayout) : null;
+  const activeTool = pill.active;
+  const pillBottom =
+    keyboardHeight > 0
+      ? keyboardHeight + 8 + (versionsActive ? STRIP_HEIGHT + 6 : 0)
+      : versionsActive
+        ? bottomOffset(0) + STRIP_HEIGHT + 6
+        : PILL_BOTTOM;
 
   const statusLines = (
     <>
@@ -1045,8 +999,14 @@ export function RedesignPanel({
         </Text>
       ) : null}
       {showRetry(preview) ? (
-        <Pressable testID="redesign-retry" accessibilityLabel="Try again" style={styles.retry} onPress={() => void send()}>
-          <Text style={styles.retryText}>Try again</Text>
+        <Pressable
+          testID="redesign-retry"
+          accessibilityRole="button"
+          accessibilityLabel="Try again"
+          style={styles.retry}
+          onPress={() => void send()}
+        >
+          <Icon name="undo" size={16} color="#FFFFFF" />
         </Pressable>
       ) : null}
       {notice && preview.status === 'idle' ? (
@@ -1074,7 +1034,7 @@ export function RedesignPanel({
           style={styles.attachedRemove}
           onPress={removeImage}
         >
-          <Text style={styles.attachedRemoveText}>×</Text>
+          <Icon name="close" size={16} color="#FFFFFF" />
         </Pressable>
       </View>
       {focusNeeded ? (
@@ -1122,7 +1082,7 @@ export function RedesignPanel({
             style={styles.overlayToggle}
             onPress={() => setOverlayVisible((visible) => !visible)}
           >
-            <Text style={styles.overlayToggleText}>{overlayVisible ? 'Hide overlay' : 'Show overlay'}</Text>
+            <Icon name={overlayVisible ? 'close' : 'photo'} size={16} color="#FDE68A" />
           </Pressable>
           <OpacitySlider value={overlayOpacity} onChange={setOverlayOpacity} />
           <Text testID="overlay-opacity" style={styles.overlayPercent}>
@@ -1142,220 +1102,221 @@ export function RedesignPanel({
     </View>
   ) : null;
 
-  const modeSwitcher = (
-    <View style={styles.segmented} testID="input-modes">
-      {INPUT_MODES.map((mode) => {
+  const chatLog =
+    messages.length > 0 ? (
+      <ScrollView
+        ref={chatRef}
+        style={styles.chat}
+        contentContainerStyle={styles.chatContent}
+        testID="chat-log"
+        keyboardShouldPersistTaps="handled"
+        onContentSizeChange={() => chatRef.current?.scrollToEnd({ animated: false })}
+      >
+        {messages.map((message) => (
+          <View
+            key={message.id}
+            style={[styles.bubble, message.role === 'user' ? styles.userBubble : styles.assistantBubble]}
+          >
+            {message.imageUri ? (
+              <Image source={{ uri: message.imageUri }} style={styles.bubbleImage} />
+            ) : null}
+            <Text style={message.role === 'user' ? styles.userText : styles.assistantText}>
+              {message.text}
+            </Text>
+          </View>
+        ))}
+      </ScrollView>
+    ) : null;
+
+  const inputBox = (
+    <View style={styles.inputBox}>
+      {attached && (inputMode === 'Photo' || inputMode === 'Camera') ? (
+        <Image
+          source={{ uri: `data:${attached.mimeType};base64,${attached.base64}` }}
+          style={styles.inputThumb}
+        />
+      ) : null}
+      <TextInput
+        ref={inputRef}
+        testID="redesign-input"
+        style={styles.input}
+        value={inputMode === 'Link' ? linkInput : complaint}
+        onChangeText={inputMode === 'Link' ? setLinkInput : setComplaint}
+        placeholder={inputMode === 'Link' ? 'Paste a link…' : 'Describe the change…'}
+        placeholderTextColor="#9CA3AF"
+        autoCapitalize={inputMode === 'Link' ? 'none' : 'sentences'}
+        autoCorrect={inputMode !== 'Link'}
+        keyboardType={inputMode === 'Link' ? 'url' : 'default'}
+        editable={!inputLocked && !(inputMode === 'Link' && linking)}
+        returnKeyType="send"
+        onSubmitEditing={() => {
+          if (inputMode === 'Link') void submitLink();
+          else void send();
+        }}
+      />
+      <Pressable
+        testID={inputMode === 'Link' ? 'link-send' : 'redesign-send'}
+        accessibilityRole="button"
+        accessibilityLabel={inputMode === 'Link' ? 'Send link' : 'Send message'}
+        style={[styles.sendButton, (inputMode === 'Link' ? linkSendDisabled : sendDisabled) && styles.sendDisabled]}
+        disabled={inputMode === 'Link' ? linkSendDisabled : sendDisabled}
+        onPress={() => {
+          if (inputMode === 'Link') void submitLink();
+          else void send();
+        }}
+      >
+        {busy || linking ? (
+          <ActivityIndicator size="small" color="#FFFFFF" />
+        ) : (
+          <Icon name="send" size={20} color="#FFFFFF" />
+        )}
+      </Pressable>
+    </View>
+  );
+
+  const inputMeta: Array<{ mode: InputMode; icon: IconName; label: string; testID: string }> = [
+    { mode: 'Keyboard', icon: 'keyboard', label: 'Keyboard input', testID: 'mode-keyboard' },
+    { mode: 'Microphone', icon: 'mic', label: 'Microphone input', testID: 'mode-microphone' },
+    { mode: 'Photo', icon: 'photo', label: 'Photo input', testID: 'mode-photo' },
+    { mode: 'Camera', icon: 'camera', label: 'Camera input', testID: 'mode-camera' },
+    { mode: 'Link', icon: 'link', label: 'Link input', testID: 'mode-link' },
+  ];
+
+  const pickInput = (mode: InputMode) => {
+    setInputMode(mode);
+    if (mode === 'Keyboard') {
+      setTimeout(() => inputRef.current?.focus(), 50);
+    } else if (mode === 'Photo') {
+      void attach('library');
+    } else if (mode === 'Camera') {
+      void attach('camera');
+    }
+  };
+
+  const inputBar = (
+    <View style={styles.inputBar} testID="input-modes">
+      {inputMeta.map(({ mode, icon, label, testID }) => {
         const selected = inputMode === mode;
         return (
           <Pressable
             key={mode}
-            testID={`mode-${mode.toLowerCase()}`}
+            testID={testID}
             accessibilityRole="button"
-            accessibilityLabel={`${mode} mode`}
+            accessibilityLabel={label}
             accessibilityState={{ selected }}
-            style={[styles.segment, selected && styles.segmentActive]}
-            onPress={() => setInputMode(mode)}
+            style={[styles.iconButton, selected && styles.iconButtonActive]}
+            disabled={attaching && (mode === 'Photo' || mode === 'Camera')}
+            onPress={() => pickInput(mode)}
           >
-            <Text style={[styles.segmentText, selected && styles.segmentTextActive]}>{mode}</Text>
+            <Icon name={icon} size={20} color="#FFFFFF" />
           </Pressable>
         );
       })}
     </View>
   );
 
-  const inputRow = (
-    <View style={styles.inputRow}>
-      <TextInput
-        testID="redesign-input"
-        style={styles.input}
-        value={complaint}
-        onChangeText={setComplaint}
-        placeholder="Describe the change…"
-        placeholderTextColor="#9CA3AF"
-        editable={!inputLocked}
-        returnKeyType="send"
-        onSubmitEditing={() => {
-          void send();
-        }}
-      />
-      <Pressable
-        testID="redesign-send"
-        accessibilityRole="button"
-        accessibilityLabel="Send message"
-        style={[styles.sendButton, sendDisabled && styles.sendDisabled]}
-        disabled={sendDisabled}
-        onPress={() => {
-          void send();
-        }}
-      >
-        {busy ? (
-          <ActivityIndicator size="small" color="#FFFFFF" />
-        ) : (
-          <Text style={styles.sendText}>Send</Text>
-        )}
-      </Pressable>
-    </View>
-  );
-
-  const typeContent = showSuggestions && suggestions ? (
-    <View style={styles.typeBlock}>
-      <View style={styles.suggestionRow} testID="request-chips">
-        {suggestions.map((chip, index) => (
+  const modeExtra =
+    inputMode === 'Microphone' ? (
+      <View style={styles.row}>
+        {voice ? (
           <Pressable
-            key={chip}
-            testID={`request-chip-${index}`}
+            testID="voice-button"
             accessibilityRole="button"
-            accessibilityLabel={chip}
-            style={styles.suggestionChip}
-            onPress={() => setComplaint(chip)}
+            accessibilityLabel={recording ? 'Stop recording' : 'Record voice'}
+            style={[
+              styles.iconButton,
+              recording && styles.recordActive,
+              transcribing && styles.sendDisabled,
+            ]}
+            disabled={transcribing}
+            onPress={() => void toggleVoice()}
           >
-            <Text style={styles.suggestionText} numberOfLines={1}>
-              {chip}
-            </Text>
+            {transcribing ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Icon name={recording ? 'close' : 'mic'} size={20} color="#FFFFFF" />
+            )}
           </Pressable>
-        ))}
+        ) : (
+          <Text style={styles.modeHint}>Voice input is not available in this app.</Text>
+        )}
+        {voice ? (
+          <Text style={styles.modeHint} numberOfLines={1}>
+            {recording ? 'Recording… tap to stop and transcribe.' : 'Tap to record, then stop to transcribe.'}
+          </Text>
+        ) : null}
       </View>
-      {inputRow}
-    </View>
-  ) : (
-    inputRow
-  );
-
-  const speakContent = (
-    <View style={styles.speakRow}>
-      {voice ? (
+    ) : inputMode === 'Photo' || inputMode === 'Camera' ? (
+      <View style={styles.row}>
         <Pressable
-          testID="voice-button"
+          testID="attach-photo"
           accessibilityRole="button"
-          accessibilityLabel={recording ? 'Stop recording' : 'Record voice'}
-          style={[
-            styles.voiceButton,
-            recording && styles.voiceActive,
-            transcribing && styles.sendDisabled,
-          ]}
-          disabled={transcribing}
-          onPress={() => void toggleVoice()}
+          accessibilityLabel="Attach photo"
+          style={[styles.iconButton, attaching && styles.sendDisabled]}
+          disabled={attaching}
+          onPress={() => void attach('library')}
         >
-          {transcribing ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <Text style={styles.voiceButtonText}>{recording ? 'Stop recording' : 'Start recording'}</Text>
-          )}
+          <Icon name="photo" size={20} color="#FFFFFF" />
         </Pressable>
-      ) : (
-        <Text style={styles.modeHint}>Voice input is not available in this app.</Text>
-      )}
-      {voice ? (
-        <Text style={styles.modeHint}>
-          {recording ? 'Recording… tap to stop and transcribe.' : 'Tap to record, then stop to transcribe.'}
+        <Pressable
+          testID="attach-camera"
+          accessibilityRole="button"
+          accessibilityLabel="Take photo"
+          style={[styles.iconButton, attaching && styles.sendDisabled]}
+          disabled={attaching}
+          onPress={() => void attach('camera')}
+        >
+          <Icon name="camera" size={20} color="#FFFFFF" />
+        </Pressable>
+        <Text style={styles.modeHint} numberOfLines={1}>
+          {attached ? 'Photo attached — add words or send' : 'Choose or take a photo'}
+        </Text>
+      </View>
+    ) : null;
+
+  const askContent = (
+    <View style={styles.toolContent} testID="ask-content">
+      {showSuggestions && suggestions ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.suggestionScroll}
+          contentContainerStyle={styles.suggestionRow}
+          testID="request-chips"
+          keyboardShouldPersistTaps="handled"
+        >
+          {suggestions.map((chip, index) => (
+            <Pressable
+              key={chip}
+              testID={`request-chip-${index}`}
+              accessibilityRole="button"
+              accessibilityLabel={chip}
+              style={styles.suggestionChip}
+              onPress={() => setComplaint(chip)}
+            >
+              <Text style={styles.suggestionText} numberOfLines={1}>
+                {chip}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      ) : null}
+      {chatLog}
+      {attachedPreview}
+      {statusLines}
+      {inputBox}
+      {inputBar}
+      {modeExtra}
+      {statusNotice ? (
+        <Text testID={`${statusNotice.kind}-status`} style={styles.status}>
+          {statusNotice.text}
         </Text>
       ) : null}
     </View>
   );
 
-  const imageContent = (
-    <View style={styles.imageRow}>
-      {pickImage ? (
-        <>
-          <Pressable
-            testID="attach-photo"
-            accessibilityRole="button"
-            accessibilityLabel="Attach photo"
-            style={[styles.modeButton, attaching && styles.sendDisabled]}
-            disabled={attaching}
-            onPress={() => void attach('library')}
-          >
-            <Text style={styles.modeButtonText}>Photo</Text>
-          </Pressable>
-          <Pressable
-            testID="attach-camera"
-            accessibilityRole="button"
-            accessibilityLabel="Take photo"
-            style={[styles.modeButton, attaching && styles.sendDisabled]}
-            disabled={attaching}
-            onPress={() => void attach('camera')}
-          >
-            <Text style={styles.modeButtonText}>Camera</Text>
-          </Pressable>
-        </>
-      ) : (
-        <Text style={styles.modeHint}>Images are not available in this app.</Text>
-      )}
-    </View>
-  );
-
-  const linkContent = (
-    <View style={styles.inputRow}>
-      <TextInput
-        testID="link-input"
-        style={styles.input}
-        value={linkInput}
-        onChangeText={setLinkInput}
-        placeholder="Paste a link…"
-        placeholderTextColor="#9CA3AF"
-        autoCapitalize="none"
-        autoCorrect={false}
-        keyboardType="url"
-        editable={!busy && !keeping && !kept && !warming && !linking}
-        returnKeyType="send"
-        onSubmitEditing={() => {
-          void submitLink();
-        }}
-      />
-      <Pressable
-        testID="link-send"
-        accessibilityRole="button"
-        accessibilityLabel="Send link"
-        style={[styles.sendButton, linkSendDisabled && styles.sendDisabled]}
-        disabled={linkSendDisabled}
-        onPress={() => {
-          void submitLink();
-        }}
-      >
-        {linking ? (
-          <ActivityIndicator size="small" color="#FFFFFF" />
-        ) : (
-          <Text style={styles.sendText}>Send</Text>
-        )}
-      </Pressable>
-    </View>
-  );
-
-  const modeContent =
-    inputMode === 'Type'
-      ? typeContent
-      : inputMode === 'Speak'
-        ? speakContent
-        : inputMode === 'Image'
-          ? imageContent
-          : linkContent;
-
-  const panelModeSwitcher = (
-    <View style={styles.segmented} testID="panel-modes">
-      {PANEL_MODES.map((mode) => {
-        const selected = panelMode === mode;
-        return (
-          <Pressable
-            key={mode}
-            testID={`panel-mode-${mode.toLowerCase()}`}
-            accessibilityRole="button"
-            accessibilityLabel={`${mode} mode`}
-            accessibilityState={{ selected }}
-            style={[styles.segment, selected && styles.segmentActive]}
-            onPress={() => {
-              if (mode === 'Adjust') enterAdjustMode();
-              else enterAskMode();
-            }}
-          >
-            <Text style={[styles.segmentText, selected && styles.segmentTextActive]}>{mode}</Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-
-  const adjustScrollContent = (
-    <>
+  const styleContent = (
+    <View style={styles.toolContent} testID="style-content">
       {adjustLoading ? (
         <View style={styles.statusRow}>
           <ActivityIndicator size="small" color="#A7F3D0" />
@@ -1381,11 +1342,6 @@ export function RedesignPanel({
           onReorderDragChange={setReorderDragging}
         />
       ) : null}
-    </>
-  );
-
-  const adjustFooter = (
-    <>
       {adjustNotice ? (
         <Text testID="adjust-status" style={styles.status}>
           {adjustNotice}
@@ -1396,116 +1352,129 @@ export function RedesignPanel({
           {adjustError}
         </Text>
       ) : null}
-      <View style={styles.adjustActions}>
-        <Pressable
-          testID="adjust-reset"
-          accessibilityRole="button"
-          accessibilityLabel="Reset adjustments"
-          style={[
-            styles.adjustButton,
-            styles.discardButton,
-            (adjustKeeping || adjustChanges.length === 0) && styles.sendDisabled,
-          ]}
-          disabled={adjustKeeping || adjustChanges.length === 0}
-          onPress={resetAdjust}
-        >
-          <Text style={styles.discardText}>Reset</Text>
-        </Pressable>
-        <Pressable
-          testID="adjust-discard"
-          accessibilityRole="button"
-          accessibilityLabel="Discard adjustments"
-          style={[styles.adjustButton, styles.discardButton, adjustKeeping && styles.sendDisabled]}
-          disabled={adjustKeeping}
-          onPress={() => {
-            resetAdjust();
-            onDismiss();
-          }}
-        >
-          <Text style={styles.discardText}>Discard</Text>
-        </Pressable>
-        <Pressable
-          testID="adjust-keep"
-          accessibilityRole="button"
-          accessibilityLabel="Keep adjustments"
-          style={[
-            styles.adjustButton,
-            styles.keepButton,
-            (adjustKeeping || adjustChanges.length === 0) && styles.sendDisabled,
-          ]}
-          disabled={adjustKeeping || adjustChanges.length === 0}
-          onPress={() => {
-            void keepAdjustChanges();
-          }}
-        >
-          {adjustKeeping ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <Text style={styles.keepText}>Keep</Text>
-          )}
-        </Pressable>
-      </View>
-    </>
-  );
-
-  const sheetScrollContent = (
-    <>
-      <View style={styles.headerRow}>
-        <Text style={styles.title} numberOfLines={1}>
-          {meta.name}
-        </Text>
-        {readyCount > 0 ? (
-          <Text testID="redesign-counter" style={styles.counter}>
-            {readyCount} ready{preview.dropped > 0 ? ` · ${preview.dropped} dropped` : ''}
-          </Text>
-        ) : null}
-      </View>
-      {panelModeSwitcher}
-      {adjustMode ? adjustScrollContent : (
-        <>
-      {messages.length > 0 ? (
-        <ScrollView
-          ref={chatRef}
-          style={styles.chat}
-          contentContainerStyle={styles.chatContent}
-          testID="chat-log"
-          keyboardShouldPersistTaps="handled"
-          onContentSizeChange={() => chatRef.current?.scrollToEnd({ animated: false })}
-        >
-          {messages.map((message) => (
-            <View
-              key={message.id}
-              style={[styles.bubble, message.role === 'user' ? styles.userBubble : styles.assistantBubble]}
-            >
-              {message.imageUri ? <Image source={{ uri: message.imageUri }} style={styles.bubbleImage} /> : null}
-              <Text style={message.role === 'user' ? styles.userText : styles.assistantText}>{message.text}</Text>
-            </View>
-          ))}
-        </ScrollView>
+      {adjustChanges.length > 0 ? (
+        <View style={styles.actionRow} testID="adjust-actions">
+          <Pressable
+            testID="adjust-reset"
+            accessibilityRole="button"
+            accessibilityLabel="Reset adjustments"
+            style={[styles.actionIcon, styles.discardButton, adjustKeeping && styles.sendDisabled]}
+            disabled={adjustKeeping}
+            onPress={resetAdjust}
+          >
+            <Icon name="undo" size={20} color="#FFFFFF" />
+          </Pressable>
+          <Pressable
+            testID="adjust-discard"
+            accessibilityRole="button"
+            accessibilityLabel="Discard adjustments"
+            style={[styles.actionIcon, styles.discardButton, adjustKeeping && styles.sendDisabled]}
+            disabled={adjustKeeping}
+            onPress={() => {
+              resetAdjust();
+              onDismiss();
+            }}
+          >
+            <Icon name="close" size={20} color="#FFFFFF" />
+          </Pressable>
+          <Pressable
+            testID="adjust-keep"
+            accessibilityRole="button"
+            accessibilityLabel="Keep adjustments"
+            style={[styles.actionIcon, styles.keepButton, adjustKeeping && styles.sendDisabled]}
+            disabled={adjustKeeping}
+            onPress={() => {
+              void keepAdjustChanges();
+            }}
+          >
+            {adjustKeeping ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Icon name="keep" size={20} color="#FFFFFF" />
+            )}
+          </Pressable>
+        </View>
       ) : null}
-      {attachedPreview}
-      {statusLines}
-        </>
-      )}
-    </>
+    </View>
   );
 
-  const sheetInputArea = adjustMode ? (
-    adjustFooter
-  ) : (
-    <>
-      {modeSwitcher}
-      {modeContent}
-      {statusNotice ? (
-        <Text testID={`${statusNotice.kind}-status`} style={styles.status}>
-          {statusNotice.text}
+  const scopeContent = (
+    <View style={styles.toolContent} testID="scope-content">
+      <View style={styles.row}>
+        <Text style={styles.scopeInfo}>All 1</Text>
+        <Pressable
+          testID="app-action-theme"
+          accessibilityRole="button"
+          accessibilityLabel="Theme"
+          style={styles.iconButton}
+          disabled={appLoading}
+          onPress={() => onAppAction?.('Theme')}
+        >
+          <Icon name="theme" size={20} color="#FFFFFF" />
+        </Pressable>
+        <Pressable
+          testID="app-action-navigation"
+          accessibilityRole="button"
+          accessibilityLabel="Navigation"
+          style={styles.iconButton}
+          disabled={appLoading}
+          onPress={() => onAppAction?.('Navigation')}
+        >
+          <Icon name="navigation" size={20} color="#FFFFFF" />
+        </Pressable>
+        {appLoading ? <ActivityIndicator size="small" color="#A7F3D0" testID="app-loading" /> : null}
+      </View>
+      {appError ? (
+        <Text style={styles.error} testID="app-error">
+          {appError}
         </Text>
       ) : null}
-    </>
+    </View>
   );
 
-  const overlayLayout = overlayEligible && attached ? overlayBox(frame, attached) : null;
-  const overlayClipBox = overlayEligible && attached && overlayLayout ? overlayClip(frame, overlayLayout) : null;
+  const moreContent = (
+    <View style={styles.toolContent} testID="more-content">
+      <View style={styles.row}>
+        <Pressable
+          testID="swipe-toggle"
+          accessibilityRole="button"
+          accessibilityLabel="Swipe on"
+          style={[styles.iconButton, styles.toolButtonActive]}
+          onPress={() => onSwipeOff?.()}
+        >
+          <Icon name="swipe" size={20} color="#FFFFFF" />
+        </Pressable>
+      </View>
+    </View>
+  );
+
+  const toolMeta: Array<{ tool: PillTool; icon: IconName; label: string }> = [
+    { tool: 'Ask', icon: 'ask', label: 'Ask' },
+    { tool: 'Style', icon: 'style', label: 'Style' },
+    { tool: 'Scope', icon: 'scope', label: 'Scope' },
+    { tool: 'More', icon: 'more', label: 'More' },
+  ];
+
+  const toolbar = (
+    <View style={styles.toolbar} testID="pill-toolbar">
+      {toolMeta.map(({ tool, icon, label }) => {
+        const selected = activeTool === tool;
+        return (
+          <Pressable
+            key={tool}
+            testID={`tool-${tool.toLowerCase()}`}
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            accessibilityState={{ selected }}
+            style={[styles.toolButton, selected && styles.toolButtonActive]}
+            onPress={() => handleToolPress(tool)}
+          >
+            <Icon name={icon} size={22} color="#FFFFFF" />
+          </Pressable>
+        );
+      })}
+    </View>
+  );
 
   return (
     <>
@@ -1557,7 +1526,7 @@ export function RedesignPanel({
             ]}
             {...widthHandlePan.panHandlers}
           >
-            <Text style={styles.sizeHandleText}>↔</Text>
+            <Icon name="chevron-up" size={14} color="#FFFFFF" />
           </View>
           <View
             testID="size-handle-height"
@@ -1572,151 +1541,104 @@ export function RedesignPanel({
             ]}
             {...heightHandlePan.panHandlers}
           >
-            <Text style={styles.sizeHandleText}>↕</Text>
+            <Icon name="chevron-down" size={14} color="#FFFFFF" />
           </View>
         </>
       ) : null}
 
       {!kept ? (
         <View
-          style={[styles.bottomChrome, { bottom: bottomOffset(keyboardHeight) }]}
+          style={[styles.bottomChrome, { bottom: pillBottom }]}
           pointerEvents="box-none"
         >
-          {versionsActive ? (
-            <Animated.View
-              style={[styles.sheet, styles.sheetAnimated, { height: sheetHeightAnim }]}
-              testID="swipe-sheet"
-            >
-              <View style={styles.sheetHandleRow} testID="sheet-handle" {...sheetPan.panHandlers}>
-                <Pressable
-                  testID="sheet-toggle"
-                  accessibilityRole="button"
-                  accessibilityLabel={sheetOpen ? 'Hide chat' : 'Open chat'}
-                  style={styles.sheetHandleButton}
-                  onPress={() => setSheetOpen((open) => !open)}
-                >
-                  <View style={styles.grabber} />
-                  <Text style={styles.sheetHandleText}>Chat</Text>
-                </Pressable>
-                {sheetOpen ? (
-                  <Pressable
-                    testID="sheet-close"
-                    accessibilityRole="button"
-                    accessibilityLabel="Close chat"
-                    style={styles.sheetCloseButton}
-                    onPress={() => setSheetOpen(false)}
-                  >
-                    <Text style={styles.sheetCloseText}>Close</Text>
-                  </Pressable>
-                ) : null}
-              </View>
-              <ScrollView
-                style={styles.sheetScroll}
-                contentContainerStyle={styles.sheetContent}
-                keyboardShouldPersistTaps="handled"
-                scrollEnabled={!reorderDragging}
-                onContentSizeChange={(_, height) => setSheetScrollHeight(height)}
-              >
-                {sheetScrollContent}
-              </ScrollView>
-              <View
-                style={styles.sheetFooter}
-                onLayout={(event) => setSheetFooterHeight(event.nativeEvent.layout.height)}
-              >
-                {sheetInputArea}
-              </View>
-            </Animated.View>
-          ) : (
-            <View
-              style={[
-                styles.sheet,
-                { maxHeight: adjustMode ? adjustCap : sheetCap },
-              ]}
-              testID="swipe-sheet"
-              onLayout={(event) => setSheetMeasuredHeight(Math.round(event.nativeEvent.layout.height))}
-            >
-              <ScrollView
-                style={styles.sheetScroll}
-                contentContainerStyle={styles.sheetContent}
-                keyboardShouldPersistTaps="handled"
-                scrollEnabled={!reorderDragging}
-              >
-                {sheetScrollContent}
-              </ScrollView>
-              <View style={styles.sheetFooter}>{sheetInputArea}</View>
-            </View>
-          )}
+          <View
+            style={styles.pill}
+            testID="swipe-pill"
+            onLayout={(event) => setPillMeasuredHeight(Math.round(event.nativeEvent.layout.height))}
+            {...pillPan.panHandlers}
+          >
+            {activeTool === 'Ask' ? askContent : null}
+            {activeTool === 'Style' ? styleContent : null}
+            {activeTool === 'Scope' ? scopeContent : null}
+            {activeTool === 'More' ? moreContent : null}
+            {toolbar}
+          </View>
+        </View>
+      ) : null}
 
-          {versionsActive ? (
-            <View style={styles.strip} testID="swipe-strip" {...stripPan.panHandlers}>
-              <View style={styles.stripNav}>
-                <Pressable
-                  testID="swipe-prev"
-                  accessibilityRole="button"
-                  accessibilityLabel="Previous version"
-                  style={styles.stripArrowButton}
-                  onPress={() => move(-1)}
-                >
-                  <Text style={styles.stripArrow}>‹</Text>
-                </Pressable>
-                <View style={styles.stripLabelWrap}>
-                  <Text testID="swipe-label" style={styles.stripLabel} numberOfLines={1}>
-                    {stripLabel(preview)}
-                  </Text>
-                  <Text testID="swipe-first-ready" style={styles.stripSub} numberOfLines={1}>
-                    {firstReadyText(firstReadyMs) ?? ' '}
-                  </Text>
-                </View>
-                <Pressable
-                  testID="swipe-next"
-                  accessibilityRole="button"
-                  accessibilityLabel="Next version"
-                  style={styles.stripArrowButton}
-                  onPress={() => move(1)}
-                >
-                  <Text style={styles.stripArrow}>›</Text>
-                </Pressable>
+      {!kept && versionsActive ? (
+        <View
+          style={[styles.stripWrap, { bottom: bottomOffset(keyboardHeight) }]}
+          pointerEvents="box-none"
+        >
+          <View style={styles.strip} testID="swipe-strip" {...stripPan.panHandlers}>
+            <View style={styles.stripNav}>
+              <Pressable
+                testID="swipe-prev"
+                accessibilityRole="button"
+                accessibilityLabel="Previous version"
+                style={styles.stripArrowButton}
+                onPress={() => move(-1)}
+              >
+                <Icon name="chevron-up" size={22} color="#FFFFFF" />
+              </Pressable>
+              <View style={styles.stripLabelWrap}>
+                <Text testID="swipe-label" style={styles.stripLabel} numberOfLines={1}>
+                  {stripLabel(preview)}
+                </Text>
+                <Text testID="swipe-first-ready" style={styles.stripSub} numberOfLines={1}>
+                  {firstReadyText(firstReadyMs) ?? ' '}
+                </Text>
               </View>
-              <View style={styles.stripActions}>
-                <Pressable
-                  testID="swipe-more"
-                  accessibilityRole="button"
-                  accessibilityLabel="More like this"
-                  style={[styles.actionButton, styles.moreButton, preview.status !== 'ready' && styles.sendDisabled]}
-                  disabled={preview.status !== 'ready'}
-                  onPress={moreLikeThis}
-                >
-                  <Text style={styles.moreText}>More like this</Text>
-                </Pressable>
-                <Pressable
-                  testID="swipe-discard"
-                  accessibilityRole="button"
-                  accessibilityLabel="Discard"
-                  style={[styles.actionButton, styles.discardButton]}
-                  disabled={keeping}
-                  onPress={discard}
-                >
-                  <Text style={styles.discardText}>Discard</Text>
-                </Pressable>
-                <Pressable
-                  testID="swipe-keep"
-                  accessibilityRole="button"
-                  accessibilityLabel="Keep"
-                  style={[styles.actionButton, styles.keepButton, keeping && styles.sendDisabled]}
-                  disabled={keeping}
-                  onPress={() => {
-                    void keep();
-                  }}
-                >
-                  {keeping ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                  ) : (
-                    <Text style={styles.keepText}>Keep</Text>
-                  )}
-                </Pressable>
-              </View>
+              <Pressable
+                testID="swipe-next"
+                accessibilityRole="button"
+                accessibilityLabel="Next version"
+                style={styles.stripArrowButton}
+                onPress={() => move(1)}
+              >
+                <Icon name="chevron-down" size={22} color="#FFFFFF" />
+              </Pressable>
             </View>
-          ) : null}
+            <View style={styles.stripActions}>
+              <Pressable
+                testID="swipe-more"
+                accessibilityRole="button"
+                accessibilityLabel="More like this"
+                style={[styles.actionButton, styles.moreButton, preview.status !== 'ready' && styles.sendDisabled]}
+                disabled={preview.status !== 'ready'}
+                onPress={moreLikeThis}
+              >
+                <Icon name="ask" size={20} color="#A7F3D0" />
+              </Pressable>
+              <Pressable
+                testID="swipe-discard"
+                accessibilityRole="button"
+                accessibilityLabel="Discard"
+                style={[styles.actionButton, styles.discardButton]}
+                disabled={keeping}
+                onPress={discard}
+              >
+                <Icon name="close" size={20} color="#FFFFFF" />
+              </Pressable>
+              <Pressable
+                testID="swipe-keep"
+                accessibilityRole="button"
+                accessibilityLabel="Keep"
+                style={[styles.actionButton, styles.keepButton, keeping && styles.sendDisabled]}
+                disabled={keeping}
+                onPress={() => {
+                  void keep();
+                }}
+              >
+                {keeping ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Icon name="keep" size={20} color="#FFFFFF" />
+                )}
+              </Pressable>
+            </View>
+          </View>
         </View>
       ) : null}
 
@@ -1780,149 +1702,111 @@ export function RedesignPanel({
 const styles = StyleSheet.create({
   bottomChrome: {
     position: 'absolute',
-    left: 10,
-    right: 10,
+    left: PILL_INSET,
+    right: PILL_INSET,
     zIndex: 30,
-    gap: 6,
   },
-  sheet: {
-    padding: 12,
-    borderRadius: 16,
+  stripWrap: {
+    position: 'absolute',
+    left: PILL_INSET,
+    right: PILL_INSET,
+    zIndex: 30,
+  },
+  pill: {
+    padding: 8,
+    borderRadius: 24,
     backgroundColor: PANEL,
     gap: 8,
   },
-  sheetAnimated: {
-    overflow: 'hidden',
+  toolContent: {
+    gap: 6,
+    paddingHorizontal: 2,
   },
-  sheetHandleRow: {
-    height: 24,
+  toolbar: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  toolButton: {
+    flex: 1,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 14,
+    backgroundColor: '#1F2937',
+  },
+  toolButtonActive: {
+    backgroundColor: '#FF5A1F',
+  },
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 6,
   },
-  sheetHandleButton: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
-  },
-  sheetHandleText: {
-    color: '#D1D5DB',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  sheetScroll: {
-    flexShrink: 1,
-  },
-  sheetContent: {
-    gap: 8,
-    paddingBottom: 4,
-  },
-  sheetFooter: {
-    gap: 8,
-  },
-  grabber: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#6B7280',
-  },
-  sheetCloseButton: {
-    position: 'absolute',
-    right: 0,
-    top: -4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  sheetCloseText: {
-    color: '#9CA3AF',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  headerRow: {
+  inputBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
-  },
-  title: {
-    flexShrink: 1,
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  counter: {
-    color: '#A7F3D0',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  chat: {
-    maxHeight: 84,
-  },
-  chatContent: {
-    gap: 6,
-    paddingVertical: 2,
-  },
-  bubble: {
-    maxWidth: '92%',
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 12,
     gap: 6,
   },
-  userBubble: {
-    alignSelf: 'flex-end',
-    backgroundColor: '#FF5A1F',
-  },
-  assistantBubble: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#1F2937',
-  },
-  userText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-  },
-  assistantText: {
-    color: '#E5E7EB',
-    fontSize: 13,
-  },
-  bubbleImage: {
+  iconButton: {
     width: 44,
     height: 44,
-    borderRadius: 8,
-  },
-  segmented: {
-    flexDirection: 'row',
-    padding: 3,
-    borderRadius: 10,
-    backgroundColor: '#1F2937',
-    gap: 3,
-  },
-  segment: {
-    flex: 1,
-    minHeight: 34,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 8,
+    borderRadius: 12,
+    backgroundColor: '#1F2937',
   },
-  segmentActive: {
+  iconButtonActive: {
     backgroundColor: '#FF5A1F',
   },
-  segmentText: {
+  recordActive: {
+    backgroundColor: '#B91C1C',
+  },
+  inputBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingLeft: 6,
+    paddingRight: 2,
+    borderRadius: 22,
+    backgroundColor: '#FFFFFF',
+  },
+  inputThumb: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+  },
+  input: {
+    flex: 1,
+    minHeight: 44,
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+    fontSize: 14,
+    color: '#111827',
+  },
+  sendButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 22,
+    backgroundColor: '#FF5A1F',
+  },
+  sendDisabled: {
+    opacity: 0.5,
+  },
+  modeHint: {
+    flexShrink: 1,
     color: '#9CA3AF',
     fontSize: 12,
-    fontWeight: '700',
   },
-  segmentTextActive: {
-    color: '#FFFFFF',
-  },
-  typeBlock: {
-    gap: 6,
+  suggestionScroll: {
+    flexGrow: 0,
   },
   suggestionRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: 6,
+    paddingRight: 6,
   },
   suggestionChip: {
     minHeight: 30,
@@ -1936,80 +1820,68 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
-  inputRow: {
+  statusRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
-  input: {
-    flex: 1,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 10,
-    backgroundColor: '#FFFFFF',
-    fontSize: 14,
-    color: '#111827',
-  },
-  sendButton: {
-    minWidth: 56,
-    minHeight: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-    backgroundColor: '#FF5A1F',
-  },
-  sendDisabled: {
-    opacity: 0.5,
-  },
-  sendText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  speakRow: {
-    gap: 6,
-  },
-  voiceButton: {
-    minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 10,
-    backgroundColor: '#1F2937',
-  },
-  voiceActive: {
-    backgroundColor: '#B91C1C',
-  },
-  voiceButtonText: {
-    color: '#A7F3D0',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  modeHint: {
+  status: {
+    flexShrink: 1,
     color: '#9CA3AF',
     fontSize: 12,
   },
-  imageRow: {
-    flexDirection: 'row',
-    gap: 8,
+  warming: {
+    flexShrink: 1,
+    color: '#FDE68A',
+    fontSize: 12,
   },
-  modeButton: {
-    flex: 1,
-    minHeight: 44,
+  error: {
+    flexShrink: 1,
+    color: '#FCA5A5',
+    fontSize: 12,
+  },
+  retry: {
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 10,
+    borderRadius: 12,
+    backgroundColor: '#374151',
+  },
+  chat: {
+    maxHeight: 64,
+  },
+  chatContent: {
+    gap: 6,
+    paddingVertical: 2,
+  },
+  bubble: {
+    maxWidth: '92%',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    gap: 6,
+  },
+  userBubble: {
+    alignSelf: 'flex-end',
+    backgroundColor: '#FF5A1F',
+  },
+  assistantBubble: {
+    alignSelf: 'flex-start',
     backgroundColor: '#1F2937',
   },
-  modeButtonText: {
-    color: '#A7F3D0',
-    fontSize: 14,
-    fontWeight: '700',
+  userText: {
+    color: '#FFFFFF',
+    fontSize: 12,
   },
-  designOverlay: {
-    position: 'absolute',
-    zIndex: 5,
+  assistantText: {
+    color: '#E5E7EB',
+    fontSize: 12,
+  },
+  bubbleImage: {
+    width: 40,
+    height: 40,
+    borderRadius: 8,
   },
   attachedBlock: {
     gap: 4,
@@ -2019,32 +1891,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  overlayControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  overlayToggle: {
-    minHeight: 32,
-    justifyContent: 'center',
-    paddingHorizontal: 8,
-    borderRadius: 8,
-    backgroundColor: '#1F2937',
-  },
-  overlayToggleText: {
-    color: '#FDE68A',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  overlayPercent: {
+  attachedThumb: {
     width: 36,
+    height: 36,
+    borderRadius: 8,
+  },
+  attachedText: {
+    flex: 1,
     color: '#D1D5DB',
     fontSize: 12,
-    textAlign: 'right',
+  },
+  attachedRemove: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    backgroundColor: '#1F2937',
   },
   focusBlock: {
     gap: 6,
-    paddingTop: 2,
   },
   focusQuestion: {
     color: '#D1D5DB',
@@ -2073,82 +1939,59 @@ const styles = StyleSheet.create({
   focusChipTextActive: {
     color: '#FFFFFF',
   },
-  matchButton: {
-    alignSelf: 'flex-start',
-    minHeight: 32,
+  overlayControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  overlayToggle: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 10,
-    borderRadius: 8,
+    borderRadius: 12,
+    backgroundColor: '#1F2937',
+  },
+  overlayPercent: {
+    width: 36,
+    color: '#D1D5DB',
+    fontSize: 12,
+    textAlign: 'right',
+  },
+  matchButton: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    borderRadius: 12,
     backgroundColor: '#FF5A1F',
   },
   matchText: {
     color: '#FFFFFF',
     fontSize: 12,
-    fontWeight: '800',
-  },
-  attachedThumb: {
-    width: 36,
-    height: 36,
-    borderRadius: 6,
-  },
-  attachedText: {
-    flex: 1,
-    color: '#D1D5DB',
-    fontSize: 12,
-  },
-  attachedRemove: {
-    minWidth: 32,
-    minHeight: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  attachedRemoveText: {
-    color: '#FCA5A5',
-    fontSize: 18,
     fontWeight: '700',
   },
-  statusRow: {
+  scopeInfo: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  actionRow: {
     flexDirection: 'row',
-    alignItems: 'center',
     gap: 8,
   },
-  status: {
-    flexShrink: 1,
-    color: '#D1D5DB',
-    fontSize: 12,
+  actionIcon: {
+    flex: 1,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
   },
-  warming: {
-    flexShrink: 1,
-    color: '#FDE68A',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  error: {
-    color: '#FCA5A5',
-    fontSize: 12,
-  },
-  retry: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
+  discardButton: {
     backgroundColor: '#374151',
   },
-  retryText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  adjustActions: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  adjustButton: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    height: 44,
-    borderRadius: 12,
+  keepButton: {
+    backgroundColor: '#FF5A1F',
   },
   sizeHandle: {
     position: 'absolute',
@@ -2162,15 +2005,14 @@ const styles = StyleSheet.create({
     borderColor: '#FFFFFF',
     backgroundColor: '#FF5A1F',
   },
-  sizeHandleText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '800',
+  designOverlay: {
+    position: 'absolute',
+    zIndex: 5,
   },
   strip: {
     height: STRIP_HEIGHT,
     padding: 8,
-    borderRadius: 16,
+    borderRadius: 18,
     backgroundColor: PANEL,
     justifyContent: 'space-between',
     overflow: 'hidden',
@@ -2188,12 +2030,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: 12,
     backgroundColor: '#1F2937',
-  },
-  stripArrow: {
-    color: '#FFFFFF',
-    fontSize: 28,
-    fontWeight: '700',
-    lineHeight: 32,
   },
   stripLabelWrap: {
     flex: 1,
@@ -2227,27 +2063,6 @@ const styles = StyleSheet.create({
   moreButton: {
     backgroundColor: '#1F2937',
   },
-  discardButton: {
-    backgroundColor: '#374151',
-  },
-  keepButton: {
-    backgroundColor: '#FF5A1F',
-  },
-  moreText: {
-    color: '#A7F3D0',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  discardText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  keepText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
-  },
   keptCard: {
     position: 'absolute',
     left: 10,
@@ -2280,6 +2095,19 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
   },
+  doneButton: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    backgroundColor: '#FF5A1F',
+  },
+  doneText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
   diffSheet: {
     position: 'absolute',
     top: 150,
@@ -2300,20 +2128,9 @@ const styles = StyleSheet.create({
   },
   diffTitle: {
     flexShrink: 1,
-    color: '#A7F3D0',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  doneButton: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 10,
-    backgroundColor: '#FF5A1F',
-  },
-  doneText: {
     color: '#FFFFFF',
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '800',
   },
   diffScroll: {
     flex: 1,
@@ -2322,9 +2139,8 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
   },
   diffText: {
-    color: '#E5E7EB',
+    color: '#D1D5DB',
     fontSize: 11,
-    lineHeight: 16,
     fontFamily: 'Menlo',
   },
 });

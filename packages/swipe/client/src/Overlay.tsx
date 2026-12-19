@@ -14,7 +14,8 @@ type SwipeOverlayProps = {
   onDragEnd?: () => void;
 };
 
-const LABEL_WIDTH = 280;
+const TAG_WIDTH = 170;
+const TAG_HEIGHT = 26;
 const DRAG_THRESHOLD = 8;
 
 type TouchStart = Point & { dragging: boolean };
@@ -34,8 +35,6 @@ export function SwipeOverlay({
     const touch = event.nativeEvent.touches[0] ?? event.nativeEvent;
     onTouchPoint(touch.locationX, touch.locationY);
   };
-  const labelAbove = frame ? frame.top > 96 : false;
-  const labelTop = frame ? (labelAbove ? frame.top - 72 : frame.top + frame.height + 8) : 0;
 
   return (
     <View
@@ -102,13 +101,16 @@ export function SwipeOverlay({
           <View
             pointerEvents="none"
             testID="swipe-label"
-            style={[styles.label, { top: labelTop, left: Math.max(12, frame.left) }]}
+            style={[
+              styles.tag,
+              {
+                top: frame.top - TAG_HEIGHT / 2,
+                left: Math.max(12, frame.left + frame.width - TAG_WIDTH),
+              },
+            ]}
           >
-            <Text testID="swipe-label-name" style={styles.name}>
+            <Text testID="swipe-label-name" style={styles.name} numberOfLines={1}>
               {selection.meta.name}
-            </Text>
-            <Text testID="swipe-label-file" style={styles.file}>
-              {selection.meta.relativeFile}
             </Text>
           </View>
         </>
@@ -138,23 +140,22 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255, 90, 31, 0.12)',
     borderRadius: 6,
   },
-  label: {
+  tag: {
     position: 'absolute',
-    width: LABEL_WIDTH,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
+    height: TAG_HEIGHT,
+    maxWidth: TAG_WIDTH,
+    paddingHorizontal: 10,
+    borderRadius: 8,
     backgroundColor: '#111827',
+    borderWidth: 1,
+    borderColor: '#FF5A1F',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   name: {
     color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  file: {
-    color: '#A7F3D0',
     fontSize: 12,
-    marginTop: 2,
+    fontWeight: '800',
   },
   miss: {
     position: 'absolute',
