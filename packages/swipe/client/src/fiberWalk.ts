@@ -4,6 +4,9 @@ export type FiberLike = {
   type?: unknown;
   elementType?: unknown;
   return?: FiberLike | null;
+  child?: FiberLike | null;
+  sibling?: FiberLike | null;
+  stateNode?: unknown;
 };
 
 function readMeta(value: unknown): SwipeMeta | null {
@@ -17,14 +20,36 @@ function readMeta(value: unknown): SwipeMeta | null {
   return null;
 }
 
-export function findNearestSwipeMeta(start: FiberLike | null | undefined): SwipeMeta | null {
+function findSwipeFiber(start: FiberLike | null | undefined): FiberLike | null {
   const visited = new Set<FiberLike>();
   let current: FiberLike | null | undefined = start;
   while (current && !visited.has(current)) {
     visited.add(current);
-    const meta = readMeta(current.type) ?? readMeta(current.elementType);
-    if (meta) return meta;
+    if (readMeta(current.type) ?? readMeta(current.elementType)) return current;
     current = current.return;
+  }
+  return null;
+}
+
+export function findNearestSwipeMeta(start: FiberLike | null | undefined): SwipeMeta | null {
+  const fiber = findSwipeFiber(start);
+  if (!fiber) return null;
+  return readMeta(fiber.type) ?? readMeta(fiber.elementType);
+}
+
+export function findSwipeRootHost(start: FiberLike | null | undefined): FiberLike | null {
+  const wrapper = findSwipeFiber(start);
+  if (!wrapper) return null;
+  const visited = new Set<FiberLike>();
+  const stack: FiberLike[] = [];
+  if (wrapper.child) stack.push(wrapper.child);
+  while (stack.length > 0) {
+    const node = stack.pop() as FiberLike;
+    if (visited.has(node)) continue;
+    visited.add(node);
+    if (typeof node.type === 'string') return node;
+    if (node.sibling) stack.push(node.sibling);
+    if (node.child) stack.push(node.child);
   }
   return null;
 }

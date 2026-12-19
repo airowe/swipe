@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  ADJUST_COLOR_TAB_HEIGHT,
+  ADJUST_MIN_SHEET_HEIGHT,
   SHEET_COLLAPSED_HEIGHT,
   SHEET_MAX_SCREEN_FRACTION,
+  adjustSheetCap,
   dragSheetHeight,
   maxSheetHeight,
   settleSheetHeight,
@@ -14,6 +17,29 @@ describe('maxSheetHeight', () => {
     expect(maxSheetHeight(874)).toBe(481);
     expect(maxSheetHeight(1000)).toBe(550);
     expect(maxSheetHeight(600)).toBe(330);
+  });
+});
+
+describe('adjustSheetCap', () => {
+  it.each([
+    ['iPhone 16 Pro / 17', 874],
+    ['iPhone 18 Pro', 874],
+    ['iPhone 17e', 852],
+    ['iPhone 18 Pro Max', 932],
+    ['iPhone SE', 667],
+  ])('fits the whole color tab on %s', (_name, windowHeight) => {
+    const cap = adjustSheetCap(windowHeight);
+    expect(cap).toBeGreaterThanOrEqual(ADJUST_MIN_SHEET_HEIGHT);
+    expect(sheetExpandedHeight(ADJUST_COLOR_TAB_HEIGHT, cap)).toBe(ADJUST_COLOR_TAB_HEIGHT);
+  });
+
+  it('keeps the color tab visible on a normal screen with the keyboard open', () => {
+    const cap = adjustSheetCap(874, 336);
+    expect(cap).toBeGreaterThanOrEqual(ADJUST_COLOR_TAB_HEIGHT);
+  });
+
+  it('never shrinks below the minimum when the keyboard leaves little room', () => {
+    expect(adjustSheetCap(667, 300)).toBeGreaterThanOrEqual(160);
   });
 });
 

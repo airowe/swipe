@@ -43,6 +43,10 @@ export function repeatRequest(lastRequest: string | null): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+export function showToggleRow(state: { appActionActive: boolean; kept: boolean }): boolean {
+  return !state.appActionActive && !state.kept;
+}
+
 export function showRetry(state: PreviewState): boolean {
   if (state.status === 'error') return true;
   return state.status === 'ready' && state.versions.length === 0 && !state.question;

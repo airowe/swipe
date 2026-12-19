@@ -1,8 +1,18 @@
+import { bottomOffset } from './panelText';
+
 export const SHEET_MAX_SCREEN_FRACTION = 0.55;
 export const SHEET_COLLAPSED_HEIGHT = 48;
+export const ADJUST_MIN_SHEET_HEIGHT = 380;
+export const ADJUST_COLOR_TAB_HEIGHT = 370;
 
 export function maxSheetHeight(windowHeight: number): number {
   return Math.round(windowHeight * SHEET_MAX_SCREEN_FRACTION);
+}
+
+export function adjustSheetCap(windowHeight: number, keyboardHeight = 0): number {
+  const available = windowHeight - bottomOffset(keyboardHeight) - 40;
+  const preferred = Math.max(maxSheetHeight(windowHeight), ADJUST_MIN_SHEET_HEIGHT);
+  return Math.max(160, Math.min(available, preferred));
 }
 
 export function sheetExpandedHeight(

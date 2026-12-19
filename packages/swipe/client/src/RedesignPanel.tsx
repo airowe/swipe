@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import {
   SHEET_COLLAPSED_HEIGHT,
+  adjustSheetCap,
   dragSheetHeight,
   maxSheetHeight,
   settleSheetHeight,
@@ -94,6 +95,8 @@ type RedesignPanelProps = {
   onOverlayVisibleChange?: (visible: boolean) => void;
   onVersionShown: () => void;
   onAdjustShown?: () => void;
+  onAdjustShowingChange?: (showing: boolean) => void;
+  onKeptChange?: (kept: boolean) => void;
   pickImage?: (source: 'library' | 'camera') => Promise<ReferenceImage | null>;
   voice?: VoiceRecorder;
   onDevice?: OnDeviceAssistant | null;
@@ -138,6 +141,8 @@ export function RedesignPanel({
   onOverlayVisibleChange,
   onVersionShown,
   onAdjustShown,
+  onAdjustShowingChange,
+  onKeptChange,
   pickImage,
   voice,
   onDevice,
@@ -254,6 +259,20 @@ export function RedesignPanel({
     };
   }, [onDevice, meta.id, meta.name, meta.relativeFile]);
 
+  const adjustShowing = adjustMode && !kept;
+  const onAdjustShowingChangeRef = useRef(onAdjustShowingChange);
+  onAdjustShowingChangeRef.current = onAdjustShowingChange;
+  useEffect(() => {
+    onAdjustShowingChangeRef.current?.(adjustShowing);
+  }, [adjustShowing]);
+  useEffect(() => () => onAdjustShowingChangeRef.current?.(false), []);
+
+  const onKeptChangeRef = useRef(onKeptChange);
+  onKeptChangeRef.current = onKeptChange;
+  useEffect(() => {
+    onKeptChangeRef.current?.(kept);
+  }, [kept]);
+  useEffect(() => () => onKeptChangeRef.current?.(false), []);
   useEffect(() => {
     const show = Keyboard.addListener('keyboardWillShow', (event) =>
       setKeyboardHeight(event.endCoordinates.height),
@@ -284,13 +303,7 @@ export function RedesignPanel({
   const availableAboveChrome =
     windowHeight - bottomOffset(keyboardHeight) - (versionsActive ? STRIP_HEIGHT + 6 : 0) - 40;
   const sheetCap = Math.max(160, Math.min(maxSheetHeight(windowHeight), availableAboveChrome));
-  const adjustSheetCap = Math.max(
-    200,
-    Math.min(
-      sheetCap,
-      windowHeight - bottomOffset(keyboardHeight) - (frame.top + frame.height) - 16,
-    ),
-  );
+  const adjustCap = adjustSheetCap(windowHeight, keyboardHeight);
   const naturalSheetHeight =
     (versionsActive ? SHEET_CHROME_WITH_HANDLE : SHEET_CHROME_NO_HANDLE) +
     sheetScrollHeight +
@@ -1617,7 +1630,7 @@ export function RedesignPanel({
             <View
               style={[
                 styles.sheet,
-                { maxHeight: adjustMode ? adjustSheetCap : sheetCap },
+                { maxHeight: adjustMode ? adjustCap : sheetCap },
               ]}
               testID="swipe-sheet"
               onLayout={(event) => setSheetMeasuredHeight(Math.round(event.nativeEvent.layout.height))}

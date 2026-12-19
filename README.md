@@ -277,7 +277,7 @@ First version median 4.6 s (4.5–4.9 s); all four median 9.1 s (5.9–9.7 s). 1
 
 ### AI coding tools
 
-Swipe was built in Claude Code through [Fireworks Nexus](https://ultra-fast-buildathon.fireworks.ai) Auto, which also answered the live redesign requests in the app. In every logged request (the 20-request benchmark, the 5-request pool comparison and later runs) Auto chose `deepseek-v4p1-flash-1214-ultrafast`. Requests from stages 2–4 ran before model logging was added, so they are not part of that claim.
+Swipe was built in Claude Code through [Fireworks Nexus](https://ultra-fast-buildathon.fireworks.ai) Auto, which also answered the live redesign requests in the app. Auto usually chose `deepseek-v4p1-flash-1214-ultrafast`, and in some logged runs also chose `glm-5p3-flash` for plan and version calls (see the measured timings above, where for example 10 of 25 calls in one image-attached run went to `glm-5p3-flash`, and one real-iPhone call took 57.3 s). Requests from stages 2–4 ran before model logging was added, so they are not part of that record.
 
 ### Dec 16–17 prototype
 

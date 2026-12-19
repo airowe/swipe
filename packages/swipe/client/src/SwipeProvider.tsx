@@ -15,6 +15,7 @@ import { buildRequireMap, evaluateComponent } from './evaluate';
 import { inspectAtPoint, type InspectResult } from './inspector';
 import type { OnDeviceAssistant } from './onDevice';
 import { loadOnDeviceAssistant } from './onDeviceRuntime';
+import { showToggleRow } from './panelText';
 import { SwipeOverlay } from './Overlay';
 import { AppPanel } from './AppPanel';
 import { inspectApp } from './appClient';
@@ -89,6 +90,8 @@ export function SwipeProvider({
   const [componentFrame, setComponentFrame] = useState<OverlayFrame | null>(null);
   const [missed, setMissed] = useState(false);
   const [versionsShowing, setVersionsShowing] = useState(false);
+  const [adjustShowing, setAdjustShowing] = useState(false);
+  const [panelKept, setPanelKept] = useState(false);
   const [barHeight, setBarHeight] = useState(0);
   const [appMenuOpen, setAppMenuOpen] = useState(false);
   const [appAction, setAppAction] = useState<AppAction | null>(null);
@@ -196,8 +199,8 @@ export function SwipeProvider({
   );
 
   useEffect(() => {
-    if (versionsShowing) scrollSelectionIntoView();
-  }, [versionsShowing, barHeight, scrollSelectionIntoView]);
+    if (versionsShowing || adjustShowing) scrollSelectionIntoView();
+  }, [versionsShowing, adjustShowing, barHeight, scrollSelectionIntoView]);
 
   const [overlayTracking, setOverlayTracking] = useState(false);
   useEffect(() => {
@@ -331,6 +334,8 @@ export function SwipeProvider({
             onOverlayVisibleChange={setOverlayTracking}
             onVersionShown={scrollSelectionIntoView}
             onAdjustShown={refreshSelectionFrame}
+            onAdjustShowingChange={setAdjustShowing}
+            onKeptChange={setPanelKept}
             pickImage={pickImage}
             voice={voice}
             onDevice={onDevice}
@@ -347,6 +352,7 @@ export function SwipeProvider({
             prepareVersion={prepareVersion}
             applyTheme={applyTheme}
             onDismiss={closeAppAction}
+            onKeptChange={setPanelKept}
           />
         ) : null}
         {enabled && appMenuOpen && !appAction ? (
@@ -395,7 +401,7 @@ export function SwipeProvider({
             }}
           />
         ) : null}
-        {!appAction ? (
+        {showToggleRow({ appActionActive: appAction !== null, kept: panelKept }) ? (
           <View style={styles.toggleRow}>
             {enabled ? (
               <Pressable
