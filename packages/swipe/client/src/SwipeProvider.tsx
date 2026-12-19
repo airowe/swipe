@@ -31,7 +31,8 @@ import {
   serverUrlFromScriptUrl,
 } from './serverUrl';
 import type { ReferenceImage } from './referenceImage';
-import { measureFiber, scrollIntoView } from './scrollIntoView';
+import { createDragScroll, measureFiber, scrollIntoView, type DragScroll } from './scrollIntoView';
+import { frameMoved, outlineFrame, SELECTION_FRAME_POLL_MS } from './selectionFrame';
 import type { SwipeImpl, SwipeMeta } from './types';
 import type { AppAction, AppFilesInspection } from '../../shared/app';
 import { VersionProbe } from './VersionProbe';
@@ -164,6 +165,9 @@ export function SwipeProvider({
   const barHeightRef = useRef(barHeight);
   barHeightRef.current = barHeight;
 
+  const componentFrameRef = useRef<OverlayFrame | null>(componentFrame);
+  componentFrameRef.current = componentFrame;
+
   const refreshSelectionFrame = useCallback(async () => {
     const current = selectionRef.current;
     if (!current?.fiber) return;
@@ -171,7 +175,10 @@ export function SwipeProvider({
     if (!rect) return;
     const latest = selectionRef.current;
     if (!latest || latest.meta.id !== current.meta.id) return;
-    setComponentFrame({ left: rect.x, top: rect.y, width: rect.width, height: rect.height });
+    const next = { left: rect.x, top: rect.y, width: rect.width, height: rect.height };
+    if (!frameMoved(componentFrameRef.current, next)) return;
+    componentFrameRef.current = next;
+    setComponentFrame(next);
   }, []);
 
   useEffect(() => {
@@ -205,13 +212,19 @@ export function SwipeProvider({
     if (versionsShowing || adjustShowing) scrollSelectionIntoView();
   }, [versionsShowing, adjustShowing, barHeight, scrollSelectionIntoView]);
 
-  const [overlayTracking, setOverlayTracking] = useState(false);
   useEffect(() => {
-    if (!overlayTracking || !selection) return;
+    if (!enabled || !selection) return;
     void refreshSelectionFrame();
-    const timer = setInterval(() => void refreshSelectionFrame(), 250);
+    const timer = setInterval(() => void refreshSelectionFrame(), SELECTION_FRAME_POLL_MS);
     return () => clearInterval(timer);
-  }, [overlayTracking, selection, refreshSelectionFrame]);
+  }, [enabled, selection, refreshSelectionFrame]);
+
+  useEffect(() => {
+    if (!enabled || !selection) return;
+    void refreshSelectionFrame();
+  }, [barHeight, enabled, selection, refreshSelectionFrame]);
+
+  const liveFrame = outlineFrame(selection?.frame, componentFrame);
 
   const prepareVersion = useCallback(
     async (meta: SwipeMeta, version: VersionPayload): Promise<SwipeImpl | null> => {
@@ -257,6 +270,42 @@ export function SwipeProvider({
     },
     [appAction, inspect],
   );
+  const overlayInteractive = enabled && !versionsShowing && !appAction;
+  const dragScrollRef = useRef<{
+    pendingY: number | null;
+    controller: DragScroll | null;
+    cancelled: boolean;
+  } | null>(null);
+
+  const startPageDrag = useCallback((startY: number) => {
+    const current = selectionRef.current;
+    const state = {
+      pendingY: null as number | null,
+      controller: null as DragScroll | null,
+      cancelled: false,
+    };
+    dragScrollRef.current = state;
+    if (!current?.fiber) return;
+    void createDragScroll(current.fiber, startY).then((controller) => {
+      if (!controller || state.cancelled) return;
+      state.controller = controller;
+      if (state.pendingY !== null) controller.moveTo(state.pendingY);
+    });
+  }, []);
+
+  const movePageDrag = useCallback((pageY: number) => {
+    const state = dragScrollRef.current;
+    if (!state) return;
+    state.pendingY = pageY;
+    state.controller?.moveTo(pageY);
+  }, []);
+
+  const endPageDrag = useCallback(() => {
+    const state = dragScrollRef.current;
+    if (state) state.cancelled = true;
+    dragScrollRef.current = null;
+    void refreshSelectionFrame();
+  }, [refreshSelectionFrame]);
 
   const closeAppAction = useCallback(() => {
     setAppAction(null);
@@ -314,16 +363,20 @@ export function SwipeProvider({
         {enabled ? (
           <SwipeOverlay
             selection={selection}
+            frame={liveFrame}
             missed={missed}
-            showHighlight={!versionsShowing && !appAction}
+            showHighlight={overlayInteractive}
             onTouchPoint={handleTouchPoint}
+            onDragStart={startPageDrag}
+            onDragMove={movePageDrag}
+            onDragEnd={endPageDrag}
           />
         ) : null}
         {enabled && selection ? (
           <RedesignPanel
             key={selection.meta.id}
             meta={selection.meta}
-            frame={componentFrame ?? selection.frame}
+            frame={liveFrame ?? selection.frame}
             serverUrl={serverUrl}
             metroOrigin={metroOrigin}
             onServerUrlChange={setServerUrl}
@@ -334,7 +387,6 @@ export function SwipeProvider({
             }}
             onVersionsShowingChange={setVersionsShowing}
             onBarHeightChange={setBarHeight}
-            onOverlayVisibleChange={setOverlayTracking}
             onVersionShown={scrollSelectionIntoView}
             onAdjustShown={refreshSelectionFrame}
             onAdjustShowingChange={setAdjustShowing}

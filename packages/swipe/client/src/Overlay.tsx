@@ -1,25 +1,39 @@
 import { useRef } from 'react';
 import { StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import { isTap, type Point } from './gesture';
-import type { InspectResult } from './inspector';
+import type { InspectResult, InspectorFrame } from './inspector';
 
 type SwipeOverlayProps = {
   selection: InspectResult | null;
+  frame: InspectorFrame | null;
   missed: boolean;
   showHighlight: boolean;
   onTouchPoint: (x: number, y: number) => void;
+  onDragStart?: (startPageY: number) => void;
+  onDragMove?: (pageY: number) => void;
+  onDragEnd?: () => void;
 };
 
 const LABEL_WIDTH = 280;
+const DRAG_THRESHOLD = 8;
 
-export function SwipeOverlay({ selection, missed, showHighlight, onTouchPoint }: SwipeOverlayProps) {
-  const startRef = useRef<Point | null>(null);
+type TouchStart = Point & { dragging: boolean };
+
+export function SwipeOverlay({
+  selection,
+  frame,
+  missed,
+  showHighlight,
+  onTouchPoint,
+  onDragStart,
+  onDragMove,
+  onDragEnd,
+}: SwipeOverlayProps) {
+  const startRef = useRef<TouchStart | null>(null);
   const handleTouch = (event: GestureResponderEvent) => {
     const touch = event.nativeEvent.touches[0] ?? event.nativeEvent;
     onTouchPoint(touch.locationX, touch.locationY);
   };
-
-  const frame = selection?.frame;
   const labelAbove = frame ? frame.top > 96 : false;
   const labelTop = frame ? (labelAbove ? frame.top - 72 : frame.top + frame.height + 8) : 0;
 
@@ -30,13 +44,44 @@ export function SwipeOverlay({ selection, missed, showHighlight, onTouchPoint }:
       pointerEvents={showHighlight ? 'auto' : 'none'}
       onStartShouldSetResponder={() => showHighlight}
       onResponderGrant={(event) => {
-        startRef.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
+        startRef.current = {
+          x: event.nativeEvent.pageX,
+          y: event.nativeEvent.pageY,
+          dragging: false,
+        };
+      }}
+      onResponderMove={(event) => {
+        const start = startRef.current;
+        if (!start) return;
+        const x = event.nativeEvent.pageX;
+        const y = event.nativeEvent.pageY;
+        if (!start.dragging) {
+          const dx = Math.abs(x - start.x);
+          const dy = Math.abs(y - start.y);
+          if (dy > DRAG_THRESHOLD && dy >= dx) {
+            start.dragging = true;
+            onDragStart?.(start.y);
+          } else if (dx > DRAG_THRESHOLD) {
+            startRef.current = null;
+            return;
+          }
+        }
+        if (start.dragging) onDragMove?.(y);
       }}
       onResponderRelease={(event) => {
         const start = startRef.current;
         startRef.current = null;
+        if (!start) return;
+        if (start.dragging) {
+          onDragEnd?.();
+          return;
+        }
         const end = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
-        if (!start || isTap(start, end)) handleTouch(event);
+        if (isTap(start, end)) handleTouch(event);
+      }}
+      onResponderTerminate={() => {
+        if (startRef.current?.dragging) onDragEnd?.();
+        startRef.current = null;
       }}
     >
       {selection && frame && showHighlight ? (
