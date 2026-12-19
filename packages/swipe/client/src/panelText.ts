@@ -51,3 +51,7 @@ export function showRetry(state: PreviewState): boolean {
   if (state.status === 'error') return true;
   return state.status === 'ready' && state.versions.length === 0 && !state.question;
 }
+
+export function instanceTag(name: string, count: number): string {
+  return count > 1 ? `${name} x${count}` : name;
+}

@@ -1,11 +1,20 @@
 import { useRef } from 'react';
 import { StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
+import { Pressable } from 'react-native';
 import { isTap, type Point } from './gesture';
+import { Icon } from './Icon';
+import { instanceTag } from './panelText';
 import type { InspectResult, InspectorFrame } from './inspector';
+
+export type InstanceRect = { x: number; y: number; width: number; height: number };
 
 type SwipeOverlayProps = {
   selection: InspectResult | null;
   frame: InspectorFrame | null;
+  count?: number;
+  otherFrames?: InstanceRect[];
+  deleteMode?: boolean;
+  onDelete?: () => void;
   missed: boolean;
   showHighlight: boolean;
   onTouchPoint: (x: number, y: number) => void;
@@ -14,7 +23,8 @@ type SwipeOverlayProps = {
   onDragEnd?: () => void;
 };
 
-const LABEL_WIDTH = 280;
+const TAG_WIDTH = 190;
+const TAG_HEIGHT = 40;
 const DRAG_THRESHOLD = 8;
 
 type TouchStart = Point & { dragging: boolean };
@@ -22,6 +32,10 @@ type TouchStart = Point & { dragging: boolean };
 export function SwipeOverlay({
   selection,
   frame,
+  count = 1,
+  otherFrames = [],
+  deleteMode = false,
+  onDelete,
   missed,
   showHighlight,
   onTouchPoint,
@@ -34,8 +48,6 @@ export function SwipeOverlay({
     const touch = event.nativeEvent.touches[0] ?? event.nativeEvent;
     onTouchPoint(touch.locationX, touch.locationY);
   };
-  const labelAbove = frame ? frame.top > 96 : false;
-  const labelTop = frame ? (labelAbove ? frame.top - 72 : frame.top + frame.height + 8) : 0;
 
   return (
     <View
@@ -84,6 +96,19 @@ export function SwipeOverlay({
         startRef.current = null;
       }}
     >
+      {selection && showHighlight
+        ? otherFrames.map((rect, index) => (
+            <View
+              key={index}
+              pointerEvents="none"
+              testID={`swipe-instance-outline-${index}`}
+              style={[
+                styles.instanceOutline,
+                { left: rect.x, top: rect.y, width: rect.width, height: rect.height },
+              ]}
+            />
+          ))
+        : null}
       {selection && frame && showHighlight ? (
         <>
           <View
@@ -100,16 +125,30 @@ export function SwipeOverlay({
             ]}
           />
           <View
-            pointerEvents="none"
+            pointerEvents="box-none"
             testID="swipe-label"
-            style={[styles.label, { top: labelTop, left: Math.max(12, frame.left) }]}
+            style={[
+              styles.tag,
+              {
+                top: frame.top - TAG_HEIGHT / 2,
+                left: Math.max(12, frame.left + frame.width - TAG_WIDTH),
+              },
+            ]}
           >
-            <Text testID="swipe-label-name" style={styles.name}>
-              {selection.meta.name}
+            <Text testID="swipe-label-name" style={styles.name} numberOfLines={1}>
+              {instanceTag(selection.meta.name, count)}
             </Text>
-            <Text testID="swipe-label-file" style={styles.file}>
-              {selection.meta.relativeFile}
-            </Text>
+            {onDelete && !deleteMode ? (
+              <Pressable
+                testID="tag-delete"
+                accessibilityRole="button"
+                accessibilityLabel="Delete"
+                style={styles.tagDelete}
+                onPress={onDelete}
+              >
+                <Icon name="delete" size={18} color="#FFFFFF" />
+              </Pressable>
+            ) : null}
           </View>
         </>
       ) : null}
@@ -138,23 +177,38 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255, 90, 31, 0.12)',
     borderRadius: 6,
   },
-  label: {
+  instanceOutline: {
     position: 'absolute',
-    width: LABEL_WIDTH,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: '#FF5A1F',
+    backgroundColor: 'rgba(255, 90, 31, 0.05)',
+    borderRadius: 6,
+  },
+  tag: {
+    position: 'absolute',
+    height: TAG_HEIGHT,
+    maxWidth: TAG_WIDTH,
+    paddingLeft: 12,
+    paddingRight: 2,
     borderRadius: 10,
     backgroundColor: '#111827',
+    borderWidth: 1,
+    borderColor: '#FF5A1F',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  tagDelete: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   name: {
     color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  file: {
-    color: '#A7F3D0',
     fontSize: 12,
-    marginTop: 2,
+    fontWeight: '800',
   },
   miss: {
     position: 'absolute',

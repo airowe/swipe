@@ -16,7 +16,9 @@ import { inspectAtPoint, type InspectResult } from './inspector';
 import type { OnDeviceAssistant } from './onDevice';
 import { loadOnDeviceAssistant, resolveOnDeviceAssistant } from './onDeviceRuntime';
 import { showToggleRow } from './panelText';
-import { SwipeOverlay } from './Overlay';
+import { countSwipeInstances } from './fiberWalk';
+import { Icon } from './Icon';
+import { SwipeOverlay, type InstanceRect } from './Overlay';
 import { AppPanel } from './AppPanel';
 import { inspectApp } from './appClient';
 import { RedesignPanel, type VoiceRecorder } from './RedesignPanel';
@@ -31,7 +33,13 @@ import {
   serverUrlFromScriptUrl,
 } from './serverUrl';
 import type { ReferenceImage } from './referenceImage';
-import { createDragScroll, measureFiber, scrollIntoView, type DragScroll } from './scrollIntoView';
+import {
+  createDragScroll,
+  measureFiber,
+  measureOtherInstanceFrames,
+  scrollIntoView,
+  type DragScroll,
+} from './scrollIntoView';
 import { frameMoved, outlineFrame, SELECTION_FRAME_POLL_MS } from './selectionFrame';
 import type { SwipeImpl, SwipeMeta } from './types';
 import type { AppAction, AppFilesInspection } from '../../shared/app';
@@ -94,6 +102,11 @@ export function SwipeProvider({
   const [missed, setMissed] = useState(false);
   const [versionsShowing, setVersionsShowing] = useState(false);
   const [adjustShowing, setAdjustShowing] = useState(false);
+  const [pillExpanded, setPillExpanded] = useState(false);
+  const [instanceCount, setInstanceCount] = useState(1);
+  const [otherFrames, setOtherFrames] = useState<InstanceRect[]>([]);
+  const [deleteSignal, setDeleteSignal] = useState(0);
+  const otherFramesRef = useRef<InstanceRect[]>([]);
   const [panelKept, setPanelKept] = useState(false);
   const [barHeight, setBarHeight] = useState(0);
   const [appMenuOpen, setAppMenuOpen] = useState(false);
@@ -181,6 +194,27 @@ export function SwipeProvider({
     setComponentFrame(next);
   }, []);
 
+  const refreshOtherFrames = useCallback(async () => {
+    const current = selectionRef.current;
+    if (!current?.fiber) {
+      if (otherFramesRef.current.length > 0) {
+        otherFramesRef.current = [];
+        setOtherFrames([]);
+      }
+      return;
+    }
+    const rects = await measureOtherInstanceFrames(current.fiber, current.meta.id);
+    if (JSON.stringify(rects) !== JSON.stringify(otherFramesRef.current)) {
+      otherFramesRef.current = rects;
+      setOtherFrames(rects);
+    }
+  }, []);
+
+  useEffect(() => {
+    setInstanceCount(selection ? Math.max(1, countSwipeInstances(selection.fiber, selection.meta.id)) : 1);
+    void refreshOtherFrames();
+  }, [selection, refreshOtherFrames]);
+
   useEffect(() => {
     setComponentFrame(null);
     if (!selection) return;
@@ -209,15 +243,19 @@ export function SwipeProvider({
   );
 
   useEffect(() => {
-    if (versionsShowing || adjustShowing) scrollSelectionIntoView();
-  }, [versionsShowing, adjustShowing, barHeight, scrollSelectionIntoView]);
+    if (versionsShowing || adjustShowing || pillExpanded) scrollSelectionIntoView();
+  }, [versionsShowing, adjustShowing, pillExpanded, barHeight, scrollSelectionIntoView]);
 
   useEffect(() => {
     if (!enabled || !selection) return;
     void refreshSelectionFrame();
-    const timer = setInterval(() => void refreshSelectionFrame(), SELECTION_FRAME_POLL_MS);
+    void refreshOtherFrames();
+    const timer = setInterval(() => {
+      void refreshSelectionFrame();
+      void refreshOtherFrames();
+    }, SELECTION_FRAME_POLL_MS);
     return () => clearInterval(timer);
-  }, [enabled, selection, refreshSelectionFrame]);
+  }, [enabled, selection, refreshSelectionFrame, refreshOtherFrames]);
 
   useEffect(() => {
     if (!enabled || !selection) return;
@@ -230,7 +268,13 @@ export function SwipeProvider({
     async (meta: SwipeMeta, version: VersionPayload): Promise<SwipeImpl | null> => {
       let impl: SwipeImpl;
       try {
-        const requireFn = buildRequireMap(meta.imports, baseModules());
+        const baseRequire = buildRequireMap(meta.imports, baseModules());
+        const requireFn = version.assetRequire
+          ? (source: string) =>
+              source === version.assetRequire
+                ? ({ uri: version.assetUri ?? '' } as unknown as Record<string, unknown>)
+                : baseRequire(source)
+          : baseRequire;
         impl = evaluateComponent(version.code, meta.name, requireFn);
       } catch (error) {
         console.warn('[swipe] version failed to evaluate:', (error as Error).message);
@@ -307,6 +351,17 @@ export function SwipeProvider({
     void refreshSelectionFrame();
   }, [refreshSelectionFrame]);
 
+  const disableSwipe = useCallback(() => {
+    setEnabled(false);
+    setSelection(null);
+    setMissed(false);
+    setVersionsShowing(false);
+    setAppMenuOpen(false);
+    setAppAction(null);
+    setAppFiles(null);
+    setAppError(null);
+  }, []);
+
   const closeAppAction = useCallback(() => {
     setAppAction(null);
     setAppFiles(null);
@@ -364,6 +419,9 @@ export function SwipeProvider({
           <SwipeOverlay
             selection={selection}
             frame={liveFrame}
+            count={instanceCount}
+            otherFrames={otherFrames}
+            onDelete={() => setDeleteSignal((value) => value + 1)}
             missed={missed}
             showHighlight={overlayInteractive}
             onTouchPoint={handleTouchPoint}
@@ -391,6 +449,13 @@ export function SwipeProvider({
             onAdjustShown={refreshSelectionFrame}
             onAdjustShowingChange={setAdjustShowing}
             onKeptChange={setPanelKept}
+            onPillExpandedChange={setPillExpanded}
+            instanceCount={instanceCount}
+            deleteSignal={deleteSignal}
+            onSwipeOff={disableSwipe}
+            onAppAction={startAppAction}
+            appLoading={appLoading}
+            appError={appError}
             pickImage={pickImage}
             voice={voice}
             onDevice={onDeviceAssistant}
@@ -412,7 +477,6 @@ export function SwipeProvider({
         ) : null}
         {enabled && appMenuOpen && !appAction ? (
           <View style={styles.appMenu} testID="app-menu">
-            <Text style={styles.appMenuTitle}>App-level</Text>
             {appError ? (
               <Text style={styles.appMenuError} testID="app-error">
                 {appError}
@@ -429,7 +493,7 @@ export function SwipeProvider({
                   style={styles.appMenuButton}
                   onPress={() => void startAppAction('Theme')}
                 >
-                  <Text style={styles.appMenuButtonText}>Theme</Text>
+                  <Icon name="theme" size={22} color="#A7F3D0" />
                 </Pressable>
                 <Pressable
                   testID="app-action-navigation"
@@ -438,7 +502,7 @@ export function SwipeProvider({
                   style={styles.appMenuButton}
                   onPress={() => void startAppAction('Navigation')}
                 >
-                  <Text style={styles.appMenuButtonText}>Navigation</Text>
+                  <Icon name="navigation" size={22} color="#A7F3D0" />
                 </Pressable>
               </View>
             )}
@@ -456,7 +520,8 @@ export function SwipeProvider({
             }}
           />
         ) : null}
-        {showToggleRow({ appActionActive: appAction !== null, kept: panelKept }) ? (
+        {showToggleRow({ appActionActive: appAction !== null, kept: panelKept }) &&
+        !(enabled && selection) ? (
           <View style={styles.toggleRow}>
             {enabled ? (
               <Pressable
@@ -469,25 +534,17 @@ export function SwipeProvider({
                   setAppMenuOpen((open) => !open);
                 }}
               >
-                <Text style={styles.toggleText}>App</Text>
+                <Icon name="scope" size={22} color="#FFFFFF" />
               </Pressable>
             ) : null}
             <Pressable
               testID="swipe-toggle"
+              accessibilityRole="button"
               accessibilityLabel={enabled ? 'Swipe on' : 'Swipe off'}
               style={[styles.toggle, enabled && styles.toggleOn]}
-              onPress={() => {
-                setEnabled((value) => !value);
-                setSelection(null);
-                setMissed(false);
-                setVersionsShowing(false);
-                setAppMenuOpen(false);
-                setAppAction(null);
-                setAppFiles(null);
-                setAppError(null);
-              }}
+              onPress={enabled ? disableSwipe : () => setEnabled(true)}
             >
-              <Text style={styles.toggleText}>{enabled ? 'Swipe: on' : 'Swipe'}</Text>
+              <Icon name="swipe" size={22} color="#FFFFFF" />
             </Pressable>
           </View>
         ) : null}
@@ -502,17 +559,19 @@ const styles = StyleSheet.create({
   },
   toggleRow: {
     position: 'absolute',
-    right: 16,
-    bottom: 96,
+    right: 12,
+    bottom: 92,
     zIndex: 20,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
   toggle: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 999,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 22,
     backgroundColor: '#111827',
   },
   toggleOn: {
@@ -526,11 +585,10 @@ const styles = StyleSheet.create({
   },
   appMenu: {
     position: 'absolute',
-    right: 16,
-    bottom: 152,
+    right: 12,
+    bottom: 144,
     zIndex: 21,
-    minWidth: 200,
-    padding: 12,
+    padding: 8,
     borderRadius: 16,
     backgroundColor: '#111827',
     gap: 8,
@@ -549,12 +607,11 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   appMenuButton: {
-    flex: 1,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 10,
+    borderRadius: 12,
     backgroundColor: '#1F2937',
   },
   appMenuButtonText: {

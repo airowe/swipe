@@ -207,3 +207,55 @@ function readMeta(fiber: FiberNode): unknown {
   }
   return null;
 }
+
+function hostTagsForInstances(start: FiberLike, id: string): Array<{ tag: number; node: FiberNode }> {
+  const visited = new Set<FiberLike>();
+  let root: FiberLike | null | undefined = start;
+  while (root.return && !visited.has(root)) {
+    visited.add(root);
+    root = root.return;
+  }
+  if (!root) return [];
+  const found: Array<{ tag: number; node: FiberNode }> = [];
+  const seen = new Set<FiberLike>();
+  const stack: FiberLike[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop() as FiberNode;
+    if (seen.has(node)) continue;
+    seen.add(node);
+    const meta = readMeta(node) as { id?: string } | null;
+    if (meta && meta.id === id) {
+      const tag = findHostTag(node);
+      if (tag !== null) found.push({ tag, node });
+    }
+    if (node.child) stack.push(node.child);
+    if (node.sibling) stack.push(node.sibling);
+  }
+  return found;
+}
+
+function findInstanceFiber(start: FiberLike, id: string): FiberNode | null {
+  let current: FiberNode | null | undefined = start as FiberNode;
+  const visited = new Set<FiberLike>();
+  while (current && !visited.has(current)) {
+    visited.add(current);
+    const meta = readMeta(current) as { id?: string } | null;
+    if (meta && meta.id === id) return current;
+    current = current.return as FiberNode | null | undefined;
+  }
+  return null;
+}
+
+export async function measureOtherInstanceFrames(
+  start: FiberLike | null | undefined,
+  id: string,
+): Promise<Rect[]> {
+  if (!start) return [];
+  const instanceFiber = findInstanceFiber(start, id);
+  if (!instanceFiber) return [];
+  const selectedHost = findHostTag(instanceFiber);
+  const instances = hostTagsForInstances(start, id);
+  const others = instances.filter((instance) => instance.tag !== selectedHost);
+  const rects = await Promise.all(others.map((instance) => measureInWindow(instance.tag)));
+  return rects.filter((rect): rect is Rect => rect !== null);
+}

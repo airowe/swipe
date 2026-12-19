@@ -20,6 +20,8 @@ export type RedesignRequest = {
   history?: PromptHistoryEntry[];
   versions?: PromptVersion[];
   image?: NexusImage;
+  asset?: { relativePath: string; requirePath: string };
+  addImage?: boolean;
 };
 
 export type VersionEvent = {
@@ -29,6 +31,7 @@ export type VersionEvent = {
   signature: string;
   name: string;
   direction: string;
+  assetRequire?: string;
 };
 
 export type JobSnapshot = {
@@ -64,7 +67,12 @@ type Waiter = {
 export function startRedesignJob(input: StartJobInput): RedesignJob {
   const directions = input.directions ?? DIRECTIONS;
   const allowedImports = Array.from(
-    new Set([...input.request.allowedImports, 'react', 'react-native']),
+    new Set([
+      ...input.request.allowedImports,
+      'react',
+      'react-native',
+      ...(input.request.asset ? [input.request.asset.requirePath] : []),
+    ]),
   );
   const versions: VersionEvent[] = [];
   const waiters = new Set<Waiter>();
@@ -143,6 +151,7 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
       baseSource: input.request.baseSource,
       history: input.request.history,
       versions: input.request.versions,
+      assetRequire: input.request.asset?.requirePath,
     });
     input
       .ask(prompt, direction, input.request.image)
@@ -167,6 +176,7 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
           signature: input.request.signature,
           name: input.request.name,
           direction,
+          ...(input.request.asset ? { assetRequire: input.request.asset.requirePath } : {}),
         });
       })
       .catch(() => {

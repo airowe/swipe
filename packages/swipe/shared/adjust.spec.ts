@@ -7,6 +7,7 @@ import {
   isPermutation,
   isReorderIdentity,
   normalizeHex,
+  SHADOW_VALUE,
   reorderList,
   type AdjustModel,
   type AdjustValues,
@@ -40,6 +41,8 @@ const MODEL: AdjustModel = {
   radius: { styleName: 'card', property: 'borderRadius', value: 12, literal: true },
   width: { styleName: 'card', property: 'width', value: null, literal: true },
   height: { styleName: 'card', property: 'height', value: null, literal: true },
+  borderWidth: null,
+  shadow: null,
   reorder: {
     reorderable: true,
     children: [
@@ -129,6 +132,31 @@ describe('buildAdjustChanges', () => {
       values({ colors: { 'background:#FFFFFF': '#000000' }, radius: 4, order: [1, 2, 0] }),
     );
     expect(changes.map((change) => change.kind)).toEqual(['style', 'style', 'reorder']);
+  });
+});
+
+describe('border and shadow', () => {
+  it('emits border width and shadow changes', () => {
+    const model: AdjustModel = {
+      ...MODEL,
+      borderWidth: { styleName: 'card', property: 'borderWidth', value: 0, literal: true },
+      shadow: { styleName: 'card', property: 'boxShadow', value: false, literal: true },
+    };
+    expect(buildAdjustChanges(model, values({ borderWidth: 2, shadow: true }))).toEqual([
+      { kind: 'style', styleName: 'card', property: 'borderWidth', value: 2 },
+      { kind: 'style', styleName: 'card', property: 'boxShadow', value: SHADOW_VALUE },
+    ]);
+  });
+
+  it('turns an existing shadow off and skips unchanged values', () => {
+    const model: AdjustModel = {
+      ...MODEL,
+      shadow: { styleName: 'card', property: 'boxShadow', value: true, literal: true },
+    };
+    expect(buildAdjustChanges(model, values({ shadow: false }))).toEqual([
+      { kind: 'style', styleName: 'card', property: 'boxShadow', value: 'none' },
+    ]);
+    expect(buildAdjustChanges(model, values({ shadow: true }))).toEqual([]);
   });
 });
 

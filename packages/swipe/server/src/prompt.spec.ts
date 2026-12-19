@@ -97,3 +97,19 @@ export function ProductCard() { return <View><Text>current version</Text></View>
     expect(new Set(DIRECTIONS).size).toBe(4);
   });
 });
+
+describe('buildPrompt with an added image', () => {
+  it('tells the model to reference the attached photo with the exact require path', () => {
+    const prompt = buildPrompt({
+      name: 'Card',
+      source: 'export function Card() { return null; }',
+      complaint: 'put the photo at the top',
+      allowedImports: ['react-native', '../../assets/swipe-image-abc.jpg'],
+      signature: '',
+      direction: 'Bold and high-contrast',
+      assetRequire: '../../assets/swipe-image-abc.jpg',
+    });
+    expect(prompt).toContain("require('../../assets/swipe-image-abc.jpg')");
+    expect(prompt).toContain('Place the attached photo');
+  });
+});

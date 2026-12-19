@@ -12,6 +12,7 @@ type SliderProps = {
   accessibilityLabel: string;
   disabled?: boolean;
   fillColor?: string;
+  onCommit?: () => void;
 };
 
 export function Slider({
@@ -24,12 +25,15 @@ export function Slider({
   accessibilityLabel,
   disabled = false,
   fillColor = '#FF5A1F',
+  onCommit,
 }: SliderProps) {
   const widthRef = useRef(0);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const disabledRef = useRef(disabled);
   disabledRef.current = disabled;
+  const onCommitRef = useRef(onCommit);
+  onCommitRef.current = onCommit;
   const rangeRef = useRef({ min, max, step });
   rangeRef.current = { min, max, step };
   const update = (x: number) => {
@@ -44,6 +48,8 @@ export function Slider({
         onMoveShouldSetPanResponder: () => !disabledRef.current,
         onPanResponderGrant: (event) => update(event.nativeEvent.locationX),
         onPanResponderMove: (event) => update(event.nativeEvent.locationX),
+        onPanResponderRelease: () => onCommitRef.current?.(),
+        onPanResponderTerminate: () => onCommitRef.current?.(),
       }),
     [],
   );

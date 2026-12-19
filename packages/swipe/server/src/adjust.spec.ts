@@ -479,3 +479,72 @@ describe('buildAdjustPrompt', () => {
     expect(prompt).toContain('Return only the complete TSX source');
   });
 });
+
+describe('border width and shadow', () => {
+  const SOURCE = `import { StyleSheet, Text, View } from 'react-native';
+
+export function Card({ name }: { name: string }) {
+  return (
+    <View style={styles.card}>
+      <Text style={styles.name}>{name}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    padding: 16,
+    borderWidth: 2,
+    boxShadow: '0px 2px 4px rgba(0, 0, 0, 0.2)',
+    backgroundColor: '#FFFFFF',
+  },
+  name: { color: '#111827' },
+});
+`;
+
+  it('reads borderWidth and boxShadow and applies both changes', () => {
+    const model = analyzeComponent(SOURCE, 'Card');
+    expect(model.borderWidth).toEqual({
+      styleName: 'card',
+      property: 'borderWidth',
+      value: 2,
+      literal: true,
+    });
+    expect(model.shadow).toEqual({
+      styleName: 'card',
+      property: 'boxShadow',
+      value: true,
+      literal: true,
+    });
+    const result = applyChanges(SOURCE, 'Card', [
+      { kind: 'style', styleName: 'card', property: 'borderWidth', value: 4 },
+      { kind: 'style', styleName: 'card', property: 'boxShadow', value: 'none' },
+    ]);
+    expect(result.unsupported).toEqual([]);
+    expect(result.source).toContain('borderWidth: 4');
+    expect(result.source).toContain("boxShadow: 'none'");
+  });
+
+  it('defaults to no shadow and adds borderWidth and boxShadow when absent', () => {
+    const model = analyzeComponent(CARD, 'Card');
+    expect(model.borderWidth).toEqual({
+      styleName: 'card',
+      property: 'borderWidth',
+      value: null,
+      literal: true,
+    });
+    expect(model.shadow).toEqual({
+      styleName: 'card',
+      property: 'boxShadow',
+      value: false,
+      literal: true,
+    });
+    const result = applyChanges(CARD, 'Card', [
+      { kind: 'style', styleName: 'card', property: 'borderWidth', value: 2 },
+      { kind: 'style', styleName: 'card', property: 'boxShadow', value: '0px 4px 12px rgba(0, 0, 0, 0.25)' },
+    ]);
+    expect(result.unsupported).toEqual([]);
+    expect(result.source).toContain('borderWidth: 2');
+    expect(result.source).toContain("boxShadow: '0px 4px 12px rgba(0, 0, 0, 0.25)'");
+  });
+});
