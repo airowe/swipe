@@ -1,15 +1,17 @@
 import { StyleSheet, Text, View } from 'react-native';
 import type { ViewRef } from '../measureRef';
+import { useTheme } from '../themeRuntime';
 
 type HeaderProps = {
   ref?: ViewRef;
 };
 
 export function Header({ ref }: HeaderProps) {
+  const { colors } = useTheme();
   return (
     <View ref={ref} style={styles.header}>
-      <Text style={styles.eyebrow}>SWIPE SHOP</Text>
-      <Text style={styles.title}>Small things, well made.</Text>
+      <Text style={[styles.eyebrow, { color: colors.accent }]}>SWIPE SHOP</Text>
+      <Text style={[styles.title, { color: colors.text }]}>Small things, well made.</Text>
     </View>
   );
 }
@@ -24,11 +26,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     letterSpacing: 1.6,
-    color: '#FF5A1F',
   },
   title: {
     fontSize: 28,
     fontWeight: '800',
-    color: '#111827',
   },
 });

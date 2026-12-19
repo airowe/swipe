@@ -1,10 +1,11 @@
 # Phone tests still to run
 
-The steps below match the bottom strip + pull-up sheet UI from UX rework batch 1
-and the Adjust mode from batch 2. Both have been verified on the iPhone 18 Pro
-simulator; the earlier panel/bar walkthrough was run on a real iPhone (iPhone 16
-Pro, iOS 27.3, Expo Go, LAN mode) on 2026-12-18 and the steps below still need a
-physical-phone pass.
+The steps below match the bottom strip + pull-up sheet UI from UX rework batch 1,
+the Adjust mode from batch 2, and the app-level Theme and Navigation mode from
+batch 3. All three have been verified on the iPhone 18 Pro simulator; the
+earlier panel/bar walkthrough was run on a real iPhone (iPhone 16 Pro, iOS 27.3,
+Expo Go, LAN mode) on 2026-12-18 and the steps below still need a physical-phone
+pass.
 
 ## Setup
 
@@ -62,3 +63,23 @@ children with `.map()`, so it exercises the unsupported-reorder message.
 30. Repeat a color and a slider change and tap **Reset**; confirm the card and sliders return to their original values and **Reset**/**Keep** disable again. Repeat a change and tap **Discard**; confirm the panel closes, the card is unchanged and the file was not written.
 31. With an Adjust change previewed, tap **Ask**; confirm the card returns to its original look and the chat controls are back. Switch to **Adjust** while versions are showing and confirm the versions are discarded.
 32. Tap the tag row (`New in`, `Small batch`, `Gift ready`), open **Adjust → Reorder**, and confirm it says `Reordering isn't supported here — these children are rendered from data (map).` No rows are shown.
+
+## App-level mode: Theme and Navigation
+
+The app-level UI below was verified on the iPhone 18 Pro simulator; it has not
+yet been run on a physical phone. The example app now has a theme file
+(`example/src/theme.ts`), a root layout (`example/src/RootLayout.tsx`) using
+React Navigation bottom tabs, and an About screen. The baseline root layout
+imports every installed navigator (bottom tabs, drawer, native stack) and
+`SafeAreaProvider` so the generated alternatives can use them.
+
+33. Tap **Swipe**, confirm an **App** button appears next to **Swipe: on** above the tab bar, and tap **App**. Confirm the menu shows **Theme** and **Navigation**.
+34. Tap **Theme**. Confirm the panel shows `Theme`, `Asking Nexus for four themes…`, then the fixed strip with four themes (for example `4 of 4 · Bold and vivid`) and the app recolors live: screen background, header and tab bar, gift note, total bar, tags and the About screen change; the product cards keep their own white styling. Swipe anywhere on the strip or use the arrows; confirm the label shows `N of 4 · <direction>` and the app recolors for each theme. Confirm the status bar switches to light text on dark themes.
+35. Tap **Keep**. Confirm the diff is not shown, **Kept** `src/theme.ts` appears with **View diff** and **Done**, **View diff** shows only the theme file, and `example/src/theme.ts` contains the new colors. Tap **Close**, then **Done**, and restore the file (`git checkout example/src/theme.ts`).
+36. Tap **App → Theme** again, swipe to a different theme and tap **Discard**. Confirm the app returns to the original colors, the panel closes and `example/src/theme.ts` was not written.
+37. Tap **App → Navigation**. Confirm the panel shows `Navigation`, the note `Screen state resets when the navigator changes.`, and four layouts stream in (Bottom tabs, Drawer menu, Stack with header menu, Tabs with header menu). Swipe the strip and confirm each layout renders with working navigation: bottom tabs, a drawer opened by ☰, a stack with a header menu button, and tabs with a header menu. Confirm headers sit below the status bar.
+38. On **Drawer menu**, open ☰, go to **About**, tap the counter a couple of times, then switch to another layout on the strip. Confirm the navigator changes and screen state resets (the Shop screen is shown; going back to About shows `Tapped 0 times`).
+39. Tap **Keep** on a layout. Confirm **Kept** `src/RootLayout.tsx` appears with **View diff** and **Done**, the diff shows the layout file, and `example/src/RootLayout.tsx` contains the new layout. Tap **Close**, **Done**, and restore the file (`git checkout example/src/RootLayout.tsx`).
+40. Tap **App → Navigation** again and tap **Discard**. Confirm the original bottom-tabs layout returns, the panel closes and `example/src/RootLayout.tsx` is unchanged.
+41. Tap a product card and open **Adjust → Color**; confirm the color chips are still literal (`Background #FFFFFF`, `Text #111827`, …) and the Adjust mode from batch 2 still works alongside the new navigation.
+42. Multi-file candidates (for example a second file marked with `// file: <relative path>` in the reply) are covered by server tests, not by the demo prompts: Keep writes every file all-or-nothing with one combined diff, and refuses with 409 without writing anything if any target file changed since the versions were made.

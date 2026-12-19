@@ -1,4 +1,5 @@
 import { StyleSheet, Text, View } from 'react-native';
+import { useTheme } from '../themeRuntime';
 
 type TotalBarProps = {
   total: number;
@@ -6,10 +7,11 @@ type TotalBarProps = {
 };
 
 export function TotalBar({ total, itemCount }: TotalBarProps) {
+  const { colors } = useTheme();
   return (
-    <View style={styles.bar}>
-      <Text style={styles.count}>{itemCount} items</Text>
-      <Text style={styles.total}>${total}</Text>
+    <View style={[styles.bar, { backgroundColor: colors.surfaceAlt }]}>
+      <Text style={[styles.count, { color: colors.textMuted }]}>{itemCount} items</Text>
+      <Text style={[styles.total, { color: colors.text }]}>${total}</Text>
     </View>
   );
 }
@@ -22,16 +24,13 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     paddingHorizontal: 16,
     borderRadius: 12,
-    backgroundColor: '#F3F4F6',
   },
   count: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#4B5563',
   },
   total: {
     fontSize: 18,
     fontWeight: '800',
-    color: '#111827',
   },
 });

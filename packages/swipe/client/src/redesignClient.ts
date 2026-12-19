@@ -5,10 +5,12 @@ export type VersionPayload = {
   signature: string;
   name: string;
   direction: string;
+  files?: Array<{ relativeFile: string; source: string }>;
 };
 
 export type KeepResult = {
   file: string;
+  files?: string[];
   diff: string;
 };
 

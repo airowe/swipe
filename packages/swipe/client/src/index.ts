@@ -10,7 +10,28 @@ export { fetchLinkScreenshot, linkHost, parseLinkMessage } from './linkClient';
 export { inspectAtPoint, type InspectResult, type InspectorFrame } from './inspector';
 export { findNearestSwipeMeta, type FiberLike } from './fiberWalk';
 export { hookSignature } from './hookSignature';
-export { buildRequireMap, evaluateComponent, type ModuleMap, type RequireFn } from './evaluate';
+export {
+  buildRequireMap,
+  evaluateComponent,
+  evaluateModule,
+  type ModuleMap,
+  type RequireFn,
+} from './evaluate';
+export {
+  inspectApp,
+  startAppJob,
+  streamAppJob,
+  type AppStartPayload,
+} from './appClient';
+export {
+  APP_ACTIONS,
+  NAVIGATION_DIRECTIONS,
+  THEME_DIRECTIONS,
+  type AppAction,
+  type AppFileInfo,
+  type AppFilesInspection,
+  type LayoutFileInfo,
+} from '../../shared/app';
 export {
   fetchPoolStatus,
   fetchSwipeToken,

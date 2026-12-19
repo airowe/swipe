@@ -4,6 +4,7 @@ export type PreviewStatus = 'idle' | 'streaming' | 'ready' | 'keeping' | 'kept' 
 
 export type KeptVersion = {
   file: string;
+  files?: string[];
   diff: string;
 };
 
@@ -29,7 +30,7 @@ export type PreviewAction =
   | { type: 'drop' }
   | { type: 'move'; delta: number }
   | { type: 'keepStart' }
-  | { type: 'keepDone'; file: string; diff: string }
+  | { type: 'keepDone'; file: string; diff: string; files?: string[] }
   | { type: 'keepError'; error: string }
   | { type: 'discard' }
   | { type: 'streamError'; error: string };
@@ -103,7 +104,16 @@ export function previewReducer(state: PreviewState, action: PreviewAction): Prev
       if (state.status === 'keeping' || state.status === 'kept') return state;
       return { ...state, status: 'keeping', error: null };
     case 'keepDone':
-      return { ...state, status: 'kept', kept: { file: action.file, diff: action.diff }, error: null };
+      return {
+        ...state,
+        status: 'kept',
+        kept: {
+          file: action.file,
+          ...(action.files ? { files: action.files } : {}),
+          diff: action.diff,
+        },
+        error: null,
+      };
     case 'keepError':
       return { ...state, status: 'ready', error: action.error };
     case 'discard':

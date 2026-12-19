@@ -1,5 +1,6 @@
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import type { ViewRef } from '../measureRef';
+import { useTheme } from '../themeRuntime';
 
 type GiftNoteProps = {
   value: string;
@@ -8,16 +9,20 @@ type GiftNoteProps = {
 };
 
 export function GiftNote({ value, onChange, ref }: GiftNoteProps) {
+  const { colors } = useTheme();
   return (
     <View ref={ref} style={styles.wrap}>
-      <Text style={styles.label}>Gift note</Text>
+      <Text style={[styles.label, { color: colors.text }]}>Gift note</Text>
       <TextInput
         testID="gift-note-input"
         value={value}
         onChangeText={onChange}
         placeholder="Add a note for the gift…"
-        placeholderTextColor="#9CA3AF"
-        style={styles.input}
+        placeholderTextColor={colors.textMuted}
+        style={[
+          styles.input,
+          { borderColor: colors.border, color: colors.text, backgroundColor: colors.surface },
+        ]}
       />
     </View>
   );
@@ -30,16 +35,12 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#374151',
   },
   input: {
     borderWidth: 1,
-    borderColor: '#E5E7EB',
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 15,
-    color: '#111827',
-    backgroundColor: '#FFFFFF',
   },
 });
