@@ -1,6 +1,10 @@
+<p align="center"><img src="docs/assets/swipe-icon.svg" width="96" height="96" alt="Swipe icon"></p>
+
 # Swipe
 
 Tap any component in your running Expo app, say what's wrong, and swipe through four live redesigns without losing your place. Keep one and it lands in your code as a clean diff.
+
+To use Swipe in your own Expo app, see [Using Swipe in your own Expo app](docs/USING-IN-YOUR-APP.md).
 
 ![Swipe showing a live version of the product card with the compact swipe bar, quantity 2 and the gift note visible](docs/demo-checks/04-playful-and-compact.png)
 
