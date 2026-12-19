@@ -21,7 +21,7 @@ import {
   type AdjustValues,
 } from '../../shared/adjust';
 import type { AppAction } from '../../shared/app';
-import { AdjustControls, type AdjustTab } from './AdjustControls';
+import { StyleControls } from './StyleControls';
 import { fetchAdjustModel, keepAdjust, previewAdjust } from './adjustClient';
 import {
   aspectMatches,
@@ -176,10 +176,8 @@ export function RedesignPanel({
   const [adjustLoading, setAdjustLoading] = useState(false);
   const [adjustError, setAdjustError] = useState<string | null>(null);
   const [adjustValues, setAdjustValues] = useState<AdjustValues>(initialAdjustValues);
-  const [adjustTab, setAdjustTab] = useState<AdjustTab>('Color');
   const [adjustNotice, setAdjustNotice] = useState<string | null>(null);
   const [adjustKeeping, setAdjustKeeping] = useState(false);
-  const [reorderDragging, setReorderDragging] = useState(false);
   const [scopeWhole, setScopeWhole] = useState(false);
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const askOpen = pill.active === 'Ask';
@@ -369,7 +367,7 @@ export function RedesignPanel({
     if (!adjustMode) return;
     const timer = setTimeout(() => onVersionShownRef.current(), 120);
     return () => clearTimeout(timer);
-  }, [adjustMode, adjustTab, adjustModel]);
+  }, [adjustMode, adjustModel]);
 
   const runJob = useCallback(async (
     text: string,
@@ -921,8 +919,6 @@ export function RedesignPanel({
       }),
     [applyAdjustValues],
   );
-  const widthHandlePan = useMemo(() => resizeHandle('width'), [resizeHandle]);
-  const heightHandlePan = useMemo(() => resizeHandle('height'), [resizeHandle]);
 
   const warming = pool !== null && !pool.ready;
   const busy = preview.status === 'streaming';
@@ -1325,15 +1321,11 @@ export function RedesignPanel({
         </Text>
       ) : null}
       {adjustModel ? (
-        <AdjustControls
+        <StyleControls
           model={adjustModel}
           values={adjustValues}
           onChange={applyAdjustValues}
-          tab={adjustTab}
-          onTabChange={setAdjustTab}
           disabled={adjustKeeping}
-          frameSize={{ width: frame.width, height: frame.height }}
-          onReorderDragChange={setReorderDragging}
         />
       ) : null}
       {adjustNotice ? (
@@ -1512,46 +1504,6 @@ export function RedesignPanel({
             }}
           />
         </View>
-      ) : null}
-
-      {adjustMode &&
-      !kept &&
-      adjustTab === 'Size' &&
-      adjustModel?.spacingSupported &&
-      adjustModel.width &&
-      adjustModel.height ? (
-        <>
-          <View
-            testID="size-handle-width"
-            accessibilityRole="adjustable"
-            accessibilityLabel="Drag to change width"
-            style={[
-              styles.sizeHandle,
-              {
-                left: frame.left + frame.width - SIZE_HANDLE / 2,
-                top: frame.top + frame.height / 2 - SIZE_HANDLE / 2,
-              },
-            ]}
-            {...widthHandlePan.panHandlers}
-          >
-            <Icon name="chevron-up" size={14} color="#FFFFFF" />
-          </View>
-          <View
-            testID="size-handle-height"
-            accessibilityRole="adjustable"
-            accessibilityLabel="Drag to change height"
-            style={[
-              styles.sizeHandle,
-              {
-                left: frame.left + frame.width / 2 - SIZE_HANDLE / 2,
-                top: frame.top + frame.height - SIZE_HANDLE / 2,
-              },
-            ]}
-            {...heightHandlePan.panHandlers}
-          >
-            <Icon name="chevron-down" size={14} color="#FFFFFF" />
-          </View>
-        </>
       ) : null}
 
       {!kept ? (

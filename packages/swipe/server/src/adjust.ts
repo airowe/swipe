@@ -11,6 +11,7 @@ import {
   type ColorRole,
   type NumberControl,
   type ReorderInfo,
+  type ShadowControl,
   type StyleChange,
 } from '../../shared/adjust';
 
@@ -332,6 +333,18 @@ function numberControl(style: StyleObjectInfo, property: string): NumberControl 
   };
 }
 
+function shadowControl(style: StyleObjectInfo): ShadowControl {
+  const prop = style.props.get('boxShadow');
+  if (!prop) return { styleName: style.name, property: 'boxShadow', value: false, literal: true };
+  const literal = typeof prop.literal === 'string';
+  return {
+    styleName: style.name,
+    property: 'boxShadow',
+    value: literal && prop.literal !== 'none' && prop.literal !== '',
+    literal,
+  };
+}
+
 function significantChildren(root: t.JSXElement): t.Node[] {
   const children: t.Node[] = [];
   for (const child of root.children) {
@@ -421,6 +434,8 @@ function emptyModel(): AdjustModel {
     radius: null,
     width: null,
     height: null,
+    borderWidth: null,
+    shadow: null,
     reorder: { reorderable: false, reason: NO_STATIC_CHILDREN_REASON },
   };
 }
@@ -450,6 +465,8 @@ export function analyzeComponent(source: string, name: string): AdjustModel {
     radius: rootStyle ? numberControl(rootStyle, 'borderRadius') : null,
     width: rootStyle ? numberControl(rootStyle, 'width') : null,
     height: rootStyle ? numberControl(rootStyle, 'height') : null,
+    borderWidth: rootStyle ? numberControl(rootStyle, 'borderWidth') : null,
+    shadow: rootStyle ? shadowControl(rootStyle) : null,
     reorder: analyzeReorder(rootElement),
   };
 }

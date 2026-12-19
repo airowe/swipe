@@ -10,6 +10,8 @@ const MODEL: AdjustModel = {
   radius: null,
   width: null,
   height: null,
+  borderWidth: null,
+  shadow: null,
   reorder: { reorderable: false, reason: 'nope' },
 };
 

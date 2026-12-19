@@ -20,6 +20,7 @@ export type IconName =
   | 'border'
   | 'radius'
   | 'shadow'
+  | 'brightness'
   | 'swipe'
   | 'theme'
   | 'navigation'
@@ -161,7 +162,8 @@ function Glyph({ name, color }: { name: IconName; color: string }) {
     case 'fill':
       return (
         <>
-          <View style={box({ left: 6.5, top: 5.5, width: 11, height: 11, backgroundColor: color, borderRadius: 2, borderTopLeftRadius: 10, transform: [{ rotate: '45deg' }] })} />
+          <View style={box({ left: 4.5, top: 4.5, width: 15, height: 15, backgroundColor: color, borderRadius: 7.5 })} />
+          <View style={box({ left: 8, top: 7.5, width: 4.5, height: 4.5, backgroundColor: PANEL_BG, borderRadius: 2.25 })} />
         </>
       );
     case 'text':
@@ -200,6 +202,16 @@ function Glyph({ name, color }: { name: IconName; color: string }) {
         <>
           <View style={box({ left: 3, top: 3, width: 12, height: 12, borderRadius: 2, backgroundColor: color })} />
           <View style={box({ left: 9, top: 9, width: 12, height: 12, borderWidth: 2, borderColor: color, borderRadius: 2 })} />
+        </>
+      );
+    case 'brightness':
+      return (
+        <>
+          <View style={box({ left: 8, top: 8, width: 8, height: 8, borderRadius: 4, backgroundColor: color })} />
+          <View style={box({ left: 11, top: 2, width: 2, height: 4, borderRadius: 1, backgroundColor: color })} />
+          <View style={box({ left: 11, top: 18, width: 2, height: 4, borderRadius: 1, backgroundColor: color })} />
+          <View style={box({ left: 2, top: 11, width: 4, height: 2, borderRadius: 1, backgroundColor: color })} />
+          <View style={box({ left: 18, top: 11, width: 4, height: 2, borderRadius: 1, backgroundColor: color })} />
         </>
       );
     case 'swipe':
