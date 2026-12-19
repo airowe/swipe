@@ -32,6 +32,13 @@ export type ReorderInfo =
   | { reorderable: true; children: ReorderChild[] }
   | { reorderable: false; reason: string };
 
+export type ShadowControl = {
+  styleName: string;
+  property: 'boxShadow';
+  value: boolean;
+  literal: boolean;
+};
+
 export type AdjustModel = {
   colors: ColorControl[];
   spacingSupported: boolean;
@@ -40,8 +47,13 @@ export type AdjustModel = {
   radius: NumberControl | null;
   width: NumberControl | null;
   height: NumberControl | null;
+  borderWidth: NumberControl | null;
+  shadow: ShadowControl | null;
   reorder: ReorderInfo;
 };
+
+export const SHADOW_VALUE = '0px 4px 12px rgba(0, 0, 0, 0.25)';
+export const SHADOW_OFF_VALUE = 'none';
 
 export type StyleChange = {
   kind: 'style';
@@ -64,6 +76,8 @@ export type AdjustValues = {
   radius: number | null;
   width: number | null;
   height: number | null;
+  borderWidth: number | null;
+  shadow: boolean | null;
   order: number[] | null;
 };
 
@@ -78,6 +92,8 @@ export function initialAdjustValues(): AdjustValues {
     radius: null,
     width: null,
     height: null,
+    borderWidth: null,
+    shadow: null,
     order: null,
   };
 }
@@ -155,9 +171,18 @@ export function buildAdjustChanges(model: AdjustModel, values: AdjustValues): Ad
     [model.radius, values.radius],
     [model.width, values.width],
     [model.height, values.height],
+    [model.borderWidth, values.borderWidth],
   ] as const) {
     const change = numberChange(control, value);
     if (change) changes.push(change);
+  }
+  if (model.shadow && values.shadow !== null && values.shadow !== model.shadow.value) {
+    changes.push({
+      kind: 'style',
+      styleName: model.shadow.styleName,
+      property: model.shadow.property,
+      value: values.shadow ? SHADOW_VALUE : SHADOW_OFF_VALUE,
+    });
   }
   if (
     values.order &&

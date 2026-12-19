@@ -1,0 +1,281 @@
+import { useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  normalizeHex,
+  type AdjustModel,
+  type AdjustValues,
+  type ColorControl,
+  type ColorRole,
+} from '../../shared/adjust';
+import { ColorWheel } from './ColorWheel';
+import { Icon, type IconName } from './Icon';
+import { Slider } from './Slider';
+
+export const STYLE_PROPS = ['fill', 'text', 'border', 'radius', 'shadow'] as const;
+export type StyleProp = (typeof STYLE_PROPS)[number];
+
+const PROP_META: Record<StyleProp, { icon: IconName; label: string }> = {
+  fill: { icon: 'fill', label: 'Fill colour' },
+  text: { icon: 'text', label: 'Text colour' },
+  border: { icon: 'border', label: 'Border' },
+  radius: { icon: 'radius', label: 'Corner radius' },
+  shadow: { icon: 'shadow', label: 'Shadow' },
+};
+
+const ROLE_LABELS: Record<ColorRole, string> = {
+  background: 'Background',
+  text: 'Text',
+  accent: 'Accent',
+};
+
+const BORDER_WIDTH_RANGE = { min: 0, max: 8 };
+const RADIUS_RANGE = { min: 0, max: 48 };
+
+type StyleControlsProps = {
+  model: AdjustModel;
+  values: AdjustValues;
+  onChange: (next: AdjustValues) => void;
+  disabled: boolean;
+};
+
+function colorDisplay(color: ColorControl, chosen: string | undefined): string {
+  return normalizeHex(chosen) ?? color.display;
+}
+
+function colorsFor(model: AdjustModel, prop: StyleProp): ColorControl[] {
+  const role: ColorRole | null =
+    prop === 'fill' ? 'background' : prop === 'text' ? 'text' : prop === 'border' ? 'accent' : null;
+  if (!role) return [];
+  return model.colors.filter((color) => color.role === role);
+}
+
+export function StyleControls({ model, values, onChange, disabled }: StyleControlsProps) {
+  const [prop, setProp] = useState<StyleProp>('fill');
+  const [wheelId, setWheelId] = useState<string | null>(null);
+
+  const colors = colorsFor(model, prop);
+  const selected = colors.find((color) => color.id === wheelId) ?? null;
+
+  const setColor = (id: string, hex: string) => {
+    onChange({ ...values, colors: { ...values.colors, [id]: hex } });
+  };
+
+  const pickProp = (next: StyleProp) => {
+    setProp(next);
+    setWheelId(null);
+  };
+
+  const swatches = (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      style={styles.swatchScroll}
+      contentContainerStyle={styles.swatchRow}
+      testID="style-swatches"
+      keyboardShouldPersistTaps="handled"
+    >
+      {colors.map((color, index) => {
+        const chosen = values.colors[color.id];
+        const isSelected = selected?.id === color.id;
+        const swatch = normalizeHex(chosen) ?? color.value ?? '#000000';
+        return (
+          <Pressable
+            key={color.id}
+            testID={`color-chip-${index}`}
+            accessibilityRole="button"
+            accessibilityLabel={`${ROLE_LABELS[color.role]} ${colorDisplay(color, chosen)}`}
+            accessibilityState={{ selected: isSelected }}
+            style={[styles.swatchButton, isSelected && styles.swatchButtonActive]}
+            onPress={() => setWheelId((current) => (current === color.id ? null : color.id))}
+          >
+            <View style={[styles.swatch, { backgroundColor: swatch }]} />
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
+
+  const wheel = selected ? (
+    <ColorWheel
+      value={values.colors[selected.id] ?? selected.value ?? '#000000'}
+      onChange={(hex) => setColor(selected.id, hex)}
+      label={ROLE_LABELS[selected.role]}
+      disabled={disabled}
+      onCommit={() => setWheelId(null)}
+    />
+  ) : null;
+
+  const borderWidth = values.borderWidth ?? model.borderWidth?.value ?? 0;
+  const radius = values.radius ?? model.radius?.value ?? 0;
+  const shadowOn = values.shadow ?? model.shadow?.value ?? false;
+
+  return (
+    <View style={styles.wrap}>
+      <View style={styles.strip} testID="style-props">
+        {STYLE_PROPS.map((item) => {
+          const active = prop === item;
+          const meta = PROP_META[item];
+          return (
+            <Pressable
+              key={item}
+              testID={`style-prop-${item}`}
+              accessibilityRole="button"
+              accessibilityLabel={meta.label}
+              accessibilityState={{ selected: active }}
+              style={[styles.propButton, active && styles.propButtonActive]}
+              onPress={() => pickProp(item)}
+            >
+              <Icon name={meta.icon} size={20} color="#FFFFFF" />
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {prop === 'shadow' ? (
+        <View style={styles.row}>
+          <Pressable
+            testID="style-shadow-toggle"
+            accessibilityRole="button"
+            accessibilityLabel="Shadow"
+            accessibilityState={{ selected: shadowOn }}
+            style={[styles.controlButton, shadowOn && styles.controlButtonActive, disabled && styles.disabled]}
+            disabled={disabled || !model.shadow}
+            onPress={() => onChange({ ...values, shadow: !shadowOn })}
+          >
+            <Icon name="shadow" size={20} color="#FFFFFF" />
+          </Pressable>
+        </View>
+      ) : prop === 'radius' ? (
+        <View style={styles.row}>
+          <Icon name="radius" size={18} color="#D1D5DB" />
+          <Slider
+            value={radius}
+            min={RADIUS_RANGE.min}
+            max={RADIUS_RANGE.max}
+            step={1}
+            disabled={disabled || !model.radius}
+            testID="slider-radius"
+            accessibilityLabel="Corner radius slider"
+            onChange={(value) => onChange({ ...values, radius: value })}
+          />
+          <Text testID="adjust-value-radius" style={styles.value}>
+            {radius}
+          </Text>
+        </View>
+      ) : prop === 'border' ? (
+        <>
+          {colors.length === 0 ? (
+            <Text testID="adjust-color-empty" style={styles.hint}>
+              No border colour was found in this component's styles.
+            </Text>
+          ) : wheel ? (
+            wheel
+          ) : (
+            swatches
+          )}
+          <View style={styles.row}>
+            <Icon name="border" size={18} color="#D1D5DB" />
+            <Slider
+              value={borderWidth}
+              min={BORDER_WIDTH_RANGE.min}
+              max={BORDER_WIDTH_RANGE.max}
+              step={1}
+              disabled={disabled || !model.borderWidth}
+              testID="slider-border-width"
+              accessibilityLabel="Border width slider"
+              onChange={(value) => onChange({ ...values, borderWidth: value })}
+            />
+            <Text testID="adjust-value-border-width" style={styles.value}>
+              {borderWidth}
+            </Text>
+          </View>
+        </>
+      ) : colors.length === 0 ? (
+        <Text testID="adjust-color-empty" style={styles.hint}>
+          No {prop === 'fill' ? 'background' : 'text'} colour was found in this component's styles.
+        </Text>
+      ) : wheel ? (
+        wheel
+      ) : (
+        swatches
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: {
+    gap: 6,
+  },
+  strip: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  propButton: {
+    flex: 1,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    backgroundColor: '#1F2937',
+  },
+  propButtonActive: {
+    backgroundColor: '#FF5A1F',
+  },
+  swatchScroll: {
+    flexGrow: 0,
+  },
+  swatchRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  swatchButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 22,
+    backgroundColor: '#1F2937',
+  },
+  swatchButtonActive: {
+    borderWidth: 2,
+    borderColor: '#FF5A1F',
+  },
+  swatch: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#6B7280',
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  controlButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    backgroundColor: '#1F2937',
+  },
+  controlButtonActive: {
+    backgroundColor: '#FF5A1F',
+  },
+  disabled: {
+    opacity: 0.5,
+  },
+  value: {
+    width: 32,
+    color: '#E5E7EB',
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'right',
+  },
+  hint: {
+    color: '#9CA3AF',
+    fontSize: 12,
+  },
+});

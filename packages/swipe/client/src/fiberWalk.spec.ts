@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { findNearestSwipeMeta, findSwipeRootHost, type FiberLike } from './fiberWalk';
+import { countSwipeInstances, findNearestSwipeMeta, findSwipeRootHost, type FiberLike } from './fiberWalk';
 import type { SwipeMeta } from './types';
 
 function meta(name: string): SwipeMeta {
@@ -103,5 +103,30 @@ describe('findSwipeRootHost', () => {
     const wrapper = wrappedFiber(card);
     const wrapperFiber = fiber(wrapper.type, null, [fiber(() => null)]);
     expect(findSwipeRootHost(wrapperFiber)).toBeNull();
+  });
+});
+
+describe('countSwipeInstances', () => {
+  it('counts every rendered instance of the selected component from the fiber root', () => {
+    const card = meta('ProductCard');
+    const other = meta('TagRow');
+    const wrapper = wrappedFiber(card);
+    const otherWrapper = wrappedFiber(other);
+    const instance1 = fiber(wrapper.type, null, [fiber('View')]);
+    const instance2 = fiber(wrapper.type, null, [fiber('View')]);
+    const instance3 = fiber(wrapper.type, null, [fiber('View')]);
+    const otherInstance = fiber(otherWrapper.type, null, [fiber('View')]);
+    const list = fiber('View', null, [instance1, instance2, instance3, otherInstance]);
+    const root = fiber('View', null, [list]);
+    const tapped = (instance2.child as FiberLike).child ?? instance2;
+    expect(countSwipeInstances(instance2, card.id)).toBe(3);
+    expect(countSwipeInstances(instance1, card.id)).toBe(3);
+    expect(countSwipeInstances(otherInstance, other.id)).toBe(1);
+    expect(root.type).toBe('View');
+    expect(tapped).toBeDefined();
+  });
+
+  it('returns zero for a missing fiber', () => {
+    expect(countSwipeInstances(null, 'x')).toBe(0);
   });
 });
