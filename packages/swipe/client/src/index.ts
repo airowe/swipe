@@ -2,6 +2,19 @@ export { swipeWrap } from './wrap';
 export { SwipeProvider, useSwipe, DEFAULT_SERVER_URL, type SwipeContextValue } from './SwipeProvider';
 export type { VoiceRecorder } from './RedesignPanel';
 export {
+  CHIPS_SCHEMA,
+  ON_DEVICE_TIMEOUT_MS,
+  REQUEST_CHIP_COUNT,
+  createOnDeviceAssistant,
+  summarizeProps,
+  type ComponentContext,
+  type OnDeviceAssistant,
+  type OnDeviceGenerate,
+  type OnDeviceGenerateRequest,
+  type OnDeviceSchema,
+} from './onDevice';
+export { detectOnDeviceAssistant, loadOnDeviceAssistant, type ExpoAiLike } from './onDeviceRuntime';
+export {
   transcribeVoice,
   type VoiceClip,
   type VoiceTranscript,

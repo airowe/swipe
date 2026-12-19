@@ -13,6 +13,8 @@ import { ActivityIndicator, Dimensions, Pressable, StyleSheet, Text, View } from
 import { silenceRenderErrorDialog } from './errorDialog';
 import { buildRequireMap, evaluateComponent } from './evaluate';
 import { inspectAtPoint, type InspectResult } from './inspector';
+import type { OnDeviceAssistant } from './onDevice';
+import { loadOnDeviceAssistant } from './onDeviceRuntime';
 import { SwipeOverlay } from './Overlay';
 import { AppPanel } from './AppPanel';
 import { inspectApp } from './appClient';
@@ -94,6 +96,16 @@ export function SwipeProvider({
   const [appError, setAppError] = useState<string | null>(null);
   const [appLoading, setAppLoading] = useState(false);
   const [probe, setProbe] = useState<ProbeState | null>(null);
+  const [onDevice, setOnDevice] = useState<OnDeviceAssistant | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void loadOnDeviceAssistant().then((assistant) => {
+      if (!cancelled && assistant) setOnDevice(assistant);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const probeKeyRef = useRef(0);
   const silencedConsoleRef = useRef<typeof console.error | null>(null);
   const restoreDialogRef = useRef<(() => void) | null>(null);
@@ -321,6 +333,7 @@ export function SwipeProvider({
             onAdjustShown={refreshSelectionFrame}
             pickImage={pickImage}
             voice={voice}
+            onDevice={onDevice}
           />
         ) : null}
         {enabled && appAction && appFiles ? (

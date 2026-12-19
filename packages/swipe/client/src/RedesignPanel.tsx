@@ -41,6 +41,7 @@ import {
 import { IMAGE_FOCUS_OPTIONS, withImageFocus, type ImageFocus } from './imageFocus';
 import { INPUT_MODES, modeAfterTranscription, type InputMode } from './inputModes';
 import { fetchLinkScreenshot, linkHost, parseLinkMessage } from './linkClient';
+import type { OnDeviceAssistant } from './onDevice';
 import { OpacitySlider } from './OpacitySlider';
 import {
   bottomOffset,
@@ -70,7 +71,7 @@ import {
   type VersionPayload,
 } from './redesignClient';
 import type { ReferenceImage } from './referenceImage';
-import { resetComponent, swapComponent } from './registry';
+import { getLastProps, resetComponent, swapComponent } from './registry';
 import { DEFAULT_SERVER_URL } from './serverUrl';
 import type { SwipeImpl, SwipeMeta } from './types';
 import { transcribeVoice, type VoiceClip } from './voiceClient';
@@ -95,6 +96,7 @@ type RedesignPanelProps = {
   onAdjustShown?: () => void;
   pickImage?: (source: 'library' | 'camera') => Promise<ReferenceImage | null>;
   voice?: VoiceRecorder;
+  onDevice?: OnDeviceAssistant | null;
 };
 
 type StatusNotice = {
@@ -138,8 +140,10 @@ export function RedesignPanel({
   onAdjustShown,
   pickImage,
   voice,
+  onDevice,
 }: RedesignPanelProps) {
   const [complaint, setComplaint] = useState('');
+  const [suggestions, setSuggestions] = useState<string[] | null>(null);
   const [linkInput, setLinkInput] = useState('');
   const [inputMode, setInputMode] = useState<InputMode>('Type');
   const [sheetOpen, setSheetOpen] = useState(true);
@@ -230,6 +234,25 @@ export function RedesignPanel({
     onOverlayVisibleChangeRef.current?.(showingOverlay);
   }, [showingOverlay]);
   useEffect(() => () => onOverlayVisibleChangeRef.current?.(false), []);
+
+  const onDeviceRef = useRef(onDevice);
+  onDeviceRef.current = onDevice;
+  useEffect(() => {
+    if (!onDevice) return;
+    let cancelled = false;
+    void onDevice
+      .suggestRequests({
+        name: meta.name,
+        file: meta.relativeFile,
+        props: getLastProps(meta.id),
+      })
+      .then((next) => {
+        if (!cancelled && next) setSuggestions(next);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [onDevice, meta.id, meta.name, meta.relativeFile]);
 
   useEffect(() => {
     const show = Keyboard.addListener('keyboardWillShow', (event) =>
@@ -593,10 +616,11 @@ export function RedesignPanel({
     }
     setTranscribing(true);
     setStatusNotice({ kind: 'voice', text: 'Transcribing…' });
+    let transcript: string | null = null;
     try {
       const token = await fetchSwipeToken(metroOrigin);
       const result = await transcribeVoice(serverUrl, clip, token ?? undefined);
-      const transcript = cleanTranscript(result.text);
+      transcript = cleanTranscript(result.text);
       if (transcript) setComplaint(transcript);
       setInputMode(modeAfterTranscription(transcript));
       setStatusNotice({ kind: 'voice', text: transcriptionNotice(result) });
@@ -608,6 +632,9 @@ export function RedesignPanel({
     } finally {
       setTranscribing(false);
     }
+    if (!transcript || !onDeviceRef.current) return;
+    const cleaned = await onDeviceRef.current.cleanupTranscript(transcript);
+    if (cleaned) setComplaint((current) => (current === transcript ? cleaned : current));
   }, [voice, transcribing, recording, serverUrl, metroOrigin]);
 
   const moreLikeThis = useCallback(() => {
@@ -950,6 +977,14 @@ export function RedesignPanel({
   const inputLocked = busy || keeping || kept || warming || linking || recording || transcribing;
   const focusChosen = !focusNeeded || imageFocus !== null;
   const sendDisabled = inputLocked || !complaint.trim() || !focusChosen;
+  const showSuggestions =
+    suggestions !== null &&
+    suggestions.length > 0 &&
+    panelMode === 'Ask' &&
+    complaint === '' &&
+    messages.length === 0 &&
+    readyCount === 0 &&
+    !kept;
   const linkSendDisabled = busy || keeping || kept || warming || linking || !linkInput.trim();
   const matchDisabled = !focusChosen;
 
@@ -1115,7 +1150,7 @@ export function RedesignPanel({
     </View>
   );
 
-  const typeContent = (
+  const inputRow = (
     <View style={styles.inputRow}>
       <TextInput
         testID="redesign-input"
@@ -1147,6 +1182,30 @@ export function RedesignPanel({
         )}
       </Pressable>
     </View>
+  );
+
+  const typeContent = showSuggestions && suggestions ? (
+    <View style={styles.typeBlock}>
+      <View style={styles.suggestionRow} testID="request-chips">
+        {suggestions.map((chip, index) => (
+          <Pressable
+            key={chip}
+            testID={`request-chip-${index}`}
+            accessibilityRole="button"
+            accessibilityLabel={chip}
+            style={styles.suggestionChip}
+            onPress={() => setComplaint(chip)}
+          >
+            <Text style={styles.suggestionText} numberOfLines={1}>
+              {chip}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+      {inputRow}
+    </View>
+  ) : (
+    inputRow
   );
 
   const speakContent = (
@@ -1843,6 +1902,26 @@ const styles = StyleSheet.create({
   },
   segmentTextActive: {
     color: '#FFFFFF',
+  },
+  typeBlock: {
+    gap: 6,
+  },
+  suggestionRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  suggestionChip: {
+    minHeight: 30,
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    backgroundColor: '#1F2937',
+  },
+  suggestionText: {
+    color: '#A7F3D0',
+    fontSize: 12,
+    fontWeight: '600',
   },
   inputRow: {
     flexDirection: 'row',
