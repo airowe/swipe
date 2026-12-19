@@ -53,3 +53,27 @@ export function findSwipeRootHost(start: FiberLike | null | undefined): FiberLik
   }
   return null;
 }
+
+export function countSwipeInstances(start: FiberLike | null | undefined, id: string): number {
+  if (!start) return 0;
+  const visited = new Set<FiberLike>();
+  let root: FiberLike | null | undefined = start;
+  while (root.return && !visited.has(root)) {
+    visited.add(root);
+    root = root.return;
+  }
+  if (!root) return 0;
+  let count = 0;
+  const seen = new Set<FiberLike>();
+  const stack: FiberLike[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop() as FiberLike;
+    if (seen.has(node)) continue;
+    seen.add(node);
+    const meta = readMeta(node.type) ?? readMeta(node.elementType);
+    if (meta && meta.id === id) count += 1;
+    if (node.child) stack.push(node.child);
+    if (node.sibling) stack.push(node.sibling);
+  }
+  return count;
+}

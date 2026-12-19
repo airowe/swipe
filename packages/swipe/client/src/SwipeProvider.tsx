@@ -16,6 +16,7 @@ import { inspectAtPoint, type InspectResult } from './inspector';
 import type { OnDeviceAssistant } from './onDevice';
 import { loadOnDeviceAssistant, resolveOnDeviceAssistant } from './onDeviceRuntime';
 import { showToggleRow } from './panelText';
+import { countSwipeInstances } from './fiberWalk';
 import { Icon } from './Icon';
 import { SwipeOverlay } from './Overlay';
 import { AppPanel } from './AppPanel';
@@ -96,6 +97,7 @@ export function SwipeProvider({
   const [versionsShowing, setVersionsShowing] = useState(false);
   const [adjustShowing, setAdjustShowing] = useState(false);
   const [pillExpanded, setPillExpanded] = useState(false);
+  const [instanceCount, setInstanceCount] = useState(1);
   const [panelKept, setPanelKept] = useState(false);
   const [barHeight, setBarHeight] = useState(0);
   const [appMenuOpen, setAppMenuOpen] = useState(false);
@@ -182,6 +184,10 @@ export function SwipeProvider({
     componentFrameRef.current = next;
     setComponentFrame(next);
   }, []);
+
+  useEffect(() => {
+    setInstanceCount(selection ? Math.max(1, countSwipeInstances(selection.fiber, selection.meta.id)) : 1);
+  }, [selection]);
 
   useEffect(() => {
     setComponentFrame(null);
@@ -405,6 +411,7 @@ export function SwipeProvider({
             onAdjustShowingChange={setAdjustShowing}
             onKeptChange={setPanelKept}
             onPillExpandedChange={setPillExpanded}
+            instanceCount={instanceCount}
             onSwipeOff={disableSwipe}
             onAppAction={startAppAction}
             appLoading={appLoading}

@@ -91,6 +91,7 @@ type RedesignPanelProps = {
   onAdjustShowingChange?: (showing: boolean) => void;
   onKeptChange?: (kept: boolean) => void;
   onPillExpandedChange?: (expanded: boolean) => void;
+  instanceCount?: number;
   onSwipeOff?: () => void;
   onAppAction?: (kind: AppAction) => void;
   appLoading?: boolean;
@@ -138,6 +139,7 @@ export function RedesignPanel({
   onAdjustShowingChange,
   onKeptChange,
   onPillExpandedChange,
+  instanceCount = 1,
   onSwipeOff,
   onAppAction,
   appLoading,
@@ -178,6 +180,7 @@ export function RedesignPanel({
   const [adjustNotice, setAdjustNotice] = useState<string | null>(null);
   const [adjustKeeping, setAdjustKeeping] = useState(false);
   const [reorderDragging, setReorderDragging] = useState(false);
+  const [scopeWhole, setScopeWhole] = useState(false);
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const askOpen = pill.active === 'Ask';
   const expanded = pill.active !== null;
@@ -1392,29 +1395,43 @@ export function RedesignPanel({
   const scopeContent = (
     <View style={styles.toolContent} testID="scope-content">
       <View style={styles.row}>
-        <Text style={styles.scopeInfo}>All 1</Text>
+        <Text style={styles.scopeInfo}>All {instanceCount}</Text>
         <Pressable
-          testID="app-action-theme"
+          testID="scope-whole-app"
           accessibilityRole="button"
-          accessibilityLabel="Theme"
-          style={styles.iconButton}
-          disabled={appLoading}
-          onPress={() => onAppAction?.('Theme')}
+          accessibilityLabel="Whole app"
+          accessibilityState={{ selected: scopeWhole }}
+          style={[styles.iconButton, scopeWhole && styles.iconButtonActive]}
+          onPress={() => setScopeWhole((open) => !open)}
         >
-          <Icon name="theme" size={20} color="#FFFFFF" />
+          <Icon name="scope" size={20} color="#FFFFFF" />
         </Pressable>
-        <Pressable
-          testID="app-action-navigation"
-          accessibilityRole="button"
-          accessibilityLabel="Navigation"
-          style={styles.iconButton}
-          disabled={appLoading}
-          onPress={() => onAppAction?.('Navigation')}
-        >
-          <Icon name="navigation" size={20} color="#FFFFFF" />
-        </Pressable>
-        {appLoading ? <ActivityIndicator size="small" color="#A7F3D0" testID="app-loading" /> : null}
       </View>
+      {scopeWhole ? (
+        <View style={styles.row}>
+          <Pressable
+            testID="app-action-theme"
+            accessibilityRole="button"
+            accessibilityLabel="Theme"
+            style={[styles.actionIcon, styles.discardButton]}
+            disabled={appLoading}
+            onPress={() => onAppAction?.('Theme')}
+          >
+            <Icon name="theme" size={20} color="#FFFFFF" />
+          </Pressable>
+          <Pressable
+            testID="app-action-navigation"
+            accessibilityRole="button"
+            accessibilityLabel="Navigation"
+            style={[styles.actionIcon, styles.discardButton]}
+            disabled={appLoading}
+            onPress={() => onAppAction?.('Navigation')}
+          >
+            <Icon name="navigation" size={20} color="#FFFFFF" />
+          </Pressable>
+          {appLoading ? <ActivityIndicator size="small" color="#A7F3D0" testID="app-loading" /> : null}
+        </View>
+      ) : null}
       {appError ? (
         <Text style={styles.error} testID="app-error">
           {appError}
