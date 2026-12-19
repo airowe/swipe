@@ -84,16 +84,15 @@ function measureInContent(tag: number, ancestorTag: number): Promise<Rect | null
   });
 }
 
-export type ScrollIntoViewOptions = {
-  visibleTop: number;
-  visibleBottom: number;
+type ResolvedScroll = {
+  scroll: ScrollableInstance;
+  tag: number;
+  innerTag: number;
+  scrollTag: number;
 };
 
-export async function scrollIntoView(
-  fiber: FiberLike | null | undefined,
-  options: ScrollIntoViewOptions,
-): Promise<boolean> {
-  if (!fiber) return false;
+function resolveScroll(fiber: FiberLike | null | undefined): ResolvedScroll | null {
+  if (!fiber) return null;
   let anchor: FiberNode | null = null;
   let scroll: ScrollableInstance | null = null;
   const visited = new Set<FiberLike>();
@@ -104,12 +103,27 @@ export async function scrollIntoView(
     if (!scroll && isScrollable(current.stateNode)) scroll = current.stateNode;
     current = current.return as FiberNode | null | undefined;
   }
-  if (!scroll) return false;
+  if (!scroll) return null;
   const tag = findHostTag(anchor ?? (fiber as FiberNode));
   const innerTag = scroll.getInnerViewNode?.() ?? scroll.getInnerViewRef?.()?.__nativeTag ?? null;
   const nativeScroll = scroll.getNativeScrollRef?.();
   const scrollTag = nativeScroll?.__nativeTag ?? nativeScroll?.nativeTag ?? scroll.getScrollableNode?.() ?? null;
-  if (tag === null || typeof innerTag !== 'number' || typeof scrollTag !== 'number') return false;
+  if (tag === null || typeof innerTag !== 'number' || typeof scrollTag !== 'number') return null;
+  return { scroll, tag, innerTag, scrollTag };
+}
+
+export type ScrollIntoViewOptions = {
+  visibleTop: number;
+  visibleBottom: number;
+};
+
+export async function scrollIntoView(
+  fiber: FiberLike | null | undefined,
+  options: ScrollIntoViewOptions,
+): Promise<boolean> {
+  const resolved = resolveScroll(fiber);
+  if (!resolved) return false;
+  const { scroll, tag, innerTag, scrollTag } = resolved;
   const [content, frame, viewport] = await Promise.all([
     measureInContent(tag, innerTag),
     measureInWindow(tag),
@@ -126,6 +140,39 @@ export async function scrollIntoView(
   if (Math.abs(delta) < 2) return false;
   scroll.scrollTo?.({ x: 0, y: Math.max(0, currentOffset + delta), animated: true });
   return true;
+}
+
+export function dragScrollTarget(startOffset: number, startPageY: number, currentPageY: number): number {
+  return Math.max(0, startOffset + (startPageY - currentPageY));
+}
+
+export type DragScroll = {
+  moveTo: (pageY: number) => void;
+};
+
+export async function createDragScroll(
+  fiber: FiberLike | null | undefined,
+  startPageY: number,
+): Promise<DragScroll | null> {
+  const resolved = resolveScroll(fiber);
+  if (!resolved) return null;
+  const { scroll, tag, innerTag, scrollTag } = resolved;
+  const [content, frame, viewport] = await Promise.all([
+    measureInContent(tag, innerTag),
+    measureInWindow(tag),
+    measureInWindow(scrollTag),
+  ]);
+  if (!content || !frame || !viewport) return null;
+  const startOffset = content.y - (frame.y - viewport.y);
+  return {
+    moveTo: (pageY: number) => {
+      scroll.scrollTo?.({
+        x: 0,
+        y: dragScrollTarget(startOffset, startPageY, pageY),
+        animated: false,
+      });
+    },
+  };
 }
 
 export async function measureFiber(
