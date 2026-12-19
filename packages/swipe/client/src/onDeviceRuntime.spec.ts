@@ -18,9 +18,24 @@ function aiReturning(
 }
 
 describe('detectOnDeviceAssistant', () => {
+  it('returns null in Expo Go even when the native module and model are available', async () => {
+    let loaded = false;
+    const assistant = await detectOnDeviceAssistant({
+      isExpoGo: () => true,
+      getNativeModule: () => ({ present: true }),
+      loadAi: async () => {
+        loaded = true;
+        return aiReturning({ status: 'available' }).ai;
+      },
+    });
+    expect(assistant).toBeNull();
+    expect(loaded).toBe(false);
+  });
+
   it('returns null without loading expo-ai when the native module is absent (Expo Go)', async () => {
     let loaded = false;
     const assistant = await detectOnDeviceAssistant({
+      isExpoGo: () => false,
       getNativeModule: () => null,
       loadAi: async () => {
         loaded = true;
@@ -36,6 +51,7 @@ describe('detectOnDeviceAssistant', () => {
     async (status) => {
       const { ai, calls } = aiReturning({ status });
       const assistant = await detectOnDeviceAssistant({
+        isExpoGo: () => false,
         getNativeModule: () => ({ present: true }),
         loadAi: async () => ai,
       });
@@ -46,6 +62,7 @@ describe('detectOnDeviceAssistant', () => {
 
   it('returns null when loading expo-ai or the availability check throws', async () => {
     const loadThrows = await detectOnDeviceAssistant({
+      isExpoGo: () => false,
       getNativeModule: () => ({ present: true }),
       loadAi: async () => {
         throw new Error('missing module');
@@ -53,6 +70,7 @@ describe('detectOnDeviceAssistant', () => {
     });
     expect(loadThrows).toBeNull();
     const availabilityThrows = await detectOnDeviceAssistant({
+      isExpoGo: () => false,
       getNativeModule: () => ({ present: true }),
       loadAi: async () => ({
         getAvailabilityAsync: async () => {
@@ -67,6 +85,7 @@ describe('detectOnDeviceAssistant', () => {
   it('runs both local jobs through the native model when it is available', async () => {
     const { ai, calls } = aiReturning({ status: 'available' }, 'Make the price bigger.');
     const assistant = await detectOnDeviceAssistant({
+      isExpoGo: () => false,
       getNativeModule: () => ({ present: true }),
       loadAi: async () => ai,
     });
@@ -83,6 +102,7 @@ describe('detectOnDeviceAssistant', () => {
     const chips = ['Make the price bigger', 'Soften the card corners', 'Add a subtle shadow'];
     const { ai, calls } = aiReturning({ status: 'available' }, { chips });
     const assistant = await detectOnDeviceAssistant({
+      isExpoGo: () => false,
       getNativeModule: () => ({ present: true }),
       loadAi: async () => ai,
     });
