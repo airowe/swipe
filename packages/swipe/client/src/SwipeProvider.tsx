@@ -16,6 +16,8 @@ import { inspectAtPoint, type InspectResult } from './inspector';
 import type { OnDeviceAssistant } from './onDevice';
 import { loadOnDeviceAssistant, resolveOnDeviceAssistant } from './onDeviceRuntime';
 import { showToggleRow } from './panelText';
+import { scrollBoundsForChrome, type ChromeInfo } from './menuState';
+import { menuInsets, useMenuState } from './menuHooks';
 import { countSwipeInstances } from './fiberWalk';
 import { Icon } from './Icon';
 import { SwipeOverlay, type InstanceRect } from './Overlay';
@@ -108,7 +110,13 @@ export function SwipeProvider({
   const [deleteSignal, setDeleteSignal] = useState(0);
   const otherFramesRef = useRef<InstanceRect[]>([]);
   const [panelKept, setPanelKept] = useState(false);
-  const [barHeight, setBarHeight] = useState(0);
+  const menu = useMenuState();
+  const [chrome, setChrome] = useState<ChromeInfo>({
+    dock: 'bottom',
+    visible: false,
+    height: 0,
+    keyboardHeight: 0,
+  });
   const [appMenuOpen, setAppMenuOpen] = useState(false);
   const [appAction, setAppAction] = useState<AppAction | null>(null);
   const [appFiles, setAppFiles] = useState<AppFilesInspection | null>(null);
@@ -175,8 +183,10 @@ export function SwipeProvider({
     setMissed(result === null);
     return result;
   }, []);
-  const barHeightRef = useRef(barHeight);
-  barHeightRef.current = barHeight;
+  const chromeRef = useRef(chrome);
+  chromeRef.current = chrome;
+  const menuRef = useRef(menu);
+  menuRef.current = menu;
 
   const componentFrameRef = useRef<OverlayFrame | null>(componentFrame);
   componentFrameRef.current = componentFrame;
@@ -228,23 +238,50 @@ export function SwipeProvider({
     };
   }, [selection]);
 
-  const scrollSelectionIntoView = useCallback(
-    (visibleTop = 62) => {
-      const current = selectionRef.current;
-      if (!current?.fiber) return;
-      const visibleBottom = Dimensions.get('window').height - barHeightRef.current - 16;
-      setTimeout(() => {
-        void scrollIntoView(current.fiber, { visibleTop, visibleBottom }).then(() => {
-          setTimeout(() => void refreshSelectionFrame(), 350);
-        });
-      }, 150);
-    },
-    [refreshSelectionFrame],
-  );
+  const scrollSelectionIntoView = useCallback(() => {
+    const current = selectionRef.current;
+    if (!current?.fiber) return;
+    const activeChrome = chromeRef.current;
+    const insets = menuInsets();
+    const bounds = scrollBoundsForChrome({
+      windowHeight: Dimensions.get('window').height,
+      dock: activeChrome.dock,
+      chromeHeight: activeChrome.height,
+      keyboardHeight: activeChrome.keyboardHeight,
+      visible: activeChrome.visible,
+      topInset: insets.top,
+      bottomInset: insets.bottom,
+    });
+    setTimeout(() => {
+      void scrollIntoView(current.fiber, bounds).then(() => {
+        setTimeout(() => void refreshSelectionFrame(), 350);
+      });
+    }, 150);
+  }, [refreshSelectionFrame]);
 
   useEffect(() => {
-    if (versionsShowing || adjustShowing || pillExpanded) scrollSelectionIntoView();
-  }, [versionsShowing, adjustShowing, pillExpanded, barHeight, scrollSelectionIntoView]);
+    if (
+      versionsShowing ||
+      adjustShowing ||
+      pillExpanded ||
+      chrome.visible ||
+      chrome.keyboardHeight > 0 ||
+      menu.dock === 'top'
+    ) {
+      scrollSelectionIntoView();
+    }
+  }, [
+    versionsShowing,
+    adjustShowing,
+    pillExpanded,
+    chrome.dock,
+    chrome.height,
+    chrome.keyboardHeight,
+    chrome.visible,
+    menu.dock,
+    menu.mode,
+    scrollSelectionIntoView,
+  ]);
 
   useEffect(() => {
     if (!enabled || !selection) return;
@@ -260,7 +297,7 @@ export function SwipeProvider({
   useEffect(() => {
     if (!enabled || !selection) return;
     void refreshSelectionFrame();
-  }, [barHeight, enabled, selection, refreshSelectionFrame]);
+  }, [chrome.height, enabled, selection, refreshSelectionFrame]);
 
   const liveFrame = outlineFrame(selection?.frame, componentFrame);
 
@@ -314,7 +351,7 @@ export function SwipeProvider({
     },
     [appAction, inspect],
   );
-  const overlayInteractive = enabled && !versionsShowing && !appAction;
+  const overlayInteractive = enabled && !versionsShowing && !appAction && menu.mode !== 'hidden';
   const dragScrollRef = useRef<{
     pendingY: number | null;
     controller: DragScroll | null;
@@ -444,7 +481,7 @@ export function SwipeProvider({
               setVersionsShowing(false);
             }}
             onVersionsShowingChange={setVersionsShowing}
-            onBarHeightChange={setBarHeight}
+            onChromeChange={setChrome}
             onVersionShown={scrollSelectionIntoView}
             onAdjustShown={refreshSelectionFrame}
             onAdjustShowingChange={setAdjustShowing}
