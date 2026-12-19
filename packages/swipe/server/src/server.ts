@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { askNexus, type NexusImage } from './nexus';
 import { startRedesignJob, type AskFn, type RedesignJob, type RedesignRequest } from './redesign';
 import { analyzeComponent, applyChanges, buildAdjustPrompt } from './adjust';
@@ -307,6 +307,9 @@ function parseRequest(body: unknown): RedesignRequest | string {
   if (typeof versions === 'string') return versions;
   const image = parseImage(record.image);
   if (typeof image === 'string') return image;
+  if (record.addImage !== undefined && typeof record.addImage !== 'boolean') {
+    return 'addImage must be a boolean';
+  }
   return {
     componentId: record.componentId as string,
     relativeFile: record.relativeFile as string,
@@ -318,6 +321,7 @@ function parseRequest(body: unknown): RedesignRequest | string {
     ...(history.length > 0 ? { history } : {}),
     ...(versions.length > 0 ? { versions } : {}),
     ...(image ? { image } : {}),
+    ...(record.addImage === true ? { addImage: true } : {}),
   };
 }
 
@@ -413,10 +417,22 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       return;
     }
     const jobId = randomUUID();
+    let effectiveRequest = request;
+    if (request.addImage && request.image) {
+      const assetName = `swipe-image-${jobId.slice(0, 8)}.jpg`;
+      const assetPath = resolve(root, 'assets', assetName);
+      let requirePath = relative(dirname(target), assetPath).split(sep).join('/');
+      if (!requirePath.startsWith('.')) requirePath = `./${requirePath}`;
+      effectiveRequest = {
+        ...request,
+        allowedImports: [...request.allowedImports, requirePath],
+        asset: { relativePath: `assets/${assetName}`, requirePath },
+      };
+    }
     jobs.set(jobId, {
       kind: 'component',
-      job: startRedesignJob({ source, request, ask }),
-      request,
+      job: startRedesignJob({ source, request: effectiveRequest, ask }),
+      request: effectiveRequest,
       target,
       source,
     });
@@ -462,9 +478,16 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       }
       const content = version.source.endsWith('\n') ? version.source : `${version.source}\n`;
       await writeFile(entry.target, content, 'utf8');
+      let asset: string | undefined;
+      if (entry.request.asset && entry.request.image) {
+        const assetTarget = resolve(root, entry.request.asset.relativePath);
+        await mkdir(dirname(assetTarget), { recursive: true });
+        await writeFile(assetTarget, Buffer.from(entry.request.image.base64, 'base64'));
+        asset = entry.request.asset.relativePath;
+      }
       const diff = await gitDiff(root, entry.request.relativeFile);
       if (diff) console.log(diff);
-      sendJson(res, 200, { file: entry.request.relativeFile, diff });
+      sendJson(res, 200, { file: entry.request.relativeFile, diff, ...(asset ? { asset } : {}) });
       return;
     }
     const versionFiles = (version as { files?: CandidateFileBase[] }).files;

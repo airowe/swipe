@@ -268,7 +268,13 @@ export function SwipeProvider({
     async (meta: SwipeMeta, version: VersionPayload): Promise<SwipeImpl | null> => {
       let impl: SwipeImpl;
       try {
-        const requireFn = buildRequireMap(meta.imports, baseModules());
+        const baseRequire = buildRequireMap(meta.imports, baseModules());
+        const requireFn = version.assetRequire
+          ? (source: string) =>
+              source === version.assetRequire
+                ? ({ uri: version.assetUri ?? '' } as unknown as Record<string, unknown>)
+                : baseRequire(source)
+          : baseRequire;
         impl = evaluateComponent(version.code, meta.name, requireFn);
       } catch (error) {
         console.warn('[swipe] version failed to evaluate:', (error as Error).message);

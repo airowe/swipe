@@ -158,6 +158,7 @@ export function RedesignPanel({
   const [suggestions, setSuggestions] = useState<string[] | null>(null);
   const [linkInput, setLinkInput] = useState('');
   const [inputMode, setInputMode] = useState<InputMode>('Keyboard');
+  const [imageMode, setImageMode] = useState<'reference' | 'add'>('reference');
   const [diffOpen, setDiffOpen] = useState(false);
   const [imageFocus, setImageFocus] = useState<ImageFocus | null>(null);
   const [pool, setPool] = useState<PoolStatus | null>(null);
@@ -238,8 +239,8 @@ export function RedesignPanel({
   const kept = preview.status === 'kept';
   const versionsActive = readyCount > 0 && chosen !== null && !kept;
   const adjustMode = inAdjust;
-  const focusNeeded = attached !== null && !aspectMatches(frame, attached);
-  const overlayEligible = attached !== null && !focusNeeded;
+  const focusNeeded = attached !== null && imageMode === 'reference' && !aspectMatches(frame, attached);
+  const overlayEligible = attached !== null && imageMode === 'reference' && !focusNeeded;
   const showingOverlay =
     !adjustMode && overlayShowing(overlayEligible, overlayVisible, preview.status);
   const adjustChanges = useMemo(
@@ -386,6 +387,7 @@ export function RedesignPanel({
     image: ReferenceImage | null,
     fresh: boolean,
     clearComplaint: boolean,
+    addImage = false,
   ) => {
     const history = fresh
       ? []
@@ -428,6 +430,7 @@ export function RedesignPanel({
         ...(history.length > 0 ? { history } : {}),
         ...(versions.length > 0 ? { versions } : {}),
         ...(image ? { image: { base64: image.base64, mimeType: image.mimeType } } : {}),
+        ...(addImage ? { addImage: true } : {}),
       })) {
         if (runIdRef.current !== runId) return;
         if (event.type === 'plan') {
@@ -441,7 +444,14 @@ export function RedesignPanel({
           continue;
         }
         if (event.type === 'version') {
-          const impl = await prepareVersion(meta, event.version);
+          const versionWithAsset =
+            event.version.assetRequire && image
+              ? {
+                  ...event.version,
+                  assetUri: `data:${image.mimeType};base64,${image.base64}`,
+                }
+              : event.version;
+          const impl = await prepareVersion(meta, versionWithAsset);
           if (runIdRef.current !== runId) return;
           if (!impl) {
             commit({ type: 'drop' });
@@ -482,7 +492,10 @@ export function RedesignPanel({
     imageOverride?: ReferenceImage | null,
     fresh = false,
   ): Promise<boolean> => {
-    const text = (textOverride ?? complaint).trim();
+    const imageForSend = imageOverride !== undefined ? imageOverride : attachedRef.current;
+    const addImage = imageMode === 'add' && imageForSend !== null;
+    const rawText = (textOverride ?? complaint).trim();
+    const text = rawText || (addImage ? 'Add this photo to the component' : '');
     if (
       !text ||
       linking ||
@@ -495,9 +508,16 @@ export function RedesignPanel({
     }
     const link = imageOverride === undefined ? parseLinkMessage(text) : null;
     if (!link) {
-      const image = imageOverride !== undefined ? imageOverride : attachedRef.current;
-      if (image && !aspectMatches(frameRef.current, image) && !imageFocusRef.current) return false;
-      await runJob(text, image, fresh, textOverride === undefined);
+      const image = imageForSend;
+      if (
+        image &&
+        imageMode !== 'add' &&
+        !aspectMatches(frameRef.current, image) &&
+        !imageFocusRef.current
+      ) {
+        return false;
+      }
+      await runJob(text, image, fresh, textOverride === undefined, addImage);
       return true;
     }
     setStatusNotice(null);
@@ -532,7 +552,7 @@ export function RedesignPanel({
     } finally {
       setLinking(false);
     }
-  }, [addMessage, complaint, linking, metroOrigin, runJob, serverUrl]);
+  }, [addMessage, complaint, imageMode, linking, metroOrigin, runJob, serverUrl]);
 
   const attach = useCallback(
     async (source: 'library' | 'camera') => {
@@ -560,6 +580,7 @@ export function RedesignPanel({
   const removeImage = useCallback(() => {
     setAttached(null);
     setImageFocus(null);
+    setImageMode('reference');
   }, []);
 
   const matchThis = useCallback(() => {
@@ -1007,7 +1028,8 @@ export function RedesignPanel({
   const keeping = preview.status === 'keeping';
   const inputLocked = busy || keeping || kept || warming || linking || recording || transcribing;
   const focusChosen = !focusNeeded || imageFocus !== null;
-  const sendDisabled = inputLocked || !complaint.trim() || !focusChosen;
+  const addImageReady = imageMode === 'add' && attached !== null;
+  const sendDisabled = inputLocked || (!complaint.trim() && !addImageReady) || (!addImageReady && !focusChosen);
   const showSuggestions =
     suggestions !== null &&
     suggestions.length > 0 &&
@@ -1131,7 +1153,7 @@ export function RedesignPanel({
     </>
   );
 
-  const attachedPreview = attached ? (
+  const attachedPreview = attached && imageMode === 'reference' ? (
     <View style={styles.attachedBlock} testID="attached-preview">
       {focusNeeded ? (
         <View style={styles.focusBlock} testID="image-focus">
@@ -1263,7 +1285,7 @@ export function RedesignPanel({
         style={styles.input}
         value={inputMode === 'Link' ? linkInput : complaint}
         onChangeText={inputMode === 'Link' ? setLinkInput : setComplaint}
-        placeholder={inputMode === 'Link' ? 'Paste a link…' : 'Describe the change…'}
+        placeholder={inputMode === 'Link' ? 'Paste a link…' : addImageReady ? 'Say where to put it…' : 'Describe the change…'}
         placeholderTextColor="#9CA3AF"
         autoCapitalize={inputMode === 'Link' ? 'none' : 'sentences'}
         autoCorrect={inputMode !== 'Link'}
@@ -1369,6 +1391,31 @@ export function RedesignPanel({
       </View>
     ) : null;
 
+  const imageModeSwitch = attached ? (
+    <View style={styles.imageSwitch} testID="image-mode-switch">
+      <Pressable
+        testID="image-mode-reference"
+        accessibilityRole="button"
+        accessibilityLabel="Use as reference"
+        accessibilityState={{ selected: imageMode === 'reference' }}
+        style={[styles.imageSwitchButton, imageMode === 'reference' && styles.imageSwitchActive]}
+        onPress={() => setImageMode('reference')}
+      >
+        <Text style={styles.imageSwitchText}>Use as reference</Text>
+      </Pressable>
+      <Pressable
+        testID="image-mode-add"
+        accessibilityRole="button"
+        accessibilityLabel="Add to component"
+        accessibilityState={{ selected: imageMode === 'add' }}
+        style={[styles.imageSwitchButton, imageMode === 'add' && styles.imageSwitchActive]}
+        onPress={() => setImageMode('add')}
+      >
+        <Text style={styles.imageSwitchText}>Add to component</Text>
+      </Pressable>
+    </View>
+  ) : null;
+
   const askContent = (
     <View style={styles.toolContent} testID="ask-content">
       {showSuggestions && suggestions ? (
@@ -1397,6 +1444,7 @@ export function RedesignPanel({
         </ScrollView>
       ) : null}
       {chatLog}
+      {imageModeSwitch}
       {attachedPreview}
       {statusLines}
       {inputBox}
@@ -2068,6 +2116,28 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 8,
+  },
+  imageSwitch: {
+    flexDirection: 'row',
+    padding: 3,
+    borderRadius: 12,
+    backgroundColor: '#1F2937',
+    gap: 3,
+  },
+  imageSwitchButton: {
+    flex: 1,
+    minHeight: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 9,
+  },
+  imageSwitchActive: {
+    backgroundColor: '#FF5A1F',
+  },
+  imageSwitchText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
   },
   attachedBlock: {
     gap: 4,

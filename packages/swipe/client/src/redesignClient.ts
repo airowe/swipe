@@ -6,6 +6,8 @@ export type VersionPayload = {
   name: string;
   direction: string;
   files?: Array<{ relativeFile: string; source: string }>;
+  assetRequire?: string;
+  assetUri?: string;
 };
 
 export type KeepResult = {
@@ -55,6 +57,7 @@ export type RedesignStartInput = {
   history?: PromptHistoryEntry[];
   versions?: PromptVersion[];
   image?: AttachedImage;
+  addImage?: boolean;
   token?: string;
 };
 

@@ -25,6 +25,7 @@ export type PromptInput = {
   baseSource?: string;
   history?: readonly PromptHistoryEntry[];
   versions?: readonly PromptVersion[];
+  assetRequire?: string;
 };
 
 export type PlanReply = {
@@ -124,6 +125,11 @@ export function buildPrompt(input: PromptInput): string {
     `- ${hookRule}`,
     `- Only import from these modules: ${input.allowedImports.join(', ')}. Do not import anything else.`,
     '- Stay self-contained in this file: only React Native primitives and the allowed imports above.',
+    ...(input.assetRequire
+      ? [
+          `- Place the attached photo inside the component where the user asked. Use exactly this require path: require('${input.assetRequire}'), for example <Image source={require('${input.assetRequire}')} />. Do not change the path.`,
+        ]
+      : []),
     '- Keep the code compact, around 50-70 lines, and return only the TSX code.',
     '',
     buildingOn ? 'Current version to build on:' : 'Original source:',
