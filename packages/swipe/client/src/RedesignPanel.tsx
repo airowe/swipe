@@ -16,6 +16,7 @@ import {
 import {
   buildAdjustChanges,
   initialAdjustValues,
+  reorderList,
   type AdjustChange,
   type AdjustModel,
   type AdjustValues,
@@ -48,6 +49,7 @@ import {
 } from './panelText';
 import { initialPillState, pillReducer, type PillTool } from './pillState';
 import { RESIZE_DIRS, resizeFromDrag, resizeHandlePoint, type ResizeDir } from './resizeHandles';
+import { childIndexAt, evenChildBands, insertionLineY, reorderTargetIndex } from './reorderDrag';
 import {
   currentVersion,
   initialState,
@@ -186,6 +188,7 @@ export function RedesignPanel({
   const [deleteMode, setDeleteMode] = useState(false);
   const [deleteKeeping, setDeleteKeeping] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [reorderDrag, setReorderDrag] = useState<{ from: number; pointerY: number } | null>(null);
   const deleteSignalRef = useRef(deleteSignal);
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const askOpen = pill.active === 'Ask';
@@ -958,6 +961,47 @@ export function RedesignPanel({
     [resizeHandle],
   );
 
+  const reorderChildren = adjustModel?.reorder.reorderable ? adjustModel.reorder.children : [];
+  const reorderBands = evenChildBands(frame.top, frame.height, reorderChildren.length);
+  const reorderOrder = adjustValues.order ?? reorderChildren.map((child) => child.index);
+  const reorderStateRef = useRef({ bands: reorderBands, order: reorderOrder });
+  reorderStateRef.current = { bands: reorderBands, order: reorderOrder };
+  const applyAdjustRef = useRef(applyAdjustValues);
+  applyAdjustRef.current = applyAdjustValues;
+  const reorderPan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: (event) => {
+          const pointerY = event.nativeEvent.pageY;
+          setReorderDrag({ from: childIndexAt(pointerY, reorderStateRef.current.bands), pointerY });
+        },
+        onPanResponderMove: (event) => {
+          const pointerY = event.nativeEvent.pageY;
+          setReorderDrag((current) => (current ? { ...current, pointerY } : current));
+        },
+        onPanResponderRelease: (event) => {
+          const pointerY = event.nativeEvent.pageY;
+          setReorderDrag((current) => {
+            if (current) {
+              const state = reorderStateRef.current;
+              const target = reorderTargetIndex(current.from, pointerY, state.bands);
+              if (target !== current.from) {
+                applyAdjustRef.current({
+                  ...adjustValuesRef.current,
+                  order: reorderList(state.order, current.from, target),
+                });
+              }
+            }
+            return null;
+          });
+        },
+        onPanResponderTerminate: () => setReorderDrag(null),
+      }),
+    [],
+  );
+
   const warming = pool !== null && !pool.ready;
   const busy = preview.status === 'streaming';
   const keeping = preview.status === 'keeping';
@@ -1399,49 +1443,50 @@ export function RedesignPanel({
           {adjustError}
         </Text>
       ) : null}
-      {adjustChanges.length > 0 ? (
-        <View style={styles.actionRow} testID="adjust-actions">
-          <Pressable
-            testID="adjust-reset"
-            accessibilityRole="button"
-            accessibilityLabel="Reset adjustments"
-            style={[styles.actionIcon, styles.discardButton, adjustKeeping && styles.sendDisabled]}
-            disabled={adjustKeeping}
-            onPress={resetAdjust}
-          >
-            <Icon name="undo" size={20} color="#FFFFFF" />
-          </Pressable>
-          <Pressable
-            testID="adjust-discard"
-            accessibilityRole="button"
-            accessibilityLabel="Discard adjustments"
-            style={[styles.actionIcon, styles.discardButton, adjustKeeping && styles.sendDisabled]}
-            disabled={adjustKeeping}
-            onPress={() => {
-              resetAdjust();
-              onDismiss();
-            }}
-          >
-            <Icon name="close" size={20} color="#FFFFFF" />
-          </Pressable>
-          <Pressable
-            testID="adjust-keep"
-            accessibilityRole="button"
-            accessibilityLabel="Keep adjustments"
-            style={[styles.actionIcon, styles.keepButton, adjustKeeping && styles.sendDisabled]}
-            disabled={adjustKeeping}
-            onPress={() => {
-              void keepAdjustChanges();
-            }}
-          >
-            {adjustKeeping ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
-              <Icon name="keep" size={20} color="#FFFFFF" />
-            )}
-          </Pressable>
-        </View>
-      ) : null}
+    </View>
+  );
+
+  const adjustActionRow = (
+    <View style={styles.actionRow} testID="adjust-actions">
+      <Pressable
+        testID="adjust-reset"
+        accessibilityRole="button"
+        accessibilityLabel="Reset adjustments"
+        style={[styles.actionIcon, styles.discardButton, adjustKeeping && styles.sendDisabled]}
+        disabled={adjustKeeping}
+        onPress={resetAdjust}
+      >
+        <Icon name="undo" size={20} color="#FFFFFF" />
+      </Pressable>
+      <Pressable
+        testID="adjust-discard"
+        accessibilityRole="button"
+        accessibilityLabel="Discard adjustments"
+        style={[styles.actionIcon, styles.discardButton, adjustKeeping && styles.sendDisabled]}
+        disabled={adjustKeeping}
+        onPress={() => {
+          resetAdjust();
+          onDismiss();
+        }}
+      >
+        <Icon name="close" size={20} color="#FFFFFF" />
+      </Pressable>
+      <Pressable
+        testID="adjust-keep"
+        accessibilityRole="button"
+        accessibilityLabel="Keep adjustments"
+        style={[styles.actionIcon, styles.keepButton, adjustKeeping && styles.sendDisabled]}
+        disabled={adjustKeeping}
+        onPress={() => {
+          void keepAdjustChanges();
+        }}
+      >
+        {adjustKeeping ? (
+          <ActivityIndicator size="small" color="#FFFFFF" />
+        ) : (
+          <Icon name="keep" size={20} color="#FFFFFF" />
+        )}
+      </Pressable>
     </View>
   );
 
@@ -1596,6 +1641,37 @@ export function RedesignPanel({
           })
         : null}
 
+      {adjustMode &&
+      !kept &&
+      !versionsActive &&
+      !deleteMode &&
+      activeTool !== 'Ask' &&
+      reorderChildren.length >= 2 ? (
+        <View
+          testID="reorder-surface"
+          accessibilityLabel="Drag to reorder"
+          style={[
+            styles.reorderSurface,
+            { left: frame.left, top: frame.top, width: frame.width, height: frame.height },
+          ]}
+          {...reorderPan.panHandlers}
+        />
+      ) : null}
+      {reorderDrag ? (() => {
+        const target = reorderTargetIndex(reorderDrag.from, reorderDrag.pointerY, reorderBands);
+        const lineY = insertionLineY(reorderDrag.from, target, reorderBands);
+        return lineY !== null ? (
+          <View
+            pointerEvents="none"
+            testID="reorder-insertion"
+            style={[
+              styles.reorderInsertion,
+              { left: frame.left, top: lineY - 2, width: frame.width },
+            ]}
+          />
+        ) : null;
+      })() : null}
+
       {deleteMode && !kept ? (
         <View
           pointerEvents="none"
@@ -1662,6 +1738,7 @@ export function RedesignPanel({
             {!deleteMode && activeTool === 'Style' ? styleContent : null}
             {!deleteMode && activeTool === 'Scope' ? scopeContent : null}
             {!deleteMode && activeTool === 'More' ? moreContent : null}
+            {!deleteMode && activeTool !== 'Ask' && adjustChanges.length > 0 ? adjustActionRow : null}
             {toolbar}
           </View>
         </View>
@@ -2101,6 +2178,17 @@ const styles = StyleSheet.create({
     backgroundColor: '#374151',
   },
   keepButton: {
+    backgroundColor: '#FF5A1F',
+  },
+  reorderSurface: {
+    position: 'absolute',
+    zIndex: 12,
+  },
+  reorderInsertion: {
+    position: 'absolute',
+    zIndex: 16,
+    height: 4,
+    borderRadius: 2,
     backgroundColor: '#FF5A1F',
   },
   deleteGhost: {
