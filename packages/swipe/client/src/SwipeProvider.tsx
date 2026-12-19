@@ -14,7 +14,7 @@ import { silenceRenderErrorDialog } from './errorDialog';
 import { buildRequireMap, evaluateComponent } from './evaluate';
 import { inspectAtPoint, type InspectResult } from './inspector';
 import type { OnDeviceAssistant } from './onDevice';
-import { loadOnDeviceAssistant } from './onDeviceRuntime';
+import { loadOnDeviceAssistant, resolveOnDeviceAssistant } from './onDeviceRuntime';
 import { showToggleRow } from './panelText';
 import { SwipeOverlay } from './Overlay';
 import { AppPanel } from './AppPanel';
@@ -66,6 +66,7 @@ type SwipeProviderProps = {
   pickImage?: (source: 'library' | 'camera') => Promise<ReferenceImage | null>;
   voice?: VoiceRecorder;
   applyTheme?: (exports: Record<string, unknown> | null) => void;
+  onDevice?: boolean;
 };
 
 export function SwipeProvider({
@@ -74,6 +75,7 @@ export function SwipeProvider({
   pickImage,
   voice,
   applyTheme,
+  onDevice: onDeviceEnabled = true,
 }: SwipeProviderProps) {
   const [discovery] = useState(() => {
     const scriptUrl = currentScriptUrl();
@@ -99,16 +101,17 @@ export function SwipeProvider({
   const [appError, setAppError] = useState<string | null>(null);
   const [appLoading, setAppLoading] = useState(false);
   const [probe, setProbe] = useState<ProbeState | null>(null);
-  const [onDevice, setOnDevice] = useState<OnDeviceAssistant | null>(null);
+  const [onDeviceAssistant, setOnDeviceAssistant] = useState<OnDeviceAssistant | null>(null);
   useEffect(() => {
     let cancelled = false;
-    void loadOnDeviceAssistant().then((assistant) => {
-      if (!cancelled && assistant) setOnDevice(assistant);
+    setOnDeviceAssistant(null);
+    void resolveOnDeviceAssistant(onDeviceEnabled, loadOnDeviceAssistant).then((assistant) => {
+      if (!cancelled && assistant) setOnDeviceAssistant(assistant);
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [onDeviceEnabled]);
   const probeKeyRef = useRef(0);
   const silencedConsoleRef = useRef<typeof console.error | null>(null);
   const restoreDialogRef = useRef<(() => void) | null>(null);
@@ -338,7 +341,7 @@ export function SwipeProvider({
             onKeptChange={setPanelKept}
             pickImage={pickImage}
             voice={voice}
-            onDevice={onDevice}
+            onDevice={onDeviceAssistant}
           />
         ) : null}
         {enabled && appAction && appFiles ? (

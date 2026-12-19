@@ -13,7 +13,12 @@ export {
   type OnDeviceGenerateRequest,
   type OnDeviceSchema,
 } from './onDevice';
-export { detectOnDeviceAssistant, loadOnDeviceAssistant, type ExpoAiLike } from './onDeviceRuntime';
+export {
+  detectOnDeviceAssistant,
+  loadOnDeviceAssistant,
+  resolveOnDeviceAssistant,
+  type ExpoAiLike,
+} from './onDeviceRuntime';
 export {
   transcribeVoice,
   type VoiceClip,

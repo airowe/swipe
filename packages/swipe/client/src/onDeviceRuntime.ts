@@ -14,7 +14,6 @@ export type ExpoAiLike = {
 };
 
 export type OnDeviceDeps = {
-  isExpoGo: () => boolean;
   getNativeModule: () => unknown;
   loadAi: () => Promise<ExpoAiLike>;
 };
@@ -23,7 +22,6 @@ export async function detectOnDeviceAssistant(
   deps: OnDeviceDeps,
 ): Promise<OnDeviceAssistant | null> {
   try {
-    if (deps.isExpoGo()) return null;
     if (!deps.getNativeModule()) return null;
     const ai = await deps.loadAi();
     const availability = await ai.getAvailabilityAsync();
@@ -44,18 +42,17 @@ export async function detectOnDeviceAssistant(
 
 let cached: Promise<OnDeviceAssistant | null> | null = null;
 
+export async function resolveOnDeviceAssistant(
+  enabled: boolean,
+  load: () => Promise<OnDeviceAssistant | null>,
+): Promise<OnDeviceAssistant | null> {
+  if (!enabled) return null;
+  return load();
+}
+
 export function loadOnDeviceAssistant(): Promise<OnDeviceAssistant | null> {
   if (!cached) {
     cached = detectOnDeviceAssistant({
-      isExpoGo: () => {
-        const constants = require('expo-constants') as {
-          default?: { executionEnvironment?: string };
-          executionEnvironment?: string;
-        };
-        const environment =
-          constants.default?.executionEnvironment ?? constants.executionEnvironment;
-        return environment === 'storeClient';
-      },
       getNativeModule: () => {
         const expo = require('expo') as {
           requireOptionalNativeModule?: (name: string) => unknown;

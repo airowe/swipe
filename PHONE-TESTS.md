@@ -3,9 +3,9 @@
 The steps below match the bottom strip + pull-up sheet UI from UX rework batch 1,
 the Adjust mode from batch 2, the app-level Theme and Navigation mode from
 batch 3, and the optional on-device jobs from batch 4. The first three were
-verified on the iPhone 18 Pro simulator; the on-device steps below cover both the
-Expo Go fallback and the development build path, both run on the iPhone 18 Pro
-simulator (iOS 27.2) but not yet on a physical phone. The earlier panel/bar walkthrough was run
+verified on the iPhone 18 Pro simulator; the on-device steps below cover Expo Go
+and the development build path, both run on the iPhone 18 Pro simulator (iOS
+27.2) but not yet on a physical phone. The earlier panel/bar walkthrough was run
 on a real iPhone (iPhone 16 Pro, iOS 27.3, Expo Go, LAN mode) on 2026-12-18 and
 the steps below still need a physical-phone pass.
 
@@ -88,15 +88,15 @@ imports every installed navigator (bottom tabs, drawer, native stack) and
 
 ## On-device models (optional)
 
-Fallback path — Expo Go (no development build needed):
+Real iPhone, Expo Go (not yet run on a physical phone; run on the iPhone 18 Pro simulator, iOS 27.2, where Expo Go 58.0.9 ships the ExpoAI module):
 
-43. Run `npm run server:phone` and `npx expo start` in `example/`, open the project in Expo Go, and confirm the app loads with no red screen and no on-device error. Tap **Swipe**, tap a product card, and confirm the sheet opens in **Ask → Type** with the text box and **Send** and no request chips (the layout matches the earlier steps).
-44. Type `make the price bigger` and tap **Send**. Confirm the plan, four versions and the strip appear as before and swiping works; tap **Discard**.
-45. Tap **Speak**, record a short request, and stop. Confirm the transcript fills the Type box as before (only silence markers removed) and no error appears.
+43. Run `npm run server:phone` and `npx expo start` in `example/`, open the project in Expo Go, tap **Swipe** and tap a product card. Confirm three short request chips appear above the Type box within 5 seconds of selecting the component (about 2 s on the simulator) and no error appears.
+44. Tap one chip. Confirm it fills the Type box, the chips hide, and **Send** sends it. Confirm the plan, four versions and the strip still come from Nexus as before and swiping works; tap **Discard**.
+45. Tap **Speak**, record a messy request such as `um so make the card warmer and uh add a soft shadow please`, and stop. Confirm the transcript appears in the Type box, the transcription notice still appears, and the box then updates to a cleaned-up request if you have not edited it. Confirm the app does not error.
+46. If this fails (no chips, slow or wrong cleanup, or errors): set `onDevice={false}` on `<SwipeProvider>` in `example/App.tsx` and reload. Confirm the app behaves as before — no chips, the transcript fills the Type box unchanged, no errors — then revert the change.
 
-Development build path — Apple Intelligence iPhone, iOS 26 or later, with the system model enabled and ready:
+Development build path (optional) — Apple Intelligence iPhone, iOS 26 or later, with the system model enabled and ready:
 
-46. In `example/`, build and install a development build on the phone (`npx expo run:ios --device`, or an EAS development build). Run `npm run server:phone` and `npx expo start --dev-client` on the same Wi-Fi and open the dev build.
-47. Tap **Swipe**, tap a product card, and confirm three short request chips appear above the Type box within a few seconds. Tap one; confirm it fills the Type box, the chips hide, and **Send** works as before. Clear the box and confirm the chips return; **Discard**.
-48. Tap **Speak**, record `um make the card warmer and add a soft shadow`, and stop. Confirm the transcript appears in the Type box, the transcription notice still appears, and the box then updates to a cleaned-up request if you have not edited it; the app does not error.
-49. On a device where the model is unavailable (for example an iPhone without Apple Intelligence, or with the model still downloading), open the dev build and confirm the fallback: the app loads, no chips appear, the transcript fills the Type box unchanged, and there are no errors or extra UI.
+47. In `example/`, build and install a development build on the phone (`npx expo run:ios --device`, or an EAS development build). Run `npm run server:phone` and `npx expo start --dev-client` on the same Wi-Fi and open the dev build.
+48. Repeat steps 43–45 in the dev build.
+49. On a device where the model is unavailable (for example an iPhone without Apple Intelligence, or with the model still downloading), open the app and confirm the fallback: the app loads, no chips appear, the transcript fills the Type box unchanged, and there are no errors or extra UI.
