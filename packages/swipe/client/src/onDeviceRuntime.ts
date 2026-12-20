@@ -18,6 +18,8 @@ export type OnDeviceDeps = {
   loadAi: () => Promise<ExpoAiLike>;
 };
 
+export type OnDeviceRuntimeLoader = () => Promise<OnDeviceAssistant | null>;
+
 export async function detectOnDeviceAssistant(
   deps: OnDeviceDeps,
 ): Promise<OnDeviceAssistant | null> {
@@ -40,7 +42,13 @@ export async function detectOnDeviceAssistant(
   }
 }
 
-let cached: Promise<OnDeviceAssistant | null> | null = null;
+export const NO_ON_DEVICE_RUNTIME: OnDeviceRuntimeLoader = async () => null;
+
+export function resolveOnDeviceLoader(
+  loader: OnDeviceRuntimeLoader | undefined,
+): OnDeviceRuntimeLoader {
+  return loader ?? NO_ON_DEVICE_RUNTIME;
+}
 
 export async function resolveOnDeviceAssistant(
   enabled: boolean,
@@ -48,19 +56,4 @@ export async function resolveOnDeviceAssistant(
 ): Promise<OnDeviceAssistant | null> {
   if (!enabled) return null;
   return load();
-}
-
-export function loadOnDeviceAssistant(): Promise<OnDeviceAssistant | null> {
-  if (!cached) {
-    cached = detectOnDeviceAssistant({
-      getNativeModule: () => {
-        const expo = require('expo') as {
-          requireOptionalNativeModule?: (name: string) => unknown;
-        };
-        return expo.requireOptionalNativeModule?.('ExpoAI');
-      },
-      loadAi: async () => require('expo-ai') as unknown as ExpoAiLike,
-    });
-  }
-  return cached;
 }

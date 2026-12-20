@@ -2,7 +2,7 @@
 
 # Swipe
 
-Tap any component in your running Expo app, say what's wrong, and swipe through four live redesigns without losing your place. Keep one and it lands in your code as a clean diff.
+Tap any component in your running Expo or React Native app, say what's wrong, and swipe through four live redesigns without losing your place. Keep one and it lands in your code as a clean diff.
 
 To use Swipe in your own Expo app, see [Using Swipe in your own Expo app](docs/USING-IN-YOUR-APP.md).
 
@@ -12,14 +12,15 @@ More screenshots from each build stage are in [`docs/`](docs).
 
 ## Install
 
-In your own Expo SDK 58 app:
+In your own Expo SDK 58 or bare React Native app:
 
 ```sh
 npm install --save-dev expo-swipe
-npx expo install expo-ai
 ```
 
-Then add the Babel plugin, wrap your app in `SwipeProvider`, and start the server with `npx expo-swipe`. The step-by-step guide, including the CLI flags, is [Using Swipe in your own Expo app](docs/USING-IN-YOUR-APP.md). `expo-swipe` contains the in-app client, the Babel plugin and the server; the example app in this repo imports it as `expo-swipe`.
+Expo apps that want on-device request chips and transcript cleanup also run `npx expo install expo-ai` and import `SwipeProvider` from `expo-swipe/expo`. Bare React Native apps import `SwipeProvider` from `expo-swipe`, use `module:@react-native/babel-preset` in `babel.config.js`, and install no Expo packages.
+
+Then add the Babel plugin, wrap your app in `SwipeProvider`, and start the server with `npx expo-swipe`. The step-by-step guide, including the CLI flags and the bare React Native setup, is [Using Swipe in your own Expo or React Native app](docs/USING-IN-YOUR-APP.md). `expo-swipe` contains the in-app client, the Babel plugin and the server; the example app in this repo imports it by name.
 
 ## Requirements
 
@@ -183,7 +184,7 @@ Two small local jobs can run on Apple's on-device Foundation Model through Expo'
 
 **Local job bounds.** Each local job is capped at 8 s (`ON_DEVICE_TIMEOUT_MS`) and falls back to today's behaviour on timeout, refusal or an unusable reply. The transcript appears in the Type box immediately as before; cleanup only replaces it when it returns and the box still holds the raw transcript. Cleanup must be a non-empty string of at most 240 characters. Chips must be three distinct, non-empty strings of at most 60 characters; the chip prompt uses a closed JSON schema (`CHIPS_SCHEMA`) with native constrained output where the platform supports it. On the iOS 27 simulator a chip request took about 1.8–3.3 s (about 2 s on a cold Expo Go start), so the 8 s cap leaves headroom; an earlier 3 s cap was too short and silently produced no chips.
 
-**Native module isolation.** `expo-ai` (`0.3.0`, experimental/private preview) is a native Expo module with no config plugin. It is listed in `example/package.json` and autolinks in a development build, and Expo Go 58.0.9 ships the `ExpoAI` module as well. Because the client bundle references `expo-ai`, a host app needs the package installed (the example already lists it); the `require('expo-ai')` only runs when the `ExpoAI` native module is present. Apple's Foundation Models backend requires iOS 26 or later at runtime (the app can keep an iOS deployment target of 16.4+) and Xcode 26.4 or later to build; it needs an Apple Intelligence-capable device with the model enabled and ready. See Expo's `expo-ai` documentation and Apple's Foundation Models framework.
+**Native module isolation.** `expo-ai` (`0.3.0`, experimental/private preview) is a native Expo module with no config plugin. It is listed in `example/package.json` and autolinks in a development build, and Expo Go 58.0.9 ships the `ExpoAI` module as well. Only the `expo-swipe/expo` entry references `expo` and `expo-ai`; the main `expo-swipe` entry never does, so a bare React Native app bundles without Expo packages. The example imports `SwipeProvider` from `expo-swipe/expo` and has `expo-ai` installed; the `require('expo-ai')` only runs when the `ExpoAI` native module is present. Apple's Foundation Models backend requires iOS 26 or later at runtime (the app can keep an iOS deployment target of 16.4+) and Xcode 26.4 or later to build; it needs an Apple Intelligence-capable device with the model enabled and ready. See Expo's `expo-ai` documentation and Apple's Foundation Models framework.
 
 **Running it.** Expo Go: run `npm run server:phone` and `npx expo start` and open the app in Expo Go 58.0.9 or later. If the on-device jobs cause trouble, pass `onDevice={false}` to `<SwipeProvider>` in `example/App.tsx` and reload — that skips the capability check and disables both jobs. Dev-build path (optional): in `example/`, build and install a development build (`npx expo run:ios --device` or an EAS development build) on an Apple Intelligence iPhone with iOS 26 or later, run `npm run server:phone` and `npx expo start --dev-client` on the same Wi-Fi, and open the dev build.
 

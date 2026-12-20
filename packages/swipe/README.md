@@ -1,14 +1,14 @@
 # expo-swipe
 
-Tap any component in your running Expo app, describe a change in a sentence, and swipe through four live redesigns. Keep the one you like and it lands in your code as a clean diff.
+Tap any component in your running Expo or React Native app, describe a change in a sentence, and swipe through four live redesigns. Keep the one you like and it lands in your code as a clean diff.
 
-Swipe is a development tool for Expo SDK 58 apps: a Babel plugin that tags your components, a floating pill menu inside your app, and a local server on your Mac that asks Claude Code (routed through Fireworks Nexus) for the redesigns. It is not meant to ship in a release build.
+Swipe is a development tool for Expo SDK 58 and bare React Native apps: a Babel plugin that tags your components, a floating pill menu inside your app, and a local server on your Mac that asks Claude Code (routed through Fireworks Nexus) for the redesigns. It is not meant to ship in a release build.
 
-Full guide: [Using Swipe in your own Expo app](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md).
+Full guide: [Using Swipe in your own Expo or React Native app](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md).
 
 ## Requirements
 
-- macOS with Xcode and an iOS simulator (or a physical iPhone with Expo Go)
+- macOS with Xcode and an iOS simulator (or a physical iPhone with Expo Go or a development build)
 - Node.js 20 or newer
 - [Claude Code](https://claude.com/claude-code) CLI (`claude` on your `PATH`), signed in to Fireworks Nexus: `nexus login`, `nexus claude on`, `nexus claude status` should report `Connection: on` and `Model: auto`
 - Your app in a git repository, so every kept change is a reviewable diff
@@ -18,12 +18,11 @@ Full guide: [Using Swipe in your own Expo app](https://github.com/airowe/swipe/b
 
 ```sh
 npm install --save-dev expo-swipe
-npx expo install expo-ai
 ```
 
-`expo-ai` is required because Metro resolves the client bundle's reference to it when it bundles. On devices without Apple's on-device model it is never loaded and Swipe works the same way on the Mac. Metro needs no extra configuration.
+For an Expo app, `npx expo install expo-ai` too if you want on-device request chips and transcript cleanup, and import `SwipeProvider` from `expo-swipe/expo`. A bare React Native app needs no Expo packages and imports `SwipeProvider` from `expo-swipe`. Metro needs no extra configuration in either app.
 
-## Setup
+## Setup (Expo)
 
 1. Add the Babel plugin in `babel.config.js`:
 
@@ -49,7 +48,7 @@ npx expo install expo-ai
 2. Wrap your app in `SwipeProvider` (`App.tsx` or the root `_layout.tsx`):
 
    ```tsx
-   import { SwipeProvider } from 'expo-swipe';
+   import { SwipeProvider } from 'expo-swipe/expo';
 
    export default function App() {
      return (
@@ -67,6 +66,37 @@ npx expo install expo-ai
    ```
 
    Wait for `Nexus pool ready (8 workers)`, then start your app as usual (`npx expo start`).
+
+Upgrading from 0.1.x: the main `expo-swipe` entry no longer loads `expo` or `expo-ai`. Change the import to `expo-swipe/expo` to keep on-device features.
+
+## Setup (bare React Native)
+
+1. In `babel.config.js`, keep the React Native preset and add the Swipe plugin:
+
+   ```js
+   const swipePluginModule = require('expo-swipe/babel');
+   const swipePlugin = swipePluginModule.default ?? swipePluginModule;
+
+   module.exports = function (api) {
+     api.cache(true);
+     return {
+       presets: ['module:@react-native/babel-preset'],
+       plugins: [[swipePlugin, { root: __dirname }]],
+     };
+   };
+   ```
+
+   Restart Metro with `npx react-native start --reset-cache`.
+
+2. Wrap your app in `SwipeProvider` from the main entry:
+
+   ```tsx
+   import { SwipeProvider } from 'expo-swipe';
+   ```
+
+   Do not import `expo-swipe/expo` in a bare app: that entry requires `expo` and `expo-ai`.
+
+3. Start the server from your app's folder (`npx expo-swipe`), then build and run the app as usual (`npx react-native run-ios`). On-device request chips and transcript cleanup are unavailable without Expo; everything else works the same way.
 
 ## CLI
 
