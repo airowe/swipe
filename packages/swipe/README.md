@@ -1,10 +1,17 @@
 # expo-swipe
 
+[![npm version](https://img.shields.io/npm/v/expo-swipe.svg)](https://www.npmjs.com/package/expo-swipe)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Tap any component in your running Expo or React Native app, describe a change in a sentence, and swipe through four live redesigns. Keep the one you like and it lands in your code as a clean diff.
 
 Swipe is a development tool for Expo SDK 58 and bare React Native apps: a Babel plugin that tags your components, a floating pill menu inside your app, and a local server on your Mac that asks Claude Code (routed through Fireworks Nexus) for the redesigns. It is not meant to ship in a release build.
 
-Full guide: [Using Swipe in your own Expo or React Native app](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md).
+- Full guide: [Using Swipe in your own Expo or React Native app](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md)
+- Hand-off guide: [Handing a build to a designer with Swipe](https://github.com/airowe/swipe/blob/main/docs/HANDOFF.md)
+- Releases: [CHANGELOG.md](https://github.com/airowe/swipe/blob/main/CHANGELOG.md) and [GitHub releases](https://github.com/airowe/swipe/releases)
+
+**Current releases:** 0.2.1 is on npm. Pull request mode ships in 0.3.0 (on `main`, pending npm publish).
 
 ## Requirements
 
@@ -13,6 +20,8 @@ Full guide: [Using Swipe in your own Expo or React Native app](https://github.co
 - [Claude Code](https://claude.com/claude-code) CLI (`claude` on your `PATH`), signed in to Fireworks Nexus: `nexus login`, `nexus claude on`, `nexus claude status` should report `Connection: on` and `Model: auto`
 - Your app in a git repository, so every kept change is a reviewable diff
 - Optional: `whisper-cli` for voice input and Google Chrome for link screenshots
+- Optional: [GitHub CLI](https://cli.github.com) (`gh` on your `PATH`) signed in, for pull request mode
+- Optional: `FIGMA_TOKEN` (or `--figma-token-file`) for Figma frame links
 
 ## Install
 
