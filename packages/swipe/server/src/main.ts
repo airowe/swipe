@@ -11,6 +11,7 @@ export type StartServerOptions = {
   poolSize: number;
   lan: boolean;
   tokenFile: string;
+  figmaToken?: string;
 };
 
 function lanAddresses(): string[] {
@@ -38,6 +39,7 @@ export function startServer(options: StartServerOptions): void {
     ask: (prompt, direction, image) => pool.ask(prompt, direction, image),
     poolStatus: () => pool.status(),
     token,
+    figmaToken: options.figmaToken,
   });
 
   const host = lan ? '0.0.0.0' : '127.0.0.1';
@@ -65,5 +67,5 @@ if (require.main === module) {
     console.error(parsed.error);
     process.exit(1);
   }
-  startServer(parsed.options);
+  startServer({ ...parsed.options, figmaToken: process.env.FIGMA_TOKEN?.trim() || undefined });
 }

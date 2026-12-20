@@ -171,7 +171,7 @@ async function defaultResolve(hostname: string): Promise<string[]> {
   return entries.map((entry) => entry.address);
 }
 
-function pngDimensions(png: Buffer): { width: number; height: number } | null {
+export function pngDimensions(png: Buffer): { width: number; height: number } | null {
   const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
   if (png.length < 24 || !signature.every((byte, index) => png[index] === byte)) return null;
   return { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };

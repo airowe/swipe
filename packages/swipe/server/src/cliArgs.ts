@@ -10,6 +10,7 @@ export type CliOptions = {
   poolSize: number;
   lan: boolean;
   tokenFile: string;
+  figmaTokenFile: string | undefined;
   help: boolean;
   version: boolean;
 };
@@ -30,6 +31,7 @@ Options:
   --lan                Listen on all network interfaces for a phone on the same Wi-Fi (env SWIPE_LAN=1)
   --token-file <path>  Where to write the LAN token (default: ${DEFAULT_TOKEN_FILE}; env SWIPE_TOKEN_FILE)
   --pool-size <n>      Number of warm Nexus workers (default: ${DEFAULT_POOL_SIZE}; env SWIPE_POOL_SIZE)
+  --figma-token-file <path>  Read the Figma access token from a file (default: FIGMA_TOKEN env)
   --help               Show this help
   --version            Show the version
 `;
@@ -62,6 +64,7 @@ export function parseCliArgs(
   let portText = envValue(env, 'SWIPE_PORT') ?? String(DEFAULT_PORT);
   let poolText = envValue(env, 'SWIPE_POOL_SIZE') ?? String(DEFAULT_POOL_SIZE);
   let tokenFile = envValue(env, 'SWIPE_TOKEN_FILE') ?? DEFAULT_TOKEN_FILE;
+  let figmaTokenFile: string | undefined;
   let lan = env.SWIPE_LAN === '1';
   let help = false;
   let version = false;
@@ -97,13 +100,20 @@ export function parseCliArgs(
       continue;
     }
     const name = arg.includes('=') ? arg.slice(0, arg.indexOf('=')) : arg;
-    if (name === '--root' || name === '--port' || name === '--token-file' || name === '--pool-size') {
+    if (
+      name === '--root' ||
+      name === '--port' ||
+      name === '--token-file' ||
+      name === '--pool-size' ||
+      name === '--figma-token-file'
+    ) {
       const taken = takeValue(name, i, flagValue(argv, i).inline);
       if ('error' in taken) return { ok: false, error: taken.error };
       i = taken.next;
       if (name === '--root') root = taken.value;
       else if (name === '--port') portText = taken.value;
       else if (name === '--token-file') tokenFile = taken.value;
+      else if (name === '--figma-token-file') figmaTokenFile = taken.value;
       else poolText = taken.value;
       continue;
     }
@@ -130,6 +140,7 @@ export function parseCliArgs(
       poolSize,
       lan,
       tokenFile: resolve(cwd, tokenFile),
+      figmaTokenFile: figmaTokenFile === undefined ? undefined : resolve(cwd, figmaTokenFile),
       help,
       version,
     },

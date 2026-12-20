@@ -9,7 +9,7 @@ Swipe is a development tool. It runs next to your app on your Mac, edits your so
 > - **Bare React Native 0.89.1** (new architecture, created with `npx @react-native-community/cli init`, no `expo` or `expo-ai` package installed): the Babel plugin with `module:@react-native/babel-preset`, `SwipeProvider` from `expo-swipe`, `npx expo-swipe`, selecting a component, a typed request, four versions, swiping the strip, and **Keep** writing `src/GreetingCard.tsx` on disk while Fast Refresh kept the app running; Style border Keep; resize; reorder; delete with undo; dock at the top, collapse to the bubble, expand, hide behind the tab and restore. `npm install --save-dev expo-swipe` did not install `expo` or `expo-ai`.
 > - **Expo SDK 58** (`expo` 58.1.4, `react-native` 0.88.2, `react` 19.3.0) in Expo Go 58.0.9, with `npx expo install expo-ai` and `SwipeProvider` from `expo-swipe/expo`: the same core flow (four versions, swipe, **Keep** writing `src/GreetingCard.tsx` while the app hot-reloaded and kept running), and on-device request chips appeared in **Ask**, confirming the on-device runtime is still wired. `tsc --noEmit` resolves the package types.
 >
-> The repo's example app also runs with the new entry point. Not yet verified: installing 0.2.0 from the npm registry (the tarball from `npm pack` was used), a physical phone over LAN mode in either app type, the optional props (`pickImage`, `voice`, `applyTheme`) in a bare React Native app, on-device transcript cleanup (the scratch apps had no `voice` prop), Android, and React on the web. Please open an issue if a step fails.
+> Also verified on 2026-12-19 in the example app on the same simulator: a public Figma frame link pasted in **Ask** attached the frame through Figma's REST API, four versions streamed and **Keep** wrote the frame's colours and font into `ProductCard.tsx`; an ordinary link still took the Chrome screenshot path; without `FIGMA_TOKEN` the one-line token message appeared. Not yet verified: a physical phone over LAN mode in either app type, branch links live, live Figma rate-limit responses, installing 0.2.0 from the npm registry (the tarball from `npm pack` was used), the optional props (`pickImage`, `voice`, `applyTheme`) in a bare React Native app, on-device transcript cleanup (the scratch apps had no `voice` prop), Android, and React on the web. Please open an issue if a step fails.
 
 ## What you need
 
@@ -259,6 +259,26 @@ Start Metro separately if it is not already running (`npm start`). Fast Refresh 
 - **Optional props need your own implementations or Expo modules.** `applyTheme` works without Expo (it is a plain callback). `pickImage` and `voice` need image/audio libraries — the copies in `example/src` use `expo-image-picker`, `expo-image-manipulator`, `expo-audio` and `expo-file-system`. Without them, **Speak** shows `Voice input is not available in this app.` and **Image** shows `Images are not available in this app.`
 - **No Expo Go.** The app is a normal native build, so run it with `npx react-native run-ios` (or Xcode). The CLI flags, LAN mode and token route are the same; LAN mode still needs the `/swipe-token` route in your `metro.config.js` (see the Expo phone section).
 - **Keep writes the component file in place**, as in an Expo app, and the Babel plugin skips `node_modules` including `expo-swipe`.
+
+## Figma links
+
+In the Ask composer, tap the link icon and paste a link to a Figma frame (right-click the frame in Figma and choose **Copy link to selection**). Swipe uses that frame as the reference image, exactly as it does for a photo, and also sends the model a short summary of the frame's exact values: hex colours, corner radii, shadows, font family/size/weight, padding and gaps. The existing shape rule still applies: if the frame's shape differs from the component, Swipe asks what to take from it. Nothing new appears in the menu.
+
+1. **Create a token.** In Figma, open the account menu → **Settings** → **Security** → **Personal access tokens** → **Generate new token**. Give it the **`file_content:read`** scope (read-only; this is the only scope the two calls need) and copy the token. See [Figma's personal access token instructions](https://developers.figma.com/docs/rest-api/personal-access-tokens/).
+2. **Give it to the server.** Either set `FIGMA_TOKEN` in the environment of the process running `npx expo-swipe`, or save the token in a file and run:
+
+   ```sh
+   npx expo-swipe --figma-token-file /path/to/figma-token
+   ```
+
+   The flag wins over `FIGMA_TOKEN`. The token is read only by the server: it is never sent to the app, never written to disk, never logged and never included in a model prompt.
+3. **Paste the frame link.** In **Ask**, tap the link icon, paste the link and send it. With a token, Swipe fetches the rendered PNG and the node values from `api.figma.com` and attaches the image; without a token it shows one line: `Figma links need a Figma access token on the Mac running the Swipe server. Set FIGMA_TOKEN (or pass --figma-token-file <path> to npx expo-swipe).` and does not screenshot the sign-in wall.
+
+Supported links: `/design/`, legacy `/file/`, `/proto/`, `/board/`, `/slides/`, `/deck/`, embed links, and branch links (`/design/<file>/branch/<branch>/…`), all with a `node-id` query parameter (`12-345` in the URL becomes `12:345` for the API; `%3A` also works). A file link with no `node-id` is rejected with a message asking for a link to a specific frame. Ordinary non-Figma links still go through Chrome screenshots.
+
+Figma's image and node endpoints are Tier 1: 20 calls per month for View/Collab seats and Starter plans, and 10–20 per minute for Dev/Full seats on Professional, Organization and Enterprise plans. Swipe makes two calls per Figma link. Rate limits come back as a plain message with Figma's retry time.
+
+Verified on 2026-12-19 on the iPhone 18 Pro simulator (iOS 27.2, Expo Go 58.0.9) in the example app with a public community file frame (`DataTalks.Club-event-banners`, node `3389:164`): pasted the frame link, saw the shape prompt, picked **Everything**, answered the plan's clarifying question, got four versions, swiped the strip and tapped **Keep**, which wrote the frame's colours (`#032911`, `#F4F0ED`) and Ubuntu font into `ProductCard.tsx`; an ordinary `https://example.com` link still took the screenshot path; without `FIGMA_TOKEN` the one-line message appeared with no screenshot. Figma calls took 6.3 s (image) + 1.2 s (nodes) cold and 1.5 s + 0.4 s warm. Not verified: a physical phone, branch links live, and live rate-limit responses (unit-tested with fixtures).
 
 ## What Swipe expects from your code
 

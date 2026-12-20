@@ -58,6 +58,7 @@ export type RedesignStartInput = {
   versions?: PromptVersion[];
   image?: AttachedImage;
   addImage?: boolean;
+  referenceNotes?: string;
   token?: string;
 };
 

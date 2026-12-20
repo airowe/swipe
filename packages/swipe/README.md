@@ -114,6 +114,14 @@ npx expo-swipe [options]
 
 A flag wins over its environment variable. `--root` must be the same folder you passed as `root` to the Babel plugin.
 
+## Figma links
+
+In the Ask composer, tap the link icon and paste a Figma frame link (in Figma, right-click the frame and choose **Copy link to selection**). Swipe renders the frame through Figma's REST API as the reference image and adds a short summary of the frame's exact values (hex colours, radii, shadows, fonts, padding, gaps) to the model prompt; the usual shape check for image references still applies.
+
+Create a personal access token with the **`file_content:read`** scope (read-only) following [Figma's instructions](https://developers.figma.com/docs/rest-api/personal-access-tokens/), then give it to the server with `FIGMA_TOKEN=… npx expo-swipe` or `npx expo-swipe --figma-token-file <path>`. The token stays on the Mac and is never sent to the app, logged or included in prompts. Without a token the app shows a one-line message naming `FIGMA_TOKEN` and does not screenshot the sign-in wall. Ordinary links still use Chrome screenshots.
+
+Figma's image and node endpoints are Tier 1 (20 calls per month for View/Collab seats and Starter; 10–20 per minute for Dev/Full seats on paid plans); Swipe makes two calls per Figma link.
+
 ## Optional props
 
 | Prop | What it enables |

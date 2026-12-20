@@ -72,6 +72,50 @@ describe('fetchLinkScreenshot', () => {
     expect(JSON.parse(calls[0].init.body as string)).toEqual({ url: 'https://example.com' });
   });
 
+  it('carries design notes returned for a Figma frame link', async () => {
+    const fetchFn = (async () =>
+      new Response(
+        JSON.stringify({
+          image: { base64: 'aGVsbG8=', mimeType: 'image/png', width: 720, height: 440 },
+          url: 'https://www.figma.com/design/KEY/File?node-id=12-345',
+          durationMs: 420,
+          notes: 'FRAME "Card": fill #FFFFFF',
+        }),
+        { status: 200 },
+      )) as unknown as typeof fetch;
+    const image = await fetchLinkScreenshot(
+      'http://127.0.0.1:4318',
+      'https://www.figma.com/design/KEY/File?node-id=12-345',
+      undefined,
+      fetchFn,
+    );
+    expect(image).toEqual({
+      base64: 'aGVsbG8=',
+      mimeType: 'image/png',
+      width: 720,
+      height: 440,
+      notes: 'FRAME "Card": fill #FFFFFF',
+    });
+  });
+
+  it('ignores a non-string notes field', async () => {
+    const fetchFn = (async () =>
+      new Response(
+        JSON.stringify({
+          image: { base64: 'aGVsbG8=', mimeType: 'image/png', width: 720, height: 440 },
+          notes: 123,
+        }),
+        { status: 200 },
+      )) as unknown as typeof fetch;
+    const image = await fetchLinkScreenshot(
+      'http://127.0.0.1:4318',
+      'https://example.com',
+      undefined,
+      fetchFn,
+    );
+    expect(image.notes).toBeUndefined();
+  });
+
   it('surfaces the server error, such as a private address', async () => {
     const fetchFn = (async () =>
       new Response(JSON.stringify({ error: 'Local and private addresses are not allowed.' }), {

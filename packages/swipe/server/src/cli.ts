@@ -1,4 +1,4 @@
-import { accessSync, constants, statSync } from 'node:fs';
+import { accessSync, constants, readFileSync, statSync } from 'node:fs';
 import { findOnPath, HELP_TEXT, parseCliArgs } from './cliArgs';
 import { startServer, type StartServerOptions } from './main';
 
@@ -12,6 +12,7 @@ export type CliRuntime = {
   stdout: (line: string) => void;
   stderr: (line: string) => void;
   isExecutable?: (file: string) => boolean;
+  readFile?: (path: string) => string;
   start?: (options: StartServerOptions) => void;
 };
 
@@ -45,6 +46,16 @@ export function runCli(argv: readonly string[], runtime: CliRuntime): number {
     runtime.stderr(CLAUDE_MISSING_MESSAGE);
     return 1;
   }
+  let figmaToken = runtime.env.FIGMA_TOKEN?.trim() || undefined;
+  if (parsed.options.figmaTokenFile) {
+    const readFile = runtime.readFile ?? ((path: string) => readFileSync(path, 'utf8'));
+    try {
+      figmaToken = readFile(parsed.options.figmaTokenFile).trim() || undefined;
+    } catch (error) {
+      runtime.stderr(`Could not read the Figma token file: ${(error as Error).message}`);
+      return 1;
+    }
+  }
   const start = runtime.start ?? startServer;
   start({
     root: parsed.options.root,
@@ -52,6 +63,7 @@ export function runCli(argv: readonly string[], runtime: CliRuntime): number {
     poolSize: parsed.options.poolSize,
     lan: parsed.options.lan,
     tokenFile: parsed.options.tokenFile,
+    figmaToken,
   });
   return 0;
 }

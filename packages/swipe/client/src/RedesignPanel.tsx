@@ -481,6 +481,7 @@ export function RedesignPanel({
         ...(versions.length > 0 ? { versions } : {}),
         ...(image ? { image: { base64: image.base64, mimeType: image.mimeType } } : {}),
         ...(addImage ? { addImage: true } : {}),
+        ...(image?.notes ? { referenceNotes: image.notes } : {}),
       })) {
         if (runIdRef.current !== runId) return;
         if (event.type === 'plan') {
