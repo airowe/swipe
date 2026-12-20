@@ -22,7 +22,7 @@ import {
 import { scrollBoundsForChrome, useMenuState, type ChromeInfo } from './menuState';
 import { menuInsets } from './menuHooks';
 import { countSwipeInstances } from './fiberWalk';
-import { Icon } from './Icon';
+import { BrandIcon } from './BrandIcon';
 import { MenuBubble } from './MenuBubble';
 import { SwipeOverlay, type InstanceRect } from './Overlay';
 import { AppPanel } from './AppPanel';
@@ -541,7 +541,7 @@ export function SwipeProvider({
               style={styles.toggle}
               onPress={() => setEnabled(true)}
             >
-              <Icon name="swipe" size={22} color="#FFFFFF" />
+              <BrandIcon size={40} dimmed />
             </Pressable>
           </View>
         ) : null}
@@ -573,6 +573,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: 22,
     backgroundColor: '#111827',
+    borderWidth: 2,
+    borderColor: '#334155',
+    overflow: 'hidden',
   },
   toggleOn: {
     backgroundColor: '#FF5A1F',

@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Animated, Dimensions, PanResponder, StyleSheet, View } from 'react-native';
-import { Icon } from './Icon';
+import { BrandIcon } from './BrandIcon';
 import { menuInsets, SAFE_EDGE, useReduceMotion } from './menuHooks';
 import {
   bubbleBasePosition,
@@ -17,6 +17,7 @@ type MenuBubbleProps = {
 };
 
 export const BUBBLE_SIZE = 44;
+const BUBBLE_RING = 2;
 const TAB_WIDTH = 44;
 const TAB_INWARD_DISTANCE = 24;
 const DEFAULT_BOTTOM = 92;
@@ -196,7 +197,7 @@ export function MenuBubble({ hasSelection, onToggleOff }: MenuBubbleProps) {
       ]}
       {...bubblePan.panHandlers}
     >
-      <Icon name="swipe" size={22} color="#FFFFFF" />
+      <BrandIcon size={BUBBLE_SIZE - BUBBLE_RING * 2} />
     </Animated.View>
   );
 }
@@ -209,7 +210,10 @@ const styles = StyleSheet.create({
     borderRadius: BUBBLE_SIZE / 2,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#FF5A1F',
+    backgroundColor: '#111827',
+    borderWidth: BUBBLE_RING,
+    borderColor: '#FF5A1F',
+    overflow: 'hidden',
     zIndex: 40,
   },
   tabTarget: {
