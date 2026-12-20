@@ -139,6 +139,7 @@ Flags (a flag wins over its environment variable):
 | `--lan` | `SWIPE_LAN=1` | off | Listen on all network interfaces for a phone on the same Wi-Fi |
 | `--token-file <path>` | `SWIPE_TOKEN_FILE` | `.swipe-token` | Where to write the LAN token |
 | `--pool-size <n>` | `SWIPE_POOL_SIZE` | `8` | Number of warm Nexus workers |
+| `--pr` | `SWIPE_PR=1` | off | Record every Keep on a session branch and one pull request (needs git, a remote and signed-in `gh`) |
 | `--help` | | | Show usage |
 | `--version` | | | Show the version |
 
@@ -261,6 +262,10 @@ Start Metro separately if it is not already running (`npm start`). Fast Refresh 
 - **Optional props need your own implementations or Expo modules.** `applyTheme` works without Expo (it is a plain callback). `pickImage` and `voice` need image/audio libraries — the copies in `example/src` use `expo-image-picker`, `expo-image-manipulator`, `expo-audio` and `expo-file-system`. Without them, **Speak** shows `Voice input is not available in this app.` and **Image** shows `Images are not available in this app.`
 - **No Expo Go.** The app is a normal native build, so run it with `npx react-native run-ios` (or Xcode). The CLI flags, LAN mode and token route are the same; LAN mode still needs the `/swipe-token` route in your `metro.config.js` (see the Expo phone section).
 - **Keep writes the component file in place**, as in an Expo app, and the Babel plugin skips `node_modules` including `expo-swipe`.
+
+## Pull request mode (hand-off)
+
+Start the server with `--lan --pr` (or `SWIPE_PR=1`) when handing a build to a designer. Every Keep still writes into your working folder and is also committed — only the files Swipe wrote, one commit per keep — to a session branch `swipe/<date>-<short id>`, pushed, and collected in one pull request against the branch you had checked out. Your branch, index and unrelated uncommitted edits are left untouched; if a file already had uncommitted edits, the commit is skipped and reported. At start Swipe checks the git repository, remote, branch and `gh` sign-in and prints either `[swipe] pull request mode on: …` or `[swipe] pull request mode is off: <reason>`. The Kept card shows `Added to pull request #12` or one plain failure sentence. See [HANDOFF.md](HANDOFF.md) for the full hand-off guide, including making a development build for the designer's iPhone and the limits (the Mac must be running Metro and the server; TestFlight and store builds cannot work).
 
 ## Design tokens
 

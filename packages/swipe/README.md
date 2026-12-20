@@ -108,11 +108,16 @@ npx expo-swipe [options]
   --lan                Listen on all network interfaces for a phone on the same Wi-Fi (env SWIPE_LAN=1)
   --token-file <path>  Where to write the LAN token (default: .swipe-token; env SWIPE_TOKEN_FILE)
   --pool-size <n>      Number of warm Nexus workers (default: 8; env SWIPE_POOL_SIZE)
+  --pr                 Record every Keep as one commit on a session branch and one pull request (env SWIPE_PR=1)
   --help               Show help
   --version            Show the version
 ```
 
 A flag wins over its environment variable. `--root` must be the same folder you passed as `root` to the Babel plugin.
+
+## Pull request mode
+
+Start the server with `--lan --pr` (or `SWIPE_PR=1`) to hand a build to a designer. Every Keep still writes into the working folder and is also committed (only the files Swipe wrote, one commit per keep) to a session branch `swipe/<date>-<short id>`, pushed, and collected in one pull request against your current branch. Your checked-out branch, index and unrelated edits are untouched; a file that already had uncommitted edits skips the commit and reports it. Preflight checks the git repository, remote, branch and `gh` sign-in at start and starts with the mode off if any check fails. The Kept card shows `Added to pull request #12` or one plain failure sentence. Full guide: [docs/HANDOFF.md](https://github.com/airowe/swipe/blob/main/docs/HANDOFF.md).
 
 ## Design tokens
 

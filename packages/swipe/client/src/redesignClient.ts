@@ -11,11 +11,16 @@ export type VersionPayload = {
   tokenModule?: { source: string; module: Record<string, unknown> };
 };
 
+export type PullRequestResult =
+  | { ok: true; number: number; url: string; branch: string }
+  | { ok: false; error: string };
+
 export type KeepResult = {
   file: string;
   files?: string[];
   diff: string;
   tokenUsage?: { fromTheme: number; total: number };
+  pullRequest?: PullRequestResult;
 };
 
 export type PoolStatus = {

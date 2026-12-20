@@ -1,4 +1,5 @@
 import type { AdjustChange, AdjustModel } from '../../shared/adjust';
+import type { PullRequestResult } from './redesignClient';
 
 export type AdjustInspectInput = {
   relativeFile: string;
@@ -34,6 +35,7 @@ export type AdjustKeepResult = {
   diff: string;
   method: 'ast' | 'nexus';
   tokenUsage?: { fromTheme: number; total: number };
+  pullRequest?: PullRequestResult;
 };
 
 function authHeaders(token?: string): Record<string, string> {
@@ -105,7 +107,7 @@ export type DeleteKeepInput = {
   token?: string;
 };
 
-export type DeleteKeepResult = { file: string; diff: string };
+export type DeleteKeepResult = { file: string; diff: string; pullRequest?: PullRequestResult };
 
 export async function keepDelete(
   input: DeleteKeepInput,

@@ -4,6 +4,7 @@ import { networkInterfaces } from 'node:os';
 import { createNexusPool } from './nexus';
 import { createSwipeServer } from './server';
 import { parseCliArgs } from './cliArgs';
+import { preflightPullRequest, type Runner } from './prMode';
 
 export type StartServerOptions = {
   root: string;
@@ -13,6 +14,8 @@ export type StartServerOptions = {
   tokenFile: string;
   figmaToken?: string;
   tokens?: string;
+  pr?: boolean;
+  prRunner?: Runner;
 };
 
 function lanAddresses(): string[] {
@@ -25,8 +28,19 @@ function lanAddresses(): string[] {
   return addresses;
 }
 
-export function startServer(options: StartServerOptions): void {
+export async function startServer(options: StartServerOptions): Promise<void> {
   const { root, port, poolSize, lan, tokenFile } = options;
+  let pullRequest: Awaited<ReturnType<typeof preflightPullRequest>> | null = null;
+  if (options.pr) {
+    pullRequest = await preflightPullRequest({ root, runner: options.prRunner });
+    if (pullRequest.ok) {
+      console.log(
+        `[swipe] pull request mode on: base=${pullRequest.baseBranch} branch=${pullRequest.branch}`,
+      );
+    } else {
+      console.log(`[swipe] pull request mode is off: ${pullRequest.reason}`);
+    }
+  }
   const token = lan ? randomBytes(24).toString('hex') : undefined;
   if (token) writeFileSync(tokenFile, `${token}\n`, 'utf8');
 
@@ -42,6 +56,7 @@ export function startServer(options: StartServerOptions): void {
     token,
     figmaToken: options.figmaToken,
     tokensPath: options.tokens,
+    ...(pullRequest?.ok ? { pullRequest: pullRequest.manager } : {}),
   });
 
   const host = lan ? '0.0.0.0' : '127.0.0.1';
@@ -69,5 +84,5 @@ if (require.main === module) {
     console.error(parsed.error);
     process.exit(1);
   }
-  startServer({ ...parsed.options, figmaToken: process.env.FIGMA_TOKEN?.trim() || undefined });
+  void startServer({ ...parsed.options, figmaToken: process.env.FIGMA_TOKEN?.trim() || undefined });
 }

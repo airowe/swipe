@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { askNexus, type NexusImage } from './nexus';
 import { startRedesignJob, type AskFn, type RedesignJob, type RedesignRequest } from './redesign';
-import { analyzeComponent, applyChanges, buildAdjustPrompt } from './adjust';
+import { analyzeComponent, applyChanges, buildAdjustPrompt, describeChange } from './adjust';
 import { findUsageFile, removeComponentUsages } from './deleteUsage';
 import { extractCode, validateVersion } from './extract';
 import type { AdjustChange } from '../../shared/adjust';
@@ -39,6 +39,7 @@ import {
   LinkScreenshotError,
   type LinkScreenshotResult,
 } from './linkScreenshot';
+import type { PullRequestManager, PullRequestOutcome } from './prMode';
 import {
   buildTokenContext,
   countTokenUsage,
@@ -72,6 +73,7 @@ export type SwipeServerOptions = {
   figma?: (link: FigmaLink) => Promise<FigmaFrameResult>;
   tokens?: TokenModel;
   tokensPath?: string;
+  pullRequest?: PullRequestManager;
 };
 
 const DEFAULT_POLL_TIMEOUT_MS = 15_000;
@@ -130,6 +132,8 @@ type AppJobEntry = {
   mainFile: string;
   target: string;
   source: string;
+  name: string;
+  request: string;
 };
 
 type JobEntry = ComponentJobEntry | AppJobEntry;
@@ -465,6 +469,41 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     return buildTokenContext(model, relativeFile, root);
   };
   const jobs = new Map<string, JobEntry>();
+  const pullRequest = options.pullRequest;
+  type PrCheck = { ok: true } | { ok: false; error: string };
+  const checkPrClean = async (relativeFiles: string[]): Promise<PrCheck | null> => {
+    if (!pullRequest) return null;
+    try {
+      const check = await pullRequest.checkClean(relativeFiles);
+      if (check.clean) return { ok: true };
+      return {
+        ok: false,
+        error: `Skipped the pull request commit because ${check.file} already had uncommitted changes.`,
+      };
+    } catch (error) {
+      const detail = String((error as Error).message ?? error).replace(/\s+/g, ' ').trim().slice(0, 120);
+      return {
+        ok: false,
+        error: `Could not check for uncommitted changes before the pull request commit${detail ? `: ${detail}` : ''}.`,
+      };
+    }
+  };
+  const recordPr = async (
+    check: PrCheck | null,
+    input: Parameters<PullRequestManager['recordKeep']>[0],
+  ): Promise<PullRequestOutcome | undefined> => {
+    if (!pullRequest || !check) return undefined;
+    if (!check.ok) return { ok: false, error: check.error };
+    try {
+      return await pullRequest.recordKeep(input);
+    } catch (error) {
+      const detail = String((error as Error).message ?? error).replace(/\s+/g, ' ').trim().slice(0, 120);
+      return {
+        ok: false,
+        error: `Could not update the pull request: ${detail || 'unexpected error'}.`,
+      };
+    }
+  };
 
   const handleRedesign = async (req: IncomingMessage, res: ServerResponse) => {
     let body: unknown;
@@ -557,24 +596,44 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         });
         return;
       }
+      const assetBytes =
+        entry.request.asset && entry.request.image
+          ? Buffer.from(entry.request.image.base64, 'base64')
+          : null;
+      const prClean = await checkPrClean([
+        entry.request.relativeFile,
+        ...(entry.request.asset && assetBytes ? [entry.request.asset.relativePath] : []),
+      ]);
       const content = version.source.endsWith('\n') ? version.source : `${version.source}\n`;
       await writeFile(entry.target, content, 'utf8');
       let asset: string | undefined;
-      if (entry.request.asset && entry.request.image) {
+      if (entry.request.asset && assetBytes) {
         const assetTarget = resolve(root, entry.request.asset.relativePath);
         await mkdir(dirname(assetTarget), { recursive: true });
-        await writeFile(assetTarget, Buffer.from(entry.request.image.base64, 'base64'));
+        await writeFile(assetTarget, assetBytes);
         asset = entry.request.asset.relativePath;
       }
       const diff = await gitDiff(root, entry.request.relativeFile);
       if (diff) console.log(diff);
       const keepTokens = await tokenContextFor(entry.request.relativeFile);
       const tokenUsage = keepTokens ? countTokenUsage(version.source, keepTokens) : undefined;
+      const pr = await recordPr(prClean, {
+        kind: 'component',
+        component: entry.request.name,
+        request: entry.request.complaint,
+        style: version.direction,
+        files: [
+          { relativeFile: entry.request.relativeFile, content },
+          ...(asset && assetBytes ? [{ relativeFile: asset, content: assetBytes }] : []),
+        ],
+        ...(tokenUsage ? { tokenUsage } : {}),
+      });
       sendJson(res, 200, {
         file: entry.request.relativeFile,
         diff,
         ...(asset ? { asset } : {}),
         ...(tokenUsage ? { tokenUsage } : {}),
+        ...(pr ? { pullRequest: pr } : {}),
       });
       return;
     }
@@ -606,6 +665,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         return;
       }
     }
+    const prClean = await checkPrClean(targets.map((file) => file.relativeFile));
     const temps: string[] = [];
     try {
       for (const file of targets) {
@@ -637,7 +697,22 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     const relativeFiles = targets.map((file) => file.relativeFile);
     const diff = await gitDiff(root, relativeFiles);
     if (diff) console.log(diff);
-    sendJson(res, 200, { file: relativeFiles[0], files: relativeFiles, diff });
+    const pr = await recordPr(prClean, {
+      kind: 'app',
+      component: entry.name,
+      request: entry.request,
+      style: version.direction,
+      files: targets.map((file) => ({
+        relativeFile: file.relativeFile,
+        content: file.source.endsWith('\n') ? file.source : `${file.source}\n`,
+      })),
+    });
+    sendJson(res, 200, {
+      file: relativeFiles[0],
+      files: relativeFiles,
+      diff,
+      ...(pr ? { pullRequest: pr } : {}),
+    });
   };
 
   const handleAppInspect = async (req: IncomingMessage, res: ServerResponse) => {
@@ -724,7 +799,15 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       },
     });
     const jobId = randomUUID();
-    jobs.set(jobId, { kind: 'app', job, mainFile: parsed.relativeFile, target, source });
+    jobs.set(jobId, {
+      kind: 'app',
+      job,
+      mainFile: parsed.relativeFile,
+      target,
+      source,
+      name: 'theme',
+      request: 'Whole-app theme',
+    });
     sendJson(res, 200, { jobId });
   };
 
@@ -810,7 +893,15 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       },
     });
     const jobId = randomUUID();
-    jobs.set(jobId, { kind: 'app', job, mainFile: parsed.relativeFile, target, source });
+    jobs.set(jobId, {
+      kind: 'app',
+      job,
+      mainFile: parsed.relativeFile,
+      target,
+      source,
+      name: parsed.name,
+      request: 'Whole-app navigation',
+    });
     sendJson(res, 200, { jobId });
   };
 
@@ -950,11 +1041,19 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       sendJson(res, 422, { error: result.reason });
       return;
     }
+    const prClean = await checkPrClean([usageFile]);
     const content = result.source.endsWith('\n') ? result.source : `${result.source}\n`;
     await writeFile(target, content, 'utf8');
     const diff = await gitDiff(root, usageFile);
     if (diff) console.log(diff);
-    sendJson(res, 200, { file: usageFile, diff });
+    const pr = await recordPr(prClean, {
+      kind: 'delete',
+      component: record.name,
+      request: 'Delete component usages',
+      style: 'Delete',
+      files: [{ relativeFile: usageFile, content }],
+    });
+    sendJson(res, 200, { file: usageFile, diff, ...(pr ? { pullRequest: pr } : {}) });
   };
 
   const handleAdjustKeep = async (req: IncomingMessage, res: ServerResponse) => {
@@ -1039,16 +1138,26 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       }
       finalSource = check.source;
     }
+    const prClean = await checkPrClean([request.relativeFile]);
     const content = finalSource.endsWith('\n') ? finalSource : `${finalSource}\n`;
     await writeFile(target, content, 'utf8');
     const diff = await gitDiff(root, request.relativeFile);
     if (diff) console.log(diff);
     const tokenUsage = keepTokens ? countTokenUsage(finalSource, keepTokens) : undefined;
+    const pr = await recordPr(prClean, {
+      kind: 'adjust',
+      component: request.name,
+      request: `Style edit: ${request.changes.map((change) => describeChange(change)).join('; ')}`,
+      style: 'Style',
+      files: [{ relativeFile: request.relativeFile, content }],
+      ...(tokenUsage ? { tokenUsage } : {}),
+    });
     sendJson(res, 200, {
       file: request.relativeFile,
       diff,
       method,
       ...(tokenUsage ? { tokenUsage } : {}),
+      ...(pr ? { pullRequest: pr } : {}),
     });
   };
 

@@ -66,8 +66,15 @@ describe('runCli', () => {
         tokenFile: '/apps/shop/.swipe-token',
         figmaToken: undefined,
         tokens: undefined,
+        pr: false,
       },
     ]);
+  });
+
+  it('passes pull request mode to the server', () => {
+    const { rt, started } = runtime();
+    expect(runCli(['--pr'], rt)).toBe(0);
+    expect(started[0].pr).toBe(true);
   });
 
   it('passes --tokens or SWIPE_TOKENS to the server', () => {

@@ -32,6 +32,7 @@ Then add the Babel plugin, wrap your app in `SwipeProvider`, and start the serve
 - [Bun](https://bun.sh) 1.4.2 or newer, for the test suite only
 - [Claude Code](https://claude.com/claude-code) CLI (`claude` on your `PATH`)
 - [Nexus](https://ultra-fast-buildathon.fireworks.ai) CLI (`nexus` on your `PATH`) with a Fireworks account
+- Optional: [GitHub CLI](https://cli.github.com) (`gh` on your `PATH`) signed in, for pull request mode
 - Expo Go on the iOS simulator (Expo CLI installs it the first time)
 
 ## Setup from a fresh clone
@@ -170,6 +171,10 @@ Measured pill heights on the iPhone 18 Pro simulator (402×874 pt, percentages o
 | Versions showing | toolbar 60 pt above the 110 pt strip | 6.9% + 12.6% |
 
 Tapping a tool opens it and tapping it again closes it; dragging the pill's handle or background moves it between docks; live changes are kept. The heights above are for the bottom dock; the top dock adds the same rows below the toolbar.
+
+## Pull request mode
+
+For handing a build to a designer: `npx expo-swipe --lan --pr` (or `SWIPE_PR=1`) records every **Keep** as one commit on a session branch `swipe/<date>-<short id>` and collects the session in one pull request against the branch you had checked out, while still writing the change into your working folder so it stays live. Your branch, index and unrelated uncommitted edits are untouched; if a file already had uncommitted edits the commit is skipped and reported. Preflight checks the git repository, remote, branch and `gh` sign-in at start. See [docs/HANDOFF.md](docs/HANDOFF.md) for the full hand-off guide, including how to make a development build for the designer's phone and the limits.
 
 ## Design tokens
 

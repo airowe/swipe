@@ -732,6 +732,7 @@ export function RedesignPanel({
         file: result.file,
         diff: result.diff,
         ...(result.tokenUsage ? { tokenUsage: result.tokenUsage } : {}),
+        ...(result.pullRequest ? { pullRequest: result.pullRequest } : {}),
       });
     } catch (error) {
       commit({ type: 'keepError', error: errorMessage(error, serverUrl) });
@@ -965,6 +966,7 @@ export function RedesignPanel({
         file: result.file,
         diff: result.diff,
         ...(result.tokenUsage ? { tokenUsage: result.tokenUsage } : {}),
+        ...(result.pullRequest ? { pullRequest: result.pullRequest } : {}),
       });
     } catch (error) {
       setAdjustError(errorMessage(error, serverUrl));
@@ -1304,7 +1306,12 @@ export function RedesignPanel({
         fetch,
       );
       setDeleteMode(false);
-      commit({ type: 'keepDone', file: result.file, diff: result.diff });
+      commit({
+        type: 'keepDone',
+        file: result.file,
+        diff: result.diff,
+        ...(result.pullRequest ? { pullRequest: result.pullRequest } : {}),
+      });
     } catch (error) {
       setDeleteError(errorMessage(error, serverUrl));
     } finally {
@@ -2185,6 +2192,17 @@ export function RedesignPanel({
               {preview.kept.tokenUsage.fromTheme} of {preview.kept.tokenUsage.total} values from your theme
             </Text>
           ) : null}
+          {preview.kept.pullRequest ? (
+            <Text
+              style={preview.kept.pullRequest.ok ? styles.keptTokens : styles.keptPullRequestError}
+              numberOfLines={2}
+              testID="kept-pull-request"
+            >
+              {preview.kept.pullRequest.ok
+                ? `Added to pull request #${preview.kept.pullRequest.number}`
+                : preview.kept.pullRequest.error}
+            </Text>
+          ) : null}
           <View style={styles.keptActions}>
             <Pressable
               testID="view-diff"
@@ -2682,6 +2700,11 @@ const styles = StyleSheet.create({
   },
   keptTokens: {
     color: '#A7F3D0',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  keptPullRequestError: {
+    color: '#FCA5A5',
     fontSize: 12,
     fontWeight: '600',
   },

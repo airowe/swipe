@@ -33,6 +33,7 @@ describe('parseCliArgs defaults', () => {
       version: false,
       figmaTokenFile: undefined,
       tokens: undefined,
+      pr: false,
     });
   });
 
@@ -55,6 +56,7 @@ describe('parseCliArgs defaults', () => {
       version: false,
       figmaTokenFile: undefined,
       tokens: undefined,
+      pr: false,
     });
   });
 
@@ -94,6 +96,7 @@ describe('parseCliArgs flags', () => {
       version: false,
       figmaTokenFile: undefined,
       tokens: undefined,
+      pr: false,
     });
   });
 
@@ -131,6 +134,13 @@ describe('parseCliArgs flags', () => {
   it('recognises --help and --version', () => {
     expect(parse(['--help']).help).toBe(true);
     expect(parse(['--version']).version).toBe(true);
+  });
+
+  it('turns on pull request mode with --pr or SWIPE_PR=1', () => {
+    expect(parse([]).pr).toBe(false);
+    expect(parse(['--pr']).pr).toBe(true);
+    expect(parse([], { SWIPE_PR: '1' }).pr).toBe(true);
+    expect(parse([], { SWIPE_PR: '0' }).pr).toBe(false);
   });
 
   it('accepts --tokens and SWIPE_TOKENS, with the flag winning', () => {

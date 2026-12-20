@@ -12,6 +12,7 @@ export type CliOptions = {
   tokenFile: string;
   figmaTokenFile: string | undefined;
   tokens: string | undefined;
+  pr: boolean;
   help: boolean;
   version: boolean;
 };
@@ -34,6 +35,7 @@ Options:
   --pool-size <n>      Number of warm Nexus workers (default: ${DEFAULT_POOL_SIZE}; env SWIPE_POOL_SIZE)
   --figma-token-file <path>  Read the Figma access token from a file (default: FIGMA_TOKEN env)
   --tokens <path>      Design tokens file to use (default: auto-discover; env SWIPE_TOKENS)
+  --pr                 Record every Keep as a commit on a session branch and one pull request (env SWIPE_PR=1)
   --help               Show this help
   --version            Show the version
 `;
@@ -69,6 +71,7 @@ export function parseCliArgs(
   let figmaTokenFile: string | undefined;
   let tokens = envValue(env, 'SWIPE_TOKENS');
   let lan = env.SWIPE_LAN === '1';
+  let pr = env.SWIPE_PR === '1';
   let help = false;
   let version = false;
 
@@ -100,6 +103,10 @@ export function parseCliArgs(
     }
     if (arg === '--lan') {
       lan = true;
+      continue;
+    }
+    if (arg === '--pr') {
+      pr = true;
       continue;
     }
     const name = arg.includes('=') ? arg.slice(0, arg.indexOf('=')) : arg;
@@ -147,6 +154,7 @@ export function parseCliArgs(
       tokenFile: resolve(cwd, tokenFile),
       figmaTokenFile: figmaTokenFile === undefined ? undefined : resolve(cwd, figmaTokenFile),
       tokens: tokens === undefined ? undefined : resolve(cwd, tokens),
+      pr,
       help,
       version,
     },
