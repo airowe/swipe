@@ -4,6 +4,26 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-20
+
+> In `main`; not yet published to npm (latest on npm is 0.3.0).
+
+### Added
+
+- Remote mode: `--remote` (or `SWIPE_REMOTE=1`) keeps the server on `127.0.0.1`, detects and starts a `cloudflared` quick tunnel through one injectable runner, and prints a warning, the public address, a pairing link and a QR code. If `cloudflared` is missing it prints one line and leaves the local server running.
+- Pairing: a single-use, 10-minute pairing code (128-bit, stored hashed) travels in the URL fragment of the app's custom-scheme link; the app exchanges it at `POST /pair/exchange` in a JSON body for the token, never putting the token in a URL. `--pair-scheme` / `SWIPE_PAIR_SCHEME` overrides the scheme read from `app.json`.
+- Client pairing: reads pairing links through `Linking` (initial URL and URL events), stores the server URL and token in a module-level store, shows a small `Paired with Swipe at <host>` confirmation, and uses the paired token for every request.
+- Stopping the server (`SIGINT`/`SIGTERM`) stops the tunnel and closes the server and pool.
+- [SECURITY.md](SECURITY.md) with the threat model and reporting instructions.
+
+### Changed (security hardening, also applies to `--lan`)
+
+- The token (192 bits from a CSPRNG) is compared in constant time; missing and wrong tokens get the same `401` response; the token is printed once at startup and never logged.
+- Failed token attempts are rate limited per client address with a brief lockout (`429` and `Retry-After`); pairing exchanges are rate limited too.
+- Every request path is validated against the app root after resolving symlinks (realpath), including re-validation at keep time; traversal and symlink escapes are rejected on every route.
+- Request body caps (JSON 8 MB, pairing 4 KB, audio 10 MB, images 4 MB) return `413`, and request text, history, versions, base source and adjust changes are length-capped.
+- `GET /healthz` is the only unauthenticated status check and returns `{"ok":true}`; `GET /health` still requires the token.
+
 ## [0.3.0] - 2026-12-20
 
 > In `main`; not yet published to npm (latest on npm is 0.2.1).
