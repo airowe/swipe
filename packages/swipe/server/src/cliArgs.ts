@@ -13,6 +13,8 @@ export type CliOptions = {
   figmaTokenFile: string | undefined;
   tokens: string | undefined;
   pr: boolean;
+  remote: boolean;
+  pairScheme: string | undefined;
   help: boolean;
   version: boolean;
 };
@@ -36,6 +38,8 @@ Options:
   --figma-token-file <path>  Read the Figma access token from a file (default: FIGMA_TOKEN env)
   --tokens <path>      Design tokens file to use (default: auto-discover; env SWIPE_TOKENS)
   --pr                 Record every Keep as a commit on a session branch and one pull request (env SWIPE_PR=1)
+  --remote             Expose the server through a cloudflared tunnel with pairing (env SWIPE_REMOTE=1)
+  --pair-scheme <name> App URL scheme used in the pairing link (default: expo.scheme in app.json; env SWIPE_PAIR_SCHEME)
   --help               Show this help
   --version            Show the version
 `;
@@ -72,6 +76,8 @@ export function parseCliArgs(
   let tokens = envValue(env, 'SWIPE_TOKENS');
   let lan = env.SWIPE_LAN === '1';
   let pr = env.SWIPE_PR === '1';
+  let remote = env.SWIPE_REMOTE === '1';
+  let pairScheme = envValue(env, 'SWIPE_PAIR_SCHEME');
   let help = false;
   let version = false;
 
@@ -109,6 +115,10 @@ export function parseCliArgs(
       pr = true;
       continue;
     }
+    if (arg === '--remote') {
+      remote = true;
+      continue;
+    }
     const name = arg.includes('=') ? arg.slice(0, arg.indexOf('=')) : arg;
     if (
       name === '--root' ||
@@ -116,7 +126,8 @@ export function parseCliArgs(
       name === '--token-file' ||
       name === '--pool-size' ||
       name === '--figma-token-file' ||
-      name === '--tokens'
+      name === '--tokens' ||
+      name === '--pair-scheme'
     ) {
       const taken = takeValue(name, i, flagValue(argv, i).inline);
       if ('error' in taken) return { ok: false, error: taken.error };
@@ -126,6 +137,7 @@ export function parseCliArgs(
       else if (name === '--token-file') tokenFile = taken.value;
       else if (name === '--figma-token-file') figmaTokenFile = taken.value;
       else if (name === '--tokens') tokens = taken.value;
+      else if (name === '--pair-scheme') pairScheme = taken.value;
       else poolText = taken.value;
       continue;
     }
@@ -155,6 +167,8 @@ export function parseCliArgs(
       figmaTokenFile: figmaTokenFile === undefined ? undefined : resolve(cwd, figmaTokenFile),
       tokens: tokens === undefined ? undefined : resolve(cwd, tokens),
       pr,
+      remote,
+      pairScheme,
       help,
       version,
     },

@@ -66,6 +66,8 @@ export function runCli(argv: readonly string[], runtime: CliRuntime): number {
     figmaToken,
     tokens: parsed.options.tokens,
     pr: parsed.options.pr,
+    remote: parsed.options.remote,
+    pairScheme: parsed.options.pairScheme,
   });
   return 0;
 }

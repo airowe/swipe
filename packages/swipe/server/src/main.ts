@@ -1,10 +1,19 @@
-import { randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { createNexusPool } from './nexus';
 import { createSwipeServer } from './server';
 import { parseCliArgs } from './cliArgs';
 import { preflightPullRequest, type Runner } from './prMode';
+import { createPairingStore, readPairScheme } from './pairing';
+import { generateToken } from './security';
+import {
+  createCloudflaredRunner,
+  formatRemoteStartup,
+  runShutdown,
+  startRemoteTunnel,
+  type TunnelProcess,
+  type TunnelRunner,
+} from './remote';
 
 export type StartServerOptions = {
   root: string;
@@ -16,6 +25,10 @@ export type StartServerOptions = {
   tokens?: string;
   pr?: boolean;
   prRunner?: Runner;
+  remote?: boolean;
+  pairScheme?: string;
+  tunnelRunner?: TunnelRunner;
+  tunnelTimeoutMs?: number;
 };
 
 function lanAddresses(): string[] {
@@ -41,8 +54,11 @@ export async function startServer(options: StartServerOptions): Promise<void> {
       console.log(`[swipe] pull request mode is off: ${pullRequest.reason}`);
     }
   }
-  const token = lan ? randomBytes(24).toString('hex') : undefined;
+  const needsToken = lan || options.remote === true;
+  const token = needsToken ? generateToken() : undefined;
   if (token) writeFileSync(tokenFile, `${token}\n`, 'utf8');
+  const pairing = options.remote ? createPairingStore() : undefined;
+  const pairingCode = pairing ? pairing.createCode() : undefined;
 
   const pool = createNexusPool({
     cwd: root,
@@ -57,8 +73,10 @@ export async function startServer(options: StartServerOptions): Promise<void> {
     figmaToken: options.figmaToken,
     tokensPath: options.tokens,
     ...(pullRequest?.ok ? { pullRequest: pullRequest.manager } : {}),
+    ...(pairing ? { pairing } : {}),
   });
 
+  let tunnel: TunnelProcess | null = null;
   const host = lan ? '0.0.0.0' : '127.0.0.1';
   server.listen(port, host, () => {
     console.log(`Swipe server listening on http://${host}:${port} (root: ${root})`);
@@ -66,12 +84,42 @@ export async function startServer(options: StartServerOptions): Promise<void> {
       console.log(`LAN mode: token written to ${tokenFile}`);
       for (const address of lanAddresses()) console.log(`  reachable at http://${address}:${port}`);
     }
+    if (token) console.log(`[swipe] token: ${token}`);
     void pool.ready().then(() => console.log(`Nexus pool ready (${poolSize} workers)`));
+    if (options.remote && token && pairingCode) {
+      void (async () => {
+        const started = await startRemoteTunnel({
+          port,
+          runner: options.tunnelRunner ?? createCloudflaredRunner(),
+          ...(options.tunnelTimeoutMs !== undefined ? { timeoutMs: options.tunnelTimeoutMs } : {}),
+        });
+        if (!started.ok) {
+          if (started.reason === 'missing-tool') {
+            console.log(
+              "[swipe] remote mode is off: cloudflared is not installed. Install it with 'brew install cloudflared' and start again.",
+            );
+          } else {
+            console.log(`[swipe] remote mode is off: could not start the cloudflared tunnel (${started.reason}).`);
+          }
+          return;
+        }
+        tunnel = { stop: started.stop, exited: Promise.resolve(null) };
+        const scheme = (await readPairScheme(root, options.pairScheme)) ?? 'expo-swipe';
+        console.log(formatRemoteStartup({ url: started.url, scheme, code: pairingCode }));
+      })();
+    }
   });
 
+  let shuttingDown = false;
   const shutdown = () => {
-    pool.close();
-    server.close(() => process.exit(0));
+    if (shuttingDown) return;
+    shuttingDown = true;
+    void runShutdown({
+      tunnel,
+      closePool: () => pool.close(),
+      closeServer: (done) => server.close(done),
+      exit: (code) => process.exit(code),
+    });
   };
 
   process.on('SIGINT', shutdown);

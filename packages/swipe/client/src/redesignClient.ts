@@ -1,3 +1,5 @@
+import { getPairing } from './pairing';
+
 export type VersionPayload = {
   index: number;
   code: string;
@@ -87,6 +89,8 @@ export async function fetchSwipeToken(
   metroOrigin: string | null,
   fetchFn: typeof fetch = fetch,
 ): Promise<string | null> {
+  const paired = getPairing();
+  if (paired) return paired.token;
   if (!metroOrigin) return null;
   try {
     const response = await fetchFn(`${metroOrigin}/swipe-token`);
