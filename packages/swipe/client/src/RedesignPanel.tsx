@@ -51,14 +51,17 @@ import {
 import { initialPillState, pillReducer, type PillTool } from './pillState';
 import {
   arbitratePillGesture,
+  clampBubbleY,
   dispatchMenu,
   pillContentOrder,
   pillTopForDock,
   resolveDock,
+  resolveHorizontalSwipe,
   type ChromeInfo,
   type DragAxis,
 } from './menuState';
-import { topSafeInset, useMenuState, useReduceMotion } from './menuHooks';
+import { menuInsets, topSafeInset, useMenuState, useReduceMotion } from './menuHooks';
+import { BUBBLE_SIZE } from './MenuBubble';
 import { RESIZE_DIRS, resizeFromDrag, resizeHandlePoint, type ResizeDir } from './resizeHandles';
 import { childIndexAt, evenChildBands, insertionLineY, reorderTargetIndex } from './reorderDrag';
 import {
@@ -1031,10 +1034,35 @@ export function RedesignPanel({
         }
         return;
       }
-      springPill(pillX, 0);
+      const current = menuRef.current;
+      const height = pillHeightRef.current || 64;
+      const intent = resolveHorizontalSwipe({ dx, vx, width: Dimensions.get('window').width });
+      if (intent.kind === 'none') {
+        springPill(pillX, 0);
+        return;
+      }
+      const centerY = clampBubbleY(
+        pillHeightAt(current.dock) + height / 2,
+        Dimensions.get('window').height,
+        menuInsets(),
+        BUBBLE_SIZE,
+      );
+      pillX.setValue(0);
+      dispatchMenu({ type: 'collapse', side: intent.side, bubbleY: centerY });
     },
     [pillHeightAt, springPill, pillX, pillY],
   );
+  const collapseMenu = useCallback(() => {
+    const current = menuRef.current;
+    const height = pillHeightRef.current || 64;
+    const centerY = clampBubbleY(
+      pillHeightAt(current.dock) + height / 2,
+      Dimensions.get('window').height,
+      menuInsets(),
+      BUBBLE_SIZE,
+    );
+    dispatchMenu({ type: 'collapse', side: current.side, bubbleY: centerY });
+  }, [pillHeightAt]);
   const pillPan = useMemo(
     () =>
       PanResponder.create({
@@ -1777,6 +1805,15 @@ export function RedesignPanel({
           <Icon name="dock-bottom" size={20} color="#FFFFFF" />
         </Pressable>
         <Pressable
+          testID="more-collapse"
+          accessibilityRole="button"
+          accessibilityLabel="Collapse menu"
+          style={styles.iconButton}
+          onPress={collapseMenu}
+        >
+          <Icon name="collapse" size={20} color="#FFFFFF" />
+        </Pressable>
+        <Pressable
           testID="swipe-toggle"
           accessibilityRole="button"
           accessibilityLabel="Swipe on"
@@ -1852,6 +1889,7 @@ export function RedesignPanel({
       !versionsActive &&
       !deleteMode &&
       activeTool !== 'Ask' &&
+      menu.mode === 'pill' &&
       adjustModel?.spacingSupported
         ? resizePans.map(({ dir, pan }) => {
             const point = resizeHandlePoint(dir, frame);
@@ -1881,6 +1919,7 @@ export function RedesignPanel({
       !versionsActive &&
       !deleteMode &&
       activeTool !== 'Ask' &&
+      menu.mode === 'pill' &&
       reorderChildren.length >= 2 ? (
         <View
           testID="reorder-surface"
@@ -1907,7 +1946,7 @@ export function RedesignPanel({
         ) : null;
       })() : null}
 
-      {deleteMode && !kept ? (
+      {deleteMode && !kept && menu.mode === 'pill' ? (
         <View
           pointerEvents="none"
           testID="delete-ghost"
