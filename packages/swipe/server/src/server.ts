@@ -40,6 +40,8 @@ import {
   type LinkScreenshotResult,
 } from './linkScreenshot';
 import type { PullRequestManager, PullRequestOutcome } from './prMode';
+import type { PairingStore } from './pairing';
+import { RateLimiter, clientAddress, constantTimeEqual, resolveInsideRoot } from './security';
 import {
   buildTokenContext,
   countTokenUsage,
@@ -74,12 +76,26 @@ export type SwipeServerOptions = {
   tokens?: TokenModel;
   tokensPath?: string;
   pullRequest?: PullRequestManager;
+  pairing?: PairingStore;
+  authLimiter?: RateLimiter;
+  pairLimiter?: RateLimiter;
 };
 
 const DEFAULT_POLL_TIMEOUT_MS = 15_000;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_REFERENCE_NOTES_CHARS = 8000;
+const MAX_COMPLAINT_CHARS = 4000;
+const MAX_HISTORY_ENTRIES = 50;
+const MAX_HISTORY_TEXT_CHARS = 4000;
+const MAX_SOURCE_CHARS = 512 * 1024;
+const MAX_VERSIONS = 20;
+const MAX_ADJUST_CHANGES = 200;
+const MAX_RELATIVE_FILE_CHARS = 500;
+const MAX_NAME_CHARS = 200;
+const MAX_SIGNATURE_CHARS = 2000;
+const MAX_ALLOWED_IMPORTS = 200;
+const MAX_PAIR_BODY_BYTES = 4096;
 const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 const AUDIO_TYPES: Record<string, AudioFormat> = {
@@ -174,7 +190,7 @@ async function gitDiff(root: string, relativeFiles: string | string[]): Promise<
 async function captureBaseSources(root: string, files: CandidateFile[]): Promise<CandidateFileBase[]> {
   const result: CandidateFileBase[] = [];
   for (const file of files) {
-    const target = resolveInsideRoot(root, file.relativeFile);
+    const target = await resolveInsideRoot(root, file.relativeFile);
     let baseSource: string | null = null;
     if (target) {
       try {
@@ -192,6 +208,7 @@ function parseAppThemeRequest(body: unknown): { relativeFile: string } | string 
   if (typeof body !== 'object' || body === null) return 'body must be a JSON object';
   const record = body as Record<string, unknown>;
   if (typeof record.relativeFile !== 'string' || !record.relativeFile) return 'relativeFile must be a string';
+  if (record.relativeFile.length > MAX_RELATIVE_FILE_CHARS) return 'relativeFile is too long';
   return { relativeFile: record.relativeFile };
 }
 
@@ -203,8 +220,14 @@ function parseAppNavigationRequest(body: unknown): {
   if (typeof body !== 'object' || body === null) return 'body must be a JSON object';
   const record = body as Record<string, unknown>;
   if (typeof record.relativeFile !== 'string' || !record.relativeFile) return 'relativeFile must be a string';
+  if (record.relativeFile.length > MAX_RELATIVE_FILE_CHARS) return 'relativeFile is too long';
   if (typeof record.name !== 'string' || !record.name) return 'name must be a string';
-  if (!Array.isArray(record.allowedImports) || !record.allowedImports.every((item) => typeof item === 'string')) {
+  if (record.name.length > MAX_NAME_CHARS) return 'name is too long';
+  if (
+    !Array.isArray(record.allowedImports) ||
+    record.allowedImports.length > MAX_ALLOWED_IMPORTS ||
+    !record.allowedImports.every((item) => typeof item === 'string' && item.length <= MAX_RELATIVE_FILE_CHARS)
+  ) {
     return 'allowedImports must contain strings';
   }
   return {
@@ -227,22 +250,28 @@ function parseAdjustInspect(body: unknown): { relativeFile: string; name: string
   if (typeof body !== 'object' || body === null) return 'body must be a JSON object';
   const record = body as Record<string, unknown>;
   if (typeof record.relativeFile !== 'string' || !record.relativeFile) return 'relativeFile must be a string';
+  if (record.relativeFile.length > MAX_RELATIVE_FILE_CHARS) return 'relativeFile is too long';
   if (typeof record.name !== 'string' || !record.name) return 'name must be a string';
+  if (record.name.length > MAX_NAME_CHARS) return 'name is too long';
   return { relativeFile: record.relativeFile, name: record.name };
 }
 
 function parseAdjustChanges(value: unknown): AdjustChange[] | string {
   if (!Array.isArray(value)) return 'changes must be an array';
+  if (value.length > MAX_ADJUST_CHANGES) return `changes is too long (max ${MAX_ADJUST_CHANGES})`;
   const changes: AdjustChange[] = [];
   for (const entry of value) {
     if (typeof entry !== 'object' || entry === null) return 'changes entries must be objects';
     const record = entry as Record<string, unknown>;
     if (record.kind === 'style') {
       if (typeof record.styleName !== 'string' || !record.styleName) return 'styleName must be a string';
+      if (record.styleName.length > MAX_NAME_CHARS) return 'styleName is too long';
       if (typeof record.property !== 'string' || !record.property) return 'property must be a string';
+      if (record.property.length > MAX_NAME_CHARS) return 'property is too long';
       if (typeof record.value !== 'string' && typeof record.value !== 'number') {
         return 'value must be a string or number';
       }
+      if (typeof record.value === 'string' && record.value.length > 1000) return 'value is too long';
       changes.push({
         kind: 'style',
         styleName: record.styleName,
@@ -256,6 +285,7 @@ function parseAdjustChanges(value: unknown): AdjustChange[] | string {
       ) {
         return 'order must be an array of integers';
       }
+      if (record.order.length > 1000) return 'order is too long';
       changes.push({ kind: 'reorder', order: record.order as number[] });
     } else {
       return 'change kind must be style or reorder';
@@ -268,15 +298,25 @@ function parseAdjustRequest(body: unknown): AdjustBaseRequest | string {
   if (typeof body !== 'object' || body === null) return 'body must be a JSON object';
   const record = body as Record<string, unknown>;
   if (typeof record.relativeFile !== 'string' || !record.relativeFile) return 'relativeFile must be a string';
+  if (record.relativeFile.length > MAX_RELATIVE_FILE_CHARS) return 'relativeFile is too long';
   if (typeof record.name !== 'string' || !record.name) return 'name must be a string';
+  if (record.name.length > MAX_NAME_CHARS) return 'name is too long';
   if (typeof record.signature !== 'string') return 'signature must be a string';
-  if (!Array.isArray(record.allowedImports) || !record.allowedImports.every((item) => typeof item === 'string')) {
+  if (record.signature.length > MAX_SIGNATURE_CHARS) return 'signature is too long';
+  if (
+    !Array.isArray(record.allowedImports) ||
+    record.allowedImports.length > MAX_ALLOWED_IMPORTS ||
+    !record.allowedImports.every((item) => typeof item === 'string' && item.length <= MAX_RELATIVE_FILE_CHARS)
+  ) {
     return 'allowedImports must contain strings';
   }
   const changes = parseAdjustChanges(record.changes);
   if (typeof changes === 'string') return changes;
   if (record.baseSource !== undefined && typeof record.baseSource !== 'string') {
     return 'baseSource must be a string';
+  }
+  if (typeof record.baseSource === 'string' && record.baseSource.length > MAX_SOURCE_CHARS) {
+    return `baseSource is too long (max ${MAX_SOURCE_CHARS} characters)`;
   }
   return {
     relativeFile: record.relativeFile,
@@ -292,6 +332,7 @@ function parseKeepRequest(body: unknown): { jobId: string; versionIndex: number 
   if (typeof body !== 'object' || body === null) return 'body must be a JSON object';
   const record = body as Record<string, unknown>;
   if (typeof record.jobId !== 'string' || !record.jobId) return 'jobId must be a string';
+  if (record.jobId.length > 200) return 'jobId is too long';
   if (typeof record.versionIndex !== 'number' || !Number.isInteger(record.versionIndex)) {
     return 'versionIndex must be an integer';
   }
@@ -322,16 +363,35 @@ async function readRawBody(req: IncomingMessage, limit: number): Promise<Buffer>
   return Buffer.concat(chunks);
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+async function readJsonBody(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buffer.length;
-    if (size > MAX_BODY_BYTES) throw new Error('request body too large');
+    if (size > limit) throw new BodyTooLargeError('request body too large');
     chunks.push(buffer);
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+type JsonReadResult = { ok: true; body: unknown } | { ok: false };
+
+async function readJsonRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  limit = MAX_BODY_BYTES,
+): Promise<JsonReadResult> {
+  try {
+    return { ok: true, body: await readJsonBody(req, limit) };
+  } catch (error) {
+    if (error instanceof BodyTooLargeError) {
+      sendJson(res, 413, { error: 'request body too large' });
+    } else {
+      sendJson(res, 400, { error: `invalid JSON: ${(error as Error).message}` });
+    }
+    return { ok: false };
+  }
 }
 
 function parseRequest(body: unknown): RedesignRequest | string {
@@ -342,12 +402,31 @@ function parseRequest(body: unknown): RedesignRequest | string {
     if (typeof record[key] !== 'string') return `${key} must be a string`;
   }
   if (!record.complaint || !(record.complaint as string).trim()) return 'complaint is required';
+  const limits: Record<(typeof strings)[number], number> = {
+    componentId: MAX_RELATIVE_FILE_CHARS,
+    relativeFile: MAX_RELATIVE_FILE_CHARS,
+    name: MAX_NAME_CHARS,
+    signature: MAX_SIGNATURE_CHARS,
+    complaint: MAX_COMPLAINT_CHARS,
+  };
+  for (const key of strings) {
+    const limit = limits[key];
+    if ((record[key] as string).length > limit) {
+      return `${key} is too long (max ${limit} characters)`;
+    }
+  }
   if (!Array.isArray(record.allowedImports)) return 'allowedImports must be an array';
-  if (!record.allowedImports.every((item) => typeof item === 'string')) {
+  if (record.allowedImports.length > MAX_ALLOWED_IMPORTS) {
+    return `allowedImports is too long (max ${MAX_ALLOWED_IMPORTS})`;
+  }
+  if (!record.allowedImports.every((item) => typeof item === 'string' && item.length <= MAX_RELATIVE_FILE_CHARS)) {
     return 'allowedImports must contain strings';
   }
   if (record.baseSource !== undefined && typeof record.baseSource !== 'string') {
     return 'baseSource must be a string';
+  }
+  if (typeof record.baseSource === 'string' && record.baseSource.length > MAX_SOURCE_CHARS) {
+    return `baseSource is too long (max ${MAX_SOURCE_CHARS} characters)`;
   }
   const history = parseHistory(record.history);
   if (typeof history === 'string') return history;
@@ -385,12 +464,18 @@ function parseRequest(body: unknown): RedesignRequest | string {
 function parseHistory(value: unknown): NonNullable<RedesignRequest['history']> | string {
   if (value === undefined) return [];
   if (!Array.isArray(value)) return 'history must be an array';
+  if (value.length > MAX_HISTORY_ENTRIES) {
+    return `history is too long (max ${MAX_HISTORY_ENTRIES} entries)`;
+  }
   const entries: Array<{ role: 'user' | 'assistant'; text: string }> = [];
   for (const entry of value) {
     if (typeof entry !== 'object' || entry === null) return 'history entries must be objects';
     const record = entry as Record<string, unknown>;
     if (record.role !== 'user' && record.role !== 'assistant') return 'history role must be user or assistant';
     if (typeof record.text !== 'string') return 'history text must be a string';
+    if (record.text.length > MAX_HISTORY_TEXT_CHARS) {
+      return `history text is too long (max ${MAX_HISTORY_TEXT_CHARS} characters)`;
+    }
     entries.push({ role: record.role, text: record.text });
   }
   return entries;
@@ -399,6 +484,7 @@ function parseHistory(value: unknown): NonNullable<RedesignRequest['history']> |
 function parseVersions(value: unknown): NonNullable<RedesignRequest['versions']> | string {
   if (value === undefined) return [];
   if (!Array.isArray(value)) return 'versions must be an array';
+  if (value.length > MAX_VERSIONS) return `versions is too long (max ${MAX_VERSIONS})`;
   const entries: Array<{ direction: string; source: string }> = [];
   for (const entry of value) {
     if (typeof entry !== 'object' || entry === null) return 'versions entries must be objects';
@@ -406,6 +492,8 @@ function parseVersions(value: unknown): NonNullable<RedesignRequest['versions']>
     if (typeof record.direction !== 'string' || typeof record.source !== 'string') {
       return 'versions need direction and source strings';
     }
+    if (record.direction.length > MAX_NAME_CHARS) return 'version direction is too long';
+    if (record.source.length > MAX_SOURCE_CHARS) return `version source is too long (max ${MAX_SOURCE_CHARS} characters)`;
     entries.push({ direction: record.direction, source: record.source });
   }
   return entries;
@@ -419,20 +507,13 @@ function parseImage(value: unknown): NexusImage | null | string {
   if (typeof record.mimeType !== 'string' || !ALLOWED_IMAGE_TYPES.has(record.mimeType)) {
     return `image type must be one of ${Array.from(ALLOWED_IMAGE_TYPES).join(', ')}`;
   }
+  if (record.base64.length > Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 8) {
+    return 'image too large (max 4 MB after downscaling)';
+  }
   if (Buffer.byteLength(record.base64, 'base64') > MAX_IMAGE_BYTES) {
     return 'image too large (max 4 MB after downscaling)';
   }
   return { base64: record.base64, mimeType: record.mimeType };
-}
-
-function resolveInsideRoot(root: string, relativeFile: string): string | null {
-  if (isAbsolute(relativeFile)) return null;
-  const target = resolve(root, relativeFile);
-  const rel = relative(root, target);
-  if (!rel || rel.startsWith('..') || isAbsolute(rel) || rel.split(sep).includes('node_modules')) {
-    return null;
-  }
-  return target;
 }
 
 export function createSwipeServer(options: SwipeServerOptions): Server {
@@ -506,19 +587,15 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   };
 
   const handleRedesign = async (req: IncomingMessage, res: ServerResponse) => {
-    let body: unknown;
-    try {
-      body = await readJsonBody(req);
-    } catch (error) {
-      sendJson(res, 400, { error: `invalid JSON: ${(error as Error).message}` });
-      return;
-    }
+    const read = await readJsonRequest(req, res);
+    if (!read.ok) return;
+    const body = read.body;
     const request = parseRequest(body);
     if (typeof request === 'string') {
       sendJson(res, 400, { error: request });
       return;
     }
-    const target = resolveInsideRoot(root, request.relativeFile);
+    const target = await resolveInsideRoot(root, request.relativeFile);
     if (!target) {
       sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
       return;
@@ -560,13 +637,9 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   };
 
   const handleKeep = async (req: IncomingMessage, res: ServerResponse) => {
-    let body: unknown;
-    try {
-      body = await readJsonBody(req);
-    } catch (error) {
-      sendJson(res, 400, { error: `invalid JSON: ${(error as Error).message}` });
-      return;
-    }
+    const read = await readJsonRequest(req, res);
+    if (!read.ok) return;
+    const body = read.body;
     const parsed = parseKeepRequest(body);
     if (typeof parsed === 'string') {
       sendJson(res, 400, { error: parsed });
@@ -589,6 +662,11 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       return;
     }
     if (entry.kind === 'component') {
+      const safeTarget = await resolveInsideRoot(root, entry.request.relativeFile);
+      if (!safeTarget || safeTarget !== entry.target) {
+        sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
+        return;
+      }
       const current = await readFile(entry.target, 'utf8');
       if (current !== entry.source) {
         sendJson(res, 409, {
@@ -644,7 +722,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         : [{ relativeFile: entry.mainFile, source: version.source, baseSource: entry.source }];
     const targets: Array<{ relativeFile: string; source: string; baseSource: string | null; target: string }> = [];
     for (const file of files) {
-      const target = resolveInsideRoot(root, file.relativeFile);
+      const target = await resolveInsideRoot(root, file.relativeFile);
       if (!target) {
         sendJson(res, 400, { error: `candidate file must be inside the project root: ${file.relativeFile}` });
         return;
@@ -716,12 +794,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   };
 
   const handleAppInspect = async (req: IncomingMessage, res: ServerResponse) => {
-    try {
-      await readJsonBody(req);
-    } catch (error) {
-      sendJson(res, 400, { error: `invalid JSON: ${(error as Error).message}` });
-      return;
-    }
+    if (!(await readJsonRequest(req, res)).ok) return;
     const files = await inspectAppFiles(root);
     sendJson(res, 200, {
       theme: files.theme ? { relativeFile: files.theme.relativeFile } : null,
@@ -730,19 +803,15 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   };
 
   const handleAppTheme = async (req: IncomingMessage, res: ServerResponse) => {
-    let body: unknown;
-    try {
-      body = await readJsonBody(req);
-    } catch (error) {
-      sendJson(res, 400, { error: `invalid JSON: ${(error as Error).message}` });
-      return;
-    }
+    const read = await readJsonRequest(req, res);
+    if (!read.ok) return;
+    const body = read.body;
     const parsed = parseAppThemeRequest(body);
     if (typeof parsed === 'string') {
       sendJson(res, 400, { error: parsed });
       return;
     }
-    const target = resolveInsideRoot(root, parsed.relativeFile);
+    const target = await resolveInsideRoot(root, parsed.relativeFile);
     if (!target) {
       sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
       return;
@@ -768,7 +837,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         const files = parseCandidateFiles(reply, parsed.relativeFile);
         if (typeof files === 'string') return fail(files);
         for (const file of files) {
-          if (!resolveInsideRoot(root, file.relativeFile)) {
+          if (!(await resolveInsideRoot(root, file.relativeFile))) {
             return fail(`file must be inside the project root: ${file.relativeFile}`);
           }
         }
@@ -812,19 +881,15 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   };
 
   const handleAppNavigation = async (req: IncomingMessage, res: ServerResponse) => {
-    let body: unknown;
-    try {
-      body = await readJsonBody(req);
-    } catch (error) {
-      sendJson(res, 400, { error: `invalid JSON: ${(error as Error).message}` });
-      return;
-    }
+    const read = await readJsonRequest(req, res);
+    if (!read.ok) return;
+    const body = read.body;
     const parsed = parseAppNavigationRequest(body);
     if (typeof parsed === 'string') {
       sendJson(res, 400, { error: parsed });
       return;
     }
-    const target = resolveInsideRoot(root, parsed.relativeFile);
+    const target = await resolveInsideRoot(root, parsed.relativeFile);
     if (!target) {
       sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
       return;
@@ -858,7 +923,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         const files = parseCandidateFiles(reply, parsed.relativeFile);
         if (typeof files === 'string') return fail(files);
         for (const file of files) {
-          if (!resolveInsideRoot(root, file.relativeFile)) {
+          if (!(await resolveInsideRoot(root, file.relativeFile))) {
             return fail(`file must be inside the project root: ${file.relativeFile}`);
           }
         }
@@ -906,19 +971,15 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   };
 
   const handleAdjustInspect = async (req: IncomingMessage, res: ServerResponse) => {
-    let body: unknown;
-    try {
-      body = await readJsonBody(req);
-    } catch (error) {
-      sendJson(res, 400, { error: `invalid JSON: ${(error as Error).message}` });
-      return;
-    }
+    const read = await readJsonRequest(req, res);
+    if (!read.ok) return;
+    const body = read.body;
     const parsed = parseAdjustInspect(body);
     if (typeof parsed === 'string') {
       sendJson(res, 400, { error: parsed });
       return;
     }
-    const target = resolveInsideRoot(root, parsed.relativeFile);
+    const target = await resolveInsideRoot(root, parsed.relativeFile);
     if (!target) {
       sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
       return;
@@ -937,19 +998,15 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   };
 
   const handleAdjustPreview = async (req: IncomingMessage, res: ServerResponse) => {
-    let body: unknown;
-    try {
-      body = await readJsonBody(req);
-    } catch (error) {
-      sendJson(res, 400, { error: `invalid JSON: ${(error as Error).message}` });
-      return;
-    }
+    const read = await readJsonRequest(req, res);
+    if (!read.ok) return;
+    const body = read.body;
     const request = parseAdjustRequest(body);
     if (typeof request === 'string') {
       sendJson(res, 400, { error: request });
       return;
     }
-    const target = resolveInsideRoot(root, request.relativeFile);
+    const target = await resolveInsideRoot(root, request.relativeFile);
     if (!target) {
       sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
       return;
@@ -1003,19 +1060,15 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   };
 
   const handleDelete = async (req: IncomingMessage, res: ServerResponse) => {
-    let body: unknown;
-    try {
-      body = await readJsonBody(req);
-    } catch (error) {
-      sendJson(res, 400, { error: `invalid JSON: ${(error as Error).message}` });
-      return;
-    }
+    const read = await readJsonRequest(req, res);
+    if (!read.ok) return;
+    const body = read.body;
     const record = (body ?? {}) as { relativeFile?: unknown; name?: unknown };
     if (typeof record.relativeFile !== 'string' || typeof record.name !== 'string') {
       sendJson(res, 400, { error: 'relativeFile and name are required' });
       return;
     }
-    if (!resolveInsideRoot(root, record.relativeFile)) {
+    if (!(await resolveInsideRoot(root, record.relativeFile))) {
       sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
       return;
     }
@@ -1024,7 +1077,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       sendJson(res, 422, { error: `No parent file renders <${record.name}>.` });
       return;
     }
-    const target = resolveInsideRoot(root, usageFile);
+    const target = await resolveInsideRoot(root, usageFile);
     if (!target) {
       sendJson(res, 400, { error: 'usage file must be inside the project root' });
       return;
@@ -1057,19 +1110,15 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   };
 
   const handleAdjustKeep = async (req: IncomingMessage, res: ServerResponse) => {
-    let body: unknown;
-    try {
-      body = await readJsonBody(req);
-    } catch (error) {
-      sendJson(res, 400, { error: `invalid JSON: ${(error as Error).message}` });
-      return;
-    }
+    const read = await readJsonRequest(req, res);
+    if (!read.ok) return;
+    const body = read.body;
     const request = parseAdjustRequest(body);
     if (typeof request === 'string') {
       sendJson(res, 400, { error: request });
       return;
     }
-    const target = resolveInsideRoot(root, request.relativeFile);
+    const target = await resolveInsideRoot(root, request.relativeFile);
     if (!target) {
       sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
       return;
@@ -1203,13 +1252,9 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   };
 
   const handleScreenshot = async (req: IncomingMessage, res: ServerResponse) => {
-    let body: unknown;
-    try {
-      body = await readJsonBody(req);
-    } catch (error) {
-      sendJson(res, 400, { error: `invalid JSON: ${(error as Error).message}` });
-      return;
-    }
+    const read = await readJsonRequest(req, res);
+    if (!read.ok) return;
+    const body = read.body;
     if (typeof body !== 'object' || body === null) {
       sendJson(res, 400, { error: 'body must be a JSON object' });
       return;
@@ -1272,14 +1317,56 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     sendJson(res, 200, { ...snapshot, versions: snapshot.versions.slice(since) });
   };
 
+  const authLimiter = options.authLimiter ?? new RateLimiter();
+  const pairLimiter = options.pairLimiter ?? new RateLimiter();
+  const token = options.token;
+
   return createServer((req, res) => {
     void (async () => {
       try {
-        if (options.token && req.headers['x-swipe-token'] !== options.token) {
-          sendJson(res, 401, { error: 'unauthorized: missing or invalid token' });
+        const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+        if (req.method === 'GET' && url.pathname === '/healthz') {
+          sendJson(res, 200, { ok: true });
           return;
         }
-        const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+        const address = clientAddress(req.headers, req.socket.remoteAddress);
+        if (req.method === 'POST' && url.pathname === '/pair/exchange' && options.pairing && token) {
+          const limit = pairLimiter.check(address);
+          if (!limit.allowed) {
+            res.setHeader('retry-after', String(Math.ceil(limit.retryAfterMs / 1000)));
+            sendJson(res, 429, { error: 'too many failed attempts' });
+            return;
+          }
+          const read = await readJsonRequest(req, res, MAX_PAIR_BODY_BYTES);
+          if (!read.ok) return;
+          const record = read.body as { code?: unknown } | null;
+          const code = record && typeof record.code === 'string' ? record.code : '';
+          if (!code || !options.pairing.redeem(code)) {
+            pairLimiter.fail(address);
+            sendJson(res, 401, { error: 'pairing code is invalid or expired' });
+            return;
+          }
+          pairLimiter.reset(address);
+          log('[swipe] paired a device');
+          sendJson(res, 200, { token });
+          return;
+        }
+        if (token) {
+          const limit = authLimiter.check(address);
+          if (!limit.allowed) {
+            res.setHeader('retry-after', String(Math.ceil(limit.retryAfterMs / 1000)));
+            sendJson(res, 429, { error: 'too many failed attempts' });
+            return;
+          }
+          const header = req.headers['x-swipe-token'];
+          const provided = Array.isArray(header) ? header[0] : header;
+          if (!constantTimeEqual(token, provided)) {
+            authLimiter.fail(address);
+            sendJson(res, 401, { error: 'unauthorized' });
+            return;
+          }
+          authLimiter.reset(address);
+        }
         if (req.method === 'GET' && url.pathname === '/health') {
           const { warm, total } = poolStatus();
           sendJson(res, 200, { ok: true, ready: total === 0 || warm >= total, warm, total });

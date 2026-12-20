@@ -4,7 +4,7 @@
 
 Swipe is a development tool. It runs next to your app on your Mac, edits your source files when you tap **Keep**, and is not meant to ship in a release build.
 
-> **Releases.** `expo-swipe` 0.2.1 is on npm; 0.3.0 (pull request mode) is on `main` and is not yet published to npm. See the [changelog](../CHANGELOG.md) and [GitHub releases](https://github.com/airowe/swipe/releases).
+> **Releases.** `expo-swipe` 0.3.0 is on npm; 0.4.0 (remote mode and security hardening) is on `main` and is not yet published to npm. See the [changelog](../CHANGELOG.md), [GitHub releases](https://github.com/airowe/swipe/releases) and [SECURITY.md](../SECURITY.md).
 
 > **Status.** Verified on 2026-12-19 on the iPhone 18 Pro simulator (iOS 27.2), installing the packed `expo-swipe` 0.2.0 tarball with `npm install --save-dev` in two fresh apps outside this repository:
 >
@@ -142,6 +142,8 @@ Flags (a flag wins over its environment variable):
 | `--token-file <path>` | `SWIPE_TOKEN_FILE` | `.swipe-token` | Where to write the LAN token |
 | `--pool-size <n>` | `SWIPE_POOL_SIZE` | `8` | Number of warm Nexus workers |
 | `--pr` | `SWIPE_PR=1` | off | Record every Keep on a session branch and one pull request (needs git, a remote and signed-in `gh`) |
+| `--remote` | `SWIPE_REMOTE=1` | off | Expose the server through a `cloudflared` quick tunnel with QR/link pairing; always requires a token |
+| `--pair-scheme <name>` | `SWIPE_PAIR_SCHEME` | `expo.scheme` in `app.json` | App URL scheme used in the pairing link |
 | `--help` | | | Show usage |
 | `--version` | | | Show the version |
 
@@ -268,6 +270,10 @@ Start Metro separately if it is not already running (`npm start`). Fast Refresh 
 ## Pull request mode (hand-off)
 
 Start the server with `--lan --pr` (or `SWIPE_PR=1`) when handing a build to a designer. Every Keep still writes into your working folder and is also committed — only the files Swipe wrote, one commit per keep — to a session branch `swipe/<date>-<short id>`, pushed, and collected in one pull request against the branch you had checked out. Your branch, index and unrelated uncommitted edits are left untouched; if a file already had uncommitted edits, the commit is skipped and reported. At start Swipe checks the git repository, remote, branch and `gh` sign-in and prints either `[swipe] pull request mode on: …` or `[swipe] pull request mode is off: <reason>`. The Kept card shows `Added to pull request #12` or one plain failure sentence. See [HANDOFF.md](HANDOFF.md) for the full hand-off guide, including making a development build for the designer's iPhone and the limits (the Mac must be running Metro and the server; TestFlight and store builds cannot work).
+
+### From anywhere (remote mode)
+
+If the designer's phone is not on your Wi-Fi, add `--remote` to the server (`npx expo-swipe --remote --pr`). Swipe keeps the server on `127.0.0.1`, starts a Cloudflare quick tunnel with `cloudflared` (`brew install cloudflared`; no account or sign-in), and prints a plain warning, the public address, a pairing link with a single-use 10-minute code in the URL fragment, and a QR code. The app exchanges the code for the token over HTTPS (the token is never in a URL) and shows `Paired with Swipe at <host>`. `--remote` always requires the token, applies the hardening in [SECURITY.md](../SECURITY.md) (constant-time token check, per-address lockout, realpath path checks, body and text caps), and works together with `--pr`. Stopping the server stops the tunnel. Metro still has to be reachable from the phone (Expo's `npx expo start --tunnel` or Tailscale); see [HANDOFF.md](HANDOFF.md#from-anywhere-remote-mode). Only `GET /healthz` (returns `{"ok":true}`) and `POST /pair/exchange` are reachable without the token.
 
 ## Design tokens
 

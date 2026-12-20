@@ -1,0 +1,276 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'bun:test';
+import { createSwipeServer, type SwipeServerOptions } from './server';
+import { createPairingStore } from './pairing';
+import { RateLimiter } from './security';
+
+const cleanup: Array<() => void> = [];
+afterEach(() => {
+  for (const fn of cleanup.splice(0).reverse()) fn();
+});
+
+const CARD = `import { StyleSheet, View } from 'react-native';
+
+export function Card() {
+  return <View style={styles.card} />;
+}
+
+const styles = StyleSheet.create({
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+  },
+});
+`;
+
+function makeApp() {
+  const base = mkdtempSync(join(tmpdir(), 'swipe-security-'));
+  cleanup.push(() => rmSync(base, { recursive: true, force: true }));
+  const root = join(base, 'app');
+  const outside = join(base, 'outside');
+  mkdirSync(join(root, 'src'), { recursive: true });
+  mkdirSync(outside, { recursive: true });
+  writeFileSync(join(root, 'src/Card.tsx'), CARD);
+  writeFileSync(join(root, 'src/theme.ts'), "export const theme = { colors: { accent: '#FF5A1F' } };\n");
+  writeFileSync(join(root, 'src/RootLayout.tsx'), 'export function RootLayout() { return null; }\n');
+  writeFileSync(join(outside, 'secret.txt'), 'secret');
+  symlinkSync(join(outside, 'secret.txt'), join(root, 'src/escape.tsx'));
+  symlinkSync(outside, join(root, 'escape-dir'));
+  return { root, outside };
+}
+
+async function start(root: string, extra: Partial<SwipeServerOptions> = {}) {
+  const server = createSwipeServer({
+    root,
+    ask: () => Promise.resolve(CARD),
+    pollTimeoutMs: 50,
+    ...extra,
+  });
+  cleanup.push(() => server.close());
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address() as AddressInfo;
+  return { base: `http://127.0.0.1:${address.port}`, server };
+}
+
+async function post(base: string, path: string, body: unknown, headers: Record<string, string> = {}) {
+  return fetch(`${base}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+  });
+}
+
+const TOKEN = 'a'.repeat(48);
+
+describe('token hardening', () => {
+  it('gives missing and wrong tokens the same response and keeps /healthz minimal', async () => {
+    const { root } = makeApp();
+    const { base } = await start(root, { token: TOKEN });
+    const healthz = await fetch(`${base}/healthz`);
+    expect(healthz.status).toBe(200);
+    expect(await healthz.json()).toEqual({ ok: true });
+
+    const missing = await fetch(`${base}/health`);
+    const wrong = await fetch(`${base}/health`, { headers: { 'x-swipe-token': 'b'.repeat(48) } });
+    expect(missing.status).toBe(401);
+    expect(wrong.status).toBe(401);
+    const missingBody = await missing.json();
+    expect(missingBody).toEqual(await wrong.json());
+    expect(missingBody).toEqual({ error: 'unauthorized' });
+
+    const ok = await fetch(`${base}/health`, { headers: { 'x-swipe-token': TOKEN } });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ ok: true, ready: true });
+  });
+
+  it('locks out an address after repeated failed token attempts', async () => {
+    const { root } = makeApp();
+    const { base } = await start(root, { token: TOKEN });
+    for (let i = 0; i < 5; i += 1) {
+      const res = await fetch(`${base}/health`, { headers: { 'x-swipe-token': 'wrong' } });
+      expect(res.status).toBe(401);
+    }
+    const locked = await fetch(`${base}/health`, { headers: { 'x-swipe-token': TOKEN } });
+    expect(locked.status).toBe(429);
+    expect(locked.headers.get('retry-after')).toBeTruthy();
+    const other = await fetch(`${base}/health`, {
+      headers: { 'x-swipe-token': TOKEN, 'cf-connecting-ip': '203.0.113.7' },
+    });
+    expect(other.status).toBe(200);
+  });
+
+  it('never logs the token during requests', async () => {
+    const { root } = makeApp();
+    const logs: string[] = [];
+    const original = console.log;
+    console.log = (...args: unknown[]) => {
+      logs.push(args.map(String).join(' '));
+    };
+    try {
+      const { base } = await start(root, { token: TOKEN });
+      await fetch(`${base}/health`, { headers: { 'x-swipe-token': TOKEN } });
+      await fetch(`${base}/health`, { headers: { 'x-swipe-token': 'wrong' } });
+      await post(base, '/adjust/inspect', { relativeFile: 'src/Card.tsx', name: 'Card' }, { 'x-swipe-token': TOKEN });
+    } finally {
+      console.log = original;
+    }
+    expect(logs.join('\n')).not.toContain(TOKEN);
+  });
+});
+
+describe('pairing exchange', () => {
+  it('exchanges a single-use code for the token without accepting it twice', async () => {
+    const { root } = makeApp();
+    const pairing = createPairingStore({ now: () => 1_000 });
+    const { base } = await start(root, { token: TOKEN, pairing });
+    const code = pairing.createCode();
+    const wrong = await post(base, '/pair/exchange', { code: 'nope' });
+    expect(wrong.status).toBe(401);
+    const ok = await post(base, '/pair/exchange', { code });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ token: TOKEN });
+    const reused = await post(base, '/pair/exchange', { code });
+    expect(reused.status).toBe(401);
+  });
+
+  it('rejects expired codes and rate limits repeated failures', async () => {
+    const { root } = makeApp();
+    let now = 0;
+    const pairing = createPairingStore({ ttlMs: 100, now: () => now });
+    const { base } = await start(root, { token: TOKEN, pairing });
+    const code = pairing.createCode();
+    now = 200;
+    expect((await post(base, '/pair/exchange', { code })).status).toBe(401);
+    for (let i = 0; i < 4; i += 1) await post(base, '/pair/exchange', { code: 'bad' });
+    const locked = await post(base, '/pair/exchange', { code: 'bad' });
+    expect(locked.status).toBe(429);
+  });
+
+  it('rejects an oversized pairing body', async () => {
+    const { root } = makeApp();
+    const pairing = createPairingStore();
+    const { base } = await start(root, { token: TOKEN, pairing });
+    const res = await fetch(`${base}/pair/exchange`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: 'x'.repeat(5000) }),
+    });
+    expect(res.status).toBe(413);
+  });
+});
+
+describe('request size and text limits', () => {
+  it('rejects an oversized JSON body with 413', async () => {
+    const { root } = makeApp();
+    const { base } = await start(root, { token: TOKEN });
+    const res = await fetch(`${base}/adjust/inspect`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-swipe-token': TOKEN },
+      body: JSON.stringify({ relativeFile: 'src/Card.tsx', name: 'x'.repeat(9 * 1024 * 1024) }),
+    });
+    expect(res.status).toBe(413);
+  });
+
+  it('caps request text, history and adjust changes', async () => {
+    const { root } = makeApp();
+    const { base } = await start(root, { token: TOKEN });
+    const headers = { 'x-swipe-token': TOKEN };
+    const baseBody = {
+      componentId: 'src/Card.tsx#Card',
+      relativeFile: 'src/Card.tsx',
+      name: 'Card',
+      signature: '',
+      allowedImports: ['react-native'],
+      complaint: 'make it pop',
+    };
+    expect((await post(base, '/redesign', { ...baseBody, complaint: 'x'.repeat(4001) }, headers)).status).toBe(400);
+    expect(
+      (await post(base, '/redesign', { ...baseBody, history: [{ role: 'user', text: 'x'.repeat(4001) }] }, headers)).status,
+    ).toBe(400);
+    expect(
+      (await post(base, '/redesign', { ...baseBody, versions: Array.from({ length: 21 }, () => ({ direction: 'd', source: 's' })) }, headers)).status,
+    ).toBe(400);
+    expect(
+      (
+        await post(
+          base,
+          '/adjust/keep',
+          {
+            relativeFile: 'src/Card.tsx',
+            name: 'Card',
+            signature: '',
+            allowedImports: ['react-native'],
+            changes: Array.from({ length: 201 }, () => ({ kind: 'style', styleName: 'card', property: 'padding', value: 1 })),
+          },
+          headers,
+        )
+      ).status,
+    ).toBe(400);
+  });
+});
+
+describe('path safety on writing and reading routes', () => {
+  const headers = { 'x-swipe-token': TOKEN };
+
+  it('rejects traversal and symlink escapes on every path-taking route', async () => {
+    const { root, outside } = makeApp();
+    const { base } = await start(root, { token: TOKEN });
+    const redesign = {
+      componentId: 'x',
+      relativeFile: 'src/Card.tsx',
+      name: 'Card',
+      signature: '',
+      allowedImports: ['react-native'],
+      complaint: 'make it pop',
+    };
+    for (const badPath of ['../outside/secret.txt', 'src/escape.tsx', 'escape-dir/secret.txt', 'escape-dir/new.tsx']) {
+      expect((await post(base, '/redesign', { ...redesign, relativeFile: badPath }, headers)).status).toBe(400);
+      expect((await post(base, '/adjust/inspect', { relativeFile: badPath, name: 'Card' }, headers)).status).toBe(400);
+      expect((await post(base, '/adjust/preview', { ...redesign, relativeFile: badPath, changes: [] }, headers)).status).toBe(400);
+      expect((await post(base, '/adjust/keep', { ...redesign, relativeFile: badPath, changes: [] }, headers)).status).toBe(400);
+      expect((await post(base, '/app/theme', { relativeFile: badPath }, headers)).status).toBe(400);
+      expect(
+        (
+          await post(
+            base,
+            '/app/navigation',
+            { relativeFile: badPath, name: 'RootLayout', allowedImports: ['react-native'] },
+            headers,
+          )
+        ).status,
+      ).toBe(400);
+      expect((await post(base, '/delete', { relativeFile: badPath, name: 'Card' }, headers)).status).toBe(400);
+    }
+    expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('secret');
+  });
+
+  it('rejects a keep when the target file is swapped for an outside symlink after the job starts', async () => {
+    const { root, outside } = makeApp();
+    const { base } = await start(root, { token: TOKEN });
+    const postRedesign = await post(
+      base,
+      '/redesign',
+      {
+        componentId: 'src/Card.tsx#Card',
+        relativeFile: 'src/Card.tsx',
+        name: 'Card',
+        signature: '',
+        allowedImports: ['react-native'],
+        complaint: 'make it pop',
+      },
+      headers,
+    );
+    const { jobId } = (await postRedesign.json()) as { jobId: string };
+    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`, { headers })).json()) as {
+      versions: Array<{ index: number }>;
+    };
+    rmSync(join(root, 'src/Card.tsx'));
+    symlinkSync(join(outside, 'secret.txt'), join(root, 'src/Card.tsx'));
+    const keep = await post(base, '/keep', { jobId, versionIndex: snapshot.versions[0].index }, headers);
+    expect(keep.status).toBe(400);
+    expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('secret');
+  });
+});

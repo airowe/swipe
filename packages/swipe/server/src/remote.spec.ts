@@ -1,0 +1,139 @@
+import { describe, expect, it } from 'bun:test';
+import { generateToken } from './security';
+import {
+  formatRemoteStartup,
+  parseTunnelUrl,
+  startRemoteTunnel,
+  runShutdown,
+  type TunnelProcess,
+  type TunnelRunner,
+} from './remote';
+
+function fakeRunner(options: { available?: boolean; lines?: string[]; failStart?: boolean } = {}) {
+  const state = {
+    starts: 0,
+    stops: 0,
+    args: [] as string[],
+    resolveExit: () => {},
+  };
+  const runner: TunnelRunner = {
+    available: async () => options.available ?? true,
+    start: (args, startOptions) => {
+      state.starts += 1;
+      state.args = args;
+      if (options.failStart) throw new Error('spawn failed');
+      let resolveExit: (code: number | null) => void = () => {};
+      const exited = new Promise<number | null>((resolve) => {
+        resolveExit = resolve;
+      });
+      state.resolveExit = () => resolveExit(0);
+      for (const line of options.lines ?? [
+        'INF Thank you for trying Cloudflare Tunnel.',
+        'INF |  https://abc-def-123.trycloudflare.com  |',
+      ]) {
+        queueMicrotask(() => startOptions.onLine(line));
+      }
+      return {
+        exited,
+        stop: async () => {
+          state.stops += 1;
+          resolveExit(0);
+        },
+      };
+    },
+  };
+  return { runner, state };
+}
+
+describe('parseTunnelUrl', () => {
+  it('extracts a cloudflared quick tunnel URL', () => {
+    expect(parseTunnelUrl('INF |  https://abc-def-123.trycloudflare.com  |')).toBe(
+      'https://abc-def-123.trycloudflare.com',
+    );
+    expect(parseTunnelUrl('no url here')).toBeNull();
+    expect(parseTunnelUrl('http://abc.trycloudflare.com')).toBeNull();
+    expect(parseTunnelUrl('https://evil.example')).toBeNull();
+  });
+});
+
+describe('startRemoteTunnel', () => {
+  it('starts cloudflared for the local server and returns the public URL', async () => {
+    const { runner, state } = fakeRunner();
+    const result = await startRemoteTunnel({ port: 4318, runner });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.url).toBe('https://abc-def-123.trycloudflare.com');
+    expect(state.args).toEqual(['tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:4318']);
+    await result.stop();
+    await result.stop();
+    expect(state.stops).toBe(1);
+  });
+
+  it('reports a missing tunnel tool without starting anything', async () => {
+    const { runner, state } = fakeRunner({ available: false });
+    const result = await startRemoteTunnel({ port: 4318, runner });
+    expect(result).toEqual({ ok: false, reason: 'missing-tool' });
+    expect(state.starts).toBe(0);
+  });
+
+  it('times out and stops the tunnel when no URL is printed', async () => {
+    const { runner, state } = fakeRunner({ lines: ['INF starting'] });
+    const result = await startRemoteTunnel({ port: 4318, runner, timeoutMs: 20 });
+    expect(result).toEqual({ ok: false, reason: 'timeout' });
+    expect(state.stops).toBe(1);
+  });
+
+  it('reports a failed start', async () => {
+    const { runner } = fakeRunner({ failStart: true });
+    const result = await startRemoteTunnel({ port: 4318, runner });
+    expect(result).toMatchObject({ ok: false, reason: 'failed' });
+  });
+});
+
+describe('runShutdown', () => {
+  it('stops the tunnel and closes the server before exiting', async () => {
+    const calls: string[] = [];
+    const tunnel: TunnelProcess = {
+      exited: Promise.resolve(0),
+      stop: async () => {
+        calls.push('tunnel.stop');
+      },
+    };
+    await runShutdown({
+      tunnel,
+      closePool: () => calls.push('pool.close'),
+      closeServer: (done) => {
+        calls.push('server.close');
+        done();
+      },
+      exit: (code) => calls.push(`exit:${code}`),
+    });
+    expect(calls).toEqual(['tunnel.stop', 'pool.close', 'server.close', 'exit:0']);
+  });
+});
+
+describe('formatRemoteStartup', () => {
+  it('prints the warning, address, pairing link with code in the fragment, QR and never the token', () => {
+    const text = formatRemoteStartup({
+      url: 'https://abc-def.trycloudflare.com',
+      scheme: 'swipeshop',
+      code: 'one-time-code-123',
+      ttlMs: 10 * 60_000,
+    });
+    expect(text).toContain('remote mode: this server can change your app\'s source');
+    expect(text).toContain('[swipe] remote address: https://abc-def.trycloudflare.com');
+    expect(text).toContain(
+      '[swipe] pairing link: swipeshop://pair?server=https%3A%2F%2Fabc-def.trycloudflare.com#code=one-time-code-123',
+    );
+    expect(text).toContain('expires in 10 minutes');
+    expect(text).toContain('█');
+    expect(text).not.toContain('token');
+  });
+
+  it('generates a token with at least 128 bits of entropy', () => {
+    const token = generateToken();
+    expect(token).toMatch(/^[0-9a-f]+$/);
+    expect(token.length).toBeGreaterThanOrEqual(32);
+    expect(generateToken()).not.toBe(token);
+  });
+});

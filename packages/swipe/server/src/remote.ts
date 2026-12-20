@@ -1,0 +1,177 @@
+import { spawn } from 'node:child_process';
+import { accessSync, constants, statSync } from 'node:fs';
+import { findOnPath } from './cliArgs';
+import { buildPairingLink } from './pairing';
+import { renderQrTerminal, encodeQr } from './qr';
+
+export type TunnelProcess = {
+  stop: () => Promise<void>;
+  exited: Promise<number | null>;
+};
+
+export type TunnelRunner = {
+  available: () => Promise<boolean>;
+  start: (args: string[], options: { onLine: (line: string) => void }) => TunnelProcess;
+};
+
+const TUNNEL_URL = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i;
+
+export function parseTunnelUrl(line: string): string | null {
+  const match = TUNNEL_URL.exec(line);
+  return match ? match[0].toLowerCase() : null;
+}
+
+export function cloudflaredArgs(port: number): string[] {
+  return ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`];
+}
+
+function executableFile(file: string): boolean {
+  try {
+    if (!statSync(file).isFile()) return false;
+    accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function createCloudflaredRunner(): TunnelRunner {
+  return {
+    async available() {
+      return findOnPath('cloudflared', process.env.PATH, executableFile) !== null;
+    },
+    start(args, options) {
+      const child = spawn('cloudflared', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      const handleLine = (chunk: Buffer) => {
+        for (const line of chunk.toString('utf8').split(/\r?\n/)) {
+          if (line.trim()) options.onLine(line);
+        }
+      };
+      child.stdout?.on('data', handleLine);
+      child.stderr?.on('data', handleLine);
+      const exited = new Promise<number | null>((resolve) => {
+        child.on('error', () => resolve(127));
+        child.on('close', (code) => resolve(code));
+      });
+      let stopped: Promise<void> | null = null;
+      return {
+        exited,
+        stop() {
+          if (!stopped) {
+            stopped = new Promise<void>((resolve) => {
+              if (child.exitCode !== null || child.signalCode !== null) {
+                resolve();
+                return;
+              }
+              const timer = setTimeout(() => {
+                child.kill('SIGKILL');
+                resolve();
+              }, 2_000);
+              child.once('close', () => {
+                clearTimeout(timer);
+                resolve();
+              });
+              child.kill('SIGTERM');
+            });
+          }
+          return stopped;
+        },
+      };
+    },
+  };
+}
+
+export type RemoteTunnelResult =
+  | { ok: true; url: string; stop: () => Promise<void> }
+  | { ok: false; reason: 'missing-tool' | 'failed' | 'timeout'; detail?: string };
+
+export async function startRemoteTunnel(options: {
+  port: number;
+  runner: TunnelRunner;
+  timeoutMs?: number;
+}): Promise<RemoteTunnelResult> {
+  if (!(await options.runner.available())) return { ok: false, reason: 'missing-tool' };
+  const timeoutMs = options.timeoutMs ?? 20_000;
+  const buffered: string[] = [];
+  let listener: ((line: string) => void) | null = null;
+  let process: TunnelProcess;
+  try {
+    process = options.runner.start(cloudflaredArgs(options.port), {
+      onLine: (line) => {
+        if (listener) listener(line);
+        else buffered.push(line);
+      },
+    });
+  } catch (error) {
+    return { ok: false, reason: 'failed', detail: (error as Error).message };
+  }
+  const result = await new Promise<RemoteTunnelResult>((resolve) => {
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = (value: RemoteTunnelResult) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      listener = null;
+      resolve(value);
+    };
+    let stopped: Promise<void> | null = null;
+    const stopOnce = () => {
+      if (!stopped) stopped = process.stop();
+      return stopped;
+    };
+    const handleLine = (line: string) => {
+      const url = parseTunnelUrl(line);
+      if (url) finish({ ok: true, url, stop: stopOnce });
+    };
+    listener = handleLine;
+    for (const line of buffered) handleLine(line);
+    buffered.length = 0;
+    timer = setTimeout(() => {
+      finish({ ok: false, reason: 'timeout' });
+    }, timeoutMs);
+    void process.exited.then((code) => {
+      if (!done) finish({ ok: false, reason: 'failed', detail: `cloudflared exited with code ${code}` });
+    });
+  });
+  if (!result.ok) {
+    await process.stop().catch(() => {});
+  }
+  return result;
+}
+
+export async function runShutdown(input: {
+  tunnel: TunnelProcess | null;
+  closePool: () => void;
+  closeServer: (done: () => void) => void;
+  exit: (code: number) => void;
+}): Promise<void> {
+  try {
+    if (input.tunnel) await input.tunnel.stop();
+  } catch {
+    // keep shutting down
+  }
+  input.closePool();
+  await new Promise<void>((resolve) => {
+    input.closeServer(() => resolve());
+  });
+  input.exit(0);
+}
+
+export function formatRemoteStartup(input: {
+  url: string;
+  scheme: string;
+  code: string;
+  ttlMs?: number;
+}): string {
+  const link = buildPairingLink({ scheme: input.scheme, serverUrl: input.url, code: input.code });
+  const minutes = Math.max(1, Math.round((input.ttlMs ?? 10 * 60_000) / 60_000));
+  const qr = renderQrTerminal(encodeQr(link).modules);
+  return [
+    "[swipe] remote mode: this server can change your app's source and run code workers. Anyone with the pairing link can reach it until you stop the server.",
+    `[swipe] remote address: ${input.url}`,
+    `[swipe] pairing link: ${link}`,
+    `[swipe] pairing code: single use, expires in ${minutes} minutes. Scan to pair:`,
+    qr,
+  ].join('\n');
+}

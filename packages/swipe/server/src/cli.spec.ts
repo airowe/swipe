@@ -67,8 +67,17 @@ describe('runCli', () => {
         figmaToken: undefined,
         tokens: undefined,
         pr: false,
+        remote: false,
+        pairScheme: undefined,
       },
     ]);
+  });
+
+  it('passes remote mode and the pairing scheme to the server', () => {
+    const { rt, started } = runtime();
+    expect(runCli(['--remote', '--pair-scheme', 'swipeshop'], rt)).toBe(0);
+    expect(started[0].remote).toBe(true);
+    expect(started[0].pairScheme).toBe('swipeshop');
   });
 
   it('passes pull request mode to the server', () => {

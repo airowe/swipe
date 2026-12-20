@@ -9,7 +9,7 @@ import {
   type ComponentRef,
   type ReactNode,
 } from 'react';
-import { ActivityIndicator, Dimensions, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Dimensions, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { silenceRenderErrorDialog } from './errorDialog';
 import { buildRequireMap, evaluateComponent } from './evaluate';
 import { inspectAtPoint, type InspectResult } from './inspector';
@@ -50,6 +50,7 @@ import { frameMoved, outlineFrame, SELECTION_FRAME_POLL_MS } from './selectionFr
 import type { SwipeImpl, SwipeMeta } from './types';
 import type { AppAction, AppFilesInspection } from '../../shared/app';
 import { VersionProbe } from './VersionProbe';
+import { exchangePairingCode, getPairing, parsePairingUrl, setPairing, usePairing } from './pairing';
 
 export { DEFAULT_SERVER_URL };
 
@@ -97,11 +98,54 @@ export function SwipeProvider({
   const [discovery] = useState(() => {
     const scriptUrl = currentScriptUrl();
     return {
-      initialServerUrl: serverUrlProp ?? serverUrlFromScriptUrl(scriptUrl),
+      initialServerUrl: serverUrlProp ?? getPairing()?.serverUrl ?? serverUrlFromScriptUrl(scriptUrl),
       metroOrigin: metroOriginFromScriptUrl(scriptUrl),
     };
   });
   const [serverUrl, setServerUrl] = useState(discovery.initialServerUrl);
+  const pairing = usePairing();
+  const [pairNotice, setPairNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (pairing && pairing.serverUrl !== serverUrl) setServerUrl(pairing.serverUrl);
+  }, [pairing, serverUrl]);
+  useEffect(() => {
+    if (!pairNotice) return;
+    const timer = setTimeout(() => setPairNotice(null), 12000);
+    return () => clearTimeout(timer);
+  }, [pairNotice]);
+  useEffect(() => {
+    let active = true;
+    const handleUrl = async (raw: string | null | undefined) => {
+      if (!raw) return;
+      const link = parsePairingUrl(raw);
+      if (!link) return;
+      try {
+        const paired = await exchangePairingCode(link.serverUrl, link.code);
+        if (!active) return;
+        setPairing(paired);
+        setServerUrl(paired.serverUrl);
+        let host = paired.serverUrl;
+        try {
+          host = new URL(paired.serverUrl).host;
+        } catch {
+          // keep the raw url
+        }
+        setPairNotice(`Paired with Swipe at ${host}`);
+      } catch (error) {
+        if (active) setPairNotice((error as Error).message);
+      }
+    };
+    void Linking.getInitialURL()
+      .then(handleUrl)
+      .catch(() => {});
+    const subscription = Linking.addEventListener('url', (event) => {
+      void handleUrl(event.url);
+    });
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, []);
   const { metroOrigin } = discovery;
   const rootRef = useRef<ComponentRef<typeof View>>(null);
   const [enabled, setEnabled] = useState(false);
@@ -460,6 +504,11 @@ export function SwipeProvider({
         <View ref={rootRef} style={styles.root} collapsable={false}>
           {children}
         </View>
+        {pairNotice ? (
+          <View pointerEvents="none" style={styles.pairNotice} testID="pair-confirmation">
+            <Text style={styles.pairNoticeText}>{pairNotice}</Text>
+          </View>
+        ) : null}
         {enabled ? (
           <SwipeOverlay
             selection={selection}
@@ -554,6 +603,21 @@ export function SwipeProvider({
 }
 
 const styles = StyleSheet.create({
+  pairNotice: {
+    position: 'absolute',
+    top: 56,
+    alignSelf: 'center',
+    maxWidth: '86%',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 16,
+    backgroundColor: '#111827',
+  },
+  pairNoticeText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
+  },
   root: {
     flex: 1,
   },

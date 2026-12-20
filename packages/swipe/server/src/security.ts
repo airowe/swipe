@@ -1,0 +1,118 @@
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { realpath } from 'node:fs/promises';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+
+export function generateToken(): string {
+  return randomBytes(24).toString('hex');
+}
+
+export function constantTimeEqual(expected: string, provided: string | undefined): boolean {
+  const expectedHash = createHash('sha256').update(expected, 'utf8').digest();
+  const providedHash = createHash('sha256').update(provided ?? '', 'utf8').digest();
+  return timingSafeEqual(expectedHash, providedHash) && provided !== undefined;
+}
+
+export type RateLimiterOptions = {
+  maxFailures?: number;
+  windowMs?: number;
+  lockoutMs?: number;
+  now?: () => number;
+};
+
+export type RateLimitStatus = { allowed: true } | { allowed: false; retryAfterMs: number };
+
+type Entry = { failures: number[]; lockedUntil: number };
+
+export class RateLimiter {
+  private readonly maxFailures: number;
+  private readonly windowMs: number;
+  private readonly lockoutMs: number;
+  private readonly now: () => number;
+  private readonly entries = new Map<string, Entry>();
+
+  constructor(options: RateLimiterOptions = {}) {
+    this.maxFailures = options.maxFailures ?? 5;
+    this.windowMs = options.windowMs ?? 60_000;
+    this.lockoutMs = options.lockoutMs ?? 60_000;
+    this.now = options.now ?? Date.now;
+  }
+
+  check(address: string): RateLimitStatus {
+    const entry = this.entries.get(address);
+    if (!entry) return { allowed: true };
+    const now = this.now();
+    if (entry.lockedUntil > now) {
+      return { allowed: false, retryAfterMs: entry.lockedUntil - now };
+    }
+    if (entry.lockedUntil > 0) {
+      this.entries.delete(address);
+    }
+    return { allowed: true };
+  }
+
+  fail(address: string): void {
+    const now = this.now();
+    const entry = this.entries.get(address) ?? { failures: [], lockedUntil: 0 };
+    if (entry.lockedUntil > now) return;
+    entry.failures = entry.failures.filter((time) => now - time < this.windowMs);
+    entry.failures.push(now);
+    if (entry.failures.length >= this.maxFailures) {
+      entry.lockedUntil = now + this.lockoutMs;
+      entry.failures = [];
+    }
+    this.entries.set(address, entry);
+  }
+
+  reset(address: string): void {
+    this.entries.delete(address);
+  }
+}
+
+export function clientAddress(
+  headers: Record<string, string | string[] | undefined>,
+  remoteAddress: string | undefined,
+): string {
+  const header = headers['cf-connecting-ip'];
+  const forwarded = Array.isArray(header) ? header[0] : header;
+  if (typeof forwarded === 'string' && forwarded.trim()) return forwarded.trim();
+  if (!remoteAddress) return 'unknown';
+  return remoteAddress.replace(/^::ffff:/, '');
+}
+
+function isInside(root: string, target: string): boolean {
+  const rel = relative(root, target);
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) && !rel.split(sep).includes('node_modules');
+}
+
+export async function resolveInsideRoot(root: string, relativeFile: string): Promise<string | null> {
+  if (!relativeFile || isAbsolute(relativeFile)) return null;
+  let rootReal: string;
+  try {
+    rootReal = await realpath(root);
+  } catch {
+    return null;
+  }
+  const target = resolve(rootReal, relativeFile);
+  if (!isInside(rootReal, target)) return null;
+  try {
+    const real = await realpath(target);
+    return isInside(rootReal, real) ? real : null;
+  } catch {
+    // The file does not exist yet: resolve the nearest existing ancestor.
+  }
+  let current = target;
+  const missing: string[] = [];
+  for (;;) {
+    const parent = resolve(current, '..');
+    if (parent === current) return null;
+    missing.unshift(relative(parent, current));
+    current = parent;
+    try {
+      const realParent = await realpath(current);
+      const finalPath = join(realParent, ...missing);
+      return isInside(rootReal, finalPath) ? finalPath : null;
+    } catch {
+      // keep walking up
+    }
+  }
+}

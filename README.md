@@ -32,9 +32,10 @@ More screenshots from each build stage are in [`docs/`](docs).
 - [Handing a build to a designer with Swipe](docs/HANDOFF.md) — development builds, internal distribution, `--lan --pr`, what the designer and developer do, limits.
 - [PHONE-TESTS.md](PHONE-TESTS.md) — ordered manual test script for the simulator and a real iPhone.
 - [CHANGELOG.md](CHANGELOG.md) — release history for `expo-swipe`.
+- [SECURITY.md](SECURITY.md) — threat model, what is protected and what is not, and how to report a problem.
 - [GitHub releases](https://github.com/airowe/swipe/releases) and [npm](https://www.npmjs.com/package/expo-swipe).
 
-**Current releases:** `expo-swipe` 0.2.1 is on npm. Version 0.3.0 (pull request mode) is on `main` and is not yet published to npm.
+**Current releases:** `expo-swipe` 0.3.0 is on npm. Version 0.4.0 (remote mode and hardening) is on `main` and is not yet published to npm.
 
 ## Install
 
@@ -61,6 +62,7 @@ Pull request mode ships in `expo-swipe` 0.3.0 (on `main`, pending npm publish); 
 - [Claude Code](https://claude.com/claude-code) CLI (`claude` on your `PATH`)
 - [Nexus](https://ultra-fast-buildathon.fireworks.ai) CLI (`nexus` on your `PATH`) with a Fireworks account
 - Optional: [GitHub CLI](https://cli.github.com) (`gh` on your `PATH`) signed in, for pull request mode
+- Optional: `cloudflared` (`brew install cloudflared`) for remote mode (`--remote`), which exposes the server through a Cloudflare quick tunnel with pairing
 - Expo Go on the iOS simulator (Expo CLI installs it the first time)
 
 ## Setup from a fresh clone
@@ -202,7 +204,7 @@ Tapping a tool opens it and tapping it again closes it; dragging the pill's hand
 
 ## Pull request mode
 
-For handing a build to a designer: `npx expo-swipe --lan --pr` (or `SWIPE_PR=1`) records every **Keep** as one commit on a session branch `swipe/<date>-<short id>` and collects the session in one pull request against the branch you had checked out, while still writing the change into your working folder so it stays live. Your branch, index and unrelated uncommitted edits are untouched; if a file already had uncommitted edits the commit is skipped and reported. Preflight checks the git repository, remote, branch and `gh` sign-in at start. See [docs/HANDOFF.md](docs/HANDOFF.md) for the full hand-off guide, including how to make a development build for the designer's phone and the limits.
+For handing a build to a designer: `npx expo-swipe --lan --pr` (or `SWIPE_PR=1`) records every **Keep** as one commit on a session branch `swipe/<date>-<short id>` and collects the session in one pull request against the branch you had checked out, while still writing the change into your working folder so it stays live. Your branch, index and unrelated uncommitted edits are untouched; if a file already had uncommitted edits the commit is skipped and reported. Preflight checks the git repository, remote, branch and `gh` sign-in at start. Add `--remote` (or `SWIPE_REMOTE=1`) to reach the server from outside your Wi-Fi through a `cloudflared` quick tunnel, with a QR/link pairing flow that never puts the token in a URL. See [docs/HANDOFF.md](docs/HANDOFF.md) for the full hand-off guide (including **From anywhere**) and [SECURITY.md](SECURITY.md) for the threat model and hardening.
 
 ## Design tokens
 
@@ -350,7 +352,8 @@ First version median 4.6 s (4.5–4.9 s); all four median 9.1 s (5.9–9.7 s). 1
 - **Function components only**, one component at a time, no class components.
 - **Hooks must match.** A version keeps the original's hook signature. If they differ, the version is dropped (and state would reset if it were shown).
 - **Keep needs an unchanged file and git.** Keep refuses with HTTP 409 if the file changed since the versions were made. Without git the file is still written, but the diff is empty.
-- **LAN mode is for trusted Wi-Fi only.** Metro serves the token to any device on the same network at `/swipe-token`, so the token keeps stray devices out of the server but is not a secret from your LAN. Use LAN mode only on a network you trust.
+- **LAN mode is for trusted Wi-Fi only.** Metro serves the token to any device on the same network at `/swipe-token`, so the token keeps stray devices out of the server but is not a secret from your LAN. Use LAN mode only on a network you trust, or `--remote` with pairing from untrusted networks.
+- **Remote mode is a development tunnel.** `--remote` needs `cloudflared`, keeps the server on `127.0.0.1`, and exposes it through a Cloudflare quick tunnel with no uptime guarantee and TLS terminated at Cloudflare's edge. Metro still has to be reachable (Expo `--tunnel` or Tailscale) and the Mac must stay on. The pairing code is single-use and expires after 10 minutes; pairing is remembered in the app's memory for the session.
 - **Link screenshots need Google Chrome on the Mac.** Links are screenshotted at 1280x900 (top of the page only) with a 15 s timeout and a 4 MB cap; only `http://` and `https://` are accepted and private or local addresses are refused. Without Chrome the panel says so clearly. No video input.
 - **Link screenshots only check the URL you paste.** Private and local addresses are blocked before Chrome loads the page, but a public page that redirects to a private or local address is not detected.
 - **Voice needs `whisper-cli` and a model.** Voice input requires `whisper-cli` on the server's `PATH` and a `ggml-small.en.bin` or `ggml-medium.en.bin` model in `~/.cache/hyperframes/whisper/models` (or the env overrides above); without them the panel shows a clear error. Uploads are capped at 10 MB; transcription times out after 60 s. Only WAV, FLAC, MP3 and OGG uploads are accepted.

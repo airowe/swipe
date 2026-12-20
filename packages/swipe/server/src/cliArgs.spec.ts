@@ -34,6 +34,8 @@ describe('parseCliArgs defaults', () => {
       figmaTokenFile: undefined,
       tokens: undefined,
       pr: false,
+      remote: false,
+      pairScheme: undefined,
     });
   });
 
@@ -57,6 +59,8 @@ describe('parseCliArgs defaults', () => {
       figmaTokenFile: undefined,
       tokens: undefined,
       pr: false,
+      remote: false,
+      pairScheme: undefined,
     });
   });
 
@@ -97,6 +101,8 @@ describe('parseCliArgs flags', () => {
       figmaTokenFile: undefined,
       tokens: undefined,
       pr: false,
+      remote: false,
+      pairScheme: undefined,
     });
   });
 
@@ -134,6 +140,15 @@ describe('parseCliArgs flags', () => {
   it('recognises --help and --version', () => {
     expect(parse(['--help']).help).toBe(true);
     expect(parse(['--version']).version).toBe(true);
+  });
+
+  it('turns on remote mode with --remote or SWIPE_REMOTE=1 and reads --pair-scheme', () => {
+    expect(parse([]).remote).toBe(false);
+    expect(parse(['--remote']).remote).toBe(true);
+    expect(parse([], { SWIPE_REMOTE: '1' }).remote).toBe(true);
+    expect(parse(['--pair-scheme', 'swipeshop']).pairScheme).toBe('swipeshop');
+    expect(parse([], { SWIPE_PAIR_SCHEME: 'myscheme' }).pairScheme).toBe('myscheme');
+    expect(parse(['--pair-scheme', 'flag'], { SWIPE_PAIR_SCHEME: 'env' }).pairScheme).toBe('flag');
   });
 
   it('turns on pull request mode with --pr or SWIPE_PR=1', () => {

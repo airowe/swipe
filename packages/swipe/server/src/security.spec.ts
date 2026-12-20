@@ -1,0 +1,107 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'bun:test';
+import { RateLimiter, clientAddress, constantTimeEqual, resolveInsideRoot } from './security';
+
+const cleanup: Array<() => void> = [];
+afterEach(() => {
+  for (const fn of cleanup.splice(0).reverse()) fn();
+});
+
+describe('constantTimeEqual', () => {
+  it('compares strings in constant time semantics', () => {
+    expect(constantTimeEqual('secret-token', 'secret-token')).toBe(true);
+    expect(constantTimeEqual('secret-token', 'secret-tokeN')).toBe(false);
+    expect(constantTimeEqual('secret-token', 'short')).toBe(false);
+    expect(constantTimeEqual('secret-token', undefined)).toBe(false);
+    expect(constantTimeEqual('secret-token', '')).toBe(false);
+    expect(constantTimeEqual('', '')).toBe(true);
+  });
+});
+
+describe('RateLimiter', () => {
+  it('locks out after repeated failures and allows again after the lockout', () => {
+    let now = 1_000;
+    const limiter = new RateLimiter({ maxFailures: 3, windowMs: 10_000, lockoutMs: 5_000, now: () => now });
+    expect(limiter.check('1.2.3.4').allowed).toBe(true);
+    limiter.fail('1.2.3.4');
+    limiter.fail('1.2.3.4');
+    expect(limiter.check('1.2.3.4').allowed).toBe(true);
+    limiter.fail('1.2.3.4');
+    const locked = limiter.check('1.2.3.4');
+    expect(locked.allowed).toBe(false);
+    if (!locked.allowed) expect(locked.retryAfterMs).toBe(5_000);
+    expect(limiter.check('5.6.7.8').allowed).toBe(true);
+    now += 5_001;
+    expect(limiter.check('1.2.3.4').allowed).toBe(true);
+  });
+
+  it('forgets failures older than the window', () => {
+    let now = 0;
+    const limiter = new RateLimiter({ maxFailures: 2, windowMs: 1_000, lockoutMs: 5_000, now: () => now });
+    limiter.fail('a');
+    now = 2_000;
+    limiter.fail('a');
+    expect(limiter.check('a').allowed).toBe(true);
+  });
+
+  it('resets after a successful attempt', () => {
+    const limiter = new RateLimiter({ maxFailures: 2, lockoutMs: 5_000 });
+    limiter.fail('a');
+    limiter.reset('a');
+    limiter.fail('a');
+    expect(limiter.check('a').allowed).toBe(true);
+  });
+});
+
+describe('clientAddress', () => {
+  it('prefers CF-Connecting-IP behind the tunnel and falls back to the socket address', () => {
+    expect(clientAddress({ 'cf-connecting-ip': '203.0.113.9' }, '127.0.0.1')).toBe('203.0.113.9');
+    expect(clientAddress({ 'cf-connecting-ip': ['203.0.113.9'] }, '127.0.0.1')).toBe('203.0.113.9');
+    expect(clientAddress({}, '::ffff:192.168.1.5')).toBe('192.168.1.5');
+    expect(clientAddress({}, undefined)).toBe('unknown');
+  });
+});
+
+describe('resolveInsideRoot', () => {
+  function fixture() {
+    const base = mkdtempSync(join(tmpdir(), 'swipe-sec-'));
+    cleanup.push(() => rmSync(base, { recursive: true, force: true }));
+    const root = join(base, 'app');
+    const outside = join(base, 'outside');
+    mkdirSync(join(root, 'src'), { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(root, 'src/Card.tsx'), 'card');
+    writeFileSync(join(outside, 'secret.txt'), 'secret');
+    symlinkSync(join(outside, 'secret.txt'), join(root, 'src/leak.tsx'));
+    symlinkSync(outside, join(root, 'escape'));
+    return { base, root, outside };
+  }
+
+  it('resolves a normal file inside the root', async () => {
+    const { root } = fixture();
+    const resolved = await resolveInsideRoot(root, 'src/Card.tsx');
+    expect(resolved).not.toBeNull();
+    expect(resolved!.endsWith('/src/Card.tsx')).toBe(true);
+  });
+
+  it('allows a new file under an existing directory inside the root', async () => {
+    const { root } = fixture();
+    const resolved = await resolveInsideRoot(root, 'assets/swipe-image-abc.jpg');
+    expect(resolved).not.toBeNull();
+    expect(resolved!.endsWith('/assets/swipe-image-abc.jpg')).toBe(true);
+  });
+
+  it('rejects traversal, absolute paths, node_modules and symlink escapes', async () => {
+    const { root, outside } = fixture();
+    expect(await resolveInsideRoot(root, '../outside/secret.txt')).toBeNull();
+    expect(await resolveInsideRoot(root, 'src/../../outside/secret.txt')).toBeNull();
+    expect(await resolveInsideRoot(root, join(outside, 'secret.txt'))).toBeNull();
+    expect(await resolveInsideRoot(root, 'node_modules/pkg/index.js')).toBeNull();
+    expect(await resolveInsideRoot(root, 'src/leak.tsx')).toBeNull();
+    expect(await resolveInsideRoot(root, 'escape/secret.txt')).toBeNull();
+    expect(await resolveInsideRoot(root, 'escape/new-file.txt')).toBeNull();
+    expect(await resolveInsideRoot(root, '')).toBeNull();
+  });
+});
