@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/swipe-icon.svg" width="96" height="96" alt="Swipe icon"></p>
+<p align="center"><img src="assets/swipe-icon-1024.png" width="96" height="96" alt="Swipe icon"></p>
 
 # Using Swipe in your own Expo or React Native app
 
