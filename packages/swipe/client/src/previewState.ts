@@ -6,6 +6,7 @@ export type KeptVersion = {
   file: string;
   files?: string[];
   diff: string;
+  tokenUsage?: { fromTheme: number; total: number };
 };
 
 export type PreviewState = {
@@ -30,7 +31,13 @@ export type PreviewAction =
   | { type: 'drop' }
   | { type: 'move'; delta: number }
   | { type: 'keepStart' }
-  | { type: 'keepDone'; file: string; diff: string; files?: string[] }
+  | {
+      type: 'keepDone';
+      file: string;
+      diff: string;
+      files?: string[];
+      tokenUsage?: { fromTheme: number; total: number };
+    }
   | { type: 'keepError'; error: string }
   | { type: 'discard' }
   | { type: 'streamError'; error: string };
@@ -111,6 +118,7 @@ export function previewReducer(state: PreviewState, action: PreviewAction): Prev
           file: action.file,
           ...(action.files ? { files: action.files } : {}),
           diff: action.diff,
+          ...(action.tokenUsage ? { tokenUsage: action.tokenUsage } : {}),
         },
         error: null,
       };

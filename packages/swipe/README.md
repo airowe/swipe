@@ -114,6 +114,17 @@ npx expo-swipe [options]
 
 A flag wins over its environment variable. `--root` must be the same folder you passed as `root` to the Babel plugin.
 
+## Design tokens
+
+Swipe discovers the app's design tokens without configuration and uses them in generated versions and Style edits:
+
+- **Order:** `--tokens <path>` (or `SWIPE_TOKENS`), then a W3C Design Tokens file (`*.tokens.json` or `tokens.json`, Format Module 2025.10), then a conventional theme module (`theme.ts|js`, `tokens.ts|js`, `colors.ts`, `constants/theme.ts`, `constants/Colors.ts`, …), parsed with the Babel parser and never executed.
+- **Model:** colours, spacing, radii, font families/sizes/weights and shadows with their value, expression (`theme.colors.accent`, `tokens.spacing.lg`) and import; light/dark pairs kept; capped at 120 tokens. Computed values, imports, spreads and unresolved aliases are skipped and counted.
+- **Use:** prompts get the tokens as labelled data with a rule to prefer them when close; versions that reference unknown tokens are rejected; only the detected token module is added to allowed imports. The Style strip shows named token colour swatches before the wheel, radius (and padding/gap) sliders snap within 1 px to token values and write the expression, existing token expressions are rewritten cleanly, and the Kept card reports `N of M values from your theme`.
+- **No tokens:** nothing changes.
+
+Verified on the iPhone 18 Pro simulator in the example app (theme tokens in a generated ProductCard and a Style token swatch edit) and in a scratch app with only a W3C `tokens.json`; with no token file the kept version used literals only and no token line appeared. Not verified: bare React Native with tokens, physical phone, dark-variant token picking.
+
 ## Figma links
 
 In the Ask composer, tap the link icon and paste a Figma frame link (in Figma, right-click the frame and choose **Copy link to selection**). Swipe renders the frame through Figma's REST API as the reference image and adds a short summary of the frame's exact values (hex colours, radii, shadows, fonts, padding, gaps) to the model prompt; the usual shape check for image references still applies.

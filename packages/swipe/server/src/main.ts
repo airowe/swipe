@@ -12,6 +12,7 @@ export type StartServerOptions = {
   lan: boolean;
   tokenFile: string;
   figmaToken?: string;
+  tokens?: string;
 };
 
 function lanAddresses(): string[] {
@@ -40,6 +41,7 @@ export function startServer(options: StartServerOptions): void {
     poolStatus: () => pool.status(),
     token,
     figmaToken: options.figmaToken,
+    tokensPath: options.tokens,
   });
 
   const host = lan ? '0.0.0.0' : '127.0.0.1';

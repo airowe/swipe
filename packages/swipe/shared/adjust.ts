@@ -13,6 +13,7 @@ export type ColorControl = {
   value: string | null;
   display: string;
   literal: boolean;
+  token?: string;
   targets: StyleTarget[];
 };
 
@@ -21,6 +22,19 @@ export type NumberControl = {
   property: string;
   value: number | null;
   literal: boolean;
+  token?: string;
+};
+
+export type TokenColorOption = {
+  name: string;
+  value: string;
+  expression: string;
+};
+
+export type TokenNumberOption = {
+  name: string;
+  value: number;
+  expression: string;
 };
 
 export type ReorderChild = {
@@ -50,6 +64,9 @@ export type AdjustModel = {
   borderWidth: NumberControl | null;
   shadow: ShadowControl | null;
   reorder: ReorderInfo;
+  tokenColors?: TokenColorOption[];
+  tokenSpacing?: TokenNumberOption[];
+  tokenRadius?: TokenNumberOption[];
 };
 
 export const SHADOW_VALUE = '0px 4px 12px rgba(0, 0, 0, 0.25)';
@@ -141,11 +158,38 @@ export function dragTargetIndex(from: number, dy: number, rowHeight: number, cou
   return Math.min(count - 1, Math.max(0, raw));
 }
 
+export const SNAP_DISTANCE = 1;
+
+export function snapNumberToken(
+  value: number,
+  options: readonly TokenNumberOption[] | undefined,
+  distance = SNAP_DISTANCE,
+): TokenNumberOption | null {
+  if (!options) return null;
+  let best: TokenNumberOption | null = null;
+  let bestDistance = Infinity;
+  for (const option of options) {
+    const delta = Math.abs(option.value - value);
+    if (delta <= distance && delta < bestDistance) {
+      best = option;
+      bestDistance = delta;
+    }
+  }
+  return best;
+}
+
 function numberChange(
   control: NumberControl | null,
   value: number | null,
+  tokenOptions?: readonly TokenNumberOption[],
 ): StyleChange | null {
-  if (!control || value === null || control.value === value) return null;
+  if (!control || value === null) return null;
+  const snapped = snapNumberToken(value, tokenOptions);
+  if (snapped) {
+    if (control.token === snapped.expression) return null;
+    return { kind: 'style', styleName: control.styleName, property: control.property, value: snapped.expression };
+  }
+  if (control.value === value) return null;
   return { kind: 'style', styleName: control.styleName, property: control.property, value };
 }
 
@@ -154,8 +198,22 @@ export function buildAdjustChanges(model: AdjustModel, values: AdjustValues): Ad
   for (const color of model.colors) {
     const next = values.colors[color.id];
     if (next === undefined) continue;
+    const tokenOption = model.tokenColors?.find((option) => option.expression === next);
+    if (tokenOption) {
+      if (color.token === tokenOption.expression) continue;
+      for (const target of color.targets) {
+        changes.push({
+          kind: 'style',
+          styleName: target.styleName,
+          property: target.property,
+          value: tokenOption.expression,
+        });
+      }
+      continue;
+    }
     const normalized = normalizeHex(next);
-    if (!normalized || normalized === color.value) continue;
+    if (!normalized) continue;
+    if (!color.token && normalized === color.value) continue;
     for (const target of color.targets) {
       changes.push({
         kind: 'style',
@@ -165,15 +223,15 @@ export function buildAdjustChanges(model: AdjustModel, values: AdjustValues): Ad
       });
     }
   }
-  for (const [control, value] of [
-    [model.padding, values.padding],
-    [model.gap, values.gap],
-    [model.radius, values.radius],
-    [model.width, values.width],
-    [model.height, values.height],
-    [model.borderWidth, values.borderWidth],
+  for (const [control, value, tokenOptions] of [
+    [model.padding, values.padding, model.tokenSpacing],
+    [model.gap, values.gap, model.tokenSpacing],
+    [model.radius, values.radius, model.tokenRadius],
+    [model.width, values.width, undefined],
+    [model.height, values.height, undefined],
+    [model.borderWidth, values.borderWidth, undefined],
   ] as const) {
-    const change = numberChange(control, value);
+    const change = numberChange(control, value, tokenOptions);
     if (change) changes.push(change);
   }
   if (model.shadow && values.shadow !== null && values.shadow !== model.shadow.value) {

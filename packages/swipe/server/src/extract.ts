@@ -5,6 +5,7 @@ import presetReact from '@babel/preset-react';
 import presetTypescript from '@babel/preset-typescript';
 import type { Node, Program } from '@babel/types';
 import { hookSignature } from '../../shared/hookSignature';
+import { unknownTokenReference, type TokenContext } from './tokens';
 
 const FENCE = /```[a-zA-Z0-9_-]*[ \t]*\r?\n([\s\S]*?)(?:```|$)/g;
 
@@ -25,6 +26,7 @@ export type ValidateInput = {
   allowedImports: readonly string[];
   expectedSignature: string;
   filename: string;
+  tokenContext?: TokenContext;
 };
 
 export type ValidateResult =
@@ -126,6 +128,13 @@ export function validateVersion(input: ValidateInput): ValidateResult {
   const disallowed = importedSources(program).filter((source) => !allowed.has(source));
   if (disallowed.length > 0) {
     return { ok: false, reason: `import not allowed: ${disallowed.join(', ')}` };
+  }
+
+  if (input.tokenContext) {
+    const unknown = unknownTokenReference(input.code, input.tokenContext);
+    if (unknown) {
+      return { ok: false, reason: `unknown token: ${unknown}` };
+    }
   }
 
   if (!exportsComponent(program, input.name)) {

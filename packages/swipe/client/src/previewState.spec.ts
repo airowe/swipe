@@ -232,3 +232,16 @@ describe('preview state', () => {
     expect(failed.versions).toHaveLength(1);
   });
 });
+
+describe('kept token usage', () => {
+  it('keeps token usage on the kept result', () => {
+    let state = previewReducer(initialState, { type: 'start' });
+    state = previewReducer(state, {
+      type: 'keepDone',
+      file: 'src/Card.tsx',
+      diff: '',
+      tokenUsage: { fromTheme: 5, total: 7 },
+    });
+    expect(state.kept?.tokenUsage).toEqual({ fromTheme: 5, total: 7 });
+  });
+});

@@ -9,6 +9,18 @@ export type Theme = {
     accentText: string;
     border: string;
   };
+  spacing: {
+    xs: number;
+    sm: number;
+    md: number;
+    lg: number;
+    xl: number;
+  };
+  radius: {
+    sm: number;
+    card: number;
+    lg: number;
+  };
 };
 
 export const theme: Theme = {
@@ -21,5 +33,17 @@ export const theme: Theme = {
     accent: '#FF5A1F',
     accentText: '#FFFFFF',
     border: '#E5E7EB',
+  },
+  spacing: {
+    xs: 4,
+    sm: 8,
+    md: 12,
+    lg: 16,
+    xl: 24,
+  },
+  radius: {
+    sm: 8,
+    card: 12,
+    lg: 16,
   },
 };

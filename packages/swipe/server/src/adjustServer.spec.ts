@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { analyzeComponent } from './adjust';
+import { parseThemeModule } from './tokens';
 import { createSwipeServer } from './server';
 import type { AskFn } from './redesign';
 
@@ -119,13 +120,14 @@ function makeRepo(): string {
   return root;
 }
 
-type StartOptions = { ask?: AskFn };
+type StartOptions = { ask?: AskFn; tokensPath?: string };
 
 async function start(root: string, options: StartOptions = {}) {
   const server = createSwipeServer({
     root,
     ask: options.ask ?? (() => Promise.resolve('')),
     pollTimeoutMs: 50,
+    ...(options.tokensPath ? { tokensPath: options.tokensPath } : {}),
   });
   cleanup.push(() => server.close());
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -399,5 +401,152 @@ describe('adjust keep', () => {
     const root = makeRepo();
     const { base } = await start(root);
     expect((await post(base, '/adjust/keep', { relativeFile: 'src/components/Card.tsx', name: 'Card' })).status).toBe(400);
+  });
+});
+
+const THEME_FILE = `export const theme = {
+  colors: { accent: '#FF5A1F', surface: '#FFFFFF' },
+  spacing: { lg: 16 },
+  radius: { card: 12 },
+};
+`;
+
+function makeTokenRepo(cardSource = CARD): string {
+  const root = makeRepo();
+  writeFileSync(join(root, 'src/theme.ts'), THEME_FILE);
+  writeFileSync(join(root, 'src/components/Card.tsx'), cardSource);
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'theme');
+  return root;
+}
+
+describe('token-aware adjust', () => {
+  it('offers app colour and number tokens in the inspect model', async () => {
+    const root = makeTokenRepo();
+    const { base } = await start(root);
+    const response = await post(base, '/adjust/inspect', {
+      relativeFile: 'src/components/Card.tsx',
+      name: 'Card',
+    });
+    const body = (await response.json()) as {
+      model: {
+        tokenColors: Array<{ expression: string; value: string }>;
+        tokenSpacing: Array<{ expression: string; value: number }>;
+        tokenRadius: Array<{ expression: string; value: number }>;
+      };
+    };
+    expect(body.model.tokenColors).toEqual([
+      { name: 'theme.colors.accent', value: '#FF5A1F', expression: 'theme.colors.accent' },
+      { name: 'theme.colors.surface', value: '#FFFFFF', expression: 'theme.colors.surface' },
+    ]);
+    expect(body.model.tokenSpacing).toEqual([{ name: 'theme.spacing.lg', value: 16, expression: 'theme.spacing.lg' }]);
+    expect(body.model.tokenRadius).toEqual([{ name: 'theme.radius.card', value: 12, expression: 'theme.radius.card' }]);
+  });
+
+  it('writes a token expression and adds its import on preview and keep', async () => {
+    const root = makeTokenRepo();
+    const { base } = await start(root);
+    const changes = [
+      { kind: 'style', styleName: 'card', property: 'backgroundColor', value: 'theme.colors.accent' },
+      { kind: 'style', styleName: 'card', property: 'padding', value: 'theme.spacing.lg' },
+      { kind: 'style', styleName: 'card', property: 'borderRadius', value: 'theme.radius.card' },
+    ];
+    const preview = await post(base, '/adjust/preview', { ...CARD_BASE, changes });
+    expect(preview.status).toBe(200);
+    const body = (await preview.json()) as {
+      ok: boolean;
+      source: string;
+      code: string | null;
+      tokenModule?: { source: string; module: Record<string, unknown> };
+    };
+    expect(body.ok).toBe(true);
+    expect(body.source).toContain("import { theme } from '../theme';");
+    expect(body.source).toContain('backgroundColor: theme.colors.accent,');
+    expect(body.source).toContain('padding: theme.spacing.lg,');
+    expect(body.source).toContain('borderRadius: theme.radius.card,');
+    expect(body.tokenModule?.source).toBe('../theme');
+    expect((body.tokenModule?.module.theme as { colors: { accent: string } }).colors.accent).toBe('#FF5A1F');
+    expect(body.code).not.toBeNull();
+
+    const keep = await post(base, '/adjust/keep', { ...CARD_BASE, changes });
+    expect(keep.status).toBe(200);
+    const kept = (await keep.json()) as {
+      file: string;
+      method: string;
+      tokenUsage?: { fromTheme: number; total: number };
+    };
+    expect(kept.method).toBe('ast');
+    expect(kept.tokenUsage).toEqual({ fromTheme: 3, total: 8 });
+    const written = readFileSync(join(root, 'src/components/Card.tsx'), 'utf8');
+    expect(written).toContain("import { theme } from '../theme';");
+    expect(written).toContain('backgroundColor: theme.colors.accent,');
+  });
+
+  it('rewrites an existing token expression cleanly with a literal or another token', async () => {
+    const tokenCard = `import { StyleSheet, View } from 'react-native';
+import { theme } from '../theme';
+
+export function Card() {
+  return <View style={styles.card} />;
+}
+
+const styles = StyleSheet.create({
+  card: {
+    padding: 16,
+    backgroundColor: theme.colors.accent,
+  },
+});
+`;
+    const root = makeTokenRepo(tokenCard);
+    const { base } = await start(root);
+    const response = await post(base, '/adjust/preview', {
+      relativeFile: 'src/components/Card.tsx',
+      name: 'Card',
+      signature: '',
+      allowedImports: ['react-native', '../theme'],
+      changes: [
+        { kind: 'style', styleName: 'card', property: 'backgroundColor', value: '#000000' },
+        { kind: 'style', styleName: 'card', property: 'padding', value: 'theme.spacing.lg' },
+      ],
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { ok: boolean; source: string; code: string | null };
+    expect(body.ok).toBe(true);
+    expect(body.source).toContain("backgroundColor: '#000000',");
+    expect(body.source).toContain('padding: theme.spacing.lg,');
+    expect(body.source).not.toContain('theme.colors.accent');
+    expect(body.code).not.toBeNull();
+  });
+
+  it('detects an existing token value in the inspect model', async () => {
+    const tokenCard = `import { StyleSheet, View } from 'react-native';
+import { theme } from '../theme';
+
+export function Card() {
+  return <View style={styles.card} />;
+}
+
+const styles = StyleSheet.create({
+  card: {
+    backgroundColor: theme.colors.accent,
+    borderRadius: theme.radius.card,
+  },
+});
+`;
+    const root = makeTokenRepo(tokenCard);
+    const { base } = await start(root);
+    const response = await post(base, '/adjust/inspect', {
+      relativeFile: 'src/components/Card.tsx',
+      name: 'Card',
+    });
+    const body = (await response.json()) as {
+      model: {
+        colors: Array<{ value: string | null; display: string; token?: string; literal: boolean }>;
+        radius: { value: number | null; token?: string };
+      };
+    };
+    const background = body.model.colors.find((color) => color.display === 'theme.colors.accent');
+    expect(background).toMatchObject({ value: '#FF5A1F', token: 'theme.colors.accent', literal: false });
+    expect(body.model.radius).toMatchObject({ value: 12, token: 'theme.radius.card' });
   });
 });

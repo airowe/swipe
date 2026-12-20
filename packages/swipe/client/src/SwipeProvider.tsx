@@ -311,7 +311,11 @@ export function SwipeProvider({
     async (meta: SwipeMeta, version: VersionPayload): Promise<SwipeImpl | null> => {
       let impl: SwipeImpl;
       try {
-        const baseRequire = buildRequireMap(meta.imports, baseModules());
+        const base = baseModules();
+        if (version.tokenModule) {
+          base[version.tokenModule.source] = version.tokenModule.module;
+        }
+        const baseRequire = buildRequireMap(meta.imports, base);
         const requireFn = version.assetRequire
           ? (source: string) =>
               source === version.assetRequire

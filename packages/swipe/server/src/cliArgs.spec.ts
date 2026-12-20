@@ -32,6 +32,7 @@ describe('parseCliArgs defaults', () => {
       help: false,
       version: false,
       figmaTokenFile: undefined,
+      tokens: undefined,
     });
   });
 
@@ -53,6 +54,7 @@ describe('parseCliArgs defaults', () => {
       help: false,
       version: false,
       figmaTokenFile: undefined,
+      tokens: undefined,
     });
   });
 
@@ -91,6 +93,7 @@ describe('parseCliArgs flags', () => {
       help: false,
       version: false,
       figmaTokenFile: undefined,
+      tokens: undefined,
     });
   });
 
@@ -128,6 +131,13 @@ describe('parseCliArgs flags', () => {
   it('recognises --help and --version', () => {
     expect(parse(['--help']).help).toBe(true);
     expect(parse(['--version']).version).toBe(true);
+  });
+
+  it('accepts --tokens and SWIPE_TOKENS, with the flag winning', () => {
+    expect(parse(['--tokens', 'design/tokens.json']).tokens).toBe('/apps/shop/design/tokens.json');
+    expect(parse(['--tokens=/abs/tokens.json']).tokens).toBe('/abs/tokens.json');
+    expect(parse([], { SWIPE_TOKENS: 'theme.ts' }).tokens).toBe('/apps/shop/theme.ts');
+    expect(parse(['--tokens', 'flag.json'], { SWIPE_TOKENS: 'env.ts' }).tokens).toBe('/apps/shop/flag.json');
   });
 
   it('accepts --figma-token-file and resolves it against the current directory', () => {

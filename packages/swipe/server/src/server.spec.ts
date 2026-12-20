@@ -7,6 +7,7 @@ import type { AskFn } from './redesign';
 import { TranscribeError } from './transcribe';
 import { LinkScreenshotError } from './linkScreenshot';
 import { FigmaError, type FigmaFrameResult, type FigmaLink } from './figma';
+import { parseThemeModule } from './tokens';
 
 const ROOT = resolve(import.meta.dir, '../../../../example');
 
@@ -602,5 +603,88 @@ describe('swipe server figma links', () => {
       body: JSON.stringify(redesignBody({ referenceNotes: 'x'.repeat(9000) })),
     });
     expect(tooLong.status).toBe(400);
+  });
+});
+
+describe('swipe server design tokens', () => {
+  const themeSource = readFileSync(join(ROOT, 'src/theme.ts'), 'utf8');
+  const tokenModel = parseThemeModule(themeSource, join(ROOT, 'src/theme.ts'));
+  const tokenCode = `import { StyleSheet, Text, View } from 'react-native';
+import { theme } from '../theme';
+export function ProductCard() {
+  return <View style={styles.card}><Text style={styles.title}>hi</Text></View>;
+}
+const styles = StyleSheet.create({
+  card: { backgroundColor: theme.colors.surface, padding: 16 },
+  title: { color: theme.colors.text },
+});`;
+
+  it('gives the prompts the token block and accepts a version that uses known tokens', async () => {
+    const prompts: string[] = [];
+    const { base } = await start(
+      (prompt) => {
+        prompts.push(prompt);
+        return Promise.resolve(tokenCode);
+      },
+      50,
+      { tokens: tokenModel },
+    );
+    const response = await fetch(`${base}/redesign`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(redesignBody()),
+    });
+    expect(response.status).toBe(200);
+    const { jobId } = (await response.json()) as { jobId: string };
+    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as {
+      versions: Array<{
+        index: number;
+        tokenModule?: { source: string; module: Record<string, unknown> };
+      }>;
+    };
+    expect(prompts.length).toBeGreaterThan(0);
+    for (const prompt of prompts) {
+      expect(prompt).toContain('<<<DESIGN_TOKENS');
+      expect(prompt).toContain("import { theme } from '../theme'");
+      expect(prompt).toContain('theme.colors.accent = #FF5A1F');
+    }
+    expect(snapshot.versions).toHaveLength(4);
+    expect(snapshot.versions[0].tokenModule?.source).toBe('../theme');
+    expect(
+      (snapshot.versions[0].tokenModule?.module.theme as { colors: { accent: string } }).colors.accent,
+    ).toBe('#FF5A1F');
+
+    const cardPath = join(ROOT, 'src/components/ProductCard.tsx');
+    const originalCard = readFileSync(cardPath, 'utf8');
+    try {
+      const keep = await fetch(`${base}/keep`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jobId, versionIndex: 0 }),
+      });
+      expect(keep.status).toBe(200);
+      const kept = (await keep.json()) as { tokenUsage?: { fromTheme: number; total: number } };
+      expect(kept.tokenUsage).toEqual({ fromTheme: 2, total: 3 });
+    } finally {
+      writeFileSync(cardPath, originalCard, 'utf8');
+    }
+  });
+
+  it('drops versions that reference unknown tokens', async () => {
+    const badCode = tokenCode.replace('theme.colors.surface', 'theme.colors.missing');
+    const { base } = await start(() => Promise.resolve(badCode), 50, { tokens: tokenModel });
+    const response = await fetch(`${base}/redesign`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(redesignBody()),
+    });
+    const { jobId } = (await response.json()) as { jobId: string };
+    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as {
+      versions: unknown[];
+      dropped: number;
+      done: boolean;
+    };
+    expect(snapshot.versions).toHaveLength(0);
+    expect(snapshot.dropped).toBeGreaterThanOrEqual(4);
   });
 });

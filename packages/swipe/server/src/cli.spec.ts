@@ -65,8 +65,20 @@ describe('runCli', () => {
         lan: true,
         tokenFile: '/apps/shop/.swipe-token',
         figmaToken: undefined,
+        tokens: undefined,
       },
     ]);
+  });
+
+  it('passes --tokens or SWIPE_TOKENS to the server', () => {
+    const fromEnv = runtime({ env: { PATH: '/usr/local/bin', SWIPE_TOKENS: '/env/tokens.json' } });
+    expect(runCli([], fromEnv.rt)).toBe(0);
+    expect(fromEnv.started[0].tokens).toBe('/env/tokens.json');
+    const fromFlag = runtime({
+      env: { PATH: '/usr/local/bin', SWIPE_TOKENS: '/env/tokens.json' },
+    });
+    expect(runCli(['--tokens', '/flag/theme.ts'], fromFlag.rt)).toBe(0);
+    expect(fromFlag.started[0].tokens).toBe('/flag/theme.ts');
   });
 
   it('passes FIGMA_TOKEN from the environment to the server', () => {

@@ -22,6 +22,7 @@ export type AdjustPreviewResult = {
   code: string | null;
   applied: AdjustChange[];
   unsupported: Array<{ change: AdjustChange; reason: string }>;
+  tokenModule?: { source: string; module: Record<string, unknown> };
 };
 
 export type AdjustKeepInput = AdjustPreviewInput & {
@@ -32,6 +33,7 @@ export type AdjustKeepResult = {
   file: string;
   diff: string;
   method: 'ast' | 'nexus';
+  tokenUsage?: { fromTheme: number; total: number };
 };
 
 function authHeaders(token?: string): Record<string, string> {
