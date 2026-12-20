@@ -45,7 +45,7 @@ npm install
 cd packages/swipe
 npm pack --pack-destination /path/to/your-app
 cd /path/to/your-app
-npm install --save-dev ./expo-swipe-0.2.0.tgz
+npm install --save-dev ./expo-swipe-0.2.1.tgz
 npx expo install expo-ai
 ```
 
