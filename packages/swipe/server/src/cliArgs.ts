@@ -1,0 +1,155 @@
+import { join, resolve } from 'node:path';
+
+export const DEFAULT_PORT = 4318;
+export const DEFAULT_POOL_SIZE = 8;
+export const DEFAULT_TOKEN_FILE = '.swipe-token';
+
+export type CliOptions = {
+  root: string;
+  port: number;
+  poolSize: number;
+  lan: boolean;
+  tokenFile: string;
+  help: boolean;
+  version: boolean;
+};
+
+export type CliParseResult =
+  | { ok: true; options: CliOptions }
+  | { ok: false; error: string };
+
+type Env = Record<string, string | undefined>;
+
+export const HELP_TEXT = `Usage: expo-swipe [options]
+
+Starts the Swipe server for the Expo app in the current directory.
+
+Options:
+  --root <dir>         App folder to edit (default: current directory; env SWIPE_ROOT)
+  --port <n>           Port to listen on (default: ${DEFAULT_PORT}; env SWIPE_PORT)
+  --lan                Listen on all network interfaces for a phone on the same Wi-Fi (env SWIPE_LAN=1)
+  --token-file <path>  Where to write the LAN token (default: ${DEFAULT_TOKEN_FILE}; env SWIPE_TOKEN_FILE)
+  --pool-size <n>      Number of warm Nexus workers (default: ${DEFAULT_POOL_SIZE}; env SWIPE_POOL_SIZE)
+  --help               Show this help
+  --version            Show the version
+`;
+
+function parseInteger(value: string, min: number, max: number): number | null {
+  if (!/^\d+$/.test(value)) return null;
+  const parsed = Number.parseInt(value, 10);
+  if (parsed < min || parsed > max) return null;
+  return parsed;
+}
+
+function envValue(env: Env, key: string): string | undefined {
+  const value = env[key];
+  return value === undefined || value === '' ? undefined : value;
+}
+
+function flagValue(argv: readonly string[], index: number): { inline?: string } {
+  const arg = argv[index];
+  const equals = arg.indexOf('=');
+  if (equals === -1) return {};
+  return { inline: arg.slice(equals + 1) };
+}
+
+export function parseCliArgs(
+  argv: readonly string[],
+  env: Env,
+  cwd: string,
+): CliParseResult {
+  let root = envValue(env, 'SWIPE_ROOT') ?? cwd;
+  let portText = envValue(env, 'SWIPE_PORT') ?? String(DEFAULT_PORT);
+  let poolText = envValue(env, 'SWIPE_POOL_SIZE') ?? String(DEFAULT_POOL_SIZE);
+  let tokenFile = envValue(env, 'SWIPE_TOKEN_FILE') ?? DEFAULT_TOKEN_FILE;
+  let lan = env.SWIPE_LAN === '1';
+  let help = false;
+  let version = false;
+
+  const takeValue = (
+    name: string,
+    index: number,
+    inline: string | undefined,
+  ): { value: string; next: number } | { error: string } => {
+    if (inline !== undefined) {
+      if (inline === '') return { error: `${name} needs a value` };
+      return { value: inline, next: index };
+    }
+    const next = argv[index + 1];
+    if (next === undefined || next.startsWith('--')) {
+      return { error: `${name} needs a value` };
+    }
+    return { value: next, next: index + 1 };
+  };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--help') {
+      help = true;
+      continue;
+    }
+    if (arg === '--version') {
+      version = true;
+      continue;
+    }
+    if (arg === '--lan') {
+      lan = true;
+      continue;
+    }
+    const name = arg.includes('=') ? arg.slice(0, arg.indexOf('=')) : arg;
+    if (name === '--root' || name === '--port' || name === '--token-file' || name === '--pool-size') {
+      const taken = takeValue(name, i, flagValue(argv, i).inline);
+      if ('error' in taken) return { ok: false, error: taken.error };
+      i = taken.next;
+      if (name === '--root') root = taken.value;
+      else if (name === '--port') portText = taken.value;
+      else if (name === '--token-file') tokenFile = taken.value;
+      else poolText = taken.value;
+      continue;
+    }
+    if (arg.startsWith('-')) return { ok: false, error: `Unknown option: ${arg}` };
+    return { ok: false, error: `Unexpected argument: ${arg}` };
+  }
+
+  const port = parseInteger(portText, 1, 65535);
+  if (port === null) {
+    const source = flagValueFrom(argv, '--port') ? '--port' : 'SWIPE_PORT';
+    return { ok: false, error: `Invalid ${source}: ${portText}` };
+  }
+  const poolSize = parseInteger(poolText, 1, 64);
+  if (poolSize === null) {
+    const source = flagValueFrom(argv, '--pool-size') ? '--pool-size' : 'SWIPE_POOL_SIZE';
+    return { ok: false, error: `Invalid ${source}: ${poolText}` };
+  }
+
+  return {
+    ok: true,
+    options: {
+      root: resolve(cwd, root),
+      port,
+      poolSize,
+      lan,
+      tokenFile: resolve(cwd, tokenFile),
+      help,
+      version,
+    },
+  };
+}
+
+function flagValueFrom(argv: readonly string[], name: string): boolean {
+  return argv.some((arg) => arg === name || arg.startsWith(`${name}=`));
+}
+
+export function findOnPath(
+  name: string,
+  pathEnv: string | undefined,
+  isExecutable: (file: string) => boolean,
+): string | null {
+  if (!pathEnv) return null;
+  for (const dir of pathEnv.split(':')) {
+    if (!dir) continue;
+    const candidate = join(dir, name);
+    if (isExecutable(candidate)) return candidate;
+  }
+  return null;
+}

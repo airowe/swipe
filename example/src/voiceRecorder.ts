@@ -8,7 +8,7 @@ import {
   type RecordingOptions,
 } from 'expo-audio';
 import { File } from 'expo-file-system';
-import type { VoiceClip, VoiceRecorder } from 'swipe';
+import type { VoiceClip, VoiceRecorder } from 'expo-swipe';
 
 const VOICE_RECORDING_OPTIONS: RecordingOptions = {
   extension: '.wav',

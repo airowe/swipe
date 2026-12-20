@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useSwipe } from 'swipe';
+import { useSwipe } from 'expo-swipe';
 import type { ViewRefObject } from '../measureRef';
 
 export type CheckTarget = {

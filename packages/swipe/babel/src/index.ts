@@ -20,7 +20,7 @@ type WrapContext = {
   code: string;
 };
 
-const DEFAULT_RUNTIME = 'swipe';
+const DEFAULT_RUNTIME = 'expo-swipe';
 const RUNTIME_LOCAL = '__swipeWrap';
 const COMPONENT_NAME = /^[A-Z]/;
 

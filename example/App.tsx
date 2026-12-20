@@ -1,5 +1,5 @@
 import { StatusBar } from 'expo-status-bar';
-import { SwipeProvider } from 'swipe';
+import { SwipeProvider } from 'expo-swipe';
 import { pickReferenceImage } from './src/attachImage';
 import { RootLayout } from './src/RootLayout';
 import { applyThemeExports, useTheme } from './src/themeRuntime';
