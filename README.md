@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/assets/swipe-icon.svg" width="96" height="96" alt="Swipe icon"></p>
+<p align="center"><img src="docs/assets/swipe-icon-1024.png" width="96" height="96" alt="Swipe icon"></p>
 
 # Swipe
 
