@@ -40,6 +40,13 @@ import {
   type LinkScreenshotResult,
 } from './linkScreenshot';
 import {
+  buildTokenContext,
+  countTokenUsage,
+  discoverTokens,
+  type TokenContext,
+  type TokenModel,
+} from './tokens';
+import {
   FigmaError,
   fetchFigmaFrame,
   parseFigmaLink,
@@ -63,6 +70,8 @@ export type SwipeServerOptions = {
   screenshot?: (url: string) => Promise<LinkScreenshotResult>;
   figmaToken?: string;
   figma?: (link: FigmaLink) => Promise<FigmaFrameResult>;
+  tokens?: TokenModel;
+  tokensPath?: string;
 };
 
 const DEFAULT_POLL_TIMEOUT_MS = 15_000;
@@ -436,6 +445,25 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   const figma =
     options.figma ??
     ((link: FigmaLink) => fetchFigmaFrame({ link, token: options.figmaToken, log }));
+  let tokenModelPromise: Promise<TokenModel> | null = null;
+  const loadTokenModel = (): Promise<TokenModel> => {
+    if (!tokenModelPromise) {
+      if (options.tokens) {
+        tokenModelPromise = Promise.resolve(options.tokens);
+      } else {
+        tokenModelPromise = discoverTokens({ root, tokensPath: options.tokensPath }).then((model) => {
+          log(`[swipe] tokens: source=${model.source ?? 'none'} tokens=${model.tokens.length} skipped=${model.skipped}`);
+          return model;
+        });
+      }
+    }
+    return tokenModelPromise;
+  };
+  const tokenContextFor = async (relativeFile: string): Promise<TokenContext | null> => {
+    const model = await loadTokenModel();
+    if (model.tokens.length === 0) return null;
+    return buildTokenContext(model, relativeFile, root);
+  };
   const jobs = new Map<string, JobEntry>();
 
   const handleRedesign = async (req: IncomingMessage, res: ServerResponse) => {
@@ -476,9 +504,15 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         asset: { relativePath: `assets/${assetName}`, requirePath },
       };
     }
+    const tokenContext = await tokenContextFor(request.relativeFile);
     jobs.set(jobId, {
       kind: 'component',
-      job: startRedesignJob({ source, request: effectiveRequest, ask }),
+      job: startRedesignJob({
+        source,
+        request: effectiveRequest,
+        ask,
+        ...(tokenContext ? { tokens: tokenContext } : {}),
+      }),
       request: effectiveRequest,
       target,
       source,
@@ -534,7 +568,14 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       }
       const diff = await gitDiff(root, entry.request.relativeFile);
       if (diff) console.log(diff);
-      sendJson(res, 200, { file: entry.request.relativeFile, diff, ...(asset ? { asset } : {}) });
+      const keepTokens = await tokenContextFor(entry.request.relativeFile);
+      const tokenUsage = keepTokens ? countTokenUsage(version.source, keepTokens) : undefined;
+      sendJson(res, 200, {
+        file: entry.request.relativeFile,
+        diff,
+        ...(asset ? { asset } : {}),
+        ...(tokenUsage ? { tokenUsage } : {}),
+      });
       return;
     }
     const versionFiles = (version as { files?: CandidateFileBase[] }).files;
@@ -798,7 +839,10 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       sendJson(res, 404, { error: `source file not found: ${parsed.relativeFile}` });
       return;
     }
-    sendJson(res, 200, { model: analyzeComponent(source, parsed.name) });
+    const inspectTokens = await tokenContextFor(parsed.relativeFile);
+    sendJson(res, 200, {
+      model: analyzeComponent(source, parsed.name, inspectTokens ?? undefined),
+    });
   };
 
   const handleAdjustPreview = async (req: IncomingMessage, res: ServerResponse) => {
@@ -826,7 +870,11 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       sendJson(res, 404, { error: `source file not found: ${request.relativeFile}` });
       return;
     }
-    const result = applyChanges(source, request.name, request.changes);
+    const previewTokens = await tokenContextFor(request.relativeFile);
+    const previewAllowed = previewTokens
+      ? [...request.allowedImports, previewTokens.importPath]
+      : request.allowedImports;
+    const result = applyChanges(source, request.name, request.changes, previewTokens ?? undefined);
     if (result.applied.length === 0) {
       sendJson(res, 200, {
         ok: false,
@@ -841,9 +889,10 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     const check = validateVersion({
       code: result.source,
       name: request.name,
-      allowedImports: request.allowedImports,
+      allowedImports: previewAllowed,
       expectedSignature: request.signature,
       filename: request.relativeFile,
+      ...(previewTokens ? { tokenContext: previewTokens } : {}),
     });
     if (!check.ok) {
       sendJson(res, 422, { error: `edit failed checks: ${check.reason}` });
@@ -856,6 +905,9 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       code: check.compiled,
       applied: result.applied,
       unsupported: result.unsupported,
+      ...(previewTokens
+        ? { tokenModule: { source: previewTokens.importPath, module: previewTokens.module } }
+        : {}),
     });
   };
 
@@ -934,7 +986,11 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       sendJson(res, 409, { error: `${request.relativeFile} changed since the preview` });
       return;
     }
-    const deterministic = applyChanges(source, request.name, request.changes);
+    const keepTokens = await tokenContextFor(request.relativeFile);
+    const keepAllowed = keepTokens
+      ? [...request.allowedImports, keepTokens.importPath]
+      : request.allowedImports;
+    const deterministic = applyChanges(source, request.name, request.changes, keepTokens ?? undefined);
     let finalSource = deterministic.source;
     let method: 'ast' | 'nexus' = 'ast';
     if (deterministic.unsupported.length > 0) {
@@ -944,7 +1000,8 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         source: finalSource,
         changes: deterministic.unsupported.map((entry) => entry.change),
         signature: request.signature,
-        allowedImports: request.allowedImports,
+        allowedImports: keepAllowed,
+        ...(keepTokens ? { tokenExpressions: keepTokens.expressions } : {}),
       });
       let reply: string;
       try {
@@ -957,9 +1014,10 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       const check = validateVersion({
         code,
         name: request.name,
-        allowedImports: request.allowedImports,
+        allowedImports: keepAllowed,
         expectedSignature: request.signature,
         filename: request.relativeFile,
+        ...(keepTokens ? { tokenContext: keepTokens } : {}),
       });
       if (!check.ok) {
         sendJson(res, 422, { error: `Nexus edit failed checks: ${check.reason}` });
@@ -970,9 +1028,10 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       const check = validateVersion({
         code: finalSource,
         name: request.name,
-        allowedImports: request.allowedImports,
+        allowedImports: keepAllowed,
         expectedSignature: request.signature,
         filename: request.relativeFile,
+        ...(keepTokens ? { tokenContext: keepTokens } : {}),
       });
       if (!check.ok) {
         sendJson(res, 422, { error: `edit failed checks: ${check.reason}` });
@@ -984,7 +1043,13 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     await writeFile(target, content, 'utf8');
     const diff = await gitDiff(root, request.relativeFile);
     if (diff) console.log(diff);
-    sendJson(res, 200, { file: request.relativeFile, diff, method });
+    const tokenUsage = keepTokens ? countTokenUsage(finalSource, keepTokens) : undefined;
+    sendJson(res, 200, {
+      file: request.relativeFile,
+      diff,
+      method,
+      ...(tokenUsage ? { tokenUsage } : {}),
+    });
   };
 
   const handleTranscribe = async (req: IncomingMessage, res: ServerResponse) => {

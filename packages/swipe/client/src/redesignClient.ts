@@ -8,12 +8,14 @@ export type VersionPayload = {
   files?: Array<{ relativeFile: string; source: string }>;
   assetRequire?: string;
   assetUri?: string;
+  tokenModule?: { source: string; module: Record<string, unknown> };
 };
 
 export type KeepResult = {
   file: string;
   files?: string[];
   diff: string;
+  tokenUsage?: { fromTheme: number; total: number };
 };
 
 export type PoolStatus = {

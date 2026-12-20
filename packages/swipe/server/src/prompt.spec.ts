@@ -153,3 +153,13 @@ describe('reference design values in prompts', () => {
     expect(prompt).not.toContain('DESIGN_VALUES');
   });
 });
+
+describe('design token lines in prompts', () => {
+  it('includes the token block in plan and version prompts', () => {
+    const tokenLines = ['<<<DESIGN_TOKENS', "import { theme } from '../theme'", 'theme.colors.accent = #FF5A1F', 'DESIGN_TOKENS>>>'];
+    const prompt = buildPrompt({ ...baseInput, direction: 'Warm', tokenLines });
+    expect(prompt).toContain('<<<DESIGN_TOKENS\nimport { theme } from \'../theme\'\ntheme.colors.accent = #FF5A1F\nDESIGN_TOKENS>>>');
+    const plan = buildPlanPrompt({ ...baseInput, direction: '', tokenLines });
+    expect(plan).toContain('theme.colors.accent = #FF5A1F');
+  });
+});

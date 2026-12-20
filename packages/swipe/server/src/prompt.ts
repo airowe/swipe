@@ -27,6 +27,7 @@ export type PromptInput = {
   versions?: readonly PromptVersion[];
   assetRequire?: string;
   referenceNotes?: string;
+  tokenLines?: readonly string[];
 };
 
 const DESIGN_VALUES_START = '<<<DESIGN_VALUES';
@@ -110,6 +111,7 @@ export function buildPlanPrompt(input: Omit<PromptInput, 'direction'>): string {
     `What the user wants: "${input.complaint}"`,
     ...(input.history && input.history.length > 0 ? ['', ...historyLines(input.history)] : []),
     ...referenceLines(input.referenceNotes),
+    ...(input.tokenLines && input.tokenLines.length > 0 ? [...input.tokenLines, ''] : []),
     ...(versionsContext.length > 0 ? [...versionsContext] : []),
     'Current version:',
     source,
@@ -150,6 +152,7 @@ export function buildPrompt(input: PromptInput): string {
     ...(versionsContext.length > 0 ? ['', ...versionsContext] : []),
     ...historyLines(input.history),
     ...referenceLines(input.referenceNotes),
+    ...(input.tokenLines && input.tokenLines.length > 0 ? [...input.tokenLines, ''] : []),
     'Rules:',
     `- Export the component as \`export function ${input.name}(...)\` with the same props it accepts now.`,
     '- Copy the original props type declaration exactly, including any optional ref props, so the file still typechecks under TypeScript strict mode.',

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   normalizeHex,
+  snapNumberToken,
   type AdjustModel,
   type AdjustValues,
   type ColorControl,
@@ -65,6 +66,48 @@ export function StyleControls({ model, values, onChange, disabled }: StyleContro
     setWheelId(null);
   };
 
+  const applyTokenColor = (expression: string) => {
+    const next = { ...values.colors };
+    for (const color of colors) next[color.id] = expression;
+    onChange({ ...values, colors: next });
+  };
+
+  const tokenColors = model.tokenColors ?? [];
+  const tokenSwatches =
+    tokenColors.length > 0 && colors.length > 0 ? (
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.swatchScroll}
+        contentContainerStyle={styles.swatchRow}
+        testID="token-swatches"
+        keyboardShouldPersistTaps="handled"
+      >
+        {tokenColors.map((option, index) => {
+          const selected =
+            colors.length > 0 &&
+            colors.every((color) => (values.colors[color.id] ?? color.token) === option.expression);
+          const shortName = option.name.split('.').slice(-1)[0] ?? option.name;
+          return (
+            <Pressable
+              key={option.expression}
+              testID={`token-swatch-${index}`}
+              accessibilityRole="button"
+              accessibilityLabel={option.name}
+              accessibilityState={{ selected }}
+              style={[styles.tokenSwatchButton, selected && styles.tokenSwatchButtonActive]}
+              onPress={() => applyTokenColor(option.expression)}
+            >
+              <View style={[styles.tokenSwatchDot, { backgroundColor: option.value }]} />
+              <Text style={styles.tokenSwatchLabel} numberOfLines={1}>
+                {shortName}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    ) : null;
+
   const swatches = (
     <ScrollView
       horizontal
@@ -107,6 +150,8 @@ export function StyleControls({ model, values, onChange, disabled }: StyleContro
 
   const borderWidth = values.borderWidth ?? model.borderWidth?.value ?? 0;
   const radius = values.radius ?? model.radius?.value ?? 0;
+  const radiusToken = snapNumberToken(radius, model.tokenRadius);
+  const radiusShown = radiusToken?.value ?? radius;
   const shadowOn = values.shadow ?? model.shadow?.value ?? false;
 
   return (
@@ -149,7 +194,7 @@ export function StyleControls({ model, values, onChange, disabled }: StyleContro
         <View style={styles.row}>
           <Icon name="radius" size={18} color="#D1D5DB" />
           <Slider
-            value={radius}
+            value={radiusShown}
             min={RADIUS_RANGE.min}
             max={RADIUS_RANGE.max}
             step={1}
@@ -159,7 +204,7 @@ export function StyleControls({ model, values, onChange, disabled }: StyleContro
             onChange={(value) => onChange({ ...values, radius: value })}
           />
           <Text testID="adjust-value-radius" style={styles.value}>
-            {radius}
+            {radiusShown}
           </Text>
         </View>
       ) : prop === 'border' ? (
@@ -171,7 +216,10 @@ export function StyleControls({ model, values, onChange, disabled }: StyleContro
           ) : wheel ? (
             wheel
           ) : (
-            swatches
+            <>
+              {tokenSwatches}
+              {swatches}
+            </>
           )}
           <View style={styles.row}>
             <Icon name="border" size={18} color="#D1D5DB" />
@@ -197,13 +245,43 @@ export function StyleControls({ model, values, onChange, disabled }: StyleContro
       ) : wheel ? (
         wheel
       ) : (
-        swatches
+        <>
+          {tokenSwatches}
+          {swatches}
+        </>
       )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  tokenSwatchButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 8,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#1F2937',
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  tokenSwatchButtonActive: {
+    borderColor: '#FF5A1F',
+  },
+  tokenSwatchDot: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#FFFFFF33',
+  },
+  tokenSwatchLabel: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
+    maxWidth: 96,
+  },
   wrap: {
     gap: 6,
   },

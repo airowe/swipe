@@ -1,4 +1,5 @@
 import { extractCode, validateVersion } from './extract';
+import { tokenPromptLines, type TokenContext } from './tokens';
 import type { NexusImage } from './nexus';
 import {
   buildPlanPrompt,
@@ -33,6 +34,7 @@ export type VersionEvent = {
   name: string;
   direction: string;
   assetRequire?: string;
+  tokenModule?: { source: string; module: Record<string, unknown> };
 };
 
 export type JobSnapshot = {
@@ -51,6 +53,7 @@ export type StartJobInput = {
   request: RedesignRequest;
   ask: AskFn;
   directions?: readonly string[];
+  tokens?: TokenContext;
 };
 
 export type RedesignJob = {
@@ -73,6 +76,7 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
       'react',
       'react-native',
       ...(input.request.asset ? [input.request.asset.requirePath] : []),
+      ...(input.tokens ? [input.tokens.importPath] : []),
     ]),
   );
   const versions: VersionEvent[] = [];
@@ -123,6 +127,7 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
     history: input.request.history,
     versions: input.request.versions,
     referenceNotes: input.request.referenceNotes,
+    tokenLines: input.tokens ? tokenPromptLines(input.tokens) : undefined,
   });
   input
     .ask(planPrompt, 'plan', input.request.image)
@@ -155,6 +160,7 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
       versions: input.request.versions,
       assetRequire: input.request.asset?.requirePath,
       referenceNotes: input.request.referenceNotes,
+      tokenLines: input.tokens ? tokenPromptLines(input.tokens) : undefined,
     });
     input
       .ask(prompt, direction, input.request.image)
@@ -167,6 +173,7 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
           allowedImports,
           expectedSignature: input.request.signature,
           filename: input.request.relativeFile,
+          tokenContext: input.tokens,
         });
         if (!result.ok) {
           dropped += 1;
@@ -180,6 +187,9 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
           name: input.request.name,
           direction,
           ...(input.request.asset ? { assetRequire: input.request.asset.requirePath } : {}),
+          ...(input.tokens
+            ? { tokenModule: { source: input.tokens.importPath, module: input.tokens.module } }
+            : {}),
         });
       })
       .catch(() => {

@@ -727,7 +727,12 @@ export function RedesignPanel({
     try {
       const token = await fetchSwipeToken(metroOrigin);
       const result = await keepVersion(serverUrl, state.jobId, version.index, fetch, token ?? undefined);
-      commit({ type: 'keepDone', file: result.file, diff: result.diff });
+      commit({
+        type: 'keepDone',
+        file: result.file,
+        diff: result.diff,
+        ...(result.tokenUsage ? { tokenUsage: result.tokenUsage } : {}),
+      });
     } catch (error) {
       commit({ type: 'keepError', error: errorMessage(error, serverUrl) });
     }
@@ -779,6 +784,7 @@ export function RedesignPanel({
             signature: meta.signature,
             name: meta.name,
             direction: 'adjust',
+            ...(result.tokenModule ? { tokenModule: result.tokenModule } : {}),
           });
           if (seq !== previewSeqRef.current || !adjustModeRef.current) return;
           if (impl) {
@@ -954,7 +960,12 @@ export function RedesignPanel({
         ...(baseSource ? { baseSource } : {}),
         ...(token ? { token } : {}),
       });
-      commit({ type: 'keepDone', file: result.file, diff: result.diff });
+      commit({
+        type: 'keepDone',
+        file: result.file,
+        diff: result.diff,
+        ...(result.tokenUsage ? { tokenUsage: result.tokenUsage } : {}),
+      });
     } catch (error) {
       setAdjustError(errorMessage(error, serverUrl));
     } finally {
@@ -2169,6 +2180,11 @@ export function RedesignPanel({
           <Text style={styles.keptTitle} numberOfLines={1} testID="kept-title">
             Kept {preview.kept.file}
           </Text>
+          {preview.kept.tokenUsage && preview.kept.tokenUsage.total > 0 ? (
+            <Text style={styles.keptTokens} numberOfLines={1} testID="kept-token-usage">
+              {preview.kept.tokenUsage.fromTheme} of {preview.kept.tokenUsage.total} values from your theme
+            </Text>
+          ) : null}
           <View style={styles.keptActions}>
             <Pressable
               testID="view-diff"
@@ -2663,6 +2679,11 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     backgroundColor: PANEL,
     gap: 10,
+  },
+  keptTokens: {
+    color: '#A7F3D0',
+    fontSize: 12,
+    fontWeight: '600',
   },
   keptTitle: {
     color: '#A7F3D0',

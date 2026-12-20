@@ -1,6 +1,14 @@
 import { parse } from '@babel/parser';
 import type * as t from '@babel/types';
 import {
+  ensureTokenImports,
+  sourceTokenBindings,
+  tokenDisplayForContext,
+  tokenExpressionFromNode,
+  tokenOptions,
+  type TokenContext,
+} from './tokens';
+import {
   COLOR_ROLES,
   REORDER_MAP_REASON,
   isPermutation,
@@ -272,7 +280,12 @@ function roleForProperty(property: string): ColorRole | null {
   return null;
 }
 
-function collectColors(styles: Map<string, StyleObjectInfo>, source: string): ColorControl[] {
+function collectColors(
+  styles: Map<string, StyleObjectInfo>,
+  source: string,
+  tokenContext?: TokenContext,
+  bindings?: Map<string, string>,
+): ColorControl[] {
   const groups = new Map<string, ColorControl>();
   const controls: ColorControl[] = [];
   for (const style of styles.values()) {
@@ -300,6 +313,32 @@ function collectColors(styles: Map<string, StyleObjectInfo>, source: string): Co
         }
         continue;
       }
+      if (tokenContext && bindings) {
+        const expr = tokenExpressionFromNode(prop.valueNode, tokenContext, bindings);
+        if (expr && tokenContext.expressions.has(expr)) {
+          const token = tokenDisplayForContext(tokenContext, expr);
+          if (token?.kind === 'color') {
+            const id = `${role}:${expr}`;
+            const existing = groups.get(id);
+            if (existing) {
+              existing.targets.push(target);
+            } else {
+              const control: ColorControl = {
+                id,
+                role,
+                value: String(token.value),
+                display: expr,
+                literal: false,
+                token: expr,
+                targets: [target],
+              };
+              groups.set(id, control);
+              controls.push(control);
+            }
+            continue;
+          }
+        }
+      }
       const start = prop.valueNode.start ?? 0;
       const end = prop.valueNode.end ?? start;
       controls.push({
@@ -322,13 +361,36 @@ function collectColors(styles: Map<string, StyleObjectInfo>, source: string): Co
     .map((entry) => entry.control);
 }
 
-function numberControl(style: StyleObjectInfo, property: string): NumberControl {
+function numberControl(
+  style: StyleObjectInfo,
+  property: string,
+  tokenContext?: TokenContext,
+  bindings?: Map<string, string>,
+): NumberControl {
   const prop = style.props.get(property);
   if (!prop) return { styleName: style.name, property, value: null, literal: true };
+  if (typeof prop.literal === 'number') {
+    return { styleName: style.name, property, value: prop.literal, literal: true };
+  }
+  if (tokenContext && bindings) {
+    const expr = tokenExpressionFromNode(prop.valueNode, tokenContext, bindings);
+    if (expr && tokenContext.expressions.has(expr)) {
+      const token = tokenDisplayForContext(tokenContext, expr);
+      if (token && typeof token.value === 'number') {
+        return {
+          styleName: style.name,
+          property,
+          value: token.value,
+          literal: false,
+          token: expr,
+        };
+      }
+    }
+  }
   return {
     styleName: style.name,
     property,
-    value: typeof prop.literal === 'number' ? prop.literal : null,
+    value: null,
     literal: prop.literal !== null,
   };
 }
@@ -440,7 +502,11 @@ function emptyModel(): AdjustModel {
   };
 }
 
-export function analyzeComponent(source: string, name: string): AdjustModel {
+export function analyzeComponent(
+  source: string,
+  name: string,
+  tokenContext?: TokenContext,
+): AdjustModel {
   let program: t.Program;
   try {
     program = parseSource(source);
@@ -448,7 +514,8 @@ export function analyzeComponent(source: string, name: string): AdjustModel {
     return emptyModel();
   }
   const styles = findStyleObjects(program);
-  const colors = collectColors(styles, source);
+  const bindings = tokenContext ? sourceTokenBindings(source, tokenContext) : undefined;
+  const colors = collectColors(styles, source, tokenContext, bindings);
   const fn = findComponentFunction(program, name);
   const root = fn ? findReturnedJsx(fn) : null;
   const rootElement = root && root.type === 'JSXElement' ? root : null;
@@ -457,17 +524,25 @@ export function analyzeComponent(source: string, name: string): AdjustModel {
   const paddingKey = rootStyle
     ? ['padding', 'paddingHorizontal', 'paddingVertical'].find((key) => rootStyle.props.has(key)) ?? 'padding'
     : null;
+  const options = tokenContext ? tokenOptions(tokenContext) : null;
   return {
     colors,
     spacingSupported: rootStyle !== null,
-    padding: rootStyle && paddingKey ? numberControl(rootStyle, paddingKey) : null,
-    gap: rootStyle ? numberControl(rootStyle, 'gap') : null,
-    radius: rootStyle ? numberControl(rootStyle, 'borderRadius') : null,
-    width: rootStyle ? numberControl(rootStyle, 'width') : null,
-    height: rootStyle ? numberControl(rootStyle, 'height') : null,
-    borderWidth: rootStyle ? numberControl(rootStyle, 'borderWidth') : null,
+    padding: rootStyle && paddingKey ? numberControl(rootStyle, paddingKey, tokenContext, bindings) : null,
+    gap: rootStyle ? numberControl(rootStyle, 'gap', tokenContext, bindings) : null,
+    radius: rootStyle ? numberControl(rootStyle, 'borderRadius', tokenContext, bindings) : null,
+    width: rootStyle ? numberControl(rootStyle, 'width', tokenContext, bindings) : null,
+    height: rootStyle ? numberControl(rootStyle, 'height', tokenContext, bindings) : null,
+    borderWidth: rootStyle ? numberControl(rootStyle, 'borderWidth', tokenContext, bindings) : null,
     shadow: rootStyle ? shadowControl(rootStyle) : null,
     reorder: analyzeReorder(rootElement),
+    ...(options
+      ? {
+          tokenColors: options.colors,
+          tokenSpacing: options.spacing,
+          tokenRadius: options.radius,
+        }
+      : {}),
   };
 }
 
@@ -483,13 +558,19 @@ function lineIndentAt(source: string, position: number): string {
   return match ? match[0] : '';
 }
 
-function applyStyleChange(source: string, change: StyleChange): EditResult {
+function applyStyleChange(
+  source: string,
+  change: StyleChange,
+  tokenContext?: TokenContext,
+): EditResult {
   if (typeof change.value === 'number' && !Number.isFinite(change.value)) {
     return { ok: false, reason: 'value must be a finite number' };
   }
   if (typeof change.value !== 'string' && typeof change.value !== 'number') {
     return { ok: false, reason: 'value must be a string or number' };
   }
+  const tokenSet = tokenContext?.expressions;
+  const isTokenValue = typeof change.value === 'string' && !!tokenSet && tokenSet.has(change.value);
   let program: t.Program;
   try {
     program = parseSource(source);
@@ -498,32 +579,42 @@ function applyStyleChange(source: string, change: StyleChange): EditResult {
   }
   const style = findStyleObjects(program).get(change.styleName);
   if (!style) return { ok: false, reason: `style ${change.styleName} is not defined in this file` };
-  const literal = formatLiteral(change.value);
+  const literal = isTokenValue ? (change.value as string) : formatLiteral(change.value);
+  const finish = (next: string): EditResult => ({
+    ok: true,
+    source: isTokenValue && tokenContext
+      ? ensureTokenImports(next, [change.value as string], tokenContext)
+      : next,
+  });
   const prop = style.props.get(change.property);
   if (prop) {
     const node = prop.valueNode;
+    const bindings = tokenContext ? sourceTokenBindings(source, tokenContext) : undefined;
+    const currentExpr =
+      tokenContext && bindings ? tokenExpressionFromNode(node, tokenContext, bindings) : null;
+    const currentIsToken = !!currentExpr && !!tokenSet?.has(currentExpr);
     const isString = node.type === 'StringLiteral';
     const isNumber =
       node.type === 'NumericLiteral' ||
       (node.type === 'UnaryExpression' &&
         node.operator === '-' &&
         node.argument.type === 'NumericLiteral');
-    if (!isString && !isNumber) {
+    if (!currentIsToken && !isString && !isNumber) {
       return {
         ok: false,
         reason: `the current ${change.property} value is not a literal in this file`,
       };
     }
-    if (isString && typeof change.value !== 'string') {
+    if (!currentIsToken && isString && typeof change.value !== 'string') {
       return { ok: false, reason: `${change.property} is a string literal` };
     }
-    if (isNumber && typeof change.value !== 'number') {
+    if (!currentIsToken && isNumber && typeof change.value !== 'number' && !isTokenValue) {
       return { ok: false, reason: `${change.property} is a number literal` };
     }
     if (node.start == null || node.end == null) {
       return { ok: false, reason: 'missing source positions' };
     }
-    return { ok: true, source: source.slice(0, node.start) + literal + source.slice(node.end) };
+    return finish(source.slice(0, node.start) + literal + source.slice(node.end));
   }
   const obj = style.node;
   if (obj.start == null || obj.end == null) {
@@ -532,7 +623,7 @@ function applyStyleChange(source: string, change: StyleChange): EditResult {
   if (obj.properties.length === 0) {
     const indent = lineIndentAt(source, obj.start);
     const replacement = `{\n${indent}  ${change.property}: ${literal},\n${indent}}`;
-    return { ok: true, source: source.slice(0, obj.start) + replacement + source.slice(obj.end) };
+    return finish(source.slice(0, obj.start) + replacement + source.slice(obj.end));
   }
   const first = obj.properties[0];
   if (first.start == null) return { ok: false, reason: 'missing source positions' };
@@ -540,10 +631,10 @@ function applyStyleChange(source: string, change: StyleChange): EditResult {
   const prefix = source.slice(lineStart, first.start);
   if (/^\s*$/.test(prefix)) {
     const insertion = `${prefix}${change.property}: ${literal},\n`;
-    return { ok: true, source: source.slice(0, lineStart) + insertion + source.slice(lineStart) };
+    return finish(source.slice(0, lineStart) + insertion + source.slice(lineStart));
   }
   const insertion = `${change.property}: ${literal}, `;
-  return { ok: true, source: source.slice(0, first.start) + insertion + source.slice(first.start) };
+  return finish(source.slice(0, first.start) + insertion + source.slice(first.start));
 }
 
 function applyReorderChange(
@@ -597,6 +688,7 @@ export function applyChanges(
   source: string,
   name: string,
   changes: readonly AdjustChange[],
+  tokenContext?: TokenContext,
 ): ApplyResult {
   let current = source;
   const applied: AdjustChange[] = [];
@@ -604,7 +696,7 @@ export function applyChanges(
   for (const change of changes) {
     const result =
       change.kind === 'style'
-        ? applyStyleChange(current, change)
+        ? applyStyleChange(current, change, tokenContext)
         : applyReorderChange(current, name, change.order);
     if (result.ok) {
       current = result.source;
@@ -616,9 +708,16 @@ export function applyChanges(
   return { source: current, applied, unsupported };
 }
 
-export function describeChange(change: AdjustChange): string {
+export function describeChange(
+  change: AdjustChange,
+  tokenExpressions?: ReadonlySet<string>,
+): string {
   if (change.kind === 'style') {
-    return `styles.${change.styleName}.${change.property} = ${formatLiteral(change.value)}`;
+    const value =
+      typeof change.value === 'string' && tokenExpressions?.has(change.value)
+        ? change.value
+        : formatLiteral(change.value);
+    return `styles.${change.styleName}.${change.property} = ${value}`;
   }
   return `reorder the direct JSX children of the root element to the original positions ${change.order.join(', ')} (new first child is original position ${change.order[0]}, and so on)`;
 }
@@ -629,6 +728,7 @@ export function buildAdjustPrompt(input: {
   changes: readonly AdjustChange[];
   signature: string;
   allowedImports: readonly string[];
+  tokenExpressions?: ReadonlySet<string>;
 }): string {
   const hookRule = input.signature
     ? `Keep exactly the same hooks, in the same order and with the same arguments. The hook signature must match: ${input.signature}`
@@ -638,7 +738,7 @@ export function buildAdjustPrompt(input: {
     '',
     `Component: ${input.name}`,
     'Changes:',
-    ...input.changes.map((change) => `- ${describeChange(change)}`),
+    ...input.changes.map((change) => `- ${describeChange(change, input.tokenExpressions)}`),
     '',
     'Rules:',
     '- Apply exactly these values; do not change anything else in the file, including formatting, comments and other styles.',

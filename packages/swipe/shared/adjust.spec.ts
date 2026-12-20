@@ -186,3 +186,74 @@ describe('reorder helpers', () => {
     expect(isPermutation([0, 1, 3], 3)).toBe(false);
   });
 });
+
+describe('token-aware adjust changes', () => {
+  const tokenModel: AdjustModel = {
+    ...MODEL,
+    radius: { styleName: 'card', property: 'borderRadius', value: 12, literal: true },
+    padding: { styleName: 'card', property: 'padding', value: 16, literal: true },
+    tokenColors: [{ name: 'theme.colors.accent', value: '#FF5A1F', expression: 'theme.colors.accent' }],
+    tokenSpacing: [{ name: 'Spacing.three', value: 16, expression: 'Spacing.three' }],
+    tokenRadius: [{ name: 'theme.radius.card', value: 12, expression: 'theme.radius.card' }],
+  };
+
+  it('writes a token expression when a token colour is picked', () => {
+    const changes = buildAdjustChanges(
+      tokenModel,
+      values({ colors: { 'background:#FFFFFF': 'theme.colors.accent' } }),
+    );
+    expect(changes).toEqual([
+      { kind: 'style', styleName: 'card', property: 'backgroundColor', value: 'theme.colors.accent' },
+    ]);
+  });
+
+  it('writes a literal when the wheel picks a hex colour, even over an existing token', () => {
+    const model: AdjustModel = {
+      ...tokenModel,
+      colors: tokenModel.colors.map((color) =>
+        color.role === 'background'
+          ? { ...color, value: '#FF5A1F', display: 'theme.colors.accent', literal: false, token: 'theme.colors.accent' }
+          : color,
+      ),
+    };
+    const changes = buildAdjustChanges(model, values({ colors: { 'background:#FFFFFF': '#000000' } }));
+    expect(changes).toEqual([
+      { kind: 'style', styleName: 'card', property: 'backgroundColor', value: '#000000' },
+    ]);
+  });
+
+  it('skips a token colour that is already applied', () => {
+    const model: AdjustModel = {
+      ...tokenModel,
+      colors: tokenModel.colors.map((color) =>
+        color.role === 'background'
+          ? { ...color, value: '#FF5A1F', display: 'theme.colors.accent', literal: false, token: 'theme.colors.accent' }
+          : color,
+      ),
+    };
+    expect(buildAdjustChanges(model, values({ colors: { 'background:#FFFFFF': 'theme.colors.accent' } }))).toEqual([]);
+  });
+
+  it('snaps radius and spacing values within one pixel to token expressions', () => {
+    expect(buildAdjustChanges(tokenModel, values({ radius: 13 }))).toEqual([
+      { kind: 'style', styleName: 'card', property: 'borderRadius', value: 'theme.radius.card' },
+    ]);
+    expect(buildAdjustChanges(tokenModel, values({ padding: 15 }))).toEqual([
+      { kind: 'style', styleName: 'card', property: 'padding', value: 'Spacing.three' },
+    ]);
+    expect(buildAdjustChanges(tokenModel, values({ radius: 20 }))).toEqual([
+      { kind: 'style', styleName: 'card', property: 'borderRadius', value: 20 },
+    ]);
+  });
+
+  it('writes a literal when a slider moves away from a token value', () => {
+    const model: AdjustModel = {
+      ...tokenModel,
+      radius: { styleName: 'card', property: 'borderRadius', value: 12, literal: false, token: 'theme.radius.card' },
+    };
+    expect(buildAdjustChanges(model, values({ radius: 20 }))).toEqual([
+      { kind: 'style', styleName: 'card', property: 'borderRadius', value: 20 },
+    ]);
+    expect(buildAdjustChanges(model, values({ radius: 11 }))).toEqual([]);
+  });
+});

@@ -11,6 +11,7 @@ export type CliOptions = {
   lan: boolean;
   tokenFile: string;
   figmaTokenFile: string | undefined;
+  tokens: string | undefined;
   help: boolean;
   version: boolean;
 };
@@ -32,6 +33,7 @@ Options:
   --token-file <path>  Where to write the LAN token (default: ${DEFAULT_TOKEN_FILE}; env SWIPE_TOKEN_FILE)
   --pool-size <n>      Number of warm Nexus workers (default: ${DEFAULT_POOL_SIZE}; env SWIPE_POOL_SIZE)
   --figma-token-file <path>  Read the Figma access token from a file (default: FIGMA_TOKEN env)
+  --tokens <path>      Design tokens file to use (default: auto-discover; env SWIPE_TOKENS)
   --help               Show this help
   --version            Show the version
 `;
@@ -65,6 +67,7 @@ export function parseCliArgs(
   let poolText = envValue(env, 'SWIPE_POOL_SIZE') ?? String(DEFAULT_POOL_SIZE);
   let tokenFile = envValue(env, 'SWIPE_TOKEN_FILE') ?? DEFAULT_TOKEN_FILE;
   let figmaTokenFile: string | undefined;
+  let tokens = envValue(env, 'SWIPE_TOKENS');
   let lan = env.SWIPE_LAN === '1';
   let help = false;
   let version = false;
@@ -105,7 +108,8 @@ export function parseCliArgs(
       name === '--port' ||
       name === '--token-file' ||
       name === '--pool-size' ||
-      name === '--figma-token-file'
+      name === '--figma-token-file' ||
+      name === '--tokens'
     ) {
       const taken = takeValue(name, i, flagValue(argv, i).inline);
       if ('error' in taken) return { ok: false, error: taken.error };
@@ -114,6 +118,7 @@ export function parseCliArgs(
       else if (name === '--port') portText = taken.value;
       else if (name === '--token-file') tokenFile = taken.value;
       else if (name === '--figma-token-file') figmaTokenFile = taken.value;
+      else if (name === '--tokens') tokens = taken.value;
       else poolText = taken.value;
       continue;
     }
@@ -141,6 +146,7 @@ export function parseCliArgs(
       lan,
       tokenFile: resolve(cwd, tokenFile),
       figmaTokenFile: figmaTokenFile === undefined ? undefined : resolve(cwd, figmaTokenFile),
+      tokens: tokens === undefined ? undefined : resolve(cwd, tokens),
       help,
       version,
     },
