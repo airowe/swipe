@@ -15,9 +15,11 @@ import { buildRequireMap, evaluateComponent } from './evaluate';
 import { inspectAtPoint, type InspectResult } from './inspector';
 import type { OnDeviceAssistant } from './onDevice';
 import { loadOnDeviceAssistant, resolveOnDeviceAssistant } from './onDeviceRuntime';
-import { showToggleRow } from './panelText';
+import { scrollBoundsForChrome, useMenuState, type ChromeInfo } from './menuState';
+import { menuInsets } from './menuHooks';
 import { countSwipeInstances } from './fiberWalk';
 import { Icon } from './Icon';
+import { MenuBubble } from './MenuBubble';
 import { SwipeOverlay, type InstanceRect } from './Overlay';
 import { AppPanel } from './AppPanel';
 import { inspectApp } from './appClient';
@@ -108,8 +110,13 @@ export function SwipeProvider({
   const [deleteSignal, setDeleteSignal] = useState(0);
   const otherFramesRef = useRef<InstanceRect[]>([]);
   const [panelKept, setPanelKept] = useState(false);
-  const [barHeight, setBarHeight] = useState(0);
-  const [appMenuOpen, setAppMenuOpen] = useState(false);
+  const menu = useMenuState();
+  const [chrome, setChrome] = useState<ChromeInfo>({
+    dock: 'bottom',
+    visible: false,
+    height: 0,
+    keyboardHeight: 0,
+  });
   const [appAction, setAppAction] = useState<AppAction | null>(null);
   const [appFiles, setAppFiles] = useState<AppFilesInspection | null>(null);
   const [appError, setAppError] = useState<string | null>(null);
@@ -175,8 +182,10 @@ export function SwipeProvider({
     setMissed(result === null);
     return result;
   }, []);
-  const barHeightRef = useRef(barHeight);
-  barHeightRef.current = barHeight;
+  const chromeRef = useRef(chrome);
+  chromeRef.current = chrome;
+  const menuRef = useRef(menu);
+  menuRef.current = menu;
 
   const componentFrameRef = useRef<OverlayFrame | null>(componentFrame);
   componentFrameRef.current = componentFrame;
@@ -228,23 +237,50 @@ export function SwipeProvider({
     };
   }, [selection]);
 
-  const scrollSelectionIntoView = useCallback(
-    (visibleTop = 62) => {
-      const current = selectionRef.current;
-      if (!current?.fiber) return;
-      const visibleBottom = Dimensions.get('window').height - barHeightRef.current - 16;
-      setTimeout(() => {
-        void scrollIntoView(current.fiber, { visibleTop, visibleBottom }).then(() => {
-          setTimeout(() => void refreshSelectionFrame(), 350);
-        });
-      }, 150);
-    },
-    [refreshSelectionFrame],
-  );
+  const scrollSelectionIntoView = useCallback(() => {
+    const current = selectionRef.current;
+    if (!current?.fiber) return;
+    const activeChrome = chromeRef.current;
+    const insets = menuInsets();
+    const bounds = scrollBoundsForChrome({
+      windowHeight: Dimensions.get('window').height,
+      dock: activeChrome.dock,
+      chromeHeight: activeChrome.height,
+      keyboardHeight: activeChrome.keyboardHeight,
+      visible: activeChrome.visible,
+      topInset: insets.top,
+      bottomInset: insets.bottom,
+    });
+    setTimeout(() => {
+      void scrollIntoView(current.fiber, bounds).then(() => {
+        setTimeout(() => void refreshSelectionFrame(), 350);
+      });
+    }, 150);
+  }, [refreshSelectionFrame]);
 
   useEffect(() => {
-    if (versionsShowing || adjustShowing || pillExpanded) scrollSelectionIntoView();
-  }, [versionsShowing, adjustShowing, pillExpanded, barHeight, scrollSelectionIntoView]);
+    if (
+      versionsShowing ||
+      adjustShowing ||
+      pillExpanded ||
+      chrome.visible ||
+      chrome.keyboardHeight > 0 ||
+      menu.dock === 'top'
+    ) {
+      scrollSelectionIntoView();
+    }
+  }, [
+    versionsShowing,
+    adjustShowing,
+    pillExpanded,
+    chrome.dock,
+    chrome.height,
+    chrome.keyboardHeight,
+    chrome.visible,
+    menu.dock,
+    menu.mode,
+    scrollSelectionIntoView,
+  ]);
 
   useEffect(() => {
     if (!enabled || !selection) return;
@@ -260,7 +296,7 @@ export function SwipeProvider({
   useEffect(() => {
     if (!enabled || !selection) return;
     void refreshSelectionFrame();
-  }, [barHeight, enabled, selection, refreshSelectionFrame]);
+  }, [chrome.height, enabled, selection, refreshSelectionFrame]);
 
   const liveFrame = outlineFrame(selection?.frame, componentFrame);
 
@@ -314,7 +350,7 @@ export function SwipeProvider({
     },
     [appAction, inspect],
   );
-  const overlayInteractive = enabled && !versionsShowing && !appAction;
+  const overlayInteractive = enabled && !versionsShowing && !appAction && menu.mode !== 'hidden';
   const dragScrollRef = useRef<{
     pendingY: number | null;
     controller: DragScroll | null;
@@ -356,7 +392,6 @@ export function SwipeProvider({
     setSelection(null);
     setMissed(false);
     setVersionsShowing(false);
-    setAppMenuOpen(false);
     setAppAction(null);
     setAppFiles(null);
     setAppError(null);
@@ -388,8 +423,7 @@ export function SwipeProvider({
         setVersionsShowing(false);
         setAppFiles(files);
         setAppAction(kind);
-        setAppMenuOpen(false);
-      } catch (error) {
+          } catch (error) {
         setAppError(error instanceof Error ? error.message : String(error));
       } finally {
         setAppLoading(false);
@@ -444,7 +478,7 @@ export function SwipeProvider({
               setVersionsShowing(false);
             }}
             onVersionsShowingChange={setVersionsShowing}
-            onBarHeightChange={setBarHeight}
+            onChromeChange={setChrome}
             onVersionShown={scrollSelectionIntoView}
             onAdjustShown={refreshSelectionFrame}
             onAdjustShowingChange={setAdjustShowing}
@@ -475,39 +509,6 @@ export function SwipeProvider({
             onKeptChange={setPanelKept}
           />
         ) : null}
-        {enabled && appMenuOpen && !appAction ? (
-          <View style={styles.appMenu} testID="app-menu">
-            {appError ? (
-              <Text style={styles.appMenuError} testID="app-error">
-                {appError}
-              </Text>
-            ) : null}
-            {appLoading ? (
-              <ActivityIndicator size="small" color="#A7F3D0" testID="app-loading" />
-            ) : (
-              <View style={styles.appMenuButtons}>
-                <Pressable
-                  testID="app-action-theme"
-                  accessibilityRole="button"
-                  accessibilityLabel="Theme"
-                  style={styles.appMenuButton}
-                  onPress={() => void startAppAction('Theme')}
-                >
-                  <Icon name="theme" size={22} color="#A7F3D0" />
-                </Pressable>
-                <Pressable
-                  testID="app-action-navigation"
-                  accessibilityRole="button"
-                  accessibilityLabel="Navigation"
-                  style={styles.appMenuButton}
-                  onPress={() => void startAppAction('Navigation')}
-                >
-                  <Icon name="navigation" size={22} color="#A7F3D0" />
-                </Pressable>
-              </View>
-            )}
-          </View>
-        ) : null}
         {probe ? (
           <VersionProbe
             key={probe.key}
@@ -520,33 +521,21 @@ export function SwipeProvider({
             }}
           />
         ) : null}
-        {showToggleRow({ appActionActive: appAction !== null, kept: panelKept }) &&
-        !(enabled && selection) ? (
+        {!enabled ? (
           <View style={styles.toggleRow}>
-            {enabled ? (
-              <Pressable
-                testID="swipe-app-toggle"
-                accessibilityRole="button"
-                accessibilityLabel={appMenuOpen ? 'Close app actions' : 'App actions'}
-                style={[styles.toggle, styles.appToggle, appMenuOpen && styles.appToggleOn]}
-                onPress={() => {
-                  setAppError(null);
-                  setAppMenuOpen((open) => !open);
-                }}
-              >
-                <Icon name="scope" size={22} color="#FFFFFF" />
-              </Pressable>
-            ) : null}
             <Pressable
               testID="swipe-toggle"
               accessibilityRole="button"
-              accessibilityLabel={enabled ? 'Swipe on' : 'Swipe off'}
-              style={[styles.toggle, enabled && styles.toggleOn]}
-              onPress={enabled ? disableSwipe : () => setEnabled(true)}
+              accessibilityLabel="Swipe off"
+              style={styles.toggle}
+              onPress={() => setEnabled(true)}
             >
               <Icon name="swipe" size={22} color="#FFFFFF" />
             </Pressable>
           </View>
+        ) : null}
+        {enabled && !appAction && !panelKept ? (
+          <MenuBubble hasSelection={selection !== null} onToggleOff={disableSwipe} />
         ) : null}
       </View>
     </SwipeContext.Provider>

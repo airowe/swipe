@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Dimensions,
   Image,
   Keyboard,
@@ -48,6 +49,20 @@ import {
   warmingText,
 } from './panelText';
 import { initialPillState, pillReducer, type PillTool } from './pillState';
+import {
+  arbitratePillGesture,
+  clampBubbleY,
+  dispatchMenu,
+  pillContentOrder,
+  pillTopForDock,
+  resolveDock,
+  resolveHorizontalSwipe,
+  useMenuState,
+  type ChromeInfo,
+  type DragAxis,
+} from './menuState';
+import { menuInsets, topSafeInset, useReduceMotion } from './menuHooks';
+import { BUBBLE_SIZE } from './MenuBubble';
 import { RESIZE_DIRS, resizeFromDrag, resizeHandlePoint, type ResizeDir } from './resizeHandles';
 import { childIndexAt, evenChildBands, insertionLineY, reorderTargetIndex } from './reorderDrag';
 import {
@@ -87,7 +102,7 @@ type RedesignPanelProps = {
   prepareVersion: (meta: SwipeMeta, version: VersionPayload) => Promise<SwipeImpl | null>;
   onDismiss: () => void;
   onVersionsShowingChange: (showing: boolean) => void;
-  onBarHeightChange: (height: number) => void;
+  onChromeChange?: (chrome: ChromeInfo) => void;
   onOverlayVisibleChange?: (visible: boolean) => void;
   onVersionShown: () => void;
   onAdjustShown?: () => void;
@@ -137,7 +152,7 @@ export function RedesignPanel({
   prepareVersion,
   onDismiss,
   onVersionsShowingChange,
-  onBarHeightChange,
+  onChromeChange,
   onOverlayVisibleChange,
   onVersionShown,
   onAdjustShown,
@@ -178,6 +193,10 @@ export function RedesignPanel({
   const [transcribing, setTranscribing] = useState(false);
   const [pillMeasuredHeight, setPillMeasuredHeight] = useState(0);
   const [pill, pillDispatch] = useReducer(pillReducer, initialPillState);
+  const menu = useMenuState();
+  const reduceMotion = useReduceMotion();
+  const [pillX] = useState(() => new Animated.Value(0));
+  const [pillY] = useState(() => new Animated.Value(0));
   const [inAdjust, setInAdjust] = useState(true);
   const [adjustModel, setAdjustModel] = useState<AdjustModel | null>(null);
   const [adjustLoading, setAdjustLoading] = useState(false);
@@ -226,6 +245,18 @@ export function RedesignPanel({
   const heightDragStartRef = useRef(0);
   const onAdjustShownRef = useRef(onAdjustShown);
   onAdjustShownRef.current = onAdjustShown;
+  const menuRef = useRef(menu);
+  menuRef.current = menu;
+  const reduceMotionRef = useRef(reduceMotion);
+  reduceMotionRef.current = reduceMotion;
+  const pillHeightRef = useRef(pillMeasuredHeight);
+  pillHeightRef.current = pillMeasuredHeight;
+  const bottomPillBottomRef = useRef(PILL_BOTTOM);
+  const dragRef = useRef<{ axis: DragAxis | null; peakVx: number; peakVy: number }>({
+    axis: null,
+    peakVx: 0,
+    peakVy: 0,
+  });
 
   const addMessage = useCallback((role: ChatMessage['role'], text: string, imageUri?: string) => {
     messageIdRef.current += 1;
@@ -314,10 +345,29 @@ export function RedesignPanel({
   }, [versionsActive]);
 
   const windowHeight = Dimensions.get('window').height;
-  const chromeHeight = pillMeasuredHeight + (versionsActive ? STRIP_HEIGHT + 6 : 0);
+  const topInset = topSafeInset();
+  const bottomPillBottom =
+    keyboardHeight > 0
+      ? keyboardHeight + 8 + (versionsActive ? STRIP_HEIGHT + 6 : 0)
+      : versionsActive
+        ? bottomOffset(0) + STRIP_HEIGHT + 6
+        : PILL_BOTTOM;
+  bottomPillBottomRef.current = bottomPillBottom;
+  const chromeVisible = menu.mode === 'pill' && !kept;
+  const chromeHeight = chromeVisible
+    ? pillMeasuredHeight + (versionsActive ? STRIP_HEIGHT + 6 : 0)
+    : 0;
+  const chromeKeyboardHeight = menu.dock === 'bottom' ? keyboardHeight : 0;
+  const onChromeChangeRef = useRef(onChromeChange);
+  onChromeChangeRef.current = onChromeChange;
   useEffect(() => {
-    onBarHeightChange(chromeHeight);
-  }, [chromeHeight, onBarHeightChange]);
+    onChromeChangeRef.current?.({
+      dock: menu.dock,
+      visible: chromeVisible,
+      height: chromeHeight,
+      keyboardHeight: chromeKeyboardHeight,
+    });
+  }, [menu.dock, chromeVisible, chromeHeight, chromeKeyboardHeight]);
 
   const onPillExpandedChangeRef = useRef(onPillExpandedChange);
   onPillExpandedChangeRef.current = onPillExpandedChange;
@@ -934,19 +984,208 @@ export function RedesignPanel({
     [],
   );
 
-  const collapseRef = useRef<() => void>(() => {});
-  collapseRef.current = () => pillDispatch({ type: 'collapse' });
+  const pillHeightAt = useCallback(
+    (dock: 'top' | 'bottom') =>
+      pillTopForDock({
+        dock,
+        windowHeight: Dimensions.get('window').height,
+        pillHeight: pillHeightRef.current || 64,
+        bottomPillBottom: bottomPillBottomRef.current,
+        topInset: topSafeInset(),
+      }),
+    [],
+  );
+  const springPill = useCallback(
+    (value: Animated.Value, to: number) => {
+      if (reduceMotionRef.current) {
+        value.setValue(to);
+        return;
+      }
+      Animated.spring(value, {
+        toValue: to,
+        stiffness: 320,
+        damping: 30,
+        mass: 1,
+        useNativeDriver: false,
+      }).start();
+    },
+    [],
+  );
+  const finishPillDrag = useCallback(
+    (dx: number, dy: number, vx: number, vy: number) => {
+      const axis = dragRef.current.axis;
+      const releaseVx = Math.abs(vx) > Math.abs(dragRef.current.peakVx) ? vx : dragRef.current.peakVx;
+      const releaseVy = Math.abs(vy) > Math.abs(dragRef.current.peakVy) ? vy : dragRef.current.peakVy;
+      dragRef.current.axis = null;
+      dragRef.current.peakVx = 0;
+      dragRef.current.peakVy = 0;
+      if (!axis) return;
+      if (axis === 'vertical') {
+        const current = menuRef.current;
+        const currentTop = pillHeightAt(current.dock) + dy;
+        const nextDock = resolveDock({
+          releaseTop: currentTop,
+          velocityY: releaseVy,
+          topDockTop: pillHeightAt('top'),
+          bottomDockTop: pillHeightAt('bottom'),
+        });
+        if (nextDock !== current.dock) {
+          const nextTop = pillHeightAt(nextDock);
+          if (reduceMotionRef.current) {
+            pillY.setValue(0);
+          } else {
+            pillY.setValue(currentTop - nextTop);
+          }
+          dispatchMenu({ type: 'setDock', dock: nextDock });
+          springPill(pillY, 0);
+        } else {
+          springPill(pillY, 0);
+        }
+        return;
+      }
+      const current = menuRef.current;
+      const height = pillHeightRef.current || 64;
+      const intent = resolveHorizontalSwipe({ dx, vx: releaseVx, width: Dimensions.get('window').width });
+      if (intent.kind === 'none') {
+        springPill(pillX, 0);
+        return;
+      }
+      const centerY = clampBubbleY(
+        pillHeightAt(current.dock) + height / 2,
+        Dimensions.get('window').height,
+        menuInsets(),
+        BUBBLE_SIZE,
+      );
+      pillX.setValue(0);
+      if (intent.kind === 'hide') {
+        dispatchMenu({ type: 'hide', side: intent.side, bubbleY: centerY, from: 'pill' });
+      } else {
+        dispatchMenu({ type: 'collapse', side: intent.side, bubbleY: centerY });
+      }
+    },
+    [pillHeightAt, springPill, pillX, pillY],
+  );
+  const collapseMenu = useCallback(() => {
+    const current = menuRef.current;
+    const height = pillHeightRef.current || 64;
+    const centerY = clampBubbleY(
+      pillHeightAt(current.dock) + height / 2,
+      Dimensions.get('window').height,
+      menuInsets(),
+      BUBBLE_SIZE,
+    );
+    dispatchMenu({ type: 'collapse', side: current.side, bubbleY: centerY });
+  }, [pillHeightAt]);
+  const hideMenu = useCallback(() => {
+    const current = menuRef.current;
+    const height = pillHeightRef.current || 64;
+    const centerY = clampBubbleY(
+      pillHeightAt(current.dock) + height / 2,
+      Dimensions.get('window').height,
+      menuInsets(),
+      BUBBLE_SIZE,
+    );
+    dispatchMenu({ type: 'hide', side: current.side, bubbleY: centerY, from: 'pill' });
+  }, [pillHeightAt]);
   const pillPan = useMemo(
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => false,
         onMoveShouldSetPanResponder: (_, gesture) =>
-          gesture.dy > 12 && gesture.dy > Math.abs(gesture.dx),
+          arbitratePillGesture({ start: 'background', dx: gesture.dx, dy: gesture.dy, locked: dragRef.current.axis })
+            .owner === 'pill',
+        onPanResponderGrant: () => {
+          dragRef.current.axis = null;
+          dragRef.current.peakVx = 0;
+          dragRef.current.peakVy = 0;
+        },
+        onPanResponderMove: (_, gesture) => {
+          if (!dragRef.current.axis) {
+            const result = arbitratePillGesture({
+              start: 'background',
+              dx: gesture.dx,
+              dy: gesture.dy,
+              locked: null,
+            });
+            if (!result.axis) return;
+            dragRef.current.axis = result.axis;
+          }
+          if (Math.abs(gesture.vx) > Math.abs(dragRef.current.peakVx)) {
+            dragRef.current.peakVx = gesture.vx;
+          }
+          if (Math.abs(gesture.vy) > Math.abs(dragRef.current.peakVy)) {
+            dragRef.current.peakVy = gesture.vy;
+          }
+          if (dragRef.current.axis === 'horizontal') pillX.setValue(gesture.dx);
+          else pillY.setValue(gesture.dy);
+        },
         onPanResponderRelease: (_, gesture) => {
-          if (gesture.dy > 24) collapseRef.current();
+          finishPillDrag(gesture.dx, gesture.dy, gesture.vx, gesture.vy);
+        },
+        onPanResponderTerminate: () => {
+          dragRef.current.axis = null;
+          springPill(pillX, 0);
+          springPill(pillY, 0);
         },
       }),
-    [],
+    [finishPillDrag, pillX, pillY, springPill],
+  );
+  const handlePan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: () => {
+          dragRef.current.axis = null;
+          dragRef.current.peakVx = 0;
+          dragRef.current.peakVy = 0;
+        },
+        onPanResponderMove: (_, gesture) => {
+          if (!dragRef.current.axis) {
+            const result = arbitratePillGesture({
+              start: 'handle',
+              dx: gesture.dx,
+              dy: gesture.dy,
+              locked: null,
+            });
+            if (!result.axis) return;
+            dragRef.current.axis = result.axis;
+          }
+          if (Math.abs(gesture.vx) > Math.abs(dragRef.current.peakVx)) {
+            dragRef.current.peakVx = gesture.vx;
+          }
+          if (Math.abs(gesture.vy) > Math.abs(dragRef.current.peakVy)) {
+            dragRef.current.peakVy = gesture.vy;
+          }
+          if (dragRef.current.axis === 'horizontal') pillX.setValue(gesture.dx);
+          else pillY.setValue(gesture.dy);
+        },
+        onPanResponderRelease: (_, gesture) => {
+          finishPillDrag(gesture.dx, gesture.dy, gesture.vx, gesture.vy);
+        },
+        onPanResponderTerminate: () => {
+          dragRef.current.axis = null;
+          springPill(pillX, 0);
+          springPill(pillY, 0);
+        },
+      }),
+    [finishPillDrag, pillX, pillY, springPill],
+  );
+  const moveDock = useCallback(
+    (dock: 'top' | 'bottom') => {
+      const current = menuRef.current;
+      if (current.dock === dock) return;
+      const fromTop = pillHeightAt(current.dock);
+      const toTop = pillHeightAt(dock);
+      if (reduceMotionRef.current) {
+        pillY.setValue(0);
+      } else {
+        pillY.setValue(fromTop - toTop);
+      }
+      dispatchMenu({ type: 'setDock', dock });
+      springPill(pillY, 0);
+    },
+    [pillHeightAt, springPill, pillY],
   );
 
   const resizeHandle = useCallback(
@@ -1084,12 +1323,8 @@ export function RedesignPanel({
   const overlayLayout = overlayEligible && attached ? overlayBox(frame, attached) : null;
   const overlayClipBox = overlayEligible && attached && overlayLayout ? overlayClip(frame, overlayLayout) : null;
   const activeTool = pill.active;
-  const pillBottom =
-    keyboardHeight > 0
-      ? keyboardHeight + 8 + (versionsActive ? STRIP_HEIGHT + 6 : 0)
-      : versionsActive
-        ? bottomOffset(0) + STRIP_HEIGHT + 6
-        : PILL_BOTTOM;
+  const pillBottom = bottomPillBottom;
+  const pillAnchorStyle = menu.dock === 'top' ? { top: topInset } : { bottom: pillBottom };
 
   const statusLines = (
     <>
@@ -1417,7 +1652,7 @@ export function RedesignPanel({
   ) : null;
 
   const askContent = (
-    <View style={styles.toolContent} testID="ask-content">
+    <View style={styles.toolContent} testID="ask-content" pointerEvents="box-none">
       {showSuggestions && suggestions ? (
         <ScrollView
           horizontal
@@ -1459,7 +1694,7 @@ export function RedesignPanel({
   );
 
   const styleContent = (
-    <View style={styles.toolContent} testID="style-content">
+    <View style={styles.toolContent} testID="style-content" pointerEvents="box-none">
       {adjustLoading ? (
         <View style={styles.statusRow}>
           <ActivityIndicator size="small" color="#A7F3D0" />
@@ -1539,7 +1774,7 @@ export function RedesignPanel({
   );
 
   const scopeContent = (
-    <View style={styles.toolContent} testID="scope-content">
+    <View style={styles.toolContent} testID="scope-content" pointerEvents="box-none">
       <View style={styles.row}>
         <Text style={styles.scopeInfo}>All {instanceCount}</Text>
         <Pressable
@@ -1587,8 +1822,46 @@ export function RedesignPanel({
   );
 
   const moreContent = (
-    <View style={styles.toolContent} testID="more-content">
+    <View style={styles.toolContent} testID="more-content" pointerEvents="box-none">
       <View style={styles.row}>
+        <Pressable
+          testID="more-dock-top"
+          accessibilityRole="button"
+          accessibilityLabel="Move to top"
+          accessibilityState={{ selected: menu.dock === 'top' }}
+          style={[styles.iconButton, menu.dock === 'top' && styles.iconButtonActive]}
+          onPress={() => moveDock('top')}
+        >
+          <Icon name="dock-top" size={20} color="#FFFFFF" />
+        </Pressable>
+        <Pressable
+          testID="more-dock-bottom"
+          accessibilityRole="button"
+          accessibilityLabel="Move to bottom"
+          accessibilityState={{ selected: menu.dock === 'bottom' }}
+          style={[styles.iconButton, menu.dock === 'bottom' && styles.iconButtonActive]}
+          onPress={() => moveDock('bottom')}
+        >
+          <Icon name="dock-bottom" size={20} color="#FFFFFF" />
+        </Pressable>
+        <Pressable
+          testID="more-collapse"
+          accessibilityRole="button"
+          accessibilityLabel="Collapse menu"
+          style={styles.iconButton}
+          onPress={collapseMenu}
+        >
+          <Icon name="collapse" size={20} color="#FFFFFF" />
+        </Pressable>
+        <Pressable
+          testID="more-hide"
+          accessibilityRole="button"
+          accessibilityLabel="Hide menu"
+          style={styles.iconButton}
+          onPress={hideMenu}
+        >
+          <Icon name="hide" size={20} color="#FFFFFF" />
+        </Pressable>
         <Pressable
           testID="swipe-toggle"
           accessibilityRole="button"
@@ -1610,7 +1883,7 @@ export function RedesignPanel({
   ];
 
   const toolbar = (
-    <View style={styles.toolbar} testID="pill-toolbar">
+    <View style={styles.toolbar} testID="pill-toolbar" pointerEvents="box-none">
       {toolMeta.map(({ tool, icon, label }) => {
         const selected = activeTool === tool;
         return (
@@ -1665,6 +1938,7 @@ export function RedesignPanel({
       !versionsActive &&
       !deleteMode &&
       activeTool !== 'Ask' &&
+      menu.mode === 'pill' &&
       adjustModel?.spacingSupported
         ? resizePans.map(({ dir, pan }) => {
             const point = resizeHandlePoint(dir, frame);
@@ -1694,6 +1968,7 @@ export function RedesignPanel({
       !versionsActive &&
       !deleteMode &&
       activeTool !== 'Ask' &&
+      menu.mode === 'pill' &&
       reorderChildren.length >= 2 ? (
         <View
           testID="reorder-surface"
@@ -1720,7 +1995,7 @@ export function RedesignPanel({
         ) : null;
       })() : null}
 
-      {deleteMode && !kept ? (
+      {deleteMode && !kept && menu.mode === 'pill' ? (
         <View
           pointerEvents="none"
           testID="delete-ghost"
@@ -1731,19 +2006,34 @@ export function RedesignPanel({
         />
       ) : null}
 
-      {!kept ? (
+      {!kept && menu.mode === 'pill' ? (
         <View
-          style={[styles.bottomChrome, { bottom: pillBottom }]}
+          style={[styles.bottomChrome, pillAnchorStyle]}
           pointerEvents="box-none"
         >
-          <View
-            style={styles.pill}
+          <Animated.View
+            style={[styles.pill, { transform: [{ translateX: pillX }, { translateY: pillY }] }]}
             testID="swipe-pill"
             onLayout={(event) => setPillMeasuredHeight(Math.round(event.nativeEvent.layout.height))}
-            {...pillPan.panHandlers}
           >
+            <View
+              style={StyleSheet.absoluteFill}
+              testID="pill-background"
+              {...pillPan.panHandlers}
+            />
+            <View
+              testID="pill-handle"
+              accessibilityRole="adjustable"
+              accessibilityLabel="Move Swipe menu"
+              hitSlop={{ top: 12, bottom: 12, left: 40, right: 40 }}
+              style={styles.grabHandle}
+              {...handlePan.panHandlers}
+            >
+              <View style={styles.grabBar} />
+            </View>
+            {pillContentOrder(menu.dock)[0] === 'toolbar' ? toolbar : null}
             {deleteMode ? (
-              <View style={styles.toolContent} testID="delete-row">
+              <View style={styles.toolContent} testID="delete-row" pointerEvents="box-none">
                 <View style={styles.row}>
                   <View style={[styles.actionIcon, styles.deleteActive]}>
                     <Icon name="delete" size={20} color="#FFFFFF" />
@@ -1787,14 +2077,19 @@ export function RedesignPanel({
             {!deleteMode && activeTool === 'Scope' ? scopeContent : null}
             {!deleteMode && activeTool === 'More' ? moreContent : null}
             {!deleteMode && activeTool !== 'Ask' && adjustChanges.length > 0 ? adjustActionRow : null}
-            {toolbar}
-          </View>
+            {pillContentOrder(menu.dock)[0] === 'content' ? toolbar : null}
+          </Animated.View>
         </View>
       ) : null}
 
-      {!kept && versionsActive ? (
+      {!kept && versionsActive && menu.mode === 'pill' ? (
         <View
-          style={[styles.stripWrap, { bottom: bottomOffset(keyboardHeight) }]}
+          style={[
+            styles.stripWrap,
+            menu.dock === 'top'
+              ? { top: topInset + pillMeasuredHeight + 6 }
+              : { bottom: bottomOffset(keyboardHeight) },
+          ]}
           pointerEvents="box-none"
         >
           <View style={styles.strip} testID="swipe-strip" {...stripPan.panHandlers}>
@@ -1943,6 +2238,17 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     backgroundColor: PANEL,
     gap: 8,
+  },
+  grabHandle: {
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  grabBar: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#4B5563',
   },
   toolContent: {
     gap: 6,

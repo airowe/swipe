@@ -27,7 +27,11 @@ export type IconName =
   | 'chevron-down'
   | 'chevron-up'
   | 'grip'
-  | 'view';
+  | 'view'
+  | 'dock-top'
+  | 'dock-bottom'
+  | 'collapse'
+  | 'hide';
 
 type IconProps = {
   name: IconName;
@@ -260,6 +264,34 @@ function Glyph({ name, color }: { name: IconName; color: string }) {
       return (
         <>
           <View style={box({ left: 4.5, top: 4.5, width: 15, height: 15, borderWidth: 2, borderColor: color, borderRadius: 2 })} />
+        </>
+      );
+    case 'dock-top':
+      return (
+        <>
+          <View style={box({ left: 3, top: 4, width: 18, height: 2.4, borderRadius: 1.2, backgroundColor: color })} />
+          <View style={box({ left: 5, top: 10, width: 14, height: 8, borderRadius: 3, backgroundColor: color })} />
+        </>
+      );
+    case 'dock-bottom':
+      return (
+        <>
+          <View style={box({ left: 5, top: 6, width: 14, height: 8, borderRadius: 3, backgroundColor: color })} />
+          <View style={box({ left: 3, top: 17.6, width: 18, height: 2.4, borderRadius: 1.2, backgroundColor: color })} />
+        </>
+      );
+    case 'collapse':
+      return (
+        <>
+          <View style={box({ left: 5, top: 8, width: 8, height: 8, borderLeftWidth: 2.4, borderBottomWidth: 2.4, borderColor: color, transform: [{ rotate: '45deg' }] })} />
+          <View style={box({ left: 11, top: 8, width: 8, height: 8, borderRightWidth: 2.4, borderTopWidth: 2.4, borderColor: color, transform: [{ rotate: '45deg' }] })} />
+        </>
+      );
+    case 'hide':
+      return (
+        <>
+          <View style={box({ left: 18, top: 4, width: 2.4, height: 16, borderRadius: 1.2, backgroundColor: color })} />
+          <View style={box({ left: 7, top: 8, width: 8, height: 8, borderRightWidth: 2.4, borderTopWidth: 2.4, borderColor: color, transform: [{ rotate: '45deg' }] })} />
         </>
       );
   }
