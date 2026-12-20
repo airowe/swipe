@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  BUBBLE_HIDE_VELOCITY,
   COLLAPSE_DISTANCE,
   DRAG_SLOP,
   HIDE_VELOCITY,
@@ -139,8 +140,8 @@ describe('resolveHorizontalSwipe', () => {
     [-20, -0.1, 'none', 'left'],
     [COLLAPSE_DISTANCE, 0, 'collapse', 'right'],
     [-COLLAPSE_DISTANCE, 0, 'collapse', 'left'],
-    [30, 0.5, 'collapse', 'right'],
-    [-30, -0.5, 'collapse', 'left'],
+    [30, 0.2, 'collapse', 'right'],
+    [-30, -0.2, 'collapse', 'left'],
   ];
   for (const [dx, vx, kind, side] of cases) {
     it(`dx=${dx} vx=${vx} gives ${kind} on the ${side}`, () => {
@@ -192,7 +193,7 @@ describe('resolveBubbleRelease', () => {
       resolveBubbleRelease({
         x: 300,
         y: 400,
-        vx: -HIDE_VELOCITY - 0.2,
+        vx: -BUBBLE_HIDE_VELOCITY - 0.2,
         width: 402,
         height: 874,
         insets: INSETS,
@@ -203,7 +204,7 @@ describe('resolveBubbleRelease', () => {
       resolveBubbleRelease({
         x: 100,
         y: 400,
-        vx: HIDE_VELOCITY + 0.2,
+        vx: BUBBLE_HIDE_VELOCITY + 0.2,
         width: 402,
         height: 874,
         insets: INSETS,

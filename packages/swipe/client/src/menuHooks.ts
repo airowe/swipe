@@ -1,10 +1,6 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState } from 'react';
 import { AccessibilityInfo, NativeModules, Platform, StatusBar } from 'react-native';
-import { getMenuState, subscribeMenu, type Insets } from './menuState';
-
-export function useMenuState() {
-  return useSyncExternalStore(subscribeMenu, getMenuState, getMenuState);
-}
+import type { Insets } from './menuState';
 
 export function useReduceMotion(): boolean {
   const [reduce, setReduce] = useState(false);

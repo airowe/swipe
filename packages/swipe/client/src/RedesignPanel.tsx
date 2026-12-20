@@ -57,10 +57,11 @@ import {
   pillTopForDock,
   resolveDock,
   resolveHorizontalSwipe,
+  useMenuState,
   type ChromeInfo,
   type DragAxis,
 } from './menuState';
-import { menuInsets, topSafeInset, useMenuState, useReduceMotion } from './menuHooks';
+import { menuInsets, topSafeInset, useReduceMotion } from './menuHooks';
 import { BUBBLE_SIZE } from './MenuBubble';
 import { RESIZE_DIRS, resizeFromDrag, resizeHandlePoint, type ResizeDir } from './resizeHandles';
 import { childIndexAt, evenChildBands, insertionLineY, reorderTargetIndex } from './reorderDrag';
@@ -251,7 +252,11 @@ export function RedesignPanel({
   const pillHeightRef = useRef(pillMeasuredHeight);
   pillHeightRef.current = pillMeasuredHeight;
   const bottomPillBottomRef = useRef(PILL_BOTTOM);
-  const dragRef = useRef<{ axis: DragAxis | null }>({ axis: null });
+  const dragRef = useRef<{ axis: DragAxis | null; peakVx: number; peakVy: number }>({
+    axis: null,
+    peakVx: 0,
+    peakVy: 0,
+  });
 
   const addMessage = useCallback((role: ChatMessage['role'], text: string, imageUri?: string) => {
     messageIdRef.current += 1;
@@ -1009,14 +1014,18 @@ export function RedesignPanel({
   const finishPillDrag = useCallback(
     (dx: number, dy: number, vx: number, vy: number) => {
       const axis = dragRef.current.axis;
+      const releaseVx = Math.abs(vx) > Math.abs(dragRef.current.peakVx) ? vx : dragRef.current.peakVx;
+      const releaseVy = Math.abs(vy) > Math.abs(dragRef.current.peakVy) ? vy : dragRef.current.peakVy;
       dragRef.current.axis = null;
+      dragRef.current.peakVx = 0;
+      dragRef.current.peakVy = 0;
       if (!axis) return;
       if (axis === 'vertical') {
         const current = menuRef.current;
         const currentTop = pillHeightAt(current.dock) + dy;
         const nextDock = resolveDock({
           releaseTop: currentTop,
-          velocityY: vy,
+          velocityY: releaseVy,
           topDockTop: pillHeightAt('top'),
           bottomDockTop: pillHeightAt('bottom'),
         });
@@ -1036,7 +1045,7 @@ export function RedesignPanel({
       }
       const current = menuRef.current;
       const height = pillHeightRef.current || 64;
-      const intent = resolveHorizontalSwipe({ dx, vx, width: Dimensions.get('window').width });
+      const intent = resolveHorizontalSwipe({ dx, vx: releaseVx, width: Dimensions.get('window').width });
       if (intent.kind === 'none') {
         springPill(pillX, 0);
         return;
@@ -1048,7 +1057,11 @@ export function RedesignPanel({
         BUBBLE_SIZE,
       );
       pillX.setValue(0);
-      dispatchMenu({ type: 'collapse', side: intent.side, bubbleY: centerY });
+      if (intent.kind === 'hide') {
+        dispatchMenu({ type: 'hide', side: intent.side, bubbleY: centerY, from: 'pill' });
+      } else {
+        dispatchMenu({ type: 'collapse', side: intent.side, bubbleY: centerY });
+      }
     },
     [pillHeightAt, springPill, pillX, pillY],
   );
@@ -1063,6 +1076,17 @@ export function RedesignPanel({
     );
     dispatchMenu({ type: 'collapse', side: current.side, bubbleY: centerY });
   }, [pillHeightAt]);
+  const hideMenu = useCallback(() => {
+    const current = menuRef.current;
+    const height = pillHeightRef.current || 64;
+    const centerY = clampBubbleY(
+      pillHeightAt(current.dock) + height / 2,
+      Dimensions.get('window').height,
+      menuInsets(),
+      BUBBLE_SIZE,
+    );
+    dispatchMenu({ type: 'hide', side: current.side, bubbleY: centerY, from: 'pill' });
+  }, [pillHeightAt]);
   const pillPan = useMemo(
     () =>
       PanResponder.create({
@@ -1072,6 +1096,8 @@ export function RedesignPanel({
             .owner === 'pill',
         onPanResponderGrant: () => {
           dragRef.current.axis = null;
+          dragRef.current.peakVx = 0;
+          dragRef.current.peakVy = 0;
         },
         onPanResponderMove: (_, gesture) => {
           if (!dragRef.current.axis) {
@@ -1083,6 +1109,12 @@ export function RedesignPanel({
             });
             if (!result.axis) return;
             dragRef.current.axis = result.axis;
+          }
+          if (Math.abs(gesture.vx) > Math.abs(dragRef.current.peakVx)) {
+            dragRef.current.peakVx = gesture.vx;
+          }
+          if (Math.abs(gesture.vy) > Math.abs(dragRef.current.peakVy)) {
+            dragRef.current.peakVy = gesture.vy;
           }
           if (dragRef.current.axis === 'horizontal') pillX.setValue(gesture.dx);
           else pillY.setValue(gesture.dy);
@@ -1105,6 +1137,8 @@ export function RedesignPanel({
         onMoveShouldSetPanResponder: () => true,
         onPanResponderGrant: () => {
           dragRef.current.axis = null;
+          dragRef.current.peakVx = 0;
+          dragRef.current.peakVy = 0;
         },
         onPanResponderMove: (_, gesture) => {
           if (!dragRef.current.axis) {
@@ -1116,6 +1150,12 @@ export function RedesignPanel({
             });
             if (!result.axis) return;
             dragRef.current.axis = result.axis;
+          }
+          if (Math.abs(gesture.vx) > Math.abs(dragRef.current.peakVx)) {
+            dragRef.current.peakVx = gesture.vx;
+          }
+          if (Math.abs(gesture.vy) > Math.abs(dragRef.current.peakVy)) {
+            dragRef.current.peakVy = gesture.vy;
           }
           if (dragRef.current.axis === 'horizontal') pillX.setValue(gesture.dx);
           else pillY.setValue(gesture.dy);
@@ -1812,6 +1852,15 @@ export function RedesignPanel({
           onPress={collapseMenu}
         >
           <Icon name="collapse" size={20} color="#FFFFFF" />
+        </Pressable>
+        <Pressable
+          testID="more-hide"
+          accessibilityRole="button"
+          accessibilityLabel="Hide menu"
+          style={styles.iconButton}
+          onPress={hideMenu}
+        >
+          <Icon name="hide" size={20} color="#FFFFFF" />
         </Pressable>
         <Pressable
           testID="swipe-toggle"

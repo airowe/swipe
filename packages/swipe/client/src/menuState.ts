@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 export type Dock = 'top' | 'bottom';
 export type Side = 'left' | 'right';
 export type MenuMode = 'pill' | 'bubble' | 'hidden';
@@ -85,6 +86,15 @@ export function resetMenuState(): void {
   for (const listener of listeners) listener();
 }
 
+export function useMenuState(): MenuState {
+  const [state, setState] = useState(getMenuState);
+  useEffect(() => {
+    setState(getMenuState());
+    return subscribeMenu(() => setState(getMenuState()));
+  }, []);
+  return state;
+}
+
 export type Insets = { top: number; bottom: number };
 
 export type ChromeInfo = {
@@ -96,8 +106,9 @@ export type ChromeInfo = {
 
 export const DRAG_SLOP = 8;
 export const COLLAPSE_DISTANCE = 48;
-export const COLLAPSE_VELOCITY = 0.35;
-export const HIDE_VELOCITY = 0.9;
+export const COLLAPSE_VELOCITY = 0.15;
+export const HIDE_VELOCITY = 0.5;
+export const BUBBLE_HIDE_VELOCITY = 0.3;
 export const DOCK_PROJECTION_MS = 120;
 const HIDE_WIDTH_FRACTION = 0.45;
 
@@ -155,7 +166,7 @@ export function resolveBubbleRelease(input: {
 }): { side: Side; y: number; hide: boolean } {
   const { x, y, vx, width, height, insets, bubbleSize } = input;
   const yClamped = clampBubbleY(y, height, insets, bubbleSize);
-  if (Math.abs(vx) >= HIDE_VELOCITY) {
+  if (Math.abs(vx) >= BUBBLE_HIDE_VELOCITY) {
     return { side: vx < 0 ? 'left' : 'right', y: yClamped, hide: true };
   }
   const side: Side = x < width / 2 ? 'left' : 'right';
