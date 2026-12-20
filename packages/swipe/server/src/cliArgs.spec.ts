@@ -31,6 +31,7 @@ describe('parseCliArgs defaults', () => {
       tokenFile: '/apps/shop/.swipe-token',
       help: false,
       version: false,
+      figmaTokenFile: undefined,
     });
   });
 
@@ -51,6 +52,7 @@ describe('parseCliArgs defaults', () => {
       tokenFile: '/tokens/phone',
       help: false,
       version: false,
+      figmaTokenFile: undefined,
     });
   });
 
@@ -88,6 +90,7 @@ describe('parseCliArgs flags', () => {
       tokenFile: '/work/token',
       help: false,
       version: false,
+      figmaTokenFile: undefined,
     });
   });
 
@@ -125,6 +128,13 @@ describe('parseCliArgs flags', () => {
   it('recognises --help and --version', () => {
     expect(parse(['--help']).help).toBe(true);
     expect(parse(['--version']).version).toBe(true);
+  });
+
+  it('accepts --figma-token-file and resolves it against the current directory', () => {
+    const options = parse(['--figma-token-file', 'secrets/figma-token']);
+    expect(options.figmaTokenFile).toBe('/apps/shop/secrets/figma-token');
+    expect(parse(['--figma-token-file=/abs/token']).figmaTokenFile).toBe('/abs/token');
+    expect(parse([]).figmaTokenFile).toBeUndefined();
   });
 });
 

@@ -64,8 +64,41 @@ describe('runCli', () => {
         poolSize: 8,
         lan: true,
         tokenFile: '/apps/shop/.swipe-token',
+        figmaToken: undefined,
       },
     ]);
+  });
+
+  it('passes FIGMA_TOKEN from the environment to the server', () => {
+    const { rt, started } = runtime({
+      env: { PATH: '/usr/local/bin', FIGMA_TOKEN: '  figd_env_token  ' },
+    });
+    expect(runCli([], rt)).toBe(0);
+    expect(started[0].figmaToken).toBe('figd_env_token');
+  });
+
+  it('reads the Figma token from --figma-token-file, which wins over FIGMA_TOKEN', () => {
+    const { rt, started } = runtime({
+      env: { PATH: '/usr/local/bin', FIGMA_TOKEN: 'figd_env_token' },
+      readFile: (path) => {
+        expect(path).toBe('/tokens/figma');
+        return 'figd_file_token\n';
+      },
+    });
+    expect(runCli(['--figma-token-file', '/tokens/figma'], rt)).toBe(0);
+    expect(started[0].figmaToken).toBe('figd_file_token');
+  });
+
+  it('exits clearly when the Figma token file cannot be read, without printing its contents', () => {
+    const { rt, stderr, started } = runtime({
+      readFile: () => {
+        throw new Error('ENOENT: no such file');
+      },
+    });
+    expect(runCli(['--figma-token-file', '/missing/token'], rt)).toBe(1);
+    expect(stderr).toHaveLength(1);
+    expect(stderr[0]).toContain('Figma token file');
+    expect(started).toEqual([]);
   });
 
   it('reports parse errors and does not start', () => {

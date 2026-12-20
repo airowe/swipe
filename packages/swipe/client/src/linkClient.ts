@@ -52,6 +52,7 @@ export async function fetchLinkScreenshot(
   }
   const body = (await response.json()) as {
     image?: { base64?: unknown; mimeType?: unknown; width?: unknown; height?: unknown };
+    notes?: unknown;
   };
   const image = body.image;
   if (
@@ -68,5 +69,6 @@ export async function fetchLinkScreenshot(
     mimeType: image.mimeType,
     width: image.width,
     height: image.height,
+    ...(typeof body.notes === 'string' && body.notes.length > 0 ? { notes: body.notes } : {}),
   };
 }

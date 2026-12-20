@@ -22,6 +22,7 @@ export type RedesignRequest = {
   image?: NexusImage;
   asset?: { relativePath: string; requirePath: string };
   addImage?: boolean;
+  referenceNotes?: string;
 };
 
 export type VersionEvent = {
@@ -121,6 +122,7 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
     baseSource: input.request.baseSource,
     history: input.request.history,
     versions: input.request.versions,
+    referenceNotes: input.request.referenceNotes,
   });
   input
     .ask(planPrompt, 'plan', input.request.image)
@@ -152,6 +154,7 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
       history: input.request.history,
       versions: input.request.versions,
       assetRequire: input.request.asset?.requirePath,
+      referenceNotes: input.request.referenceNotes,
     });
     input
       .ask(prompt, direction, input.request.image)

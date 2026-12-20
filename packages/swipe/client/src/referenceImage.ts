@@ -3,6 +3,7 @@ export type ReferenceImage = {
   mimeType: string;
   width: number;
   height: number;
+  notes?: string;
 };
 
 export const MAX_REFERENCE_IMAGE_DIMENSION = 1280;

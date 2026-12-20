@@ -6,6 +6,7 @@ import { createSwipeServer, type SwipeServerOptions } from './server';
 import type { AskFn } from './redesign';
 import { TranscribeError } from './transcribe';
 import { LinkScreenshotError } from './linkScreenshot';
+import { FigmaError, type FigmaFrameResult, type FigmaLink } from './figma';
 
 const ROOT = resolve(import.meta.dir, '../../../../example');
 
@@ -434,5 +435,172 @@ export function ProductCard() { return <View><Text>current version</Text></View>
       expect(response.status).toBe(entry.status);
       expect(((await response.json()) as { error: string }).error).toBe(`message for ${entry.code}`);
     }
+  });
+});
+
+describe('swipe server figma links', () => {
+  const FIGMA_URL = 'https://www.figma.com/design/BAZsTPbh6W1r66Bdo/Example?node-id=12-345';
+
+  async function postScreenshot(base: string, url: string) {
+    return fetch(`${base}/screenshot`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' } as Record<string, string>,
+      body: JSON.stringify({ url }),
+    });
+  }
+
+  it('uses the Figma handler for a frame link and returns the image with design notes', async () => {
+    const seen: FigmaLink[] = [];
+    const { base } = await start(() => Promise.resolve(VALID), 50, {
+      screenshot: async () => {
+        throw new Error('must not screenshot a Figma frame link');
+      },
+      figma: async (link) => {
+        seen.push(link);
+        return {
+          url: link.url,
+          base64: 'iVBORw0KGgo=',
+          mimeType: 'image/png',
+          width: 720,
+          height: 440,
+          durationMs: 420,
+          notes: 'FRAME "Card": fill #FFFFFF',
+        };
+      },
+    });
+    const response = await postScreenshot(base, FIGMA_URL);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      image: { base64: 'iVBORw0KGgo=', mimeType: 'image/png', width: 720, height: 440 },
+      url: FIGMA_URL,
+      durationMs: 420,
+      notes: 'FRAME "Card": fill #FFFFFF',
+    });
+    expect(seen).toEqual([
+      {
+        url: FIGMA_URL,
+        fileKey: 'BAZsTPbh6W1r66Bdo',
+        key: 'BAZsTPbh6W1r66Bdo',
+        nodeId: '12:345',
+      },
+    ]);
+  });
+
+  it('says how to fix a missing Figma token without screenshotting the sign-in wall', async () => {
+    let screenshots = 0;
+    const { base } = await start(() => Promise.resolve(VALID), 50, {
+      screenshot: async () => {
+        screenshots += 1;
+        throw new Error('must not screenshot');
+      },
+    });
+    const response = await postScreenshot(base, FIGMA_URL);
+    expect(response.status).toBe(503);
+    const body = (await response.json()) as { error: string };
+    expect(body.error).toContain('Figma access token');
+    expect(body.error).toContain('FIGMA_TOKEN');
+    expect(screenshots).toBe(0);
+  });
+
+  it('rejects a Figma file link with no node-id before calling Figma', async () => {
+    let called = 0;
+    const { base } = await start(() => Promise.resolve(VALID), 50, {
+      figma: async () => {
+        called += 1;
+        throw new Error('should not be called');
+      },
+    });
+    const response = await postScreenshot(
+      base,
+      'https://www.figma.com/design/BAZsTPbh6W1r66Bdo/Example',
+    );
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { error: string }).error).toMatch(/Copy link to selection/i);
+    expect(called).toBe(0);
+  });
+
+  it('maps Figma errors to clear statuses', async () => {
+    const cases: Array<{ code: ConstructorParameters<typeof FigmaError>[0]; status: number }> = [
+      { code: 'missing-token', status: 503 },
+      { code: 'token-rejected', status: 401 },
+      { code: 'no-access', status: 403 },
+      { code: 'frame-not-found', status: 404 },
+      { code: 'rate-limited', status: 429 },
+      { code: 'timeout', status: 504 },
+      { code: 'invalid-url', status: 400 },
+      { code: 'too-large', status: 413 },
+      { code: 'not-an-image', status: 502 },
+      { code: 'failed', status: 502 },
+    ];
+    for (const entry of cases) {
+      const { base } = await start(() => Promise.resolve(VALID), 50, {
+        figma: async () => {
+          throw new FigmaError(entry.code, `message for ${entry.code}`);
+        },
+      });
+      const response = await postScreenshot(base, FIGMA_URL);
+      expect(response.status).toBe(entry.status);
+      expect(((await response.json()) as { error: string }).error).toBe(`message for ${entry.code}`);
+    }
+  });
+
+  it('keeps an ordinary non-Figma link on the screenshot path', async () => {
+    const seen: string[] = [];
+    const { base } = await start(() => Promise.resolve(VALID), 50, {
+      screenshot: async (url) => {
+        seen.push(url);
+        return {
+          url: 'https://example.com/',
+          base64: 'iVBORw0KGgo=',
+          mimeType: 'image/png',
+          width: 1280,
+          height: 900,
+          durationMs: 1850,
+        };
+      },
+      figma: async () => {
+        throw new Error('must not call Figma for an ordinary link');
+      },
+    });
+    const response = await postScreenshot(base, 'https://example.com');
+    expect(response.status).toBe(200);
+    expect(seen).toEqual(['https://example.com']);
+    const community = await postScreenshot(base, 'https://www.figma.com/community/file/1234567890123456789');
+    expect(community.status).toBe(200);
+    expect(seen).toHaveLength(2);
+  });
+
+  it('passes referenceNotes from the redesign request into the prompts', async () => {
+    const prompts: string[] = [];
+    const { base } = await start((prompt) => {
+      prompts.push(prompt);
+      return Promise.resolve(VALID);
+    });
+    const response = await fetch(`${base}/redesign`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(redesignBody({ referenceNotes: 'FRAME "Card": fill #FFFFFF' })),
+    });
+    expect(response.status).toBe(200);
+    expect(prompts.length).toBeGreaterThan(0);
+    for (const prompt of prompts) {
+      expect(prompt).toContain('<<<DESIGN_VALUES\nFRAME "Card": fill #FFFFFF\nDESIGN_VALUES>>>');
+    }
+  });
+
+  it('rejects non-string or oversized referenceNotes', async () => {
+    const { base } = await start(() => Promise.resolve(VALID));
+    const notString = await fetch(`${base}/redesign`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(redesignBody({ referenceNotes: 42 })),
+    });
+    expect(notString.status).toBe(400);
+    const tooLong = await fetch(`${base}/redesign`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(redesignBody({ referenceNotes: 'x'.repeat(9000) })),
+    });
+    expect(tooLong.status).toBe(400);
   });
 });

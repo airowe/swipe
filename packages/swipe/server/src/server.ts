@@ -39,6 +39,14 @@ import {
   LinkScreenshotError,
   type LinkScreenshotResult,
 } from './linkScreenshot';
+import {
+  FigmaError,
+  fetchFigmaFrame,
+  parseFigmaLink,
+  type FigmaErrorCode,
+  type FigmaFrameResult,
+  type FigmaLink,
+} from './figma';
 
 export type PoolStatus = {
   warm: number;
@@ -53,11 +61,14 @@ export type SwipeServerOptions = {
   token?: string;
   transcribe?: (audio: Buffer, format: AudioFormat) => Promise<TranscribeResult>;
   screenshot?: (url: string) => Promise<LinkScreenshotResult>;
+  figmaToken?: string;
+  figma?: (link: FigmaLink) => Promise<FigmaFrameResult>;
 };
 
 const DEFAULT_POLL_TIMEOUT_MS = 15_000;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const MAX_REFERENCE_NOTES_CHARS = 8000;
 const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 const AUDIO_TYPES: Record<string, AudioFormat> = {
@@ -71,6 +82,30 @@ const AUDIO_TYPES: Record<string, AudioFormat> = {
   'audio/ogg': 'ogg',
 };
 const execFileAsync = promisify(execFile);
+
+function figmaStatus(code: FigmaErrorCode): number {
+  switch (code) {
+    case 'missing-token':
+      return 503;
+    case 'token-rejected':
+      return 401;
+    case 'no-access':
+      return 403;
+    case 'frame-not-found':
+      return 404;
+    case 'rate-limited':
+      return 429;
+    case 'timeout':
+      return 504;
+    case 'invalid-url':
+      return 400;
+    case 'too-large':
+      return 413;
+    case 'not-an-image':
+    case 'failed':
+      return 502;
+  }
+}
 
 type ComponentJobEntry = {
   kind: 'component';
@@ -310,6 +345,14 @@ function parseRequest(body: unknown): RedesignRequest | string {
   if (record.addImage !== undefined && typeof record.addImage !== 'boolean') {
     return 'addImage must be a boolean';
   }
+  if (record.referenceNotes !== undefined && typeof record.referenceNotes !== 'string') {
+    return 'referenceNotes must be a string';
+  }
+  const referenceNotes =
+    typeof record.referenceNotes === 'string' ? record.referenceNotes.trim() : undefined;
+  if (referenceNotes && referenceNotes.length > MAX_REFERENCE_NOTES_CHARS) {
+    return `referenceNotes is too long (max ${MAX_REFERENCE_NOTES_CHARS} characters)`;
+  }
   return {
     componentId: record.componentId as string,
     relativeFile: record.relativeFile as string,
@@ -322,6 +365,7 @@ function parseRequest(body: unknown): RedesignRequest | string {
     ...(versions.length > 0 ? { versions } : {}),
     ...(image ? { image } : {}),
     ...(record.addImage === true ? { addImage: true } : {}),
+    ...(referenceNotes ? { referenceNotes } : {}),
   };
 }
 
@@ -389,6 +433,9 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     ((audio: Buffer, format: AudioFormat) => transcribeAudio({ audio, format, log }));
   const screenshot =
     options.screenshot ?? ((url: string) => screenshotUrl({ url, log }));
+  const figma =
+    options.figma ??
+    ((link: FigmaLink) => fetchFigmaFrame({ link, token: options.figmaToken, log }));
   const jobs = new Map<string, JobEntry>();
 
   const handleRedesign = async (req: IncomingMessage, res: ServerResponse) => {
@@ -998,8 +1045,17 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       sendJson(res, 400, { error: 'url must be a string' });
       return;
     }
+    const trimmedUrl = url.trim();
+    const figmaLink = parseFigmaLink(trimmedUrl);
+    if (figmaLink && !figmaLink.ok) {
+      sendJson(res, 400, { error: figmaLink.message });
+      return;
+    }
     try {
-      const result = await screenshot(url.trim());
+      const result: LinkScreenshotResult | FigmaFrameResult = figmaLink
+        ? await figma(figmaLink.link)
+        : await screenshot(trimmedUrl);
+      const notes = 'notes' in result && result.notes ? { notes: result.notes } : {};
       sendJson(res, 200, {
         image: {
           base64: result.base64,
@@ -1009,8 +1065,13 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         },
         url: result.url,
         durationMs: result.durationMs,
+        ...notes,
       });
     } catch (error) {
+      if (error instanceof FigmaError) {
+        sendJson(res, figmaStatus(error.code), { error: error.message });
+        return;
+      }
       if (error instanceof LinkScreenshotError) {
         const status =
           error.code === 'invalid-url' || error.code === 'blocked-address'
