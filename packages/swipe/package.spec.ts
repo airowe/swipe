@@ -2,8 +2,8 @@ import { describe, expect, it } from 'bun:test';
 import manifest from './package.json';
 
 describe('expo-swipe package manifest', () => {
-  it('is version 0.2.1', () => {
-    expect(manifest.version).toBe('0.2.1');
+  it('is version 0.3.0', () => {
+    expect(manifest.version).toBe('0.3.0');
   });
 
   it('exposes the Expo entry point alongside the main and babel entries', () => {

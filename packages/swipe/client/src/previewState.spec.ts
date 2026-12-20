@@ -245,3 +245,21 @@ describe('kept token usage', () => {
     expect(state.kept?.tokenUsage).toEqual({ fromTheme: 5, total: 7 });
   });
 });
+
+describe('kept pull request line', () => {
+  it('keeps the pull request outcome on the kept result', () => {
+    let state = previewReducer(initialState, { type: 'start' });
+    state = previewReducer(state, {
+      type: 'keepDone',
+      file: 'src/Card.tsx',
+      diff: '',
+      pullRequest: { ok: true, number: 12, url: 'https://github.com/acme/app/pull/12', branch: 'swipe/x' },
+    });
+    expect(state.kept?.pullRequest).toEqual({
+      ok: true,
+      number: 12,
+      url: 'https://github.com/acme/app/pull/12',
+      branch: 'swipe/x',
+    });
+  });
+});

@@ -1,4 +1,4 @@
-import type { VersionPayload } from './redesignClient';
+import type { PullRequestResult, VersionPayload } from './redesignClient';
 
 export type PreviewStatus = 'idle' | 'streaming' | 'ready' | 'keeping' | 'kept' | 'error';
 
@@ -7,6 +7,7 @@ export type KeptVersion = {
   files?: string[];
   diff: string;
   tokenUsage?: { fromTheme: number; total: number };
+  pullRequest?: PullRequestResult;
 };
 
 export type PreviewState = {
@@ -37,6 +38,7 @@ export type PreviewAction =
       diff: string;
       files?: string[];
       tokenUsage?: { fromTheme: number; total: number };
+      pullRequest?: PullRequestResult;
     }
   | { type: 'keepError'; error: string }
   | { type: 'discard' }
@@ -119,6 +121,7 @@ export function previewReducer(state: PreviewState, action: PreviewAction): Prev
           ...(action.files ? { files: action.files } : {}),
           diff: action.diff,
           ...(action.tokenUsage ? { tokenUsage: action.tokenUsage } : {}),
+          ...(action.pullRequest ? { pullRequest: action.pullRequest } : {}),
         },
         error: null,
       };
