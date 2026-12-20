@@ -206,7 +206,17 @@ describe('swipe babel plugin', () => {
     const code = run(`export function Card() { return null; }`);
     expect(wrapCount(code)).toBe(1);
     expect(code).toContain('swipeWrap');
-    expect(code).toMatch(/from ['"]swipe['"]/);
+    expect(code).toMatch(/from ['"]expo-swipe['"]/);
+  });
+
+  it('leaves expo-swipe own files in node_modules alone', () => {
+    const code = run(
+      `import { Text } from 'react-native';
+       export function Card() { return <Text>Card</Text>; }`,
+      '/project/node_modules/expo-swipe/dist/client/src/index.js',
+    );
+    expect(wrapCount(code)).toBe(0);
+    expect(code).not.toContain('swipeWrap');
   });
 
   it('leaves files outside the configured root alone', () => {

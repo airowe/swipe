@@ -1,21 +1,74 @@
 {
-  "name": "swipe",
-  "version": "0.0.0",
-  "private": true,
-  "main": "client/src/index.ts",
-  "types": "client/src/index.ts",
-  "exports": {
-    ".": "./client/src/index.ts",
-    "./babel": "./babel/dist/babel/src/index.js"
+  "name": "expo-swipe",
+  "version": "0.1.0",
+  "description": "Tap any component in your running Expo app, describe a change, and swipe through four live redesigns. Keep one and it lands in your code.",
+  "license": "MIT",
+  "author": "Adam Rowe",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/airowe/swipe.git",
+    "directory": "packages/swipe"
   },
+  "homepage": "https://github.com/airowe/swipe#readme",
+  "bugs": {
+    "url": "https://github.com/airowe/swipe/issues"
+  },
+  "keywords": [
+    "expo",
+    "react-native",
+    "swipe",
+    "design",
+    "redesign",
+    "live-preview",
+    "babel-plugin",
+    "claude",
+    "ai"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "dist/client/src/index.js",
+  "types": "dist/client/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/client/src/index.d.ts",
+      "default": "./dist/client/src/index.js"
+    },
+    "./babel": {
+      "types": "./dist/babel/src/index.d.ts",
+      "default": "./dist/babel/src/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "expo-swipe": "bin/expo-swipe.js"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
+    "build:babel": "tsc -p babel/tsconfig.json",
+    "build:server": "tsc -p server/tsconfig.json",
+    "build:client": "tsc -p client/tsconfig.build.json",
+    "build": "npm run build:babel && npm run build:server && npm run build:client",
+    "prepack": "npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "peerDependencies": {
+    "expo": ">=54.0.0",
+    "expo-ai": ">=0.3.0",
     "react": ">=19",
     "react-native": ">=0.80"
   },
   "dependencies": {
+    "@babel/core": "^7.29.20",
+    "@babel/parser": "^7.29.20",
+    "@babel/plugin-transform-modules-commonjs": "^7.29.17",
+    "@babel/preset-react": "^7.29.17",
+    "@babel/preset-typescript": "^7.29.17",
     "@babel/types": "^7.29.20"
   }
 }

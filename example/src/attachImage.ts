@@ -5,7 +5,7 @@ import {
   fitWithin,
   MAX_REFERENCE_IMAGE_BYTES,
   type ReferenceImage,
-} from 'swipe';
+} from 'expo-swipe';
 
 const QUALITY_STEPS = [0.7, 0.55, 0.4, 0.3];
 

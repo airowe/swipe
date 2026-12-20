@@ -4,17 +4,18 @@
   "private": true,
   "workspaces": [
     "packages/swipe",
-    "packages/swipe/server",
     "example"
   ],
   "scripts": {
     "test": "bun test",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "build:babel": "tsc -p packages/swipe/babel/tsconfig.json",
-    "postinstall": "npm run build:babel && npm run build:server",
     "build:server": "tsc -p packages/swipe/server/tsconfig.json",
-    "server": "SWIPE_ROOT=example node packages/swipe/server/dist/server/src/main.js",
-    "server:phone": "SWIPE_LAN=1 SWIPE_ROOT=example node packages/swipe/server/dist/server/src/main.js"
+    "build:client": "tsc -p packages/swipe/client/tsconfig.build.json",
+    "build": "npm run build:babel && npm run build:server && npm run build:client",
+    "postinstall": "npm run build",
+    "server": "node packages/swipe/bin/expo-swipe.js --root example",
+    "server:phone": "node packages/swipe/bin/expo-swipe.js --root example --lan"
   },
   "devDependencies": {
     "@babel/core": "^7.28.0",

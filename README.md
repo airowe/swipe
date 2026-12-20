@@ -10,6 +10,17 @@ To use Swipe in your own Expo app, see [Using Swipe in your own Expo app](docs/U
 
 More screenshots from each build stage are in [`docs/`](docs).
 
+## Install
+
+In your own Expo SDK 58 app:
+
+```sh
+npm install --save-dev expo-swipe
+npx expo install expo-ai
+```
+
+Then add the Babel plugin, wrap your app in `SwipeProvider`, and start the server with `npx expo-swipe`. The step-by-step guide, including the CLI flags, is [Using Swipe in your own Expo app](docs/USING-IN-YOUR-APP.md). `expo-swipe` contains the in-app client, the Babel plugin and the server; the example app in this repo imports it as `expo-swipe`.
+
 ## Requirements
 
 - macOS with Xcode and an iOS simulator (built and tested on an iPhone 18 Pro simulator, iOS 27.2)
@@ -92,7 +103,7 @@ npm run typecheck # TypeScript across all workspaces
 
 ## How it works
 
-Three parts in one npm-workspaces repo, plus the example app:
+The publishable package is `expo-swipe`, built from `packages/swipe` (compiled client, Babel plugin, server and the `expo-swipe` CLI); the example app imports it by name. Three parts in one npm-workspaces repo, plus the example app:
 
 - **`packages/swipe/babel`** — a development-only Babel plugin. It wraps each exported component with `__swipeWrap` and records its id, file path, export name, imported modules and a normalised hook signature (computed at build time, because Hermes does not keep function source).
 - **`packages/swipe/client`** — the floating pill menu (Ask composer, Style property strip, Scope, More), custom View-drawn icons, tap overlay with a selection tag and instance outlines, direct resize/reorder/delete on the selected component, app-level Theme and Navigation mode, optional on-device transcript cleanup and request chips, reference-image overlay with opacity slider, fixed-height swipe strip and stable host component.

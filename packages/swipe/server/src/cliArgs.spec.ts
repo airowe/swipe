@@ -1,0 +1,177 @@
+import { describe, expect, it } from 'bun:test';
+import { findOnPath, parseCliArgs, type CliOptions } from './cliArgs';
+
+const CWD = '/apps/shop';
+
+function parse(
+  argv: string[],
+  env: Record<string, string | undefined> = {},
+): CliOptions {
+  const result = parseCliArgs(argv, env, CWD);
+  if (!result.ok) throw new Error(`expected ok, got: ${result.error}`);
+  return result.options;
+}
+
+function parseError(
+  argv: string[],
+  env: Record<string, string | undefined> = {},
+): string {
+  const result = parseCliArgs(argv, env, CWD);
+  if (result.ok) throw new Error('expected a parse error');
+  return result.error;
+}
+
+describe('parseCliArgs defaults', () => {
+  it('uses the current directory and built-in defaults when nothing is set', () => {
+    expect(parse([])).toEqual({
+      root: CWD,
+      port: 4318,
+      poolSize: 8,
+      lan: false,
+      tokenFile: '/apps/shop/.swipe-token',
+      help: false,
+      version: false,
+    });
+  });
+
+  it('reads every environment variable', () => {
+    expect(
+      parse([], {
+        SWIPE_ROOT: '/other/app',
+        SWIPE_PORT: '5000',
+        SWIPE_POOL_SIZE: '4',
+        SWIPE_LAN: '1',
+        SWIPE_TOKEN_FILE: '/tokens/phone',
+      }),
+    ).toEqual({
+      root: '/other/app',
+      port: 5000,
+      poolSize: 4,
+      lan: true,
+      tokenFile: '/tokens/phone',
+      help: false,
+      version: false,
+    });
+  });
+
+  it('resolves relative environment paths against the current directory', () => {
+    const options = parse([], { SWIPE_ROOT: '../other', SWIPE_TOKEN_FILE: 'secrets/token' });
+    expect(options.root).toBe('/apps/other');
+    expect(options.tokenFile).toBe('/apps/shop/secrets/token');
+  });
+
+  it('treats SWIPE_LAN values other than 1 as off', () => {
+    expect(parse([], { SWIPE_LAN: '0' }).lan).toBe(false);
+    expect(parse([], { SWIPE_LAN: 'true' }).lan).toBe(false);
+  });
+});
+
+describe('parseCliArgs flags', () => {
+  it('accepts every flag', () => {
+    expect(
+      parse([
+        '--root',
+        '/work/app',
+        '--port',
+        '4400',
+        '--lan',
+        '--token-file',
+        '/work/token',
+        '--pool-size',
+        '2',
+      ]),
+    ).toEqual({
+      root: '/work/app',
+      port: 4400,
+      poolSize: 2,
+      lan: true,
+      tokenFile: '/work/token',
+      help: false,
+      version: false,
+    });
+  });
+
+  it('accepts --flag=value', () => {
+    const options = parse(['--root=/work/app', '--port=4401', '--token-file=/work/t', '--pool-size=6']);
+    expect(options.root).toBe('/work/app');
+    expect(options.port).toBe(4401);
+    expect(options.tokenFile).toBe('/work/t');
+    expect(options.poolSize).toBe(6);
+  });
+
+  it('lets a flag win over its environment variable', () => {
+    const env = {
+      SWIPE_ROOT: '/env/app',
+      SWIPE_PORT: '5000',
+      SWIPE_POOL_SIZE: '4',
+      SWIPE_TOKEN_FILE: '/env/token',
+    };
+    const options = parse(
+      ['--root', '/flag/app', '--port', '6000', '--pool-size', '2', '--token-file', '/flag/token'],
+      env,
+    );
+    expect(options.root).toBe('/flag/app');
+    expect(options.port).toBe(6000);
+    expect(options.poolSize).toBe(2);
+    expect(options.tokenFile).toBe('/flag/token');
+  });
+
+  it('resolves relative flag paths against the current directory', () => {
+    const options = parse(['--root', 'app', '--token-file', '.swipe-token']);
+    expect(options.root).toBe('/apps/shop/app');
+    expect(options.tokenFile).toBe('/apps/shop/.swipe-token');
+  });
+
+  it('recognises --help and --version', () => {
+    expect(parse(['--help']).help).toBe(true);
+    expect(parse(['--version']).version).toBe(true);
+  });
+});
+
+describe('parseCliArgs errors', () => {
+  it('rejects a missing flag value', () => {
+    expect(parseError(['--root'])).toContain('--root');
+    expect(parseError(['--port'])).toContain('--port');
+    expect(parseError(['--root', '--lan'])).toContain('--root');
+  });
+
+  it('rejects unknown flags and stray arguments', () => {
+    expect(parseError(['--bogus'])).toContain('--bogus');
+    expect(parseError(['start'])).toContain('start');
+  });
+
+  it('rejects invalid ports', () => {
+    for (const value of ['0', '65536', 'abc', '43.18', '-1']) {
+      expect(parseError(['--port', value])).toContain('port');
+    }
+    expect(parseError([], { SWIPE_PORT: 'nope' })).toContain('SWIPE_PORT');
+  });
+
+  it('rejects invalid pool sizes', () => {
+    for (const value of ['0', 'abc', '-2']) {
+      expect(parseError(['--pool-size', value])).toContain('pool');
+    }
+    expect(parseError([], { SWIPE_POOL_SIZE: 'many' })).toContain('SWIPE_POOL_SIZE');
+  });
+});
+
+describe('findOnPath', () => {
+  const files = new Set(['/usr/local/bin/claude']);
+  const isExecutable = (file: string) => files.has(file);
+
+  it('finds an executable in a PATH entry', () => {
+    expect(findOnPath('claude', '/usr/bin:/usr/local/bin', isExecutable)).toBe(
+      '/usr/local/bin/claude',
+    );
+  });
+
+  it('returns null when the binary is missing or not executable', () => {
+    expect(findOnPath('claude', '/usr/bin:/bin', isExecutable)).toBeNull();
+    expect(findOnPath('claude', undefined, isExecutable)).toBeNull();
+    expect(findOnPath('claude', '', isExecutable)).toBeNull();
+  });
+
+  it('skips empty PATH entries', () => {
+    expect(findOnPath('claude', ':/usr/local/bin:', isExecutable)).toBe('/usr/local/bin/claude');
+  });
+});

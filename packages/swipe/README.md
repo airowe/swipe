@@ -1,0 +1,105 @@
+# expo-swipe
+
+Tap any component in your running Expo app, describe a change in a sentence, and swipe through four live redesigns. Keep the one you like and it lands in your code as a clean diff.
+
+Swipe is a development tool for Expo SDK 58 apps: a Babel plugin that tags your components, a floating pill menu inside your app, and a local server on your Mac that asks Claude Code (routed through Fireworks Nexus) for the redesigns. It is not meant to ship in a release build.
+
+Full guide: [Using Swipe in your own Expo app](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md).
+
+## Requirements
+
+- macOS with Xcode and an iOS simulator (or a physical iPhone with Expo Go)
+- Node.js 20 or newer
+- [Claude Code](https://claude.com/claude-code) CLI (`claude` on your `PATH`), signed in to Fireworks Nexus: `nexus login`, `nexus claude on`, `nexus claude status` should report `Connection: on` and `Model: auto`
+- Your app in a git repository, so every kept change is a reviewable diff
+- Optional: `whisper-cli` for voice input and Google Chrome for link screenshots
+
+## Install
+
+```sh
+npm install --save-dev expo-swipe
+npx expo install expo-ai
+```
+
+`expo-ai` is required because Metro resolves the client bundle's reference to it when it bundles. On devices without Apple's on-device model it is never loaded and Swipe works the same way on the Mac. Metro needs no extra configuration.
+
+## Setup
+
+1. Add the Babel plugin in `babel.config.js`:
+
+   ```js
+   const path = require('path');
+   const swipePluginModule = require('expo-swipe/babel');
+   const swipePlugin = swipePluginModule.default ?? swipePluginModule;
+   const expoPreset = require.resolve('babel-preset-expo', {
+     paths: [path.dirname(require.resolve('expo/package.json'))],
+   });
+
+   module.exports = function (api) {
+     api.cache(true);
+     return {
+       presets: [expoPreset],
+       plugins: [[swipePlugin, { root: __dirname }]],
+     };
+   };
+   ```
+
+   Resolving `babel-preset-expo` through `expo` works in a fresh Expo app, where the preset is nested under `node_modules/expo/node_modules`. Restart Metro with a clean cache after adding it: `npx expo start --clear`.
+
+2. Wrap your app in `SwipeProvider` (`App.tsx` or the root `_layout.tsx`):
+
+   ```tsx
+   import { SwipeProvider } from 'expo-swipe';
+
+   export default function App() {
+     return (
+       <SwipeProvider>
+         <YourApp />
+       </SwipeProvider>
+     );
+   }
+   ```
+
+3. Start the server from your app's folder:
+
+   ```sh
+   npx expo-swipe
+   ```
+
+   Wait for `Nexus pool ready (8 workers)`, then start your app as usual (`npx expo start`).
+
+## CLI
+
+```
+npx expo-swipe [options]
+
+  --root <dir>         App folder to edit (default: current directory; env SWIPE_ROOT)
+  --port <n>           Port to listen on (default: 4318; env SWIPE_PORT)
+  --lan                Listen on all network interfaces for a phone on the same Wi-Fi (env SWIPE_LAN=1)
+  --token-file <path>  Where to write the LAN token (default: .swipe-token; env SWIPE_TOKEN_FILE)
+  --pool-size <n>      Number of warm Nexus workers (default: 8; env SWIPE_POOL_SIZE)
+  --help               Show help
+  --version            Show the version
+```
+
+A flag wins over its environment variable. `--root` must be the same folder you passed as `root` to the Babel plugin.
+
+## Optional props
+
+| Prop | What it enables |
+| --- | --- |
+| `pickImage` | Photo and camera references |
+| `voice` | Spoken requests (needs `expo-audio`, `expo-file-system` and `whisper-cli` on the Mac) |
+| `applyTheme` | Live preview of app-wide themes |
+| `onDevice` | Set to `false` to turn off on-device request suggestions and transcript cleanup |
+| `serverUrl` | Point at a Swipe server on a non-default address |
+
+Copy the implementations from the [example app](https://github.com/airowe/swipe/tree/main/example/src).
+
+## Before you ship
+
+The Babel plugin is a no-op in production (`api.env('production')`). Guard it in `babel.config.js` too, render `SwipeProvider` only when `__DEV__` is true, and keep `expo-swipe` in `devDependencies`. The full guard is in the [guide](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md#before-you-ship).
+
+## License
+
+MIT
