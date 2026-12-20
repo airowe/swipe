@@ -2,13 +2,39 @@
 
 # Swipe
 
+[![npm version](https://img.shields.io/npm/v/expo-swipe.svg)](https://www.npmjs.com/package/expo-swipe)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Expo SDK 58](https://img.shields.io/badge/Expo%20SDK-58-000020.svg)](https://expo.dev)
+[![React Native 0.80+](https://img.shields.io/badge/React%20Native-0.80%2B-61dafb.svg)](https://reactnative.dev)
+
 Tap any component in your running Expo or React Native app, say what's wrong, and swipe through four live redesigns without losing your place. Keep one and it lands in your code as a clean diff.
 
-To use Swipe in your own Expo app, see [Using Swipe in your own Expo app](docs/USING-IN-YOUR-APP.md).
+To use Swipe in your own Expo or React Native app, see [Using Swipe in your own Expo or React Native app](docs/USING-IN-YOUR-APP.md). To hand a build to a designer and collect their keeps in a pull request, see [Handing a build to a designer with Swipe](docs/HANDOFF.md).
 
 ![Swipe showing a live version of the product card with the compact swipe bar, quantity 2 and the gift note visible](docs/demo-checks/04-playful-and-compact.png)
 
 More screenshots from each build stage are in [`docs/`](docs).
+
+## What it does
+
+- **Four live versions.** Select a component, describe the change (typed, voice, photo or camera reference, a link, or a Figma frame link), and four redesigns stream in. Swipe the strip to compare them and **Keep** one: it is written to your source file as a clean diff and Metro hot-reloads while the app keeps its state.
+- **Direct manipulation and Style.** Eight resize handles, drag-to-reorder static children, delete with ghost preview and undo, and a Style strip for fill, text, border, corner radius and shadow with live preview and Keep.
+- **Design tokens.** Swipe discovers the app's tokens (W3C Design Tokens 2025.10 JSON or a conventional theme module), uses token expressions in versions and Style edits, and reports `N of M values from your theme` on Keep.
+- **Figma links.** Paste a Figma frame link in Ask → link to use that frame as the reference image and send a bounded summary of its exact values to the model.
+- **Movable pill menu.** Drag to dock at the bottom or top, collapse to an edge bubble, hide behind a slim edge tab; every state is also available from **More** with accessible labels.
+- **Expo and bare React Native.** The main `expo-swipe` entry has no Expo dependency; the `expo-swipe/expo` entry adds optional on-device request chips and transcript cleanup.
+- **Pull request mode (hand-off).** `--lan --pr` records every Keep as one commit on a session branch and one pull request for the developer to review, while still keeping the change live in the app. See [docs/HANDOFF.md](docs/HANDOFF.md).
+- **Works on simulator and phone.** Local server on your Mac, Expo Go or a development build on the iPhone simulator, and LAN mode with a token for a real iPhone on the same Wi-Fi.
+
+## Documentation
+
+- [Using Swipe in your own Expo or React Native app](docs/USING-IN-YOUR-APP.md) — install, Babel config, `SwipeProvider`, CLI flags, bare React Native, design tokens, Figma links, pull request mode, shipping guard.
+- [Handing a build to a designer with Swipe](docs/HANDOFF.md) — development builds, internal distribution, `--lan --pr`, what the designer and developer do, limits.
+- [PHONE-TESTS.md](PHONE-TESTS.md) — ordered manual test script for the simulator and a real iPhone.
+- [CHANGELOG.md](CHANGELOG.md) — release history for `expo-swipe`.
+- [GitHub releases](https://github.com/airowe/swipe/releases) and [npm](https://www.npmjs.com/package/expo-swipe).
+
+**Current releases:** `expo-swipe` 0.2.1 is on npm. Version 0.3.0 (pull request mode) is on `main` and is not yet published to npm.
 
 ## Install
 
@@ -21,6 +47,8 @@ npm install --save-dev expo-swipe
 Expo apps that want on-device request chips and transcript cleanup also run `npx expo install expo-ai` and import `SwipeProvider` from `expo-swipe/expo`. Bare React Native apps import `SwipeProvider` from `expo-swipe`, use `module:@react-native/babel-preset` in `babel.config.js`, and install no Expo packages.
 
 Then add the Babel plugin, wrap your app in `SwipeProvider`, and start the server with `npx expo-swipe`. The step-by-step guide, including the CLI flags and the bare React Native setup, is [Using Swipe in your own Expo or React Native app](docs/USING-IN-YOUR-APP.md). `expo-swipe` contains the in-app client, the Babel plugin and the server; the example app in this repo imports it by name.
+
+Pull request mode ships in `expo-swipe` 0.3.0 (on `main`, pending npm publish); the latest version on npm is 0.2.1.
 
 ## Requirements
 
@@ -109,7 +137,7 @@ The publishable package is `expo-swipe`, built from `packages/swipe` (compiled c
 
 - **`packages/swipe/babel`** — a development-only Babel plugin. It wraps each exported component with `__swipeWrap` and records its id, file path, export name, imported modules and a normalised hook signature (computed at build time, because Hermes does not keep function source).
 - **`packages/swipe/client`** — the floating pill menu (Ask composer, Style property strip, Scope, More), custom View-drawn icons, tap overlay with a selection tag and instance outlines, direct resize/reorder/delete on the selected component, app-level Theme and Navigation mode, optional on-device transcript cleanup and request chips, reference-image overlay with opacity slider, fixed-height swipe strip and stable host component.
-- **`packages/swipe/server`** — a local Node process that reads the source file, asks Nexus for four versions in parallel, validates and streams them, applies deterministic AST edits for Adjust mode, runs the app-level Theme and Navigation jobs, and writes the kept files (single or multi-file).
+- **`packages/swipe/server`** — a local Node process that reads the source file, asks Nexus for four versions in parallel, validates and streams them, applies deterministic AST edits for Adjust mode, discovers design tokens (`tokens.ts`), fetches Figma frame references (`figma.ts`), runs the app-level Theme and Navigation jobs, writes the kept files (single or multi-file), and in pull request mode records keeps on a session branch and pull request (`prMode.ts`).
 - **`example/`** — the Swipe Shop demo app, with a theme file (`src/theme.ts`), a React Navigation root layout (`src/RootLayout.tsx`), a Shop and About screen, and the components used by the walkthroughs.
 
 The flow:
@@ -330,7 +358,7 @@ First version median 4.6 s (4.5–4.9 s); all four median 9.1 s (5.9–9.7 s). 1
 - **Requires `claude` and `nexus` on your `PATH`** with Nexus connected; the server shells out to `claude` for every version. Scripts use POSIX `VAR=value` syntax, so Windows is untested.
 - **Nexus latency is variable.** First versions are usually 2–4 s, but one session saw 23–30 s while Nexus itself was slow, and Nexus Auto sometimes picks `glm-5p3-flash` instead of `deepseek-v4p1-flash-1214-ultrafast`; those calls took 5–57 s.
 - **Style and direct manipulation edit the component's own stylesheet.** Controls target the style referenced by the root element (`style={styles.<name>}`) in the same file's `StyleSheet.create`; inline root styles or styles imported from another file show "Size and spacing aren't supported here" and hide the handles. Width, height, border width and `boxShadow` are added to the root style when absent; shadow uses a fixed `boxShadow` preset. Fill uses `backgroundColor`, text uses `color` and border colour uses `borderColor`; other colour properties are not listed. The old padding and gap sliders and the Size/Reorder tabs are gone: width and height are changed with the eight handles on the outline, and reorder is a drag on the component itself (equal thirds of the component's frame map to its static children; children rendered from data show an unsupported message).
-- **Adjust values that are not literals are not previewed.** Token values such as `colors.brand` cannot be edited by the deterministic AST edit, so live preview skips them and Keep sends Nexus one request with the exact values, validated with the same checks as versions (a failing reply is not written). Resize and reorder edit only the component's source, not its parent's layout. **Delete** removes the component's JSX usages from the first parent file that imports and renders it (`POST /delete`); inside a list callback the usage is replaced with `null`, so every item disappears, and the component file itself is left in place. **Add to component** copies the picked image to `assets/swipe-image-<id>.jpg` on Keep and relies on Nexus writing `require('../../assets/swipe-image-<id>.jpg')`; the preview resolves that require to the picked image in memory.
+- **Adjust values that are not literals are not previewed unless they are design tokens.** Design-token expressions (for example `theme.colors.accent`) are rewritten whole by the deterministic AST edit and the detected token module is the only added import; other non-literal values (for example `colors.brand` when no token model exists) cannot be edited deterministically, so live preview skips them and Keep sends Nexus one request with the exact values, validated with the same checks as versions (a failing reply is not written). Resize and reorder edit only the component's source, not its parent's layout. **Delete** removes the component's JSX usages from the first parent file that imports and renders it (`POST /delete`); inside a list callback the usage is replaced with `null`, so every item disappears, and the component file itself is left in place. **Add to component** copies the picked image to `assets/swipe-image-<id>.jpg` on Keep and relies on Nexus writing `require('../../assets/swipe-image-<id>.jpg')`; the preview resolves that require to the picked image in memory.
 - **App-level Theme and Navigation were verified on the simulator only.** Theme (four themes in parallel, live app-wide recolor, strip swiping, Keep with diff, Discard), Navigation (four layouts using bottom tabs, drawer, native stack with header menu and tabs with header menu, live preview, state reset on navigator change, Keep with diff, Discard) and the app-level menu were exercised on the iPhone 18 Pro simulator with screenshots. A physical-phone pass of the new `PHONE-TESTS.md` steps is pending.
 - **Theme discovery and shape are strict.** Swipe picks the best-named source file matching theme/colors/palette that has color literals and exports; theme candidates must keep the same exports, type declarations and object key paths, cannot import packages, and must use color string literals. Live theme preview only reaches components that read the example's `useTheme()` runtime; in the demo the product card, badge and quantity stepper keep literal colors so Adjust mode's color wheels stay literal. A theme file that imports other modules or computes colors is rejected by the theme check.
 - **Navigation alternatives use what the root layout imports.** Candidates may import only modules the current layout file already imports (plus `react` and `react-native`) and packages listed in `package.json`; the demo's baseline layout therefore imports all installed navigators (`@react-navigation/native`, bottom-tabs, drawer, native-stack, gesture-handler, safe-area-context). Layouts are validated with parse, compile, import and export checks, then test-rendered; failures are dropped. Hook signatures are not required for layouts because the layout remounts whenever the navigator version changes (screen state resets). Adding a package or a new screen that the baseline layout does not import means adding it to that file first.
