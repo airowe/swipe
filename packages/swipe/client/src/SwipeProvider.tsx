@@ -14,7 +14,11 @@ import { silenceRenderErrorDialog } from './errorDialog';
 import { buildRequireMap, evaluateComponent } from './evaluate';
 import { inspectAtPoint, type InspectResult } from './inspector';
 import type { OnDeviceAssistant } from './onDevice';
-import { loadOnDeviceAssistant, resolveOnDeviceAssistant } from './onDeviceRuntime';
+import {
+  resolveOnDeviceAssistant,
+  resolveOnDeviceLoader,
+  type OnDeviceRuntimeLoader,
+} from './onDeviceRuntime';
 import { scrollBoundsForChrome, useMenuState, type ChromeInfo } from './menuState';
 import { menuInsets } from './menuHooks';
 import { countSwipeInstances } from './fiberWalk';
@@ -71,13 +75,14 @@ type ProbeState = {
   finish: (ok: boolean) => void;
 };
 
-type SwipeProviderProps = {
+export type SwipeProviderProps = {
   children: ReactNode;
   serverUrl?: string;
   pickImage?: (source: 'library' | 'camera') => Promise<ReferenceImage | null>;
   voice?: VoiceRecorder;
   applyTheme?: (exports: Record<string, unknown> | null) => void;
   onDevice?: boolean;
+  onDeviceRuntime?: OnDeviceRuntimeLoader;
 };
 
 export function SwipeProvider({
@@ -87,6 +92,7 @@ export function SwipeProvider({
   voice,
   applyTheme,
   onDevice: onDeviceEnabled = true,
+  onDeviceRuntime,
 }: SwipeProviderProps) {
   const [discovery] = useState(() => {
     const scriptUrl = currentScriptUrl();
@@ -123,16 +129,17 @@ export function SwipeProvider({
   const [appLoading, setAppLoading] = useState(false);
   const [probe, setProbe] = useState<ProbeState | null>(null);
   const [onDeviceAssistant, setOnDeviceAssistant] = useState<OnDeviceAssistant | null>(null);
+  const loadOnDevice = resolveOnDeviceLoader(onDeviceRuntime);
   useEffect(() => {
     let cancelled = false;
     setOnDeviceAssistant(null);
-    void resolveOnDeviceAssistant(onDeviceEnabled, loadOnDeviceAssistant).then((assistant) => {
+    void resolveOnDeviceAssistant(onDeviceEnabled, loadOnDevice).then((assistant) => {
       if (!cancelled && assistant) setOnDeviceAssistant(assistant);
     });
     return () => {
       cancelled = true;
     };
-  }, [onDeviceEnabled]);
+  }, [onDeviceEnabled, loadOnDevice]);
   const probeKeyRef = useRef(0);
   const silencedConsoleRef = useRef<typeof console.error | null>(null);
   const restoreDialogRef = useRef<(() => void) | null>(null);

@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { ON_DEVICE_TIMEOUT_MS } from './onDevice';
 import {
+  NO_ON_DEVICE_RUNTIME,
   detectOnDeviceAssistant,
   resolveOnDeviceAssistant,
+  resolveOnDeviceLoader,
   type ExpoAiLike,
 } from './onDeviceRuntime';
 
@@ -131,5 +135,32 @@ describe('resolveOnDeviceAssistant', () => {
     });
     expect(resolved).toBe(assistant);
     expect(called).toBe(true);
+  });
+});
+
+describe('resolveOnDeviceLoader', () => {
+  it('falls back to an unavailable runtime when no loader is given', async () => {
+    const loader = resolveOnDeviceLoader(undefined);
+    expect(loader).toBe(NO_ON_DEVICE_RUNTIME);
+    expect(await loader()).toBeNull();
+  });
+
+  it('uses the loader it is given', async () => {
+    const assistant = { cleanupTranscript: async () => null, suggestRequests: async () => null };
+    const loader = async () => assistant;
+    expect(resolveOnDeviceLoader(loader)).toBe(loader);
+    expect(await resolveOnDeviceLoader(loader)()).toBe(assistant);
+  });
+
+  it('resolves no assistant when the default loader is used with onDevice enabled', async () => {
+    expect(await resolveOnDeviceAssistant(true, resolveOnDeviceLoader(undefined))).toBeNull();
+  });
+});
+
+describe('on-device runtime without Expo', () => {
+  it('keeps the main on-device runtime free of expo and expo-ai references', () => {
+    const source = readFileSync(join(import.meta.dir, 'onDeviceRuntime.ts'), 'utf8');
+    expect(source).not.toMatch(/require\(['"]expo/);
+    expect(source).not.toMatch(/from ['"]expo/);
   });
 });
