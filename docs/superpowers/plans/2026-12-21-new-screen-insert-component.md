@@ -17,6 +17,8 @@
 - New screen MVP: Expo Router apps only (`app/_layout.tsx` or `src/app/_layout.tsx`); one self-contained screen file exporting a default component; imports limited to `react`, `react-native`, and modules already imported by the root layout.
 - Every generated path is validated with `resolveInsideRoot`; never overwrite an existing file on insert/new-screen Keep (409 instead); parent must be unchanged since generation (409).
 - Model output is untrusted: validate before preview or write. Preview writes nothing; Discard resets preview; Keep is all-or-nothing (new file + parent rolled back on failure).
+- Implementation ruling (Tasks 1–3): the validator and insert job also enforce a named export with no props for the added component, reject non-string `require(...)`/`import(...)`, and allow relative imports in the added component only when it sits in the same folder as the parent (the client require map is keyed by import string). Keep these stricter checks; Tasks 4–5 must match them.
+- Branch stacking: this plan stacks on `feat/mobbin-inspiration` once that PR is open (or on updated `main` after it merges) so `PromptInspiration`/`inspirationLines`/`parseInspiration` come from Mobbin, not a copied block.
 - Before every commit run from repo root: `npm test`, `npm run typecheck`, `npm run check:pack`, `npm run check:release`. Conventional Commits; no AI tool names or co-author lines.
 
 ## Review Focus
@@ -149,7 +151,7 @@ git commit -m "feat(server): add deterministic component insertion edit"
   - `buildInsertPrompt(input: { parentName: string; parentSource: string; componentName: string; componentFile: string; complaint: string; allowedImports: readonly string[]; tokenLines?: readonly string[]; referenceNotes?: string; inspiration?: PromptInspiration; direction: string }): string`
   - `type InsertRequest = { relativeFile: string; name: string; signature: string; allowedImports: string[]; complaint: string; componentName: string; componentFile?: string; image?: NexusImage; referenceNotes?: string; inspiration?: PromptInspiration }`
   - `type InsertVersionEvent = VersionEvent & { added: { relativeFile: string; name: string; source: string; code: string; importSource: string } }` (server version payload; client type mirrors it)
-  - `POST /insert` body = `InsertRequest`; validates `componentName` `/^[A-Z][A-Za-z0-9]*$/`, `componentFile` defaults to `src/components/<Name>.tsx`, must be inside root and not exist, parent inside root; returns `{ jobId }`.
+  - `POST /insert` body = `InsertRequest`; validates `componentName` `/^[A-Z][A-Za-z0-9]*$/`. `componentFile` defaults to `src/components/<Name>.tsx` when the parent is under `src/` or a `src/` directory exists, otherwise `components/<Name>.tsx` at the project root (never under `app/`); it must be inside root and not exist; parent inside root; returns `{ jobId }`.
   - Job produces four versions; each candidate is validated and inserted; version `code`/`source`/`name` are the parent after insertion, `added` is the new component.
   - `POST /keep` handles insert jobs: verifies parent unchanged and new file still absent (409 otherwise), writes new file + parent atomically with rollback, returns `{ file: parentRelative, files: [parentRelative, addedRelative], diff }`; PR mode records both files.
 
@@ -204,12 +206,12 @@ git commit -m "feat(server): add insert-component generation and keep"
   - `type InsertVersionPayload = VersionPayload & { added: InsertAddedPayload }`
   - `startInsert(serverUrl, input: { relativeFile; name; signature; allowedImports; complaint; componentName; componentFile?; image?; referenceNotes?; inspiration? }, fetchFn?, token?): Promise<string>` (POST `/insert`)
   - `streamInsert(input, options?): AsyncGenerator<StreamEvent>` (reuses polling; version payloads carry `added`)
-  - `evaluateInsertVersion(meta, version, baseModulesFn): SwipeImpl` (evaluates added module with `buildRequireMap(meta.imports, baseModules())`, adds `added.importSource` to a map, evaluates parent `version.code` with that map, returns parent impl)
-  - `InsertPanel` props: `{ meta: SwipeMeta; serverUrl: string; metroOrigin: string | null; prepareVersion: (meta, version) => Promise<SwipeImpl | null>; onDismiss: () => void; onKeptChange?: (kept: boolean) => void }`
+  - `evaluateInsertVersion(meta, version, baseModulesFn): SwipeImpl` (seeds the base module map with `version.tokenModule` when present, exactly like `prepareVersion`; evaluates added module with `buildRequireMap(meta.imports, base)`, adds `added.importSource` to a map, evaluates parent `version.code` with that map, returns parent impl)
+  - `InsertPanel` props: `{ meta: SwipeMeta; serverUrl: string; metroOrigin: string | null; prepareVersion: (meta, version) => Promise<SwipeImpl | null>; onDismiss: () => void; onKeptChange?: (kept: boolean) => void }`; the form shows the resolved destination path and accepts an optional `componentFile` override (`testID="insert-file"`).
 
 - [ ] **Step 1: Write failing tests**
 
-`insertClient.spec.ts`: posts `/insert` with auth header and body; stream yields plan/versions; errors surface server messages and call pairing rejection on 401; `evaluateInsertVersion` resolves the added module under its import source and returns the parent component; missing `added` throws.
+`insertClient.spec.ts`: posts `/insert` with auth header and body; stream yields plan/versions; errors surface server messages and call pairing rejection on 401; `evaluateInsertVersion` resolves the added module under its import source and returns the parent component; a version with `tokenModule` resolves the token import in the added component; missing `added` throws.
 
 `redesignClient.spec.ts`: `VersionPayload` accepts `added` and keeps existing payloads unchanged.
 
@@ -274,7 +276,7 @@ Expected: FAIL — modules/routes missing.
 
 - [ ] **Step 3: Implement**
 
-`findRouterRoot` checks `app/_layout.tsx` then `src/app/_layout.tsx`; `screenJob.ts` runs four parallel asks with `buildScreenPrompt` (complete TSX screen, default export, self-contained, no navigation props/route params, allowed imports, inspiration as patterns not copy), validates via `validateGeneratedFiles` with `mainFile = target`, `newComponentName` matching the generated default component name (derive from route: PascalCase + `Screen`), and returns `VersionEvent` with `code`/`source`/`name` set to the screen. Register the route next to `/insert`; extend `handleKeep` for `kind: 'screen'` with absent-file check and atomic write; git diff with `git add -N` for new files (existing `gitDiff` handles untracked).
+Before adding `screenJob`, extract the duplicated four-direction job polling/waiting logic from `appJobs.ts`, `redesign.ts` and `insertJob.ts` into one shared `jobRunner.ts` (existing specs are the safety net; commit separately or fold into Task 5's commit). Then `findRouterRoot` checks `app/_layout.tsx` then `src/app/_layout.tsx`; `screenJob.ts` runs four parallel asks with `buildScreenPrompt` (complete TSX screen, default export, self-contained, no navigation props/route params, allowed imports, inspiration as patterns not copy), validates via `validateGeneratedFiles` with `mainFile = target`, `newComponentName` matching the generated default component name (derive from route: PascalCase + `Screen`), and returns `VersionEvent` with `code`/`source`/`name` set to the screen. Register the route next to `/insert`; extend `handleKeep` for `kind: 'screen'` with absent-file check and atomic write; git diff with `git add -N` for new files (existing `gitDiff` handles untracked).
 
 - [ ] **Step 4: Run tests to verify pass**
 

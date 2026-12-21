@@ -38,7 +38,7 @@
 - Test: `packages/swipe/server/src/newAppTemplate.spec.ts`
 
 **Interfaces:**
-- Consumes: `GeneratedFile` type from `./generateValidation`; `analyzeRootComponent` from `./rootComponent`; `analyzeBabelConfig`/`checkBabelModules` from `./babelConfig` (tests).
+- Consumes: `GeneratedFile` type from `./generateValidation` (Plan A Task 1, present because this branch stacks on Plan A); `analyzeRootComponent` from `./rootComponent`; `analyzeBabelConfig`/`checkBabelModules` from `./babelConfig` (tests). The spec uses `validateGeneratedFiles` from `./generateValidation`.
 - Produces:
   - `slugifyAppName(name: string): string | null` (lowercase, non-alphanumeric runs to `-`, trim `-`, require `/^[a-z][a-z0-9-]*$/`)
   - `scaffoldAppFiles(input: { name: string; slug: string; swipeVersion: string }): GeneratedFile[]`
@@ -201,7 +201,7 @@ Expected: FAIL — module missing / `defaultExportFiles` unsupported.
 
 - [ ] **Step 3: Implement**
 
-Extend `validateGeneratedFiles` with `defaultExportFiles`. In `newAppGenerate.ts`, read `app/_layout.tsx`, `src/theme.ts`, `package.json` (installed packages from dependencies+devDependencies, plus scaffold imports); call `ask(prompt, 'new-app')`; parse with `parseCandidateFiles(reply, 'app/index.tsx')`; reject any candidate path in the protected set or outside `app/` and `src/`; validate with `validateGeneratedFiles({ files, mainFile: 'app/index.tsx', allowedImports: ['expo-router', 'expo-status-bar', 'react', 'react-native', ...layoutImports], installedPackages, existingFiles: ['app/_layout.tsx', 'src/theme.ts'], defaultExportFiles: files.filter(f => f.relativeFile.startsWith('app/')).map(f => f.relativeFile) })`; write with temp+rename and rollback: keep `previous` content of each overwritten file, on failure restore previous and delete newly created files via `removeFile`/unlink. Return files written and reply (for logs/tests).
+Extend `validateGeneratedFiles` with `defaultExportFiles`. In `newAppGenerate.ts`, read `app/_layout.tsx`, `src/theme.ts`, `package.json` (installed packages from dependencies+devDependencies, plus scaffold imports); call `ask(prompt, 'new-app')`; parse with `parseCandidateFiles(reply, 'app/index.tsx')`; reject any candidate path in the protected set or outside `app/` and `src/`; validate with `validateGeneratedFiles({ files, mainFile: 'app/index.tsx', allowedImports: ['expo-router', 'expo-status-bar', 'react', 'react-native', ...layoutImports], installedPackages, existingFiles: ['app/_layout.tsx', 'src/theme.ts'], defaultExportFiles: files.filter(f => f.relativeFile.startsWith('app/')).map(f => f.relativeFile) })`. Extract one shared `writeFilesWithRollback(files, { writeFile, removeFile, readFile })` helper (keep `previous` content of each overwritten file, on failure restore previous and delete newly created files) and use it for both the Task 2 scaffold writes and this generation write; add a scaffold rollback test (a later write fails → earlier files removed/restored). Return files written and reply (for logs/tests).
 
 - [ ] **Step 4: Run tests to verify pass**
 
@@ -249,7 +249,7 @@ Expected: FAIL — prompt ignored / ask not called.
 
 - [ ] **Step 3: Implement**
 
-Wire the prompt branch in `createNewApp`; pass `ask` from CLI runtime (`createNodeAsk` using the Nexus pool or `askNexus`; in CLI `new`, create an `AskFn` that uses `askNexus(prompt, { cwd: dir })` or a one-shot `claude` call from `nexus.ts`; no warm pool needed for one call). Print generated file paths and the two next-step commands. Update `NewAppDeps` docs and CLI help. Ensure `--no-install` still allows generation (validation uses package.json deps, not node_modules).
+Wire the prompt branch in `createNewApp`; pass `ask` from CLI runtime (`createNodeAsk` using the Nexus pool or `askNexus`; in CLI `new`, create an `AskFn` that uses `askNexus(prompt, { cwd: dir })` or a one-shot `claude` call from `nexus.ts`; no warm pool needed for one call). Print generated file paths and the two next-step commands. Update `NewAppDeps` docs and CLI help. Ensure `--no-install` still allows generation (validation uses package.json deps, not node_modules). Print the actual actions taken for real runs too (install ran/skipped, git committed/skipped with reason), not only the planned command list in dry runs.
 
 - [ ] **Step 4: Run tests to verify pass**
 
