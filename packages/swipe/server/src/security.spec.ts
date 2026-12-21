@@ -87,6 +87,8 @@ describe('resolveInsideRoot', () => {
     writeFileSync(join(outside, 'secret.txt'), 'secret');
     symlinkSync(join(outside, 'secret.txt'), join(root, 'src/leak.tsx'));
     symlinkSync(outside, join(root, 'escape'));
+    symlinkSync(join(outside, 'missing.txt'), join(root, 'src/dangling-leak.tsx'));
+    symlinkSync(join(root, 'src/missing-inside.tsx'), join(root, 'src/dangling-inside.tsx'));
     return { base, root, outside };
   }
 
@@ -114,5 +116,17 @@ describe('resolveInsideRoot', () => {
     expect(await resolveInsideRoot(root, 'escape/secret.txt')).toBeNull();
     expect(await resolveInsideRoot(root, 'escape/new-file.txt')).toBeNull();
     expect(await resolveInsideRoot(root, '')).toBeNull();
+  });
+
+  it('rejects a dangling symlink that points outside the root', async () => {
+    const { root } = fixture();
+    expect(await resolveInsideRoot(root, 'src/dangling-leak.tsx')).toBeNull();
+  });
+
+  it('resolves a dangling symlink that points inside the root to its destination', async () => {
+    const { root } = fixture();
+    const resolved = await resolveInsideRoot(root, 'src/dangling-inside.tsx');
+    expect(resolved).not.toBeNull();
+    expect(resolved!.endsWith('/src/missing-inside.tsx')).toBe(true);
   });
 });

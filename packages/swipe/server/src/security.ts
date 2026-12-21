@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { realpath } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { lstat, readlink, realpath } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export function generateToken(): string {
   return randomBytes(24).toString('hex');
@@ -91,6 +91,23 @@ function isInside(root: string, target: string): boolean {
   return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) && !rel.split(sep).includes('node_modules');
 }
 
+async function followDanglingSymlinks(target: string): Promise<string | null> {
+  let current = target;
+  for (let depth = 0; depth < 40; depth += 1) {
+    let stats;
+    try {
+      stats = await lstat(current);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return current;
+      throw error;
+    }
+    if (!stats.isSymbolicLink()) return current;
+    const destination = await readlink(current);
+    current = resolve(dirname(current), destination);
+  }
+  return null;
+}
+
 export async function resolveInsideRoot(root: string, relativeFile: string): Promise<string | null> {
   if (!relativeFile || isAbsolute(relativeFile)) return null;
   let rootReal: string;
@@ -105,9 +122,17 @@ export async function resolveInsideRoot(root: string, relativeFile: string): Pro
     const real = await realpath(target);
     return isInside(rootReal, real) ? real : null;
   } catch {
-    // The file does not exist yet: resolve the nearest existing ancestor.
+    // The file does not exist yet (or a symlink is dangling): follow any
+    // dangling links, then resolve the nearest existing ancestor.
   }
-  let current = target;
+  let resolved: string | null;
+  try {
+    resolved = await followDanglingSymlinks(target);
+  } catch {
+    return null;
+  }
+  if (!resolved) return null;
+  let current = resolved;
   const missing: string[] = [];
   for (;;) {
     const parent = resolve(current, '..');

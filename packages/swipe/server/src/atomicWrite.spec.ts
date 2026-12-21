@@ -1,4 +1,16 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
@@ -44,6 +56,7 @@ describe('writeFileAtomic', () => {
       unlink: async (path) => {
         unlinked.push(path);
       },
+      chmod: async () => {},
     };
 
     await expect(writeFileAtomic(target, 'new\n', failingFs)).rejects.toThrow(/simulated crash/);
@@ -82,5 +95,77 @@ describe('writeFileAtomic', () => {
     await writeFileAtomic(target, bytes);
 
     expect(new Uint8Array(readFileSync(target))).toEqual(bytes);
+  });
+
+  it('writes through a relative symlink, keeps the link and the target mode', async () => {
+    const dir = tempDir();
+    mkdirSync(join(dir, 'sub'));
+    const target = join(dir, 'sub', 'Card.tsx');
+    const link = join(dir, 'Card.tsx');
+    writeFileSync(target, 'old', 'utf8');
+    chmodSync(target, 0o600);
+    symlinkSync('sub/Card.tsx', link);
+
+    await writeFileAtomic(link, 'new\n');
+
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(link)).toBe('sub/Card.tsx');
+    expect(readFileSync(target, 'utf8')).toBe('new\n');
+    expect(statSync(target).mode & 0o777).toBe(0o600);
+    expect(readdirSync(dir).sort()).toEqual(['Card.tsx', 'sub']);
+    expect(readdirSync(join(dir, 'sub'))).toEqual(['Card.tsx']);
+  });
+
+  it('writes through a chain of symlinks and keeps every link', async () => {
+    const dir = tempDir();
+    const target = join(dir, 'Card.tsx');
+    const middle = join(dir, 'Middle.tsx');
+    const first = join(dir, 'First.tsx');
+    writeFileSync(target, 'old', 'utf8');
+    chmodSync(target, 0o640);
+    symlinkSync('Card.tsx', middle);
+    symlinkSync('Middle.tsx', first);
+
+    await writeFileAtomic(first, 'new\n');
+
+    expect(lstatSync(first).isSymbolicLink()).toBe(true);
+    expect(lstatSync(middle).isSymbolicLink()).toBe(true);
+    expect(readFileSync(target, 'utf8')).toBe('new\n');
+    expect(statSync(target).mode & 0o777).toBe(0o640);
+    expect(readdirSync(dir).sort()).toEqual(['Card.tsx', 'First.tsx', 'Middle.tsx']);
+  });
+
+  it('writes to the destination of a dangling symlink and keeps the link', async () => {
+    const dir = tempDir();
+    const link = join(dir, 'Card.tsx');
+    symlinkSync('Missing.tsx', link);
+
+    await writeFileAtomic(link, 'new\n');
+
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(link)).toBe('Missing.tsx');
+    expect(readFileSync(join(dir, 'Missing.tsx'), 'utf8')).toBe('new\n');
+    expect(readdirSync(dir).sort()).toEqual(['Card.tsx', 'Missing.tsx']);
+  });
+
+  it('writes through a symlink that points outside the app folder', async () => {
+    const base = tempDir();
+    const app = join(base, 'app');
+    const outside = join(base, 'outside');
+    mkdirSync(app);
+    mkdirSync(outside);
+    const target = join(outside, 'Card.tsx');
+    const link = join(app, 'Card.tsx');
+    writeFileSync(target, 'old', 'utf8');
+    chmodSync(target, 0o644);
+    symlinkSync('../outside/Card.tsx', link);
+
+    await writeFileAtomic(link, 'new\n');
+
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(readFileSync(target, 'utf8')).toBe('new\n');
+    expect(statSync(target).mode & 0o777).toBe(0o644);
+    expect(readdirSync(app)).toEqual(['Card.tsx']);
+    expect(readdirSync(outside)).toEqual(['Card.tsx']);
   });
 });
