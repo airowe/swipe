@@ -12,6 +12,7 @@ import {
 import { ActivityIndicator, Dimensions, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { silenceRenderErrorDialog } from './errorDialog';
 import { buildRequireMap, evaluateComponent } from './evaluate';
+import { evaluateInsertVersion } from './insertClient';
 import { inspectAtPoint, type InspectResult } from './inspector';
 import type { OnDeviceAssistant } from './onDevice';
 import {
@@ -391,18 +392,22 @@ export function SwipeProvider({
     async (meta: SwipeMeta, version: VersionPayload): Promise<SwipeImpl | null> => {
       let impl: SwipeImpl;
       try {
-        const base = baseModules();
-        if (version.tokenModule) {
-          base[version.tokenModule.source] = version.tokenModule.module;
+        if (version.added) {
+          impl = evaluateInsertVersion(meta, version, baseModules);
+        } else {
+          const base = baseModules();
+          if (version.tokenModule) {
+            base[version.tokenModule.source] = version.tokenModule.module;
+          }
+          const baseRequire = buildRequireMap(meta.imports, base);
+          const requireFn = version.assetRequire
+            ? (source: string) =>
+                source === version.assetRequire
+                  ? ({ uri: version.assetUri ?? '' } as unknown as Record<string, unknown>)
+                  : baseRequire(source)
+            : baseRequire;
+          impl = evaluateComponent(version.code, meta.name, requireFn);
         }
-        const baseRequire = buildRequireMap(meta.imports, base);
-        const requireFn = version.assetRequire
-          ? (source: string) =>
-              source === version.assetRequire
-                ? ({ uri: version.assetUri ?? '' } as unknown as Record<string, unknown>)
-                : baseRequire(source)
-          : baseRequire;
-        impl = evaluateComponent(version.code, meta.name, requireFn);
       } catch (error) {
         console.warn('[swipe] version failed to evaluate:', (error as Error).message);
         return null;

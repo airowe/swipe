@@ -1,6 +1,14 @@
 import { getPairing, notifyPairingRejected } from './pairing';
 import type { MobbinInspiration, ReferenceImage } from './referenceImage';
 
+export type InsertAddedPayload = {
+  relativeFile: string;
+  name: string;
+  source: string;
+  code: string;
+  importSource: string;
+};
+
 export type VersionPayload = {
   index: number;
   code: string;
@@ -12,6 +20,7 @@ export type VersionPayload = {
   assetRequire?: string;
   assetUri?: string;
   tokenModule?: { source: string; module: Record<string, unknown> };
+  added?: InsertAddedPayload;
 };
 
 export type PullRequestResult =
@@ -211,18 +220,18 @@ export async function keepVersion(
   return (await response.json()) as KeepResult;
 }
 
-export async function* streamRedesign(
-  input: RedesignStartInput,
-  options: StreamOptions = {},
+export async function* streamJob(
+  serverUrl: string,
+  jobId: string,
+  fetchFn: typeof fetch,
+  token?: string,
 ): AsyncGenerator<StreamEvent> {
-  const fetchFn = options.fetchFn ?? fetch;
-  const jobId = await startRedesign(input, fetchFn);
   let since = 0;
   let dropped = 0;
   let planSeen = false;
   let questionSeen = false;
   for (;;) {
-    const snapshot = await pollRedesign(input.serverUrl, jobId, since, fetchFn, input.token);
+    const snapshot = await pollRedesign(serverUrl, jobId, since, fetchFn, token);
     dropped = snapshot.dropped;
     if (snapshot.plan && !planSeen) {
       planSeen = true;
@@ -241,4 +250,13 @@ export async function* streamRedesign(
       return;
     }
   }
+}
+
+export async function* streamRedesign(
+  input: RedesignStartInput,
+  options: StreamOptions = {},
+): AsyncGenerator<StreamEvent> {
+  const fetchFn = options.fetchFn ?? fetch;
+  const jobId = await startRedesign(input, fetchFn);
+  yield* streamJob(input.serverUrl, jobId, fetchFn, input.token);
 }

@@ -33,6 +33,7 @@ import {
   type OverlayFrame,
 } from './designOverlay';
 import { Icon, type IconName } from './Icon';
+import { InsertPanel } from './InsertPanel';
 import { IMAGE_FOCUS_OPTIONS, withImageFocus, type ImageFocus } from './imageFocus';
 import { INPUT_MODES, modeAfterTranscription, type InputMode } from './inputModes';
 import { fetchLinkScreenshot, linkHost, parseLinkMessage } from './linkClient';
@@ -214,6 +215,8 @@ export function RedesignPanel({
   const [adjustNotice, setAdjustNotice] = useState<string | null>(null);
   const [adjustKeeping, setAdjustKeeping] = useState(false);
   const [scopeWhole, setScopeWhole] = useState(false);
+  const [insertOpen, setInsertOpen] = useState(false);
+  const [insertShowing, setInsertShowing] = useState(false);
   const [deleteMode, setDeleteMode] = useState(false);
   const [deleteKeeping, setDeleteKeeping] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -339,7 +342,7 @@ export function RedesignPanel({
     };
   }, []);
 
-  const showing = versionsShowing(preview);
+  const showing = versionsShowing(preview) || insertShowing;
   const onShowingChangeRef = useRef(onVersionsShowingChange);
   onShowingChangeRef.current = onVersionsShowingChange;
   useEffect(() => {
@@ -1860,11 +1863,37 @@ export function RedesignPanel({
           accessibilityLabel="Whole app"
           accessibilityState={{ selected: scopeWhole }}
           style={[styles.iconButton, scopeWhole && styles.iconButtonActive]}
-          onPress={() => setScopeWhole((open) => !open)}
+          onPress={() => {
+            setInsertOpen(false);
+            setScopeWhole((open) => !open);
+          }}
         >
           <Icon name="scope" size={20} color="#FFFFFF" />
         </Pressable>
       </View>
+      {!scopeWhole && !insertOpen ? (
+        <Pressable
+          testID="scope-add-component"
+          accessibilityRole="button"
+          accessibilityLabel="Add component"
+          accessibilityState={{ disabled: adjustChanges.length > 0 }}
+          style={[styles.addComponentButton, adjustChanges.length > 0 && styles.sendDisabled]}
+          disabled={adjustChanges.length > 0}
+          onPress={() => setInsertOpen(true)}
+        >
+          <Text style={styles.addComponentText}>Add component</Text>
+        </Pressable>
+      ) : null}
+      {!scopeWhole && insertOpen ? (
+        <InsertPanel
+          meta={meta}
+          serverUrl={serverUrl}
+          metroOrigin={metroOrigin}
+          prepareVersion={prepareVersion}
+          onDismiss={() => setInsertOpen(false)}
+          onVersionsShowingChange={setInsertShowing}
+        />
+      ) : null}
       {scopeWhole ? (
         <View style={styles.row}>
           <Pressable
@@ -2013,6 +2042,7 @@ export function RedesignPanel({
       {adjustMode &&
       !kept &&
       !versionsActive &&
+      !insertOpen &&
       !deleteMode &&
       activeTool !== 'Ask' &&
       menu.mode === 'pill' &&
@@ -2043,6 +2073,7 @@ export function RedesignPanel({
       {adjustMode &&
       !kept &&
       !versionsActive &&
+      !insertOpen &&
       !deleteMode &&
       activeTool !== 'Ask' &&
       menu.mode === 'pill' &&
@@ -2624,6 +2655,18 @@ const styles = StyleSheet.create({
   matchText: {
     color: '#FFFFFF',
     fontSize: 12,
+    fontWeight: '700',
+  },
+  addComponentButton: {
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    backgroundColor: '#1F2937',
+  },
+  addComponentText: {
+    color: '#FFFFFF',
+    fontSize: 14,
     fontWeight: '700',
   },
   scopeInfo: {

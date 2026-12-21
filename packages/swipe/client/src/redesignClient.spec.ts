@@ -158,6 +158,30 @@ describe('redesign client', () => {
     expect(events[4]).toMatchObject({ type: 'done', jobId: 'job-1', readyCount: 4, dropped: 1 });
   });
 
+  it('passes an added component through a version and leaves plain versions without one', async () => {
+    const added: NonNullable<VersionPayload['added']> = {
+      relativeFile: 'src/components/PromoBanner.tsx',
+      name: 'PromoBanner',
+      source: 'export function PromoBanner() { return null; }',
+      code: 'exports.PromoBanner = function PromoBanner() { return null; };',
+      importSource: './PromoBanner',
+    };
+    const withAdded: VersionPayload = { ...version(1), added };
+    const fetchFn = (async (url: string | URL | Request) => {
+      if (String(url).endsWith('/redesign')) return jsonResponse({ jobId: 'job-1' });
+      return jsonResponse({ versions: [version(0), withAdded], dropped: 0, done: true });
+    }) as typeof fetch;
+
+    const versions: VersionPayload[] = [];
+    for await (const event of streamRedesign(input, { fetchFn })) {
+      if (event.type === 'version') versions.push(event.version);
+    }
+
+    expect(versions).toEqual([version(0), withAdded]);
+    expect(versions[0]).not.toHaveProperty('added');
+    expect(versions[1].added).toEqual(added);
+  });
+
   it('posts the chosen version to keep and returns the file and diff', async () => {
     const calls: Array<{ url: string; init?: RequestInit }> = [];
     const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
