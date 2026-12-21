@@ -22,7 +22,7 @@ import {
   type AdjustModel,
   type AdjustValues,
 } from '../../shared/adjust';
-import type { AppAction } from '../../shared/app';
+import { APP_ACTION_LABELS, type AppAction } from '../../shared/app';
 import { StyleControls } from './StyleControls';
 import { fetchAdjustModel, keepAdjust, keepDelete, previewAdjust } from './adjustClient';
 import {
@@ -1918,6 +1918,18 @@ export function RedesignPanel({
           </Pressable>
           {appLoading ? <ActivityIndicator size="small" color="#A7F3D0" testID="app-loading" /> : null}
         </View>
+      ) : null}
+      {scopeWhole ? (
+        <Pressable
+          testID="app-action-screen"
+          accessibilityRole="button"
+          accessibilityLabel={APP_ACTION_LABELS.Screen}
+          style={[styles.addComponentButton, appLoading && styles.sendDisabled]}
+          disabled={appLoading}
+          onPress={() => onAppAction?.('Screen')}
+        >
+          <Text style={styles.addComponentText}>{APP_ACTION_LABELS.Screen}</Text>
+        </Pressable>
       ) : null}
       {appError ? (
         <Text style={styles.error} testID="app-error">

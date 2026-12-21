@@ -30,7 +30,7 @@ import { baseModules } from './runtimeModules';
 import type { SwipeImpl, SwipeMeta } from './types';
 
 type AppPanelProps = {
-  kind: AppAction;
+  kind: Exclude<AppAction, 'Screen'>;
   files: AppFilesInspection;
   serverUrl: string;
   metroOrigin: string | null;

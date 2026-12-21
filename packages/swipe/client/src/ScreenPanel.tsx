@@ -1,0 +1,563 @@
+import { Component, useCallback, useEffect, useReducer, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { silenceRenderErrorDialog } from './errorDialog';
+import { errorMessage } from './panelText';
+import {
+  currentVersion,
+  initialState,
+  previewReducer,
+  stripLabel,
+  type PreviewAction,
+  type PreviewState,
+} from './previewState';
+import { fetchSwipeToken, keepVersion, type VersionPayload } from './redesignClient';
+import { baseModules } from './runtimeModules';
+import { evaluateScreenVersion, isRouteSlug, screenRoutePath, streamScreen } from './screenClient';
+import type { SwipeImpl, SwipeMeta } from './types';
+
+type ScreenPanelProps = {
+  layoutMeta: SwipeMeta | null;
+  serverUrl: string;
+  metroOrigin: string | null;
+  onDismiss: () => void;
+  onKeptChange?: (kept: boolean) => void;
+};
+
+const DEFAULT_ROUTE = 'new-screen';
+const PANEL = '#111827';
+const ROW_HEIGHT = 44;
+
+type BoundaryProps = { onError: () => void; children: ReactNode };
+type BoundaryState = { failed: boolean };
+
+class ScreenBoundary extends Component<BoundaryProps, BoundaryState> {
+  state: BoundaryState = { failed: false };
+
+  static getDerivedStateFromError(): BoundaryState {
+    return { failed: true };
+  }
+
+  componentDidCatch(): void {
+    this.props.onError();
+  }
+
+  render(): ReactNode {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+export function ScreenPanel({ layoutMeta, serverUrl, metroOrigin, onDismiss, onKeptChange }: ScreenPanelProps) {
+  const [route, setRoute] = useState(DEFAULT_ROUTE);
+  const [prompt, setPrompt] = useState('');
+  const [renderError, setRenderError] = useState<string | null>(null);
+  const [failed, setFailed] = useState<ReadonlySet<number>>(new Set());
+  const [diffOpen, setDiffOpen] = useState(false);
+  const [preview, dispatch] = useReducer(previewReducer, initialState);
+  const stateRef = useRef<PreviewState>(preview);
+  stateRef.current = preview;
+  const runIdRef = useRef(0);
+  const screensRef = useRef<Map<number, ComponentType>>(new Map());
+  const layoutMetaRef = useRef(layoutMeta);
+  layoutMetaRef.current = layoutMeta;
+  const onKeptChangeRef = useRef(onKeptChange);
+  onKeptChangeRef.current = onKeptChange;
+
+  const kept = preview.status === 'kept';
+  useEffect(() => {
+    onKeptChangeRef.current?.(kept);
+  }, [kept]);
+  useEffect(
+    () => () => {
+      runIdRef.current += 1;
+      onKeptChangeRef.current?.(false);
+    },
+    [],
+  );
+
+  const commit = useCallback((action: PreviewAction): PreviewState => {
+    const next = previewReducer(stateRef.current, action);
+    stateRef.current = next;
+    dispatch(action);
+    return next;
+  }, []);
+
+  const slug = route.trim();
+  const description = prompt.trim();
+  const slugValid = isRouteSlug(slug);
+  const streaming = preview.status === 'streaming';
+  const keeping = preview.status === 'keeping';
+  const canSend = slugValid && description.length > 0 && !streaming && !keeping;
+
+  const send = useCallback(async () => {
+    if (!canSend) return;
+    const runId = ++runIdRef.current;
+    screensRef.current = new Map();
+    setFailed(new Set());
+    setRenderError(null);
+    commit({ type: 'start' });
+    try {
+      const token = await fetchSwipeToken(metroOrigin);
+      for await (const event of streamScreen({
+        serverUrl,
+        ...(token ? { token } : {}),
+        prompt: description,
+        route: slug,
+      })) {
+        if (runIdRef.current !== runId) return;
+        if (event.type === 'version') {
+          let screen: SwipeImpl;
+          try {
+            screen = evaluateScreenVersion(layoutMetaRef.current, event.version, baseModules);
+          } catch (error) {
+            console.warn('[swipe] screen failed to evaluate:', (error as Error).message);
+            setRenderError('One screen failed to load and was skipped.');
+            commit({ type: 'drop' });
+            continue;
+          }
+          screensRef.current.set(event.version.index, screen as ComponentType);
+          commit({ type: 'version', jobId: event.jobId, version: event.version, dropped: event.dropped });
+        } else if (event.type === 'done') {
+          commit({ type: 'done', jobId: event.jobId, dropped: event.dropped });
+        }
+      }
+    } catch (error) {
+      if (runIdRef.current !== runId) return;
+      commit({ type: 'streamError', error: errorMessage(error, serverUrl) });
+    }
+  }, [canSend, commit, description, metroOrigin, serverUrl, slug]);
+
+  const move = useCallback((delta: number) => commit({ type: 'move', delta }), [commit]);
+
+  const discard = useCallback(() => {
+    runIdRef.current += 1;
+    screensRef.current = new Map();
+    setFailed(new Set());
+    setRenderError(null);
+    commit({ type: 'discard' });
+  }, [commit]);
+
+  const keep = useCallback(async () => {
+    const state = stateRef.current;
+    const version = currentVersion(state);
+    if (!state.jobId || !version || state.status === 'keeping' || state.status === 'kept') return;
+    commit({ type: 'keepStart' });
+    try {
+      const token = await fetchSwipeToken(metroOrigin);
+      const result = await keepVersion(serverUrl, state.jobId, version.index, fetch, token ?? undefined);
+      commit({
+        type: 'keepDone',
+        file: result.file,
+        diff: result.diff,
+        ...(result.pullRequest ? { pullRequest: result.pullRequest } : {}),
+      });
+    } catch (error) {
+      commit({ type: 'keepError', error: errorMessage(error, serverUrl) });
+    }
+  }, [commit, metroOrigin, serverUrl]);
+
+  const markFailed = useCallback((index: number) => {
+    setFailed((previous) => new Set(previous).add(index));
+  }, []);
+
+  const chosen: VersionPayload | null = currentVersion(preview);
+  const readyCount = preview.versions.length;
+  const previewing = (streaming || keeping || readyCount > 0) && !kept;
+
+  useEffect(() => {
+    if (!previewing) return undefined;
+    return silenceRenderErrorDialog();
+  }, [previewing]);
+
+  if (kept && preview.kept) {
+    return (
+      <View style={styles.keptChrome} testID="screen-panel">
+        {diffOpen ? (
+          <View style={styles.diffSheet} testID="screen-diff">
+            <ScrollView style={styles.diffScroll}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <Text style={styles.diffText}>{preview.kept.diff || '(no diff)'}</Text>
+              </ScrollView>
+            </ScrollView>
+          </View>
+        ) : null}
+        <View style={styles.card} testID="screen-kept">
+          <Text style={styles.keptTitle} numberOfLines={1}>
+            Kept {preview.kept.file}
+          </Text>
+          <Text style={styles.path} testID="screen-route-path">
+            Open {screenRoutePath(slug)} in the app
+          </Text>
+          {preview.kept.pullRequest && !preview.kept.pullRequest.ok ? (
+            <Text style={styles.error}>{preview.kept.pullRequest.error}</Text>
+          ) : null}
+          <View style={styles.row}>
+            <Pressable
+              testID="screen-view-diff"
+              accessibilityRole="button"
+              accessibilityLabel={diffOpen ? 'Hide diff' : 'View diff'}
+              style={[styles.button, styles.secondary]}
+              onPress={() => setDiffOpen((open) => !open)}
+            >
+              <Text style={styles.buttonText}>{diffOpen ? 'Hide diff' : 'View diff'}</Text>
+            </Pressable>
+            <Pressable
+              testID="screen-close"
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+              style={[styles.button, styles.primary]}
+              onPress={onDismiss}
+            >
+              <Text style={styles.buttonText}>Close</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    );
+  }
+
+  if (!previewing) {
+    const error =
+      preview.error ??
+      renderError ??
+      (slug.length > 0 && !slugValid ? 'Use lowercase letters, digits and dashes, like promo.' : null);
+    return (
+      <View style={styles.formChrome} testID="screen-panel">
+        <View style={styles.card} testID="screen-form">
+          <Text style={styles.title}>New screen</Text>
+          <View style={styles.routeRow}>
+            <Text style={styles.routePrefix}>/</Text>
+            <TextInput
+              testID="screen-route"
+              style={[styles.input, styles.routeInput]}
+              value={route}
+              onChangeText={setRoute}
+              placeholder={DEFAULT_ROUTE}
+              placeholderTextColor="#9CA3AF"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+          </View>
+          <TextInput
+            testID="screen-prompt"
+            style={styles.input}
+            value={prompt}
+            onChangeText={setPrompt}
+            placeholder="Describe the new screen…"
+            placeholderTextColor="#9CA3AF"
+            multiline
+          />
+          <Text style={styles.note}>Expo Router apps only. Keep writes one new route file.</Text>
+          {preview.status === 'ready' && readyCount === 0 ? (
+            <Text style={styles.status} testID="screen-status">
+              No usable screens came back. Try again or change the description.
+            </Text>
+          ) : null}
+          {error ? (
+            <Text style={styles.error} testID="screen-error">
+              {error}
+            </Text>
+          ) : null}
+          <View style={styles.row}>
+            <Pressable
+              testID="screen-cancel"
+              accessibilityRole="button"
+              accessibilityLabel="Cancel"
+              style={[styles.button, styles.secondary]}
+              onPress={onDismiss}
+            >
+              <Text style={styles.buttonText}>Cancel</Text>
+            </Pressable>
+            <Pressable
+              testID="screen-send"
+              accessibilityRole="button"
+              accessibilityLabel="Send"
+              accessibilityState={{ disabled: !canSend }}
+              style={[styles.button, styles.primary, !canSend && styles.disabled]}
+              disabled={!canSend}
+              onPress={() => {
+                void send();
+              }}
+            >
+              <Text style={styles.buttonText}>Send</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    );
+  }
+
+  const Screen = chosen ? screensRef.current.get(chosen.index) : undefined;
+  const chosenFailed = chosen ? failed.has(chosen.index) : false;
+  const error = preview.error ?? renderError;
+  const statusText = keeping
+    ? `Writing the ${screenRoutePath(slug)} route…`
+    : streaming
+      ? readyCount > 0
+        ? `${readyCount} ready · waiting for more…`
+        : `Asking Nexus for four ${screenRoutePath(slug)} screens…`
+      : '';
+
+  return (
+    <View style={styles.previewRoot} testID="screen-panel">
+      <View style={styles.screen} testID="screen-preview">
+        {chosen && Screen && !chosenFailed ? (
+          <ScreenBoundary key={chosen.index} onError={() => markFailed(chosen.index)}>
+            <Screen />
+          </ScreenBoundary>
+        ) : (
+          <View style={styles.placeholder}>
+            {chosenFailed ? (
+              <Text style={styles.placeholderText}>This screen failed to render. Swipe to another version.</Text>
+            ) : (
+              <ActivityIndicator size="large" color="#FF5A1F" />
+            )}
+          </View>
+        )}
+      </View>
+      <View style={styles.bottomChrome}>
+        {statusText || error ? (
+          <View style={styles.card}>
+            {statusText ? (
+              <Text style={styles.status} testID="screen-status">
+                {statusText}
+              </Text>
+            ) : null}
+            {error ? (
+              <Text style={styles.error} testID="screen-error">
+                {error}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+        <View style={styles.card} testID="screen-strip">
+          <View style={styles.row}>
+            <Pressable
+              testID="screen-prev"
+              accessibilityRole="button"
+              accessibilityLabel="Previous version"
+              style={[styles.arrow, readyCount < 2 && styles.disabled]}
+              disabled={readyCount < 2 || keeping}
+              onPress={() => move(-1)}
+            >
+              <Text style={styles.arrowText}>‹</Text>
+            </Pressable>
+            <Text testID="screen-label" style={styles.label} numberOfLines={1}>
+              {readyCount > 0 ? stripLabel(preview) : 'Waiting for Nexus…'}
+            </Text>
+            <Pressable
+              testID="screen-next"
+              accessibilityRole="button"
+              accessibilityLabel="Next version"
+              style={[styles.arrow, readyCount < 2 && styles.disabled]}
+              disabled={readyCount < 2 || keeping}
+              onPress={() => move(1)}
+            >
+              <Text style={styles.arrowText}>›</Text>
+            </Pressable>
+          </View>
+          <View style={styles.row}>
+            <Pressable
+              testID="screen-discard"
+              accessibilityRole="button"
+              accessibilityLabel="Discard"
+              style={[styles.button, styles.secondary, keeping && styles.disabled]}
+              disabled={keeping}
+              onPress={discard}
+            >
+              <Text style={styles.buttonText}>Discard</Text>
+            </Pressable>
+            <Pressable
+              testID="screen-keep"
+              accessibilityRole="button"
+              accessibilityLabel="Keep"
+              style={[styles.button, styles.primary, (keeping || !Screen || chosenFailed) && styles.disabled]}
+              disabled={keeping || !Screen || chosenFailed}
+              onPress={() => {
+                void keep();
+              }}
+            >
+              {keeping ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.buttonText}>Keep</Text>}
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  previewRoot: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 30,
+  },
+  screen: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: '#FFFFFF',
+  },
+  placeholder: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  placeholderText: {
+    color: '#374151',
+    fontSize: 14,
+    textAlign: 'center',
+  },
+  formChrome: {
+    position: 'absolute',
+    top: 64,
+    left: 10,
+    right: 10,
+    zIndex: 30,
+  },
+  keptChrome: {
+    position: 'absolute',
+    left: 10,
+    right: 10,
+    bottom: 24,
+    zIndex: 30,
+    gap: 6,
+  },
+  bottomChrome: {
+    position: 'absolute',
+    left: 10,
+    right: 10,
+    bottom: 24,
+    gap: 6,
+  },
+  card: {
+    padding: 12,
+    borderRadius: 16,
+    backgroundColor: PANEL,
+    gap: 8,
+  },
+  title: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  routeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  routePrefix: {
+    color: '#A7F3D0',
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  routeInput: {
+    flex: 1,
+  },
+  input: {
+    minHeight: ROW_HEIGHT,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    fontSize: 14,
+    color: '#111827',
+  },
+  note: {
+    color: '#9CA3AF',
+    fontSize: 12,
+  },
+  path: {
+    color: '#A7F3D0',
+    fontSize: 12,
+    fontFamily: 'Menlo',
+  },
+  status: {
+    color: '#D1D5DB',
+    fontSize: 12,
+  },
+  error: {
+    color: '#FCA5A5',
+    fontSize: 12,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  button: {
+    flex: 1,
+    height: ROW_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+  },
+  primary: {
+    backgroundColor: '#FF5A1F',
+  },
+  secondary: {
+    backgroundColor: '#374151',
+  },
+  disabled: {
+    opacity: 0.5,
+  },
+  buttonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  arrow: {
+    width: 56,
+    height: ROW_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    backgroundColor: '#1F2937',
+  },
+  arrowText: {
+    color: '#FFFFFF',
+    fontSize: 28,
+    fontWeight: '700',
+    lineHeight: 32,
+  },
+  label: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  keptTitle: {
+    color: '#A7F3D0',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  diffSheet: {
+    maxHeight: 360,
+    borderRadius: 16,
+    backgroundColor: '#0B1220',
+    padding: 12,
+  },
+  diffScroll: {
+    flexGrow: 0,
+  },
+  diffText: {
+    color: '#E5E7EB',
+    fontSize: 11,
+    lineHeight: 16,
+    fontFamily: 'Menlo',
+  },
+});

@@ -27,6 +27,7 @@ import { BrandIcon } from './BrandIcon';
 import { MenuBubble } from './MenuBubble';
 import { SwipeOverlay, type InstanceRect } from './Overlay';
 import { AppPanel } from './AppPanel';
+import { ScreenPanel } from './ScreenPanel';
 import { inspectApp } from './appClient';
 import { RedesignPanel, type VoiceRecorder } from './RedesignPanel';
 import type { OverlayFrame } from './designOverlay';
@@ -519,7 +520,7 @@ export function SwipeProvider({
         setVersionsShowing(false);
         setAppFiles(files);
         setAppAction(kind);
-          } catch (error) {
+      } catch (error) {
         setAppError(error instanceof Error ? error.message : String(error));
       } finally {
         setAppLoading(false);
@@ -529,7 +530,7 @@ export function SwipeProvider({
   );
 
   const layoutMeta = useMemo(() => {
-    if (appAction !== 'Navigation' || !appFiles?.layout) return null;
+    if ((appAction !== 'Navigation' && appAction !== 'Screen') || !appFiles?.layout) return null;
     const layout = appFiles.layout;
     return (
       getComponentList().find(
@@ -596,7 +597,16 @@ export function SwipeProvider({
             onDevice={onDeviceAssistant}
           />
         ) : null}
-        {enabled && appAction && appFiles ? (
+        {enabled && appAction === 'Screen' && appFiles ? (
+          <ScreenPanel
+            layoutMeta={layoutMeta}
+            serverUrl={serverUrl}
+            metroOrigin={metroOrigin}
+            onDismiss={closeAppAction}
+            onKeptChange={setPanelKept}
+          />
+        ) : null}
+        {enabled && appAction && appAction !== 'Screen' && appFiles ? (
           <AppPanel
             key={appAction}
             kind={appAction}
