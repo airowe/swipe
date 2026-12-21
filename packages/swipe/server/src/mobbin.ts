@@ -240,7 +240,7 @@ async function downloadImage(imageUrl: string, fetchFn: typeof fetch, timeoutMs:
 async function fetchImage(url: URL, fetchFn: typeof fetch, signal: AbortSignal): Promise<MobbinImage> {
   let response: Response;
   try {
-    response = await fetchFn(url.href, { signal });
+    response = await fetchFn(url.href, { signal: signal as unknown as RequestInit['signal'] });
   } catch {
     throw imageFailure('Mobbin could not be reached');
   }
