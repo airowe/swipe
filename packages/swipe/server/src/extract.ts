@@ -277,10 +277,7 @@ function isNonComponentExpression(node: t.Node): boolean {
     node.type === 'TemplateLiteral' ||
     node.type === 'UnaryExpression' ||
     node.type === 'BinaryExpression' ||
-    node.type === 'LogicalExpression' ||
-    node.type === 'ConditionalExpression' ||
     node.type === 'NewExpression' ||
-    node.type === 'TaggedTemplateExpression' ||
     node.type === 'JSXElement' ||
     node.type === 'JSXFragment'
   );
@@ -318,6 +315,18 @@ function isComponentExport(
     if (seen.has(node.name)) return true;
     seen.add(node.name);
     return isComponentExport(binding.node, bindings, seen);
+  }
+  // Only one branch has to be a possible component, and each branch follows
+  // identifiers on its own.
+  if (node.type === 'ConditionalExpression') {
+    return [node.consequent, node.alternate].some((branch) =>
+      isComponentExport(branch, bindings, new Set(seen)),
+    );
+  }
+  if (node.type === 'LogicalExpression') {
+    return [node.left, node.right].some((branch) =>
+      isComponentExport(branch, bindings, new Set(seen)),
+    );
   }
   return !isNonComponentExpression(node);
 }

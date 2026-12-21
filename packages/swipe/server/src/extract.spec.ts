@@ -588,4 +588,47 @@ describe('validateVersion export-form table', () => {
     );
     expect(result.ok).toBe(true);
   });
+
+  const HEADER = `import { Platform, View } from 'react-native';
+import styled from 'styled-components/native';
+const A = () => <View />;
+const B = () => <View />;
+`;
+  const EXPRESSION_OVERRIDES = {
+    name: 'Card',
+    allowedImports: ['react-native', 'styled-components/native'],
+  };
+
+  for (const { form, expression } of [
+    { form: 'a tagged template', expression: 'styled.View`padding: 4px;`' },
+    { form: 'a ternary between components', expression: "Platform.OS === 'ios' ? A : B" },
+    { form: 'a ternary with one component branch', expression: "Platform.OS === 'ios' ? A : null" },
+    { form: 'a nullish fallback to a component', expression: 'Platform.select({ ios: A }) ?? B' },
+    { form: 'a logical fallback to a component', expression: 'null || B' },
+  ]) {
+    for (const [style, tail] of [
+      ['through an identifier', `const Card = ${expression};\nexport default Card;`],
+      ['inline', `export default ${expression};`],
+    ] as const) {
+      it(`accepts a default export that is ${form} ${style}`, () => {
+        const source = `${HEADER}${tail}`;
+        expect(validateAgainst(source, source, EXPRESSION_OVERRIDES)).toMatchObject({ ok: true });
+      });
+    }
+  }
+
+  for (const { form, expression } of [
+    { form: 'a ternary between non-components', expression: "Platform.OS === 'ios' ? 1 : 2" },
+    { form: 'a ternary repeating one non-component', expression: "Platform.OS === 'ios' ? size : size" },
+    { form: 'a logical expression of non-components', expression: "null ?? 'card'" },
+  ]) {
+    it(`rejects a default export that is ${form}`, () => {
+      const result = validateAgainst(
+        `${HEADER}export default A;`,
+        `${HEADER}const size = 4;\nconst Card = ${expression};\nexport default Card;`,
+        EXPRESSION_OVERRIDES,
+      );
+      expect(result).toMatchObject({ ok: false, reason: expect.stringContaining('must stay a component') });
+    });
+  }
 });
