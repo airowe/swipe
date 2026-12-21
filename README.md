@@ -26,11 +26,12 @@ More screenshots from each build stage are in [`docs/`](docs).
 - **Movable pill menu.** Drag to dock at the bottom or top, collapse to an edge bubble, hide behind a slim edge tab; every state is also available from **More** with accessible labels.
 - **Expo and bare React Native.** The main `expo-swipe` entry has no Expo dependency; the `expo-swipe/expo` entry adds optional on-device request chips and transcript cleanup.
 - **Pull request mode (hand-off).** `--lan --pr` records every Keep as one commit on a session branch and one pull request for the developer to review, while still keeping the change live in the app. See [docs/HANDOFF.md](docs/HANDOFF.md).
+- **New app from a prompt.** `npx expo-swipe new my-app --prompt "..."` scaffolds an Expo Router app with Swipe already set up, installs it, and generates the first screens with Nexus, checked before they are written. See [Create a new app from scratch](#create-a-new-app-from-scratch).
 - **Works on simulator and phone.** Local server on your Mac, Expo Go or a development build on the iPhone simulator, and LAN mode with a token for a real iPhone on the same Wi-Fi.
 
 ## Documentation
 
-- [Using Swipe in your own Expo or React Native app](docs/USING-IN-YOUR-APP.md) — one-command setup with `init` and `doctor`, install, Babel config, `SwipeProvider`, CLI flags, bare React Native, design tokens, Figma links, Mobbin inspiration, pull request mode, shipping guard.
+- [Using Swipe in your own Expo or React Native app](docs/USING-IN-YOUR-APP.md) — one-command setup with `init` and `doctor`, creating a new app with `new`, install, Babel config, `SwipeProvider`, CLI flags, bare React Native, design tokens, Figma links, Mobbin inspiration, pull request mode, shipping guard.
 - [Handing a build to a designer with Swipe](docs/HANDOFF.md) — development builds, internal distribution, `--lan --pr`, what the designer and developer do, limits.
 - [PHONE-TESTS.md](PHONE-TESTS.md) — ordered manual test script for the simulator and a real iPhone.
 - [CHANGELOG.md](CHANGELOG.md) — release history for `expo-swipe`.
@@ -65,6 +66,37 @@ If Metro was already running, restart it with a clean cache after `init --write`
 The quick setup above and the manual steps in [Using Swipe in your own Expo or React Native app](docs/USING-IN-YOUR-APP.md) are alternatives: pick one, not both. `init` creates or edits the Babel config and wraps your root component in `<SwipeProvider>` behind `__DEV__`, using `expo-swipe/expo` only when `expo-ai` is installed (otherwise the main `expo-swipe` entry). `--lan` adds the Metro `/swipe-token` route and `.swipe-token` in `.gitignore`; `--remote` adds the URL scheme and prints the `expo-dev-client`/`cloudflared` install commands; `--pr` prints the `gh` auth command when needed. It never installs packages or touches native folders, leaves shapes it cannot parse safely to you, and is idempotent. `init --write` refuses to overwrite an existing target file that is untracked or has uncommitted changes in git: it names the files, writes nothing and exits 1, so your edits are not lost. Commit those files first, or pass `--force` to overwrite them anyway. `doctor` checks the package, Babel plugin, `SwipeProvider` guard, git repository, `claude` and Nexus, plus the mode-specific pieces for `--lan`, `--remote` and `--pr`, and prints fixes. The server prints the same one-line fix at startup when a required piece for a mode is missing. The manual steps, CLI flags and bare React Native setup are in [Using Swipe in your own Expo or React Native app](docs/USING-IN-YOUR-APP.md). `expo-swipe` contains the in-app client, the Babel plugin and the server; the example app in this repo imports it by name.
 
 Pull request mode ships from `expo-swipe` 0.3.0, the one-link remote hand-off from 0.5.0, and `init` and `doctor` from 0.6.0; use 0.5.1 or later for remote mode.
+
+## Create a new app from scratch
+
+To start a new app with Swipe already set up, run this from the folder that should contain the new app:
+
+```sh
+npx expo-swipe new my-app --prompt "a habit tracker with today and stats screens"
+```
+
+`new` creates `my-app` as a minimal Expo SDK 58 Expo Router app: `package.json` (with `expo-swipe` as a dev dependency), `app.json`, `babel.config.js` with the Swipe Babel plugin, `tsconfig.json`, `.gitignore`, `app/_layout.tsx` with `SwipeProvider` behind `__DEV__`, a placeholder `app/index.tsx` and a `src/theme.ts` theme module. It runs `npm install` in the new folder by default and commits the scaffold to a new git repository (`chore: scaffold my-app`).
+
+With `--prompt`, `new` then sends your description to Nexus in one `claude` call (so `claude` and Nexus must be set up as in [Requirements](#requirements); the call can take a few minutes and gives up after five) and asks for the first screens, theme and components. The reply is checked before anything is written: it may only create or change `app/index.tsx`, other `app/<route>.tsx` routes one level deep and files under `src/`; the scaffold's config files and `app/_layout.tsx` cannot be changed; every route must default-export a component; imports must be `react`, `react-native`, packages in `package.json`, or relative paths to the generated files or the scaffold's `src/theme.ts`; and every file must parse and compile (at most 12 files and 256 KB). Files that pass are written together, with any earlier write undone if a later one fails, and committed (`feat: generate initial app`). If the reply fails a check, nothing from it is written, `new` prints the file and the reason and exits 1, and the scaffold stays in place and runnable. Without `--prompt` you get the scaffold with its placeholder screen.
+
+| Flag | What it does |
+| --- | --- |
+| `--prompt <text>` | Generate the first screens, theme and components with Nexus after scaffolding |
+| `--no-install` | Skip `npm install`; it is added to the printed next steps |
+| `--dry-run` | Print the files and commands `new` would write and run; writes nothing, runs nothing and does not call Nexus |
+| `--force` | Write the scaffold files into a folder that is not empty; other files in it are kept. Without it, `new` refuses a non-empty folder |
+
+When it finishes, `new` prints what it ran and the next steps:
+
+```sh
+cd my-app
+npx expo start --ios
+npx expo-swipe        # in a second terminal, from my-app
+```
+
+The app name is the folder name and must start with a letter. If the new folder is inside an existing git repository, `new` does not commit; commit the files yourself. If `npm install` fails, `new` exits 1 with the command to retry, leaves the scaffold in place and does not send the prompt. `new` does not start Metro or a simulator.
+
+The new app needs no `init`: Swipe is already wired, so the in-app flows work as soon as the server and the app are running, including **Add component** and, because the scaffold is an Expo Router app, **New screen**.
 
 ## Requirements
 

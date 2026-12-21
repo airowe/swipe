@@ -43,6 +43,57 @@ Mode flags add what those modes need: `--lan` adds the Metro `/swipe-token` rout
 
 The server also uses the same checks at startup: when a required piece for the chosen mode (`--lan`, `--remote`, `--pr`) is missing, it prints the same one-line fix before starting.
 
+## Create a new app from scratch
+
+If you do not have an app yet, `new` creates one with Swipe already set up. Run it from the folder that should contain the new app (not from inside another app):
+
+```sh
+npx expo-swipe new my-app --prompt "a habit tracker with today and stats screens"
+```
+
+What `new` scaffolds in `my-app`, a minimal Expo SDK 58 Expo Router app:
+
+- `package.json` with `main: "expo-router/entry"`, the Expo SDK 58 packages the Expo Router template uses (`expo`, `expo-router`, `expo-status-bar`, `expo-linking`, `expo-constants`, `react`, `react-native`, `react-native-safe-area-context`, `react-native-screens`) and `expo-swipe` as a dev dependency
+- `app.json` with the app name, slug and URL scheme, and no icon or splash images
+- `babel.config.js` with `babel-preset-expo` and the Swipe Babel plugin (`root: __dirname`), the same config `init` creates
+- `tsconfig.json` (strict), and a `.gitignore` that already ignores `.swipe-token`
+- `app/_layout.tsx` rendering the router `Stack` inside `SwipeProvider` behind `__DEV__` (`const SwipeRoot = __DEV__ ? SwipeProvider : Fragment;`)
+- `app/index.tsx`, a placeholder first screen, and `src/theme.ts`, a theme module with colors, spacing and radius
+
+Then, in order:
+
+1. `npm install` runs in the new folder (skip it with `--no-install`).
+2. The scaffold is committed to a new git repository (`chore: scaffold my-app`). If the new folder is inside an existing git repository, nothing is committed and `new` tells you to commit the files yourself.
+3. With `--prompt`, your description is sent to Nexus in one `claude` call (so `claude` must be on your `PATH` and Nexus set up as in [What you need](#what-you-need); the call can take a few minutes and gives up after five). The prompt includes your description, labelled as data, and the scaffold's `app/_layout.tsx` and `src/theme.ts`, and asks for the first screens, theme and components.
+4. The reply is checked before anything is written. It may only create or change `app/index.tsx`, other `app/<route>.tsx` routes one level deep, and files under `src/`; `package.json`, `app.json`, `babel.config.js`, `tsconfig.json`, `.gitignore` and `app/_layout.tsx` cannot be changed. `app/index.tsx` is required, every route must default-export a component, imports must be `react`, `react-native`, packages in `package.json`, or relative paths to the generated files or the scaffold's `src/theme.ts`, and every file must parse and compile (at most 12 files and 256 KB). Files that pass are written together, with any earlier write undone if a later one fails, and committed (`feat: generate initial app`).
+
+Flags:
+
+| Flag | What it does |
+| --- | --- |
+| `--prompt <text>` | Generate the first screens, theme and components with Nexus after scaffolding. Without it you get the scaffold with its placeholder screen |
+| `--no-install` | Skip `npm install`; it is added to the printed next steps. Generation still works, because the checks read `package.json`, not `node_modules` |
+| `--dry-run` | Print the files and the commands `new` would write and run (including the Nexus call when `--prompt` is given); writes nothing, runs nothing and does not call Nexus (with `--prompt` it still checks that `claude` is on your `PATH`) |
+| `--force` | Write the scaffold files into a folder that is not empty; other files in it are kept and only the scaffold files (and `package-lock.json`) are committed. Without it, `new` refuses a non-empty folder |
+
+When it finishes, `new` prints the files it wrote, what it ran (install ran or was skipped, git committed or why not) and the next steps:
+
+```sh
+cd my-app
+npx expo start --ios
+npx expo-swipe        # in a second terminal, from my-app
+```
+
+`new` does not start Metro or a simulator. The app name is the folder name and must start with a letter.
+
+When something fails, `new` exits 1 and says what to do next:
+
+- **The folder is not empty:** nothing is written. Choose a new folder, or pass `--force`.
+- **`npm install` fails:** the scaffold stays in place, the prompt is not sent, and `new` prints the command to retry (`cd <folder> && npm install`).
+- **The generated reply fails a check:** nothing from it is written, the message names the file and the reason, and the scaffold stays in place and runnable. To try again, run `new` with `--prompt` in a new folder.
+
+The new app needs no `init` and no manual Babel or `SwipeProvider` steps: Swipe is already wired, so the in-app flows work as soon as the server and the app are running, including **Add component** and, because the scaffold is an Expo Router app, **New screen**.
+
 ## What you need
 
 Required:
@@ -201,7 +252,10 @@ Subcommands, recognised only as the first argument:
 npx expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--mobbin] [--json]
 npx expo-swipe init [--root <dir>] [--lan] [--remote] [--pr] [--write] [--force]
 npx expo-swipe mobbin login|status|logout [--json]
+npx expo-swipe new <dir> [--prompt <text>] [--no-install] [--dry-run] [--force]
 ```
+
+`new` creates a new app instead of editing one; see [Create a new app from scratch](#create-a-new-app-from-scratch).
 
 ### 5. On a real phone (optional)
 
