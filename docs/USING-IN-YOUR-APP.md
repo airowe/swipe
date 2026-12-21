@@ -6,9 +6,9 @@ Swipe is a development tool. It runs next to your app on your Mac, edits your so
 
 > **Releases.** `expo-swipe` 0.6.0 adds `init` and `doctor`. 0.5.1 is 0.5.0 (one-link remote hand-off, Metro through the tunnel, persistent pairing, multiple devices) plus two remote-mode security fixes; do not use 0.5.0 with `--remote`. See the [changelog](../CHANGELOG.md), [GitHub releases](https://github.com/airowe/swipe/releases) and [SECURITY.md](../SECURITY.md).
 
-> **Status.** On 2026-12-21, `expo-swipe init`/`doctor` and the startup checks were verified with the packed 0.5.0 tarball in fresh Expo SDK 58 (Expo Router and `App.tsx`) and bare React Native 0.89.1 apps on the iPhone 18 Pro simulator: doctor failed on the expected missing steps, init dry run printed diffs and changed nothing, `init --write` applied, doctor passed, the app's typecheck passed after init (and after Keep in the Expo Router and bare apps; in the `App.tsx` app the generated version dropped `export default`, a pre-existing validation gap fixed in 0.6.1), and Swipe selected a component and kept a version. The notes below are from 2026-12-19.
+> **Status.** On 2026-12-21, `expo-swipe init` and `doctor` were verified with a tarball built from `expo-swipe` 0.6.2 in fresh Expo SDK 58 apps created with `create-expo-app`: `blank-typescript` (`App.tsx`) and the default Expo Router template. In both apps the `init` dry run printed diffs and changed nothing, `init --write` applied, a second `init --write` planned nothing, and `doctor` passed every applicable check. `tsc --noEmit` passed in the `blank-typescript` app both before and after `init`. The Expo Router template does not typecheck on its own, before or after `init`: today's template reports two CSS module declaration errors in its own files (`src/components/animated-icon.web.tsx` and `src/constants/theme.ts`), so its typecheck is not a check on Swipe. The simulator and Keep notes below are from earlier runs and were not re-run in this check.
 >
-> Verified on 2026-12-19 on the iPhone 18 Pro simulator (iOS 27.2), installing the packed `expo-swipe` 0.2.0 tarball with `npm install --save-dev` in two fresh apps outside this repository:
+> Verified on 2026-12-19 on the iPhone 18 Pro simulator (iOS 27.2), installing a packed `expo-swipe` 0.2.0 tarball with `npm install --save-dev` in two fresh apps outside this repository:
 >
 > - **Bare React Native 0.89.1** (new architecture, created with `npx @react-native-community/cli init`, no `expo` or `expo-ai` package installed): the Babel plugin with `module:@react-native/babel-preset`, `SwipeProvider` from `expo-swipe`, `npx expo-swipe`, selecting a component, a typed request, four versions, swiping the strip, and **Keep** writing `src/GreetingCard.tsx` on disk while Fast Refresh kept the app running; Style border Keep; resize; reorder; delete with undo; dock at the top, collapse to the bubble, expand, hide behind the tab and restore. `npm install --save-dev expo-swipe` did not install `expo` or `expo-ai`.
 > - **Expo SDK 58** (`expo` 58.1.4, `react-native` 0.88.2, `react` 19.3.0) in Expo Go 58.0.9, with `npx expo install expo-ai` and `SwipeProvider` from `expo-swipe/expo`: the same core flow (four versions, swipe, **Keep** writing `src/GreetingCard.tsx` while the app hot-reloaded and kept running), and on-device request chips appeared in **Ask**, confirming the on-device runtime is still wired. `tsc --noEmit` resolves the package types.
@@ -19,7 +19,9 @@ Swipe is a development tool. It runs next to your app on your Mac, edits your so
 
 ## Quick setup: init and doctor
 
-From your app folder (the folder you pass to `--root`, and the `root` you pass to the Babel plugin):
+Quick setup and the manual steps below are alternatives: use one or the other. If `init --write` succeeds, skip the manual Babel plugin and `SwipeProvider` steps (Expo steps 2 and 3, or bare React Native steps 2 and 3) and go straight to starting the server. Use the manual steps when you would rather edit the files yourself, or when `init` prints a `MANUAL` step for a shape it cannot edit safely.
+
+Run these commands from your app folder (the folder that contains your `package.json`, the folder you pass to `--root`, and the `root` you pass to the Babel plugin):
 
 ```sh
 npx expo-swipe init            # dry run: prints each planned change as a unified diff
@@ -27,9 +29,13 @@ npx expo-swipe init --write    # applies the edits, then runs the doctor checks
 npx expo-swipe doctor          # read-only check: one line per check with the fix for failures
 ```
 
+If Metro was already running, restart it with a clean cache after `init --write`: `npx expo start --clear`.
+
+`init --write` refuses to overwrite an existing target file that is untracked or has uncommitted changes in git: it names the files, writes nothing and exits 1. Commit those files first, or pass `--force` to overwrite them anyway. New files it creates and files with no pending git changes are written normally.
+
 `init` edits only files whose shape it can parse safely and preserves formatting outside the lines it changes. It creates `babel.config.js` when an Expo SDK 58 app has none, edits `babel.config.js`/`.cjs`, and wraps the root component (`src/app/_layout.tsx`, `app/_layout.tsx`, or `App.tsx`) in `<SwipeProvider>` behind `__DEV__`. In an existing config it rewrites an unresolvable `babel-preset-expo` preset to resolve through `expo` the same way a newly created config does, and it refuses to write a config whose presets or plugins cannot be resolved from the app folder (printing a manual step instead). It uses `expo-swipe/expo` only when `expo-ai` is installed; otherwise it uses the main `expo-swipe` entry so the bundle does not fail with `Unable to resolve module expo-ai`.
 
-Mode flags add what those modes need: `--lan` adds the Metro `/swipe-token` route (creating `metro.config.js` in an Expo app that has none) and adds `.swipe-token` to `.gitignore`; `--remote` adds `expo.scheme` to `app.json`, adds `.swipe-token` to `.gitignore`, and prints the install commands for `expo-dev-client` and `cloudflared`; `--pr` prints the `gh` install or `gh auth login` command when needed. `--root <dir>` selects the app folder, and `--force` writes over target files that have uncommitted changes (without it, `init --write` refuses and names those files).
+Mode flags add what those modes need: `--lan` adds the Metro `/swipe-token` route (creating `metro.config.js` in an Expo app that has none) and adds `.swipe-token` to `.gitignore`; `--remote` adds `expo.scheme` to `app.json`, adds `.swipe-token` to `.gitignore`, and prints the install commands for `expo-dev-client` and `cloudflared`; `--pr` prints the `gh` install or `gh auth login` command when needed. `--root <dir>` selects the app folder, and `--force` overwrites existing target files that are untracked or have uncommitted changes (without it, `init --write` refuses, names those files and exits 1).
 
 `init` never installs packages, runs a package manager, edits native folders, stages or commits. A second run plans no changes. Shapes it cannot edit with confidence are left untouched and printed as manual steps instead: `.babelrc`/JSON Babel configs, `babel.config.mjs`/`.ts`, ESM `metro.config.js`, computed `app.config.js`/`.ts`, an already-mounted unguarded `SwipeProvider`, a component with several returns, and bare React Native URL schemes in `Info.plist`.
 
@@ -39,14 +45,28 @@ The server also uses the same checks at startup: when a required piece for the c
 
 ## What you need
 
-- macOS, Node.js 20 or newer, and an iOS app that runs on the simulator:
-  - an Expo app on SDK 58 (React 19, React Native 0.80 or newer) in Expo Go or a development build, or
+Required:
+
+- macOS with Xcode and an iOS simulator, and an iOS app that runs on it:
+  - an Expo app on SDK 58 (React 19, React Native 0.80 or newer) running in Expo Go or a development build on the simulator, or
   - a bare React Native app (tested with React Native 0.89.1, new architecture) built with Xcode
-- [Claude Code](https://claude.com/claude-code) CLI (`claude` on your `PATH`) connected to Fireworks Nexus: `nexus login`, `nexus claude on`, and `nexus claude status` should report `Connection: on` and `Model: auto`
-- Your app in a git repository, so every kept change is a reviewable diff
-- Optional: `whisper-cli` for voice input and Google Chrome for link screenshots (see the main [README](../README.md#requirements))
+- Node.js 22 or newer (the Nexus CLI needs it) and npm
+- git, with your app in a git repository, so every kept change is a reviewable diff (`init --write` also checks the git status of the files it edits)
+- [Claude Code](https://code.claude.com/docs/en/setup) CLI (`claude` on your `PATH`): install with `curl -fsSL https://claude.ai/install.sh | bash` (see https://code.claude.com/docs/en/setup)
+- Nexus CLI (`nexus` on your `PATH`), signed in to Fireworks Nexus: install with `curl -fsSL https://nexus.fireworks.ai/install.sh | bash` (see https://docs.fireworks.ai/nexus/quickstart; needs Node.js 22 or later), then run `nexus login` and `nexus claude on`. `nexus claude status` should report `Connection: on`, `Provider: Fireworks` and `Model: auto`
+
+Needed only for the features that use them:
+
+- Google Chrome at `/Applications/Google Chrome.app` (or `SWIPE_CHROME_PATH`) for link screenshots
+- `whisper-cli` (whisper.cpp, e.g. `brew install whisper-cpp`) and a Whisper model in `~/.cache/hyperframes/whisper/models` (`ggml-small.en.bin`, or `ggml-medium.en.bin` as fallback) for voice input
+- [GitHub CLI](https://cli.github.com) (`gh` on your `PATH`) signed in, for pull request mode (`--pr`)
+- `cloudflared` (`brew install cloudflared`) for remote mode (`--remote`)
+- `FIGMA_TOKEN` (or `--figma-token-file`) for Figma frame links
+- An iPhone on the same Wi-Fi as the Mac with Expo Go for SDK 58, for LAN mode on a real phone (see the main [README](../README.md#requirements))
 
 ## Expo apps
+
+These manual steps are an alternative to Quick setup above: use one or the other. Run every command from your app folder (the folder that contains your `package.json`).
 
 ### 1. Install the package
 
@@ -69,11 +89,11 @@ npm install
 cd packages/swipe
 npm pack --pack-destination /path/to/your-app
 cd /path/to/your-app
-npm install --save-dev ./expo-swipe-0.2.1.tgz
+npm install --save-dev ./expo-swipe-<version>.tgz
 npx expo install expo-ai
 ```
 
-`npm pack` runs the package's `prepack` build. Delete the tarball after installing.
+Replace `<version>` with the version `npm pack` printed (for example `expo-swipe-0.6.2.tgz`). `npm pack` runs the package's `prepack` build. Delete the tarball after installing.
 
 </details>
 
@@ -150,7 +170,7 @@ From your app's folder:
 npx expo-swipe
 ```
 
-Wait for `Nexus pool ready (8 workers)`, then start your app as usual (`npx expo start`). Turn Swipe on from the **Swipe** button, tap a component, and the Swipe pill appears at the bottom of the screen (above your tab bar or bottom safe area). Tap **Ask** to open the composer and describe the change. Versions arrive above a fixed-height strip with **Keep** and **Discard**; **Keep** writes the file on disk and the app hot-reloads while keeping its state.
+Wait for `Nexus pool ready (8 workers)`, then start your app as usual (`npx expo start`; add `--clear` the first time after adding the Babel plugin). Turn Swipe on from the **Swipe** button, tap a component, and the Swipe pill appears at the bottom of the screen (above your tab bar or bottom safe area). Tap **Ask** to open the composer and describe the change. Versions arrive above a fixed-height strip with **Keep** and **Discard**; **Keep** writes the file on disk and the app hot-reloads while keeping its state.
 
 `expo-swipe` serves the current directory by default, so run it from the folder you passed as `root` to the Babel plugin. If `claude` is not on your `PATH`, it exits with a one-line message saying Swipe needs Claude Code (routed through Fireworks Nexus) installed.
 
@@ -222,6 +242,8 @@ For a development build away from your Wi-Fi, run Metro (`npx expo start --dev-c
 ## React Native without Expo
 
 A bare React Native app (created with `npx @react-native-community/cli init`, no `expo` package) works with the same package and server. No native module and no `metro.config.js` change is needed for the simulator.
+
+These manual steps are an alternative to Quick setup above: use one or the other. Run every command from your app folder (the folder that contains your `package.json`).
 
 ### 1. Install the package
 

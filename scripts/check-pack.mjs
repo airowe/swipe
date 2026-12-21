@@ -51,11 +51,39 @@ export function expectedDistFiles(sources) {
   return expected.sort();
 }
 
+function normalizeManifestEntry(entry) {
+  return entry.replace(/^\.\//, '').replace(/\/+$/, '');
+}
+
+function binTargets(manifest) {
+  if (typeof manifest.bin === 'string') return [normalizeManifestEntry(manifest.bin)];
+  if (manifest.bin && typeof manifest.bin === 'object') {
+    return Object.values(manifest.bin)
+      .filter((value) => typeof value === 'string')
+      .map(normalizeManifestEntry);
+  }
+  return [];
+}
+
+export function expectedPackageFiles(manifest) {
+  const expected = new Set(['package.json']);
+  const targets = binTargets(manifest);
+  for (const target of targets) expected.add(target);
+  const entries = Array.isArray(manifest.files) ? manifest.files : [];
+  for (const entry of entries) {
+    const normalized = normalizeManifestEntry(entry);
+    if (!normalized || normalized === 'dist') continue;
+    if (targets.some((target) => target.startsWith(`${normalized}/`))) continue;
+    expected.add(normalized);
+  }
+  return [...expected].sort();
+}
+
 function isAllowedByManifest(file, manifest) {
   if (file === 'package.json') return true;
   const entries = Array.isArray(manifest.files) ? manifest.files : [];
   return entries.some((entry) => {
-    const normalized = entry.replace(/^\.\//, '').replace(/\/+$/, '');
+    const normalized = normalizeManifestEntry(entry);
     return file === normalized || file.startsWith(`${normalized}/`);
   });
 }
@@ -71,11 +99,15 @@ export function verifyTarball({ files, sources, manifest }) {
   const sourceSet = new Set(sources);
   const expected = expectedDistFiles(sources);
   const expectedSet = new Set(expected);
+  const expectedNonDist = new Set(expectedPackageFiles(manifest));
+  const normalizedSet = new Set(normalized);
   const presentDist = new Set(normalized.filter((f) => f.startsWith('dist/')));
 
   for (const file of normalized) {
     if (!isAllowedByManifest(file, manifest)) {
       violations.push(`file outside manifest files: ${file}`);
+    } else if (!file.startsWith('dist/') && !expectedNonDist.has(file)) {
+      violations.push(`unexpected file in tarball: ${file}`);
     }
     if (SPEC_FILE.test(file)) {
       violations.push(`spec file in tarball: ${file}`);
@@ -85,6 +117,12 @@ export function verifyTarball({ files, sources, manifest }) {
     }
     if (SECRET_FILE.test(file.split('/').pop())) {
       violations.push(`token or secret file in tarball: ${file}`);
+    }
+  }
+
+  for (const file of expectedNonDist) {
+    if (!normalizedSet.has(file)) {
+      violations.push(`missing file in tarball: ${file}`);
     }
   }
 
