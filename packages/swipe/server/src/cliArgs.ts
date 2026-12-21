@@ -43,7 +43,8 @@ Subcommands (only recognised as the first argument):
   mobbin               Connect (login), check (status) or disconnect (logout) your Mobbin account
   new <dir>            Create an Expo Router app in <dir> with Swipe set up, run npm install
                        (skip with --no-install) and commit it with git (--dry-run shows the
-                       plan; --force writes into a non-empty folder, keeping other files)
+                       plan; --force writes into a non-empty folder, keeping other files).
+                       --prompt <text> then asks Nexus for the first screens and commits them
 
 Options:
   --root <dir>         App folder to edit (default: current directory; env SWIPE_ROOT)

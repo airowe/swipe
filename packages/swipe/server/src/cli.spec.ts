@@ -9,6 +9,7 @@ import type { InitDeps } from './init';
 import type { MobbinTokens } from './mobbinAuth';
 import { MobbinError } from './mobbinMcp';
 import type { NewAppDeps } from './newApp';
+import type { AskFn } from './redesign';
 
 function runtime(overrides: Partial<CliRuntime> = {}): {
   rt: CliRuntime;
@@ -586,6 +587,7 @@ describe('runCli new', () => {
     const code = await runCli(['new', '--help'], rt);
     expect(code).toBe(0);
     expect(stdout.join('\n')).toContain('expo-swipe new <dir> [--prompt <text>] [--no-install] [--dry-run] [--force]');
+    expect(stdout.join('\n')).toContain('--prompt <text> then asks Nexus for the first screens and commits them');
     expect(f.files).toEqual({});
   });
 
@@ -601,6 +603,117 @@ describe('runCli new', () => {
     await runCli(['new', 'Habit Tracker', '--no-install'], rt);
     const appJson = JSON.parse(f.files['/work/Habit Tracker/app.json']);
     expect(appJson.expo).toMatchObject({ name: 'Habit Tracker', slug: 'habit-tracker' });
+  });
+
+  it('prints what it actually did on a real run', async () => {
+    const f = newFixture();
+    const { rt, stdout } = newRuntime(f.deps);
+    await runCli(['new', 'my-app', '--no-install'], rt);
+    const out = stdout.join('\n');
+    expect(out).toContain('Skipped npm install (--no-install).');
+    expect(out).toContain('Committed the scaffold to a new git repository (chore: scaffold my-app).');
+    expect(out).not.toContain('Would run:');
+  });
+
+  const PROMPT = 'a habit tracker';
+  const REPLY = [
+    '```tsx',
+    '// file: app/index.tsx',
+    "import { Text } from 'react-native';",
+    'export default function HomeScreen() { return <Text>Habits</Text>; }',
+    '```',
+    '```tsx',
+    '// file: src/components/Streak.tsx',
+    "import { Text } from 'react-native';",
+    'export function Streak() { return <Text>3</Text>; }',
+    '```',
+  ].join('\n');
+
+  function withAsk(deps: NewAppDeps, reply: string): string[] {
+    const prompts: string[] = [];
+    const ask: AskFn = async (prompt) => {
+      prompts.push(prompt);
+      return reply;
+    };
+    deps.ask = ask;
+    return prompts;
+  }
+
+  it('new --prompt generates the app, prints the generated files and next steps, and exits 0', async () => {
+    const f = newFixture();
+    const prompts = withAsk(f.deps, REPLY);
+    const { rt, stdout, stderr } = newRuntime(f.deps);
+    const code = await runCli(['new', 'my-app', '--prompt', PROMPT], rt);
+    expect(stderr).toEqual([]);
+    expect(code).toBe(0);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain(PROMPT);
+    const out = stdout.join('\n');
+    expect(out).toContain('Generated 2 files with Nexus:\n  app/index.tsx\n  src/components/Streak.tsx');
+    expect(out).toContain('Committed the generated files (feat: generate initial app).');
+    expect(out).toContain('Next steps:\n  cd /work/my-app\n  npx expo start --ios\n  npx expo-swipe (in a second terminal)');
+    expect(f.files['/work/my-app/src/components/Streak.tsx']).toContain('Streak');
+    expect(f.calls.at(-1)).toEqual({ cmd: 'git', args: ['commit', '-q', '-m', 'feat: generate initial app'] });
+  });
+
+  it('says file, not files, when Nexus generates one file', async () => {
+    const f = newFixture();
+    withAsk(f.deps, REPLY.split('\n').slice(0, 5).join('\n'));
+    const { rt, stdout } = newRuntime(f.deps);
+    await runCli(['new', 'my-app', '--prompt', PROMPT, '--no-install'], rt);
+    expect(stdout).toContain('Generated 1 file with Nexus:');
+  });
+
+  it('new --prompt exits 1 and prints the generation error', async () => {
+    const f = newFixture();
+    withAsk(f.deps, ['```tsx', '// file: package.json', '{}', '```'].join('\n'));
+    const { rt, stderr } = newRuntime(f.deps);
+    const code = await runCli(['new', 'my-app', '--prompt', PROMPT, '--no-install'], rt);
+    expect(code).toBe(1);
+    expect(stderr).toEqual([
+      'Could not generate the app: package.json: is part of the scaffold and cannot be changed. The scaffold in /work/my-app is intact; to try again, run npx expo-swipe new with --prompt in a new folder.',
+    ]);
+    expect(f.files['/work/my-app/app/_layout.tsx']).toContain('SwipeProvider');
+  });
+
+  it('new --prompt --dry-run prints the planned prompt call without asking or writing', async () => {
+    const f = newFixture();
+    const prompts = withAsk(f.deps, REPLY);
+    const { rt, stdout } = newRuntime(f.deps);
+    const code = await runCli(['new', 'my-app', '--prompt', PROMPT, '--dry-run'], rt);
+    expect(code).toBe(0);
+    expect(stdout.join('\n')).toContain(`Would run:\n  npm install\n  git init -q\n  git add -A\n  git commit -q -m 'chore: scaffold my-app'\n  ask Nexus to generate the app from: "${PROMPT}"`);
+    expect(prompts).toEqual([]);
+    expect(f.files).toEqual({});
+    expect(f.calls).toEqual([]);
+  });
+
+  it.each([[[]], [['--dry-run']]])(
+    'new --prompt %p refuses before writing when claude is not on PATH',
+    async (extra) => {
+      const f = newFixture();
+      const { rt, stdout, stderr } = newRuntime(f.deps);
+      const code = await runCli(['new', 'my-app', '--prompt', PROMPT, ...extra], rt);
+      expect(code).toBe(1);
+      expect(stdout).toEqual([]);
+      expect(stderr).toEqual([CLAUDE_MISSING_MESSAGE]);
+      expect(f.files).toEqual({});
+      expect(f.calls).toEqual([]);
+    },
+  );
+
+  it('new --prompt uses Nexus through claude when it is on PATH', async () => {
+    const f = newFixture();
+    const { rt, stderr } = runtime({
+      cwd: CWD,
+      version: '0.6.2',
+      newDeps: f.deps,
+      env: { PATH: '/usr/local/bin' },
+      isExecutable: (file) => file === '/usr/local/bin/claude',
+    });
+    const code = await runCli(['new', 'my-app', '--prompt', PROMPT, '--dry-run'], rt);
+    expect(code).toBe(0);
+    expect(stderr).toEqual([]);
   });
 
   it('recognises new only as the first argument', () => {

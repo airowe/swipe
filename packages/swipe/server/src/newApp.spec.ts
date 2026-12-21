@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'bun:test';
+import { EventEmitter } from 'node:events';
 import { posix } from 'node:path';
-import { createNewApp, type NewAppDeps } from './newApp';
+import { PassThrough } from 'node:stream';
+import { createNewApp, createNewAppAsk, type NewAppDeps } from './newApp';
+import { nexusArgs } from './nexus';
 import { scaffoldAppFiles } from './newAppTemplate';
 import type { RunnerOptions, RunnerResult } from './prMode';
 
@@ -83,6 +86,9 @@ function scaffoldOnDisk(files: Record<string, string>): Record<string, string> {
 }
 
 const EXPECTED_SCAFFOLD = Object.fromEntries(SCAFFOLD.map((file) => [file.relativeFile, file.source]));
+const RAN_INSTALL = 'Ran npm install.';
+const SKIPPED_INSTALL = 'Skipped npm install (--no-install).';
+const COMMITTED_SCAFFOLD = 'Committed the scaffold to a new git repository (chore: scaffold my-app).';
 
 describe('createNewApp target directory', () => {
   it('refuses a non-empty target directory without --force and writes nothing', async () => {
@@ -164,7 +170,7 @@ describe('createNewApp dry run', () => {
       generated: [],
       installed: false,
       commands: ['npm install', 'git init -q', 'git add -A', "git commit -q -m 'chore: scaffold my-app'"],
-      notes: [],
+      actions: [],
       nextSteps: [`cd ${DIR}`, 'npx expo start --ios', 'npx expo-swipe (in a second terminal)'],
     });
     expect(f.writes).toEqual([]);
@@ -198,7 +204,7 @@ describe('createNewApp scaffold, install and git', () => {
       generated: [],
       installed: true,
       commands: ['npm install', 'git init -q', 'git add -A', "git commit -q -m 'chore: scaffold my-app'"],
-      notes: [],
+      actions: [RAN_INSTALL, COMMITTED_SCAFFOLD],
       nextSteps: [`cd ${DIR}`, 'npx expo start --ios', 'npx expo-swipe (in a second terminal)'],
     });
     expect(scaffoldOnDisk(f.files)).toEqual(EXPECTED_SCAFFOLD);
@@ -240,6 +246,7 @@ describe('createNewApp scaffold, install and git', () => {
     if (!result.ok) throw new Error(result.error);
     expect(f.calls.some((call) => call.cmd === 'npm')).toBe(false);
     expect(result.installed).toBe(false);
+    expect(result.actions).toEqual([SKIPPED_INSTALL, COMMITTED_SCAFFOLD]);
     expect(result.nextSteps).toEqual([
       `cd ${DIR}`,
       'npm install',
@@ -272,7 +279,7 @@ describe('createNewApp scaffold, install and git', () => {
       { cmd: 'git', args: ['add', '-A'], cwd: DIR },
       { cmd: 'git', args: ['commit', '-q', '-m', 'chore: scaffold my-app'], cwd: DIR },
     ]);
-    expect(result.notes).toEqual([]);
+    expect(result.actions).toEqual([SKIPPED_INSTALL, COMMITTED_SCAFFOLD]);
   });
 
   it('does not init or commit when the target is already inside a git repository', async () => {
@@ -282,7 +289,8 @@ describe('createNewApp scaffold, install and git', () => {
     const result = await create(f.deps, { install: false });
     if (!result.ok) throw new Error(result.error);
     expect(f.calls.map((call) => call.args[0])).toEqual(['rev-parse']);
-    expect(result.notes).toEqual([
+    expect(result.actions).toEqual([
+      SKIPPED_INSTALL,
       `${DIR} is inside an existing git repository, so the scaffold was not committed. Commit it yourself.`,
     ]);
   });
@@ -301,7 +309,8 @@ describe('createNewApp scaffold, install and git', () => {
     const result = await create(f.deps, { install: false });
     if (!result.ok) throw new Error(result.error);
     expect(scaffoldOnDisk(f.files)).toEqual(EXPECTED_SCAFFOLD);
-    expect(result.notes).toEqual([
+    expect(result.actions).toEqual([
+      SKIPPED_INSTALL,
       `${message}: Please tell me who you are. The scaffold was not committed; run: git init && git add -A && git commit -q -m 'chore: scaffold my-app'`,
     ]);
     const steps = f.calls.map((call) => call.args[0]);
@@ -379,14 +388,239 @@ describe('createNewApp scaffold, install and git', () => {
 });
 
 describe('createNewApp prompt', () => {
-  it('refuses a prompt before writing anything until generation is available', async () => {
+  const PROMPT = 'a habit tracker with today and stats screens';
+  const INDEX_SOURCE = [
+    "import { View, Text } from 'react-native';",
+    'export default function HomeScreen() { return <View><Text>Hi</Text></View>; }',
+  ].join('\n');
+  const STAT_SOURCE = [
+    "import { Text } from 'react-native';",
+    'export function Stat({ label }: { label: string }) { return <Text>{label}</Text>; }',
+  ].join('\n');
+  const block = (path: string, source: string) => ['```tsx', `// file: ${path}`, source, '```'].join('\n');
+  const VALID_REPLY = [block('app/index.tsx', INDEX_SOURCE), block('src/components/Stat.tsx', STAT_SOURCE)].join('\n');
+  const GENERATED = ['app/index.tsx', 'src/components/Stat.tsx'];
+  const SCAFFOLD_COMMIT = ['commit', '-q', '-m', 'chore: scaffold my-app'];
+  const GENERATED_COMMIT = ['commit', '-q', '-m', 'feat: generate initial app'];
+  const COMMITTED_GENERATED = 'Committed the generated files (feat: generate initial app).';
+
+  function withAsk(f: ReturnType<typeof fakeDeps>, reply: string | Error = VALID_REPLY) {
+    const asks: Array<{ prompt: string; direction: string }> = [];
+    f.deps.ask = async (prompt, direction) => {
+      asks.push({ prompt, direction });
+      if (reply instanceof Error) throw reply;
+      return reply;
+    };
+    return asks;
+  }
+
+  const gitSteps = (f: ReturnType<typeof fakeDeps>) =>
+    f.calls.filter((call) => call.cmd === 'git').map((call) => call.args);
+
+  it('generates and commits initial files when --prompt is given', async () => {
     const f = fakeDeps();
-    const result = await create(f.deps, { prompt: 'a habit tracker' });
+    const asks = withAsk(f);
+    const result = await create(f.deps, { prompt: PROMPT });
+    expect(result).toEqual({
+      ok: true,
+      dryRun: false,
+      files: [...SCAFFOLD_PATHS, 'src/components/Stat.tsx'],
+      generated: GENERATED,
+      installed: true,
+      commands: [
+        'npm install',
+        'git init -q',
+        'git add -A',
+        "git commit -q -m 'chore: scaffold my-app'",
+        `ask Nexus to generate the app from: "${PROMPT}"`,
+        'git add -A',
+        "git commit -q -m 'feat: generate initial app'",
+      ],
+      actions: [RAN_INSTALL, COMMITTED_SCAFFOLD, COMMITTED_GENERATED],
+      nextSteps: [`cd ${DIR}`, 'npx expo start --ios', 'npx expo-swipe (in a second terminal)'],
+    });
+    expect(asks).toHaveLength(1);
+    expect(asks[0].direction).toBe('new-app');
+    expect(asks[0].prompt).toContain(PROMPT);
+    expect(f.files[`${DIR}/app/index.tsx`]).toBe(INDEX_SOURCE);
+    expect(f.files[`${DIR}/src/components/Stat.tsx`]).toBe(STAT_SOURCE);
+    expect(f.calls.map((call) => [call.cmd, ...call.args])).toEqual([
+      ['npm', 'install'],
+      ['git', 'rev-parse', '--is-inside-work-tree'],
+      ['git', 'init', '-q'],
+      ['git', 'add', '-A'],
+      ['git', ...SCAFFOLD_COMMIT],
+      ['git', 'add', '-A'],
+      ['git', ...GENERATED_COMMIT],
+    ]);
+    expect(f.calls.every((call) => call.cwd === DIR)).toBe(true);
+  });
+
+  it('asks only after the scaffold is written, installed and committed', async () => {
+    const f = fakeDeps();
+    let callsBeforeAsk = -1;
+    let scaffoldBeforeAsk: Record<string, string> = {};
+    f.deps.ask = async () => {
+      callsBeforeAsk = f.calls.length;
+      scaffoldBeforeAsk = scaffoldOnDisk(f.files);
+      return VALID_REPLY;
+    };
+    await create(f.deps, { prompt: PROMPT });
+    expect(callsBeforeAsk).toBe(5);
+    expect(scaffoldBeforeAsk).toEqual(EXPECTED_SCAFFOLD);
+  });
+
+  it('reports generation progress before asking Nexus', async () => {
+    const f = fakeDeps();
+    withAsk(f);
+    const lines: string[] = [];
+    f.deps.log = (line) => lines.push(line);
+    await create(f.deps, { prompt: PROMPT, install: false });
+    expect(lines).toEqual(['Generating the app with Nexus (this can take a few minutes)...']);
+  });
+
+  it('still generates with --no-install, validating imports against package.json', async () => {
+    const f = fakeDeps();
+    withAsk(f);
+    const result = await create(f.deps, { prompt: PROMPT, install: false });
+    if (!result.ok) throw new Error(result.error);
+    expect(result.generated).toEqual(GENERATED);
+    expect(result.actions).toEqual([SKIPPED_INSTALL, COMMITTED_SCAFFOLD, COMMITTED_GENERATED]);
+    expect(f.calls.some((call) => call.cmd === 'npm')).toBe(false);
+  });
+
+  it.each([
+    [
+      'a protected file',
+      block('package.json', '{}'),
+      'package.json: is part of the scaffold and cannot be changed',
+    ],
+    ['a model error', new Error('claude timed out after 240000ms'), 'claude timed out after 240000ms'],
+  ])('returns an error and keeps the scaffold when generation fails on %s', async (_label, reply, reason) => {
+    const f = fakeDeps();
+    withAsk(f, reply);
+    const result = await create(f.deps, { prompt: PROMPT });
     expect(result).toEqual({
       ok: false,
-      error: 'Generating an app from --prompt is not available yet. Run npx expo-swipe new without --prompt.',
+      error: `Could not generate the app: ${reason}. The scaffold in ${DIR} is intact; to try again, run npx expo-swipe new with --prompt in a new folder.`,
+    });
+    expect(scaffoldOnDisk(f.files)).toEqual(EXPECTED_SCAFFOLD);
+    expect(f.files[`${DIR}/src/components/Stat.tsx`]).toBeUndefined();
+    expect(gitSteps(f).at(-1)).toEqual(SCAFFOLD_COMMIT);
+  });
+
+  it('dry run with --prompt does not call ask or write files', async () => {
+    const f = fakeDeps();
+    const asks = withAsk(f);
+    const result = await create(f.deps, { prompt: PROMPT, dryRun: true });
+    if (!result.ok) throw new Error(result.error);
+    expect(result.commands).toEqual([
+      'npm install',
+      'git init -q',
+      'git add -A',
+      "git commit -q -m 'chore: scaffold my-app'",
+      `ask Nexus to generate the app from: "${PROMPT}"`,
+      'git add -A',
+      "git commit -q -m 'feat: generate initial app'",
+    ]);
+    expect(result.generated).toEqual([]);
+    expect(result.actions).toEqual([]);
+    expect(asks).toEqual([]);
+    expect(f.writes).toEqual([]);
+    expect(f.calls).toEqual([]);
+  });
+
+  it.each([false, true])('refuses a prompt without an ask function before writing anything (dry run %p)', async (dryRun) => {
+    const f = fakeDeps();
+    const result = await create(f.deps, { prompt: PROMPT, dryRun });
+    expect(result).toEqual({
+      ok: false,
+      error: 'Generating an app from --prompt needs Nexus. Run it from the command line: npx expo-swipe new <dir> --prompt <text>.',
     });
     expect(f.writes).toEqual([]);
     expect(f.calls).toEqual([]);
+  });
+
+  it('with --force commits only the generated paths, never unrelated files', async () => {
+    const f = fakeDeps({ files: { [`${DIR}/.env`]: 'SECRET=1' }, dirs: [DIR] });
+    withAsk(f);
+    const result = await create(f.deps, { prompt: PROMPT, force: true, install: false });
+    if (!result.ok) throw new Error(result.error);
+    expect(gitSteps(f).slice(-2)).toEqual([['add', '--', ...GENERATED], GENERATED_COMMIT]);
+    expect(f.files[`${DIR}/.env`]).toBe('SECRET=1');
+  });
+
+  it('plans the generated commit by path in a --force dry run', async () => {
+    const f = fakeDeps({ files: { [`${DIR}/README.md`]: 'mine' }, dirs: [DIR] });
+    withAsk(f);
+    const result = await create(f.deps, { prompt: PROMPT, force: true, dryRun: true, install: false });
+    if (!result.ok) throw new Error(result.error);
+    expect(result.commands.slice(-2)).toEqual([
+      'git add -- <generated files>',
+      "git commit -q -m 'feat: generate initial app'",
+    ]);
+  });
+
+  it('skips the generated commit when the scaffold was not committed', async () => {
+    const f = fakeDeps({
+      run: (cmd, args) => (cmd === 'git' && args[0] === 'rev-parse' ? { code: 0, stdout: 'true\n', stderr: '' } : OK),
+    });
+    withAsk(f);
+    const result = await create(f.deps, { prompt: PROMPT, install: false });
+    if (!result.ok) throw new Error(result.error);
+    expect(result.generated).toEqual(GENERATED);
+    expect(gitSteps(f)).toEqual([['rev-parse', '--is-inside-work-tree']]);
+    expect(result.actions).toEqual([
+      SKIPPED_INSTALL,
+      `${DIR} is inside an existing git repository, so the scaffold was not committed. Commit it yourself.`,
+      'The generated files were not committed because the scaffold was not committed. Commit them yourself.',
+    ]);
+  });
+
+  it.each(['add', 'commit'])('keeps the generated files and names the manual commit when git %s fails', async (step) => {
+    let scaffoldCommitted = false;
+    const f = fakeDeps({
+      run: (cmd, args) => {
+        if (cmd !== 'git') return OK;
+        if (args[0] === 'rev-parse') return NOT_A_REPO;
+        if (args[0] === 'commit' && !scaffoldCommitted) {
+          scaffoldCommitted = true;
+          return OK;
+        }
+        return scaffoldCommitted && args[0] === step ? { code: 1, stdout: '', stderr: 'fatal: index.lock exists\n' } : OK;
+      },
+    });
+    withAsk(f);
+    const result = await create(f.deps, { prompt: PROMPT, install: false });
+    if (!result.ok) throw new Error(result.error);
+    expect(f.files[`${DIR}/src/components/Stat.tsx`]).toBe(STAT_SOURCE);
+    expect(result.actions.at(-1)).toBe(
+      `git ${step} failed: fatal: index.lock exists. The generated files were not committed; run: git add -A && git commit -q -m 'feat: generate initial app'`,
+    );
+  });
+});
+
+describe('createNewAppAsk', () => {
+  it('asks Nexus once with claude in print mode from the new app folder', async () => {
+    const calls: Array<{ command: string; args: string[]; options: { cwd?: string } }> = [];
+    const spawnFn = ((command: string, args: string[], options: { cwd?: string }) => {
+      calls.push({ command, args, options });
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        kill: () => {},
+      });
+      queueMicrotask(() => {
+        child.stdout.write('  reply  \n');
+        child.emit('close', 0);
+      });
+      return child;
+    }) as unknown as typeof import('node:child_process').spawn;
+    const ask = createNewAppAsk(DIR, spawnFn);
+    expect(await ask('make an app', 'new-app')).toBe('reply');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].command).toBe('claude');
+    expect(calls[0].args).toEqual(nexusArgs('make an app'));
+    expect(calls[0].options.cwd).toBe(DIR);
   });
 });

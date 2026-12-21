@@ -29,7 +29,7 @@ import {
   type MobbinTokens,
 } from './mobbinAuth';
 import { MobbinError } from './mobbinMcp';
-import { createNewApp, createNodeNewAppDeps, type NewAppDeps } from './newApp';
+import { createNewApp, createNewAppAsk, createNodeNewAppDeps, type NewAppDeps } from './newApp';
 
 export const CLAUDE_MISSING_MESSAGE =
   "Swipe needs Claude Code (routed through Fireworks Nexus) installed: 'claude' was not found on PATH. Install Claude Code, then run 'nexus login' and 'nexus claude on'.";
@@ -236,6 +236,15 @@ async function runMobbinSubcommand(
 
 async function runNew(options: NewSubcommandOptions, runtime: CliRuntime): Promise<number> {
   const name = basename(options.dir);
+  const base = runtime.newDeps ?? createNodeNewAppDeps();
+  let ask = base.ask;
+  if (options.prompt !== undefined && ask === undefined) {
+    if (!findOnPath('claude', runtime.env.PATH, runtime.isExecutable ?? executableFile)) {
+      runtime.stderr(CLAUDE_MISSING_MESSAGE);
+      return 1;
+    }
+    ask = createNewAppAsk(options.dir);
+  }
   const result = await createNewApp({
     dir: options.dir,
     name,
@@ -244,7 +253,7 @@ async function runNew(options: NewSubcommandOptions, runtime: CliRuntime): Promi
     dryRun: options.dryRun,
     force: options.force,
     swipeVersion: runtime.version,
-    deps: { ...(runtime.newDeps ?? createNodeNewAppDeps()), log: runtime.stdout },
+    deps: { ...base, ...(ask ? { ask } : {}), log: runtime.stdout },
   });
   if (!result.ok) {
     runtime.stderr(result.error);
@@ -257,11 +266,15 @@ async function runNew(options: NewSubcommandOptions, runtime: CliRuntime): Promi
     runtime.stdout(`Created ${name} in ${options.dir}:`);
   }
   for (const file of result.files) runtime.stdout(`  ${file}`);
+  if (result.generated.length > 0) {
+    runtime.stdout(`Generated ${result.generated.length} ${result.generated.length === 1 ? 'file' : 'files'} with Nexus:`);
+    for (const file of result.generated) runtime.stdout(`  ${file}`);
+  }
   if (result.dryRun) {
     runtime.stdout('Would run:');
     for (const command of result.commands) runtime.stdout(`  ${command}`);
   }
-  for (const note of result.notes) runtime.stdout(note);
+  for (const action of result.actions) runtime.stdout(action);
   runtime.stdout('Next steps:');
   for (const step of result.nextSteps) runtime.stdout(`  ${step}`);
   return 0;
