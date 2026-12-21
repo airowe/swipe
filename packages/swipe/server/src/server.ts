@@ -5,7 +5,13 @@ import { promisify } from 'node:util';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { askNexus, type NexusImage } from './nexus';
-import { startRedesignJob, type AskFn, type RedesignJob, type RedesignRequest } from './redesign';
+import {
+  startRedesignJob,
+  type AskFn,
+  type PromptInspiration,
+  type RedesignJob,
+  type RedesignRequest,
+} from './redesign';
 import { analyzeComponent, applyChanges, buildAdjustPrompt, describeChange } from './adjust';
 import { findUsageFile, removeComponentUsages } from './deleteUsage';
 import { extractCode, validateVersion } from './extract';
@@ -89,6 +95,9 @@ const DEFAULT_POLL_TIMEOUT_MS = 15_000;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_REFERENCE_NOTES_CHARS = 8000;
+const MAX_INSPIRATION_APP_NAME_CHARS = 120;
+const MAX_INSPIRATION_URL_CHARS = 500;
+const MOBBIN_URL = /^https:\/\/(www\.)?mobbin\.com\/[^\s\u0000-\u001f\u007f]*$/;
 const MAX_COMPLAINT_CHARS = 4000;
 const MAX_HISTORY_ENTRIES = 50;
 const MAX_HISTORY_TEXT_CHARS = 4000;
@@ -449,6 +458,8 @@ function parseRequest(body: unknown): RedesignRequest | string {
   if (referenceNotes && referenceNotes.length > MAX_REFERENCE_NOTES_CHARS) {
     return `referenceNotes is too long (max ${MAX_REFERENCE_NOTES_CHARS} characters)`;
   }
+  const inspiration = parseInspiration(record.inspiration);
+  if (typeof inspiration === 'string') return inspiration;
   return {
     componentId: record.componentId as string,
     relativeFile: record.relativeFile as string,
@@ -462,7 +473,28 @@ function parseRequest(body: unknown): RedesignRequest | string {
     ...(image ? { image } : {}),
     ...(record.addImage === true ? { addImage: true } : {}),
     ...(referenceNotes ? { referenceNotes } : {}),
+    ...(inspiration ? { inspiration } : {}),
   };
+}
+
+function parseInspiration(value: unknown): PromptInspiration | null | string {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) return 'inspiration must be an object';
+  const record = value as Record<string, unknown>;
+  if (typeof record.appName !== 'string') return 'inspiration.appName must be a non-empty string';
+  const appName = record.appName.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+  if (!appName) return 'inspiration.appName must be a non-empty string';
+  if (appName.length > MAX_INSPIRATION_APP_NAME_CHARS) {
+    return `inspiration.appName is too long (max ${MAX_INSPIRATION_APP_NAME_CHARS} characters)`;
+  }
+  if (
+    typeof record.mobbinUrl !== 'string' ||
+    record.mobbinUrl.length > MAX_INSPIRATION_URL_CHARS ||
+    !MOBBIN_URL.test(record.mobbinUrl)
+  ) {
+    return 'inspiration.mobbinUrl must be a mobbin.com URL';
+  }
+  return { appName, mobbinUrl: record.mobbinUrl };
 }
 
 function parseHistory(value: unknown): NonNullable<RedesignRequest['history']> | string {

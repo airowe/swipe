@@ -7,8 +7,11 @@ import {
   DIRECTIONS,
   parsePlanResponse,
   type PromptHistoryEntry,
+  type PromptInspiration,
   type PromptVersion,
 } from './prompt';
+
+export type { PromptInspiration } from './prompt';
 
 export type RedesignRequest = {
   componentId: string;
@@ -24,6 +27,7 @@ export type RedesignRequest = {
   asset?: { relativePath: string; requirePath: string };
   addImage?: boolean;
   referenceNotes?: string;
+  inspiration?: PromptInspiration;
 };
 
 export type VersionEvent = {
@@ -127,6 +131,7 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
     history: input.request.history,
     versions: input.request.versions,
     referenceNotes: input.request.referenceNotes,
+    inspiration: input.request.inspiration,
     tokenLines: input.tokens ? tokenPromptLines(input.tokens) : undefined,
   });
   input
@@ -160,6 +165,7 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
       versions: input.request.versions,
       assetRequire: input.request.asset?.requirePath,
       referenceNotes: input.request.referenceNotes,
+      inspiration: input.request.inspiration,
       tokenLines: input.tokens ? tokenPromptLines(input.tokens) : undefined,
     });
     input
