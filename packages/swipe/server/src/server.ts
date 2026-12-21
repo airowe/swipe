@@ -41,6 +41,7 @@ import {
 } from './linkScreenshot';
 import type { PullRequestManager, PullRequestOutcome } from './prMode';
 import type { PairingStore } from './pairing';
+import type { DeviceStore } from './devices';
 import { RateLimiter, clientAddress, constantTimeEqual, resolveInsideRoot } from './security';
 import {
   buildTokenContext,
@@ -77,6 +78,7 @@ export type SwipeServerOptions = {
   tokensPath?: string;
   pullRequest?: PullRequestManager;
   pairing?: PairingStore;
+  devices?: DeviceStore;
   authLimiter?: RateLimiter;
   pairLimiter?: RateLimiter;
 };
@@ -551,6 +553,8 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   };
   const jobs = new Map<string, JobEntry>();
   const pullRequest = options.pullRequest;
+  const deviceByRequest = new WeakMap<IncomingMessage, string>();
+  const deviceFor = (req: IncomingMessage): string | undefined => deviceByRequest.get(req);
   type PrCheck = { ok: true } | { ok: false; error: string };
   const checkPrClean = async (relativeFiles: string[]): Promise<PrCheck | null> => {
     if (!pullRequest) return null;
@@ -705,6 +709,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
           ...(asset && assetBytes ? [{ relativeFile: asset, content: assetBytes }] : []),
         ],
         ...(tokenUsage ? { tokenUsage } : {}),
+        ...(deviceFor(req) ? { device: deviceFor(req) } : {}),
       });
       sendJson(res, 200, {
         file: entry.request.relativeFile,
@@ -784,6 +789,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         relativeFile: file.relativeFile,
         content: file.source.endsWith('\n') ? file.source : `${file.source}\n`,
       })),
+      ...(deviceFor(req) ? { device: deviceFor(req) } : {}),
     });
     sendJson(res, 200, {
       file: relativeFiles[0],
@@ -1105,6 +1111,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       request: 'Delete component usages',
       style: 'Delete',
       files: [{ relativeFile: usageFile, content }],
+      ...(deviceFor(req) ? { device: deviceFor(req) } : {}),
     });
     sendJson(res, 200, { file: usageFile, diff, ...(pr ? { pullRequest: pr } : {}) });
   };
@@ -1200,6 +1207,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       style: 'Style',
       files: [{ relativeFile: request.relativeFile, content }],
       ...(tokenUsage ? { tokenUsage } : {}),
+      ...(deviceFor(req) ? { device: deviceFor(req) } : {}),
     });
     sendJson(res, 200, {
       file: request.relativeFile,
@@ -1330,7 +1338,8 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
           return;
         }
         const address = clientAddress(req.headers, req.socket.remoteAddress);
-        if (req.method === 'POST' && url.pathname === '/pair/exchange' && options.pairing && token) {
+        const pairingEnabled = options.devices !== undefined || (options.pairing !== undefined && token !== undefined);
+        if (req.method === 'POST' && url.pathname === '/pair/exchange' && pairingEnabled) {
           const limit = pairLimiter.check(address);
           if (!limit.allowed) {
             res.setHeader('retry-after', String(Math.ceil(limit.retryAfterMs / 1000)));
@@ -1341,7 +1350,19 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
           if (!read.ok) return;
           const record = read.body as { code?: unknown } | null;
           const code = record && typeof record.code === 'string' ? record.code : '';
-          if (!code || !options.pairing.redeem(code)) {
+          if (options.devices) {
+            const device = code ? options.devices.redeem(code) : null;
+            if (!device) {
+              pairLimiter.fail(address);
+              sendJson(res, 401, { error: 'pairing code is invalid or expired' });
+              return;
+            }
+            pairLimiter.reset(address);
+            log(`[swipe] paired a device: ${device.id} (${device.label})`);
+            sendJson(res, 200, { token: device.token, device: device.label, expiresAt: device.expiresAt });
+            return;
+          }
+          if (!code || !options.pairing || !options.pairing.redeem(code)) {
             pairLimiter.fail(address);
             sendJson(res, 401, { error: 'pairing code is invalid or expired' });
             return;
@@ -1351,7 +1372,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
           sendJson(res, 200, { token });
           return;
         }
-        if (token) {
+        if (token !== undefined || options.devices) {
           const limit = authLimiter.check(address);
           if (!limit.allowed) {
             res.setHeader('retry-after', String(Math.ceil(limit.retryAfterMs / 1000)));
@@ -1360,12 +1381,16 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
           }
           const header = req.headers['x-swipe-token'];
           const provided = Array.isArray(header) ? header[0] : header;
-          if (!constantTimeEqual(token, provided)) {
+          let device: ReturnType<DeviceStore['authenticate']> = null;
+          const globalMatch = token !== undefined && constantTimeEqual(token, provided);
+          if (!globalMatch && options.devices) device = options.devices.authenticate(provided);
+          if (!globalMatch && !device) {
             authLimiter.fail(address);
             sendJson(res, 401, { error: 'unauthorized' });
             return;
           }
           authLimiter.reset(address);
+          if (device) deviceByRequest.set(req, device.label);
         }
         if (req.method === 'GET' && url.pathname === '/health') {
           const { warm, total } = poolStatus();
