@@ -45,6 +45,7 @@ The server also uses the same checks at startup: when a required piece for the c
 - [Claude Code](https://claude.com/claude-code) CLI (`claude` on your `PATH`) connected to Fireworks Nexus: `nexus login`, `nexus claude on`, and `nexus claude status` should report `Connection: on` and `Model: auto`
 - Your app in a git repository, so every kept change is a reviewable diff
 - Optional: `whisper-cli` for voice input and Google Chrome for link screenshots (see the main [README](../README.md#requirements))
+- Optional: a Mobbin account on a Pro, Team or Enterprise plan for [Mobbin inspiration](#mobbin-inspiration-optional) (no extra package to install; connect with `npx expo-swipe mobbin login`)
 
 ## Expo apps
 
@@ -168,10 +169,19 @@ Flags (a flag wins over its environment variable):
 | `--pair-scheme <name>` | `SWIPE_PAIR_SCHEME` | `expo.scheme` in `app.json` | App URL scheme used in the pairing link |
 | `--metro-port <n>` | `SWIPE_METRO_PORT` | `8081` | Local Metro port to tunnel in remote mode |
 | `--device-label <name>` | `SWIPE_DEVICE_LABEL` | `device-1` | Label for the first device that pairs in remote mode |
+| `--mobbin` | `SWIPE_MOBBIN=1` | off | Turn on Mobbin inspiration search (needs `npx expo-swipe mobbin login` first; see [Mobbin inspiration](#mobbin-inspiration-optional)) |
 | `--help` | | | Show usage |
 | `--version` | | | Show the version |
 
 If you change the port, pass the same address to `SwipeProvider` with the `serverUrl` prop.
+
+Subcommands, recognised only as the first argument:
+
+```sh
+npx expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--mobbin] [--json]
+npx expo-swipe init [--root <dir>] [--lan] [--remote] [--pr] [--write] [--force]
+npx expo-swipe mobbin login|status|logout [--json]
+```
 
 ### 5. On a real phone (optional)
 
@@ -335,6 +345,43 @@ Figma's image and node endpoints are Tier 1: 20 calls per month for View/Collab 
 
 Verified on 2026-12-19 on the iPhone 18 Pro simulator (iOS 27.2, Expo Go 58.0.9) in the example app with a public community file frame (`DataTalks.Club-event-banners`, node `3389:164`): pasted the frame link, saw the shape prompt, picked **Everything**, answered the plan's clarifying question, got four versions, swiped the strip and tapped **Keep**, which wrote the frame's colours (`#032911`, `#F4F0ED`) and Ubuntu font into `ProductCard.tsx`; an ordinary `https://example.com` link still took the screenshot path; without `FIGMA_TOKEN` the one-line message appeared with no screenshot. Figma calls took 6.3 s (image) + 1.2 s (nodes) cold and 1.5 s + 0.4 s warm. Not verified: a physical phone, branch links live, and live rate-limit responses (unit-tested with fixtures).
 
+## Mobbin inspiration (optional)
+
+[Mobbin](https://mobbin.com) is a library of screens from real apps. With Mobbin inspiration on, you can search it from the Ask composer and attach one screen as the reference image, to borrow a layout, hierarchy or interaction pattern for the selected component. It is off by default and needs a Mobbin account on a Pro, Team or Enterprise plan. There is no extra package to install in your app or on the Mac.
+
+1. **Connect your Mobbin account** on the Mac that runs the server:
+
+   ```sh
+   npx expo-swipe mobbin login
+   ```
+
+   This opens Mobbin's sign-in page in your browser (and prints the URL in case the browser does not open), then waits for the browser to return to a one-time callback on `127.0.0.1`. The login is saved to `~/.swipe/mobbin.json` with file mode 0600; set `SWIPE_MOBBIN_TOKEN_FILE` to keep it elsewhere. It belongs to your user, not the app, so one login serves every app on the Mac, and `--root` is ignored. The login stays on the Mac: it is never sent to the app or included in a model prompt.
+
+   `npx expo-swipe mobbin status` prints `Mobbin: connected` or how to connect, with exit code 0 when connected and 1 when not (`--json` prints `{"connected":true}` or `{"connected":false}`). `npx expo-swipe mobbin logout` deletes the saved login from the Mac. To revoke Swipe's access on Mobbin's side as well, use `https://mobbin.com/settings/mcp`.
+2. **Start the server with Mobbin on:**
+
+   ```sh
+   npx expo-swipe --mobbin
+   ```
+
+   or set `SWIPE_MOBBIN=1`. It combines with `--lan`, `--remote` and `--pr`. `npx expo-swipe doctor --mobbin` checks that a Mobbin login is saved (it does not contact Mobbin), and the server prints the same one-line fix at startup when it is not. `init` has no `--mobbin` option: nothing in your app changes.
+3. **Search and pick one screen.** In **Ask**, tap the sparkles icon (**Inspiration**). It appears only when the server was started with `--mobbin`. Choose **iOS** or **Web**, type what you are looking for (for example `checkout summary`) and search; screens come back as thumbnails with the app name. Tap one and the Swipe server downloads the full-size screen from Mobbin and attaches it as the reference image, labelled `Inspiration: <App> (Mobbin)`. Then type your request and send it as usual. A Mobbin screen is always a reference: it cannot be switched to **Add to component**.
+
+The plan and version prompts name the app and its Mobbin link as data and tell the model to use the screen only for layout, hierarchy and interaction patterns, and not to copy its branding, copy, logos or exact visuals.
+
+**Routes.** The app calls `POST /mobbin/search` and `POST /mobbin/image` on the Swipe server. Both sit behind the same token check as every other route in `--lan` and `--remote`, and answer `503` when the server was started without `--mobbin`.
+
+**Limits.**
+
+- Swipe uses Mobbin's Standard Search only (0 AI credits per search) and never uses Deep Search.
+- Mobbin allows 60 requests per 60 seconds per user. When Mobbin answers `429`, the app shows `Mobbin rate limit reached. Try again later.` and the server passes on Mobbin's `Retry-After` header (60 seconds when Mobbin sends none).
+- Mobbin's high-resolution image URLs expire after 30 days.
+- A search result can be picked for 10 minutes after the search, and only from the same server run; after that, search again.
+
+**Privacy.** Your search text and the chosen platform go to Mobbin. Mobbin sends queries to its AI query-interpretation providers (Vercel AI Gateway, Google Cloud and OpenAI); see [Mobbin's privacy and data page](https://docs.mobbin.com/mcp/privacy-and-data) before searching for anything you would not share. The screen you pick, with its app name and Mobbin link, then goes to the model with your request, like any other reference image.
+
+Not yet verified on a simulator or phone with a live Mobbin account. The steps above describe the implementation; the login, search, image download, routes and error messages are covered by unit and route tests with stubbed Mobbin responses. Please open an issue if a step fails.
+
 ## What Swipe expects from your code
 
 - **Components are exported** from files inside your project root. Swipe selects the nearest exported component around the view you tapped.
@@ -421,6 +468,11 @@ Keeping `expo-swipe` in `devDependencies` makes it harder to ship by accident.
 | Keep is refused | The file changed on disk after the versions were generated. Send the request again |
 | Fewer than four versions appear, or a version is missing | Swipe dropped a reply that would not fit the file: wrong syntax, an import the file does not allow, different hooks, or a changed module contract (`export default` vs named export, or another export of the file removed or renamed). Send the request again |
 | No request chips in a bare React Native app | Expected: on-device suggestions need Expo (`expo-swipe/expo` with `expo-ai`) |
+| No sparkles (**Inspiration**) icon in **Ask** | The server was started without `--mobbin` / `SWIPE_MOBBIN=1` |
+| `Mobbin is not connected. Run 'npx expo-swipe mobbin login' on the Mac.` | No saved Mobbin login. Run `npx expo-swipe mobbin login` on the Mac running the server |
+| `Mobbin rate limit reached. Try again later.` | Mobbin allows 60 requests per 60 seconds per user. Wait for the time in the server's `Retry-After` response header (the seconds Mobbin asked for, or 60), then search again |
+| `Mobbin rejected the saved login. Run 'npx expo-swipe mobbin login' again.` | Mobbin answered `401` even after Swipe tried to refresh the login, for example because it was revoked. Run `npx expo-swipe mobbin login` again |
+| `unknown Mobbin screen` when picking a result | The search is more than 10 minutes old or the server restarted. Search again |
 
 ## Updating Swipe
 
