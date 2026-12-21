@@ -4,9 +4,29 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-20
+
+> In `main`; not yet published to npm (latest on npm is 0.4.0).
+
+### Added
+
+- One-link remote hand-off: with `--remote` and Metro running, Swipe tunnels the Swipe server and a credential-protected Metro proxy through two `cloudflared` quick tunnels and prints one link and QR code (`<scheme>://?__expo_url=<encoded Metro tunnel URL>`) that opens a development build at the tunnelled bundle and pairs it with the Swipe server in the same step. If Metro is not running it prints one line and continues with the Swipe server only. The existing pairing link still works.
+- Metro proxy (`metroProxy.ts`): requires a 192-bit session credential in the `/m/<credential>/` path on every HTTP request and WebSocket upgrade, rejects unauthenticated requests with `401` and per-address lockout, blocks `/swipe-token`, rejects path traversal, caps request bodies (1 MiB) and transformed bundles (128 MiB), forwards Fast Refresh and rewrites bundle/asset/HMR URLs for the credential path (including `multipart/mixed` dev-launcher bundles). Never logs credentials.
+- Persistent pairing: the paired server address, device credential, label and expiry are stored on the device via `expo-file-system` when its native module is detected at runtime (in-memory with one warning line otherwise), scoped to the server address, expire after 24 hours, and are cleared when the server answers `401`.
+- Multiple devices per session: each pairing gets its own 24-hour credential, label and Metro credential; the server logs `[swipe] paired a device: N (label)`; `--device-label` / `SWIPE_DEVICE_LABEL` names the first device, otherwise generated `device-N`; `--pr` records the label in the commit (`Swipe-Device:`) and pull request body (`Device:` and per-keep `device:`).
+- Terminal keys in remote mode: `p` prints a new link for another device, `1`–`9` revokes that device and `r` revokes all devices and outstanding links without restarting.
+- CLI flags `--metro-port <n>` (`SWIPE_METRO_PORT`, default 8081) and `--device-label <name>` (`SWIPE_DEVICE_LABEL`).
+
+### Changed
+
+- Remote mode starts two tunnels and stops both, the proxy, the server and the pool on shutdown.
+- The Metro proxy uses a separate lockout counter for requests without the `/m/` prefix so development-build root probes (`/message`, `/inspector/*`) cannot lock a device out of its own bundle path.
+- `SECURITY.md` documents the widened threat model: the Metro credential is in the URL path (visible to Cloudflare's edge and anyone with the link) and grants Metro read and Fast Refresh only; the development build's native dev-menu/inspector root sockets are rejected through the tunnel.
+- `docs/HANDOFF.md` "From anywhere" rewritten around one command and one link; README, package README, `docs/USING-IN-YOUR-APP.md` and `PHONE-TESTS.md` updated.
+
 ## [0.4.0] - 2026-12-20
 
-> In `main`; not yet published to npm (latest on npm is 0.3.0).
+> Published on npm.
 
 ### Added
 

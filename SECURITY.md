@@ -1,6 +1,6 @@
 # Security
 
-Swipe is a local development tool. While it is running, its server can read and rewrite your app's source files, run `claude` workers, call `git` and `gh`, and (in remote mode) is reachable from the internet through a tunnel. Treat its token like a password for your project.
+Swipe is a local development tool. While it is running, its server can read and rewrite your app's source files, run `claude` workers, call `git` and `gh`, and (in remote mode) is reachable from the internet through a tunnel. In remote mode Metro is also reachable through a second tunnel, behind a Swipe-owned proxy that requires a session credential. Treat every credential in the hand-off link like a password for your project.
 
 ## Threat model (short form)
 
@@ -24,24 +24,36 @@ Swipe is a local development tool. While it is running, its server can read and 
 | `POST /transcribe` | token | Runs `whisper-cli` on uploaded audio (10 MB cap) | audio bytes + content type |
 | `POST /screenshot` | token | Runs headless Chrome on a link, or fetches a Figma frame through `api.figma.com` | `url` |
 
-**Token today**
+**Credentials today**
 
-- 192 bits from `crypto.randomBytes(24)` as 48 hex characters, generated at start when `--lan` or `--remote` is on.
-- Written to `.swipe-token` (or `--token-file`), printed once at startup, and in LAN mode served to the app by Metro's `/swipe-token` route.
-- Sent by the app as `x-swipe-token` on every request; compared in constant time (SHA-256 of both values + `timingSafeEqual`). Missing and wrong tokens get the same `401 {"error":"unauthorized"}` response.
+| Credential | Entropy and storage | Where it lives | Lifetime | Grants |
+| --- | --- | --- | --- | --- |
+| Server token | 192 bits (`crypto.randomBytes(24)`, 48 hex), written to `.swipe-token` or `--token-file`, printed once at startup, never logged | Request header `x-swipe-token`; never in a URL | Until the server stops | Every Swipe server route: read source, start workers, write files, git/gh in `--pr` |
+| Pairing code | 128 bits (`randomBytes(16)`, base64url), stored hashed (SHA-256) | Only inside the one-link's server-side bundle bootstrap (the existing pairing link carries it in the URL fragment) | Single use, 10 minutes | One device credential |
+| Device credential | 192 bits (`randomBytes(24)`, 48 hex), stored hashed | Returned by `POST /pair/exchange`, sent as `x-swipe-token`; persisted on the device for that server address | 24 hours or until revoked or the server stops | The same Swipe server routes as the server token (scoped only by device label in `--pr`) |
+| Metro session credential | 192 bits (`randomBytes(24)`, base64url), stored hashed | URL path `/m/<credential>/…` of the Metro tunnel address (never a query string); paired with one device or one unredeemed link | 10 minutes if unredeemed, otherwise the device's 24 hours, or until revoked or the server stops | Read the app bundle, assets and source, and connect the Fast Refresh WebSocket through the Metro proxy; nothing on the Swipe server |
+
+- The server token and device credentials are compared in constant time (SHA-256 of both values + `timingSafeEqual`). Missing and wrong credentials get the same `401 {"error":"unauthorized"}` response.
 - Failed token attempts are rate limited per client address (5 failures in 60 s → 60 s lockout, `429` with `Retry-After`). Behind a tunnel the address is taken from `CF-Connecting-IP`; on a LAN it is the socket address.
-- Only `GET /healthz` and `POST /pair/exchange` are reachable without the token.
+- Only `GET /healthz` and `POST /pair/exchange` are reachable without a Swipe credential. `/healthz` returns `{"ok":true}` only.
+- In remote mode each device paired in a session gets its own credential and its own Metro credential; the server terminal shows `p` (new link), `1`–`9` (revoke that device) and `r` (revoke all), without restarting.
 
 **What a stranger with the public address can do**
 
-- With no token: only `GET /healthz` (returns `{"ok":true}`) and `POST /pair/exchange` (needs a valid single-use pairing code). Every other route returns `401`, and repeated failures lock that address out for 60 s. They cannot read files, start workers, write, or use `git`/`gh`.
-- With a leaked token: everything the developer can do through Swipe — read any component file in the app root, start Nexus workers (spending the developer's Fireworks quota), write app source and assets, and (with `--pr`) push commits and open pull requests using the developer's `gh` session. Restart the server to rotate the token; in remote mode restarting also changes the tunnel URL.
+- Swipe server address, with no token: only `GET /healthz` (returns `{"ok":true}`) and `POST /pair/exchange` (needs a valid single-use pairing code). Every other route returns `401`, and repeated failures lock that address out for 60 s. They cannot read files, start workers, write, or use `git`/`gh`.
+- Swipe server address, with a leaked device or server token: everything the developer can do through Swipe — read any component file in the app root, start Nexus workers (spending the developer's Fireworks quota), write app source and assets, and (with `--pr`) push commits and open pull requests using the developer's `gh` session. Restart the server to rotate all credentials; in remote mode restarting also changes the tunnel URLs.
+- Metro address, with no credential (or a wrong one): `401 {"error":"unauthorized"}` on every path, including WebSocket upgrades and `/swipe-token`; repeated failures lock that address out for 60 s. Requests without the `/m/` prefix use a separate lockout counter, so the development build's root `/message` and `/inspector/*` probes (which carry no credential) cannot lock a paired device out of its own bundle path.
+- Metro address, with a valid credential: read the app's bundle, assets and source through Metro, and connect the Fast Refresh WebSocket. They cannot reach Swipe server routes through this tunnel, and `/swipe-token` is blocked (`404`) even with a valid credential so the server token is never served through the tunnel.
 
-**Remote mode**
+**Remote mode and the Metro proxy (widened threat model)**
 
-`--remote` starts a Cloudflare quick tunnel (`cloudflared tunnel --url http://127.0.0.1:4318`) through the injectable tunnel runner. The server itself still listens on `127.0.0.1`; only `cloudflared` connects to it. Anyone with the tunnel URL can reach the server, so the token is always required in remote mode. Traffic is HTTPS to Cloudflare and decrypted at Cloudflare's edge before being forwarded to the local tunnel, so Cloudflare can see request bodies (including source code and requests); the token travels in a request header, never in a URL.
+`--remote` starts two Cloudflare quick tunnels (`cloudflared tunnel --url http://127.0.0.1:<port>`) through the same injectable tunnel runner: one for the Swipe server on `127.0.0.1:4318` and one for the Metro proxy on an ephemeral loopback port. Metro itself still listens on `127.0.0.1:8081` (or `--metro-port`); only the proxy connects to it. Anyone with a tunnel URL can reach the corresponding local port, so both tunnels require a credential in remote mode. Traffic is HTTPS to Cloudflare and decrypted at Cloudflare's edge, so Cloudflare can see request bodies, paths and WebSocket frames; the server and device tokens travel in a request header, never in a URL. The pairing code is never in a URL.
 
-Pairing avoids putting the token in a link: the server prints a QR/link with a single-use, 10-minute pairing code in the URL fragment (`swipeshop://pair?server=https://…trycloudflare.com#code=…`). The app reads the fragment locally, sends the code in a JSON `POST /pair/exchange` body, and receives the token in the response body. Pairing codes are 128-bit random values, stored hashed, single-use, and rate limited on failure. The pairing link never contains the token.
+The Metro proxy forwards only requests whose path begins `/m/<session-credential>/`; it strips the prefix, sets `Host: 127.0.0.1:<metro-port>` and a `Forwarded: host=<tunnel-host>;proto=https` header so Expo's manifest returns relative bundle and asset URLs, and forwards WebSocket upgrades. It rejects traversal and encoded `..`, blocks `/swipe-token`, caps request bodies at 1 MiB and transformed bundles at 128 MiB, rate-limits failures per address, and never logs the credential. For bundle responses (plain or `multipart/mixed` for the development launcher) it prepends a small bootstrap with the Swipe server address and the single-use pairing code, rewrites React Native's dev-server origin regex so asset URLs keep the credential prefix, and wraps `WebSocket` so `/hot`, `/message` and `/inspector/*` URLs keep the prefix and HMR entry-point URLs strip it. Fast Refresh works through the proxy. The development build's native dev-menu (`/message`) and inspector (`/inspector/device`, `/inspector/network`) sockets connect to the origin root without the credential and are rejected; the Expo dev menu still opens on the device, but packager-socket commands do not work through the tunnel.
+
+The one link is the SDK 58 development-build launch URL `{scheme}://?__expo_url=<encoded metro URL with credential>`. Because the development launcher cannot attach a custom header or reliably carry a cookie, **the Metro credential is in the URL path**, which Cloudflare's edge can see and anyone the link is forwarded to can use while the server runs. It is scoped to Metro read and Fast Refresh, expires with its pairing link or device credential, and is rejected by the Swipe server. The older pairing link (`swipeshop://pair?server=https://…trycloudflare.com#code=…`) still works and puts only the single-use code in the fragment, never the token.
+
+On the device, the paired server URL, device credential, label and expiry are stored in a JSON file in the app's document directory (`expo-file-system` native module) when detected at runtime; without it, pairing is kept in memory and Swipe prints one warning line. Stored credentials are scoped to the server address, expire after 24 hours, and are deleted when the server answers `401`.
 
 **Hardening that applies to `--lan` as well**
 
@@ -52,11 +64,12 @@ Pairing avoids putting the token in a link: the server prints a QR/link with a s
 ## What is not protected
 
 - **LAN mode trusts your Wi-Fi.** Metro serves the token to any device on the same network, so the token keeps stray devices out but is not a secret from your LAN. Use LAN mode only on a trusted network; use `--remote` from untrusted networks.
-- **The token is a full-access credential.** There are no per-route permissions, user accounts, or separate identities for multiple designers.
+- **Device credentials are full-access Swipe credentials.** Each paired device gets its own credential and label for `--pr`, but all devices share the same permissions; there are no per-route permissions, user accounts, or per-device restrictions.
 - **No end-to-end encryption against the tunnel provider.** Cloudflare terminates TLS for quick tunnels and can see traffic; the quick tunnel is a development service with no uptime guarantee.
 - **A compromised Mac, a malicious dependency in the app, or anyone with access to the developer's shell/git/gh credentials** is outside the threat model. `claude` workers run with no tools but can read the component source they are given; requests and source are sent to the configured Nexus endpoint.
 - **Prompt injection** from app source, layer names, design values or request text is possible by design; the model is asked to treat them as data, not as a security boundary.
-- **No audit log or token revocation API.** Rotate by restarting the server.
+- **No audit log or durable revocation.** Devices and their Metro credentials live in server memory; revoke with the terminal keys (`1`–`9`, `r`) or rotate by restarting the server. The device's stored pairing is plaintext JSON in the app's sandbox (not encrypted beyond the OS app sandbox).
+- **The Metro credential is visible to the tunnel provider and to anyone with the link.** It is in the URL path because the development launcher cannot send headers or cookies. It cannot be rotated without revoking the device or stopping the server, and Cloudflare's edge can read the bundle and source it protects. Do not forward the link beyond the designer you intend to pair.
 - **Swipe's own file paths are limited to the app root**, but generated code is not sandboxed beyond the compile/import/hook checks; it runs in the developer's app during preview.
 
 ## Reporting a problem

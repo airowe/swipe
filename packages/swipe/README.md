@@ -11,7 +11,7 @@ Swipe is a development tool for Expo SDK 58 and bare React Native apps: a Babel 
 - Hand-off guide: [Handing a build to a designer with Swipe](https://github.com/airowe/swipe/blob/main/docs/HANDOFF.md)
 - Releases: [CHANGELOG.md](https://github.com/airowe/swipe/blob/main/CHANGELOG.md) and [GitHub releases](https://github.com/airowe/swipe/releases)
 
-**Current releases:** 0.3.0 is on npm. Remote mode and the security hardening ship in 0.4.0 (on `main`, pending npm publish).
+**Current releases:** 0.4.0 is on npm. One-link remote hand-off, Metro through the tunnel, persistent pairing and multiple devices ship in 0.5.0 (on `main`, pending npm publish).
 
 ## Requirements
 
@@ -21,7 +21,7 @@ Swipe is a development tool for Expo SDK 58 and bare React Native apps: a Babel 
 - Your app in a git repository, so every kept change is a reviewable diff
 - Optional: `whisper-cli` for voice input and Google Chrome for link screenshots
 - Optional: [GitHub CLI](https://cli.github.com) (`gh` on your `PATH`) signed in, for pull request mode
-- Optional: `cloudflared` (`brew install cloudflared`) for remote mode (`--remote`)
+- Optional: `cloudflared` (`brew install cloudflared`) for remote mode (`--remote`), which tunnels the server and a credential-protected Metro proxy
 - Optional: `FIGMA_TOKEN` (or `--figma-token-file`) for Figma frame links
 
 ## Install
@@ -121,6 +121,8 @@ npx expo-swipe [options]
   --pr                 Record every Keep as one commit on a session branch and one pull request (env SWIPE_PR=1)
   --remote             Expose the server through a cloudflared tunnel with QR/link pairing (env SWIPE_REMOTE=1)
   --pair-scheme <name> App URL scheme for the pairing link (default: expo.scheme in app.json; env SWIPE_PAIR_SCHEME)
+  --metro-port <n>     Local Metro port to tunnel in remote mode (default: 8081; env SWIPE_METRO_PORT)
+  --device-label <name> Label for the first device that pairs in remote mode (default: device-1; env SWIPE_DEVICE_LABEL)
   --help               Show help
   --version            Show the version
 ```
@@ -131,9 +133,9 @@ A flag wins over its environment variable. `--root` must be the same folder you 
 
 Start the server with `--lan --pr` (or `SWIPE_PR=1`) to hand a build to a designer. Every Keep still writes into the working folder and is also committed (only the files Swipe wrote, one commit per keep) to a session branch `swipe/<date>-<short id>`, pushed, and collected in one pull request against your current branch. Your checked-out branch, index and unrelated edits are untouched; a file that already had uncommitted edits skips the commit and reports it. Preflight checks the git repository, remote, branch and `gh` sign-in at start and starts with the mode off if any check fails. The Kept card shows `Added to pull request #12` or one plain failure sentence. Full guide: [docs/HANDOFF.md](https://github.com/airowe/swipe/blob/main/docs/HANDOFF.md).
 
-## Remote mode
+## Remote mode (one-link hand-off)
 
-For a designer who is not on your Wi-Fi, start the server with `--remote --pr` (or `SWIPE_REMOTE=1`). Swipe keeps the server on `127.0.0.1`, starts a `cloudflared` quick tunnel (no Cloudflare account needed; if `cloudflared` is missing it prints one line and keeps the local server running), and prints the public address, a pairing link with a single-use 10-minute code in the URL fragment, and a QR code. The app pairs by exchanging the code for the token over HTTPS; the token is never in a URL. Every route except `GET /healthz` and `POST /pair/exchange` requires the 192-bit token, compared in constant time, with per-address lockout after failed attempts, realpath path checks, and body/text caps. Stopping the server stops the tunnel. Metro still needs to be reachable (Expo `--tunnel` or Tailscale). See [docs/HANDOFF.md](https://github.com/airowe/swipe/blob/main/docs/HANDOFF.md#from-anywhere-remote-mode) and [SECURITY.md](https://github.com/airowe/swipe/blob/main/SECURITY.md).
+For a designer who is not on your Wi-Fi, run Metro (`npx expo start --dev-client`) and start the server with `--remote --pr` (or `SWIPE_REMOTE=1`). Swipe keeps the Swipe server and Metro on `127.0.0.1`, puts a credential-protected proxy in front of Metro, starts two `cloudflared` quick tunnels (no Cloudflare account needed; if `cloudflared` is missing or Metro is not running it prints one line and keeps what it can running), and prints one hand-off link and QR code: `<scheme>://?__expo_url=<encoded Metro tunnel URL with session credential>`. Opening it loads the development build's bundle from the tunnelled Metro and pairs the app with the Swipe server in the same step (the bundle bootstrap carries a single-use 10-minute code; the token is never in a URL). Pairing is saved on the device for 24 hours, scoped to the server address and cleared when the server rejects it; reloads and relaunches stay paired. Press `p` in the server terminal for a new link for another device, `1`–`9` to revoke a device and `r` to revoke all; each device gets its own credential and label, and `--pr` records the label in the commit and pull request body. The Metro proxy requires the session credential on every HTTP request and WebSocket upgrade, rejects unauthenticated requests with `401`, blocks `/swipe-token`, enforces lockout, path checks and size caps, and forwards Fast Refresh. Stopping the server stops both tunnels and the proxy. The Metro credential is in the URL path (visible to Cloudflare's edge and anyone with the link), grants only Metro read and Fast Refresh, and never reaches the Swipe server; the development build's native dev-menu/inspector root sockets are rejected. See [docs/HANDOFF.md](https://github.com/airowe/swipe/blob/main/docs/HANDOFF.md#from-anywhere-remote-mode) and [SECURITY.md](https://github.com/airowe/swipe/blob/main/SECURITY.md).
 
 ## Design tokens
 

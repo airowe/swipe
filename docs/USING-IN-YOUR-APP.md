@@ -4,7 +4,7 @@
 
 Swipe is a development tool. It runs next to your app on your Mac, edits your source files when you tap **Keep**, and is not meant to ship in a release build.
 
-> **Releases.** `expo-swipe` 0.3.0 is on npm; 0.4.0 (remote mode and security hardening) is on `main` and is not yet published to npm. See the [changelog](../CHANGELOG.md), [GitHub releases](https://github.com/airowe/swipe/releases) and [SECURITY.md](../SECURITY.md).
+> **Releases.** `expo-swipe` 0.4.0 is on npm; 0.5.0 (one-link remote hand-off, Metro through the tunnel, persistent pairing, multiple devices) is on `main` and is not yet published to npm. See the [changelog](../CHANGELOG.md), [GitHub releases](https://github.com/airowe/swipe/releases) and [SECURITY.md](../SECURITY.md).
 
 > **Status.** Verified on 2026-12-19 on the iPhone 18 Pro simulator (iOS 27.2), installing the packed `expo-swipe` 0.2.0 tarball with `npm install --save-dev` in two fresh apps outside this repository:
 >
@@ -144,6 +144,8 @@ Flags (a flag wins over its environment variable):
 | `--pr` | `SWIPE_PR=1` | off | Record every Keep on a session branch and one pull request (needs git, a remote and signed-in `gh`) |
 | `--remote` | `SWIPE_REMOTE=1` | off | Expose the server through a `cloudflared` quick tunnel with QR/link pairing; always requires a token |
 | `--pair-scheme <name>` | `SWIPE_PAIR_SCHEME` | `expo.scheme` in `app.json` | App URL scheme used in the pairing link |
+| `--metro-port <n>` | `SWIPE_METRO_PORT` | `8081` | Local Metro port to tunnel in remote mode |
+| `--device-label <name>` | `SWIPE_DEVICE_LABEL` | `device-1` | Label for the first device that pairs in remote mode |
 | `--help` | | | Show usage |
 | `--version` | | | Show the version |
 
@@ -190,6 +192,10 @@ module.exports = config;
 ```
 
 Add `.swipe-token` to your `.gitignore`. Any device on the network can read the token from Metro, so use LAN mode only on a Wi-Fi network you trust.
+
+### Remote hand-off (optional)
+
+For a development build away from your Wi-Fi, run Metro (`npx expo start --dev-client`) and start the server with `--remote --pr` (or `SWIPE_REMOTE=1`). Swipe starts a Cloudflare quick tunnel for the Swipe server and another for a credential-protected proxy in front of Metro, and prints one hand-off link and QR code that opens your development build at the tunnelled bundle and pairs it in the same step. Pairing is stored on the device (via `expo-file-system` when installed, otherwise in memory with one warning line) for 24 hours, several devices can pair in one session (`p` for a new link, `1`–`9` or `r` to revoke), and `--pr` records which device a keep came from. The Metro credential is in the URL path and is visible to Cloudflare's edge; see [HANDOFF.md](HANDOFF.md#from-anywhere-remote-mode) and [SECURITY.md](../SECURITY.md). Expo Go cannot open the one-link launch URL; use a development build.
 
 ## React Native without Expo
 
