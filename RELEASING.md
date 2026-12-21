@@ -94,7 +94,7 @@ to npm with provenance. Nothing depends on the state of a local checkout.
 ## Backfilling tags and releases for 0.4.0–0.6.0
 
 GitHub tags and releases stop at `v0.3.0`, while npm has 0.4.0, 0.5.0, 0.5.1
-and 0.6.0. Each tag belongs on the `main` commit that was the manifest's
+0.6.0 and 0.6.1. Each tag belongs on the `main` commit that was the manifest's
 version when npm accepted the publish (publish times from the registry's
 `time` field):
 
@@ -104,19 +104,23 @@ version when npm accepted the publish (publish times from the registry's
 | 0.5.0 | `0a02e6d` | 2026-12-21T03:33:07Z | 2026-12-21T13:07:42Z |
 | 0.5.1 | `6df872c` | 2026-12-21T14:51:49Z | 2026-12-21T15:25:55Z |
 | 0.6.0 | `69996e0` | 2026-12-21T15:32:43Z | 2026-12-21T16:07:42Z |
+| 0.6.1 | `240d601` | 2026-12-21T17:39:38Z | 2026-12-21T19:35:21Z |
 
 Notes on the choices:
 
 - `0a02e6d` introduced version 0.5.0; `2eec993` landed at 14:41Z, after 0.5.0
   was published at 13:07Z, and is part of 0.5.1.
-- `6df872c` is the 0.5.1 release commit; `1f9ba22` (0.6.0) landed at 15:22Z,
-  three minutes before the 0.5.1 publish completed, so the 0.5.1 tarball was
-  built from `6df872c`.
+- `6df872c` is the 0.5.1 release commit. The published 0.5.1 tarball is not a
+  clean build of it: it has 153 files where `6df872c` builds 146, and the seven
+  extra compiled files (`doctor`, `init`, `appConfig`, `babelConfig`, `diff`,
+  `metroConfig`, `rootComponent`) were left in `dist/` by an earlier build of
+  the 0.6.0 work. The tag still belongs on `6df872c`; say so in its release
+  notes.
 - `69996e0` is the last commit with version 0.6.0 before `240d601` bumped to
   0.6.1, and its `clean`/`prepack` scripts are present in the published 0.6.0
   tarball.
-- 0.6.1 is not in the registry yet (registry `latest` is 0.6.0); tag it when
-  it is released using the steps above.
+- `240d601` is the 0.6.1 release commit. 0.6.1 was published before #29 was
+  merged, so it does not contain the lockout and `doctor` fixes; those are 0.6.2.
 
 Create the missing tags and releases with `gh release create <tag> <commit>`.
 This creates the tag on the remote at that commit and the release in one API

@@ -35,7 +35,7 @@ More screenshots from each build stage are in [`docs/`](docs).
 - [SECURITY.md](SECURITY.md) — threat model, what is protected and what is not, and how to report a problem.
 - [GitHub releases](https://github.com/airowe/swipe/releases) and [npm](https://www.npmjs.com/package/expo-swipe).
 
-**Releases:** `expo-swipe` 0.6.1 makes kept versions keep the file's module contract (export kind, other exports, whole-file syntax) and writes kept files atomically. 0.6.0 adds the `init` and `doctor` setup commands. 0.5.1 added two remote-mode security fixes to 0.5.0 (one-link hand-off, Metro through the tunnel, persistent pairing, multiple devices); if you use `--remote`, do not stay on 0.5.0.
+**Releases:** `expo-swipe` 0.6.2 trusts `CF-Connecting-IP` for the failed-login lockout only from the local tunnel in remote mode, and makes `doctor` resolve Babel presets, read configs by syntax, check the installed version and confirm Metro is answering. 0.6.1 makes kept versions keep the file's module contract (export kind, other exports, whole-file syntax) and writes kept files atomically. 0.6.0 adds the `init` and `doctor` setup commands. 0.5.1 added two remote-mode security fixes to 0.5.0 (one-link hand-off, Metro through the tunnel, persistent pairing, multiple devices); if you use `--remote`, do not stay on 0.5.0.
 
 ## Install
 
