@@ -36,9 +36,11 @@ More screenshots from each build stage are in [`docs/`](docs).
 - [SECURITY.md](SECURITY.md) — threat model, what is protected and what is not, and how to report a problem.
 - [GitHub releases](https://github.com/airowe/swipe/releases) and [npm](https://www.npmjs.com/package/expo-swipe).
 
-**Releases:** `expo-swipe` 0.6.2 trusts `CF-Connecting-IP` for the failed-login lockout only from the local tunnel in remote mode, and makes `doctor` resolve Babel presets, read configs by syntax, check the installed version and confirm Metro is answering. 0.6.1 makes kept versions keep the file's module contract (export kind, other exports, whole-file syntax) and writes kept files atomically. 0.6.0 adds the `init` and `doctor` setup commands. 0.5.1 added two remote-mode security fixes to 0.5.0 (one-link hand-off, Metro through the tunnel, persistent pairing, multiple devices); if you use `--remote`, do not stay on 0.5.0.
+**Releases:** `expo-swipe` 0.6.2 trusts `CF-Connecting-IP` for the failed-login lockout only from the local tunnel in remote mode, makes `doctor` resolve Babel presets, read configs by syntax, check the installed version and confirm Metro is answering, and tightens the export contract, symlink writes, `init` refusal message and pack/release checks. 0.6.1 makes kept versions keep the file's module contract (export kind, other exports, whole-file syntax) and writes kept files atomically. 0.6.0 adds the `init` and `doctor` setup commands. 0.5.1 added two remote-mode security fixes to 0.5.0 (one-link hand-off, Metro through the tunnel, persistent pairing, multiple devices); if you use `--remote`, do not stay on 0.5.0.
 
 ## Install
+
+Run these commands from your app folder (the folder that contains your `package.json`, and the folder you pass to `--root` and the Babel plugin's `root`).
 
 In your own Expo SDK 58 or bare React Native app:
 
@@ -46,35 +48,44 @@ In your own Expo SDK 58 or bare React Native app:
 npm install --save-dev expo-swipe
 ```
 
-Expo apps that want on-device request chips and transcript cleanup also run `npx expo install expo-ai` and import `SwipeProvider` from `expo-swipe/expo`. Bare React Native apps import `SwipeProvider` from `expo-swipe`, use `module:@react-native/babel-preset` in `babel.config.js`, and install no Expo packages.
+Expo apps that want on-device request chips and transcript cleanup also run `npx expo install expo-ai` from the app folder and import `SwipeProvider` from `expo-swipe/expo`. Bare React Native apps import `SwipeProvider` from `expo-swipe`, use `module:@react-native/babel-preset` in `babel.config.js`, and install no Expo packages.
 
-Then set up the app with the CLI and check it:
+Then set up the app with the CLI and check it, still from your app folder:
 
 ```sh
 npx expo-swipe init            # dry run: prints unified diffs for Babel config and SwipeProvider
 npx expo-swipe init --write    # applies safe edits, then runs doctor
 npx expo-swipe doctor          # read-only check with one-line fixes (--lan, --remote, --pr)
-npx expo-swipe                 # start the server
+npx expo-swipe                 # start the server from your app folder
 ```
 
-`init` creates or edits the Babel config and wraps your root component in `<SwipeProvider>` behind `__DEV__`, using `expo-swipe/expo` only when `expo-ai` is installed (otherwise the main `expo-swipe` entry). `--lan` adds the Metro `/swipe-token` route and `.swipe-token` in `.gitignore`; `--remote` adds the URL scheme and prints the `expo-dev-client`/`cloudflared` install commands; `--pr` prints the `gh` auth command when needed. It never installs packages or touches native folders, leaves shapes it cannot parse safely to you, and is idempotent. `doctor` checks the package, Babel plugin, `SwipeProvider` guard, git repository, `claude` and Nexus, plus the mode-specific pieces for `--lan`, `--remote` and `--pr`, and prints fixes. The server prints the same one-line fix at startup when a required piece for a mode is missing. The manual steps, CLI flags and bare React Native setup are in [Using Swipe in your own Expo or React Native app](docs/USING-IN-YOUR-APP.md). `expo-swipe` contains the in-app client, the Babel plugin and the server; the example app in this repo imports it by name.
+If Metro was already running, restart it with a clean cache after `init --write`: `npx expo start --clear`.
+
+The quick setup above and the manual steps in [Using Swipe in your own Expo or React Native app](docs/USING-IN-YOUR-APP.md) are alternatives: pick one, not both. `init` creates or edits the Babel config and wraps your root component in `<SwipeProvider>` behind `__DEV__`, using `expo-swipe/expo` only when `expo-ai` is installed (otherwise the main `expo-swipe` entry). `--lan` adds the Metro `/swipe-token` route and `.swipe-token` in `.gitignore`; `--remote` adds the URL scheme and prints the `expo-dev-client`/`cloudflared` install commands; `--pr` prints the `gh` auth command when needed. It never installs packages or touches native folders, leaves shapes it cannot parse safely to you, and is idempotent. `init --write` refuses to overwrite an existing target file that is untracked or has uncommitted changes in git: it names the files, writes nothing and exits 1, so your edits are not lost. Commit those files first, or pass `--force` to overwrite them anyway. `doctor` checks the package, Babel plugin, `SwipeProvider` guard, git repository, `claude` and Nexus, plus the mode-specific pieces for `--lan`, `--remote` and `--pr`, and prints fixes. The server prints the same one-line fix at startup when a required piece for a mode is missing. The manual steps, CLI flags and bare React Native setup are in [Using Swipe in your own Expo or React Native app](docs/USING-IN-YOUR-APP.md). `expo-swipe` contains the in-app client, the Babel plugin and the server; the example app in this repo imports it by name.
 
 Pull request mode ships from `expo-swipe` 0.3.0, the one-link remote hand-off from 0.5.0, and `init` and `doctor` from 0.6.0; use 0.5.1 or later for remote mode.
 
 ## Requirements
 
+Required:
+
 - macOS with Xcode and an iOS simulator (built and tested on an iPhone 18 Pro simulator, iOS 27.2)
-- Optional: an iPhone on the same Wi-Fi as the Mac with Expo Go for SDK 58
-- Optional: `whisper-cli` (whisper.cpp, e.g. `brew install whisper-cpp`) and a Whisper model in `~/.cache/hyperframes/whisper/models` (`ggml-small.en.bin`, or `ggml-medium.en.bin` as fallback) for voice input
-- Optional: Google Chrome at `/Applications/Google Chrome.app` (or set `SWIPE_CHROME_PATH`) for link screenshots
-- Node.js 20 or newer and npm (tested with Node 26.0.0, npm 11.12.1)
+- Node.js 22 or newer (the Nexus CLI needs it) and npm (tested with Node 26.0.0, npm 11.12.1)
+- git, with your app in a git repository (so every kept change is a reviewable diff; `init --write` also checks the git status of the files it edits)
+- [Claude Code](https://code.claude.com/docs/en/setup) CLI (`claude` on your `PATH`): install with `curl -fsSL https://claude.ai/install.sh | bash` (see https://code.claude.com/docs/en/setup)
+- Nexus CLI (`nexus` on your `PATH`), signed in to Fireworks Nexus: install with `curl -fsSL https://nexus.fireworks.ai/install.sh | bash` (see https://docs.fireworks.ai/nexus/quickstart; needs Node.js 22 or later), then run `nexus login` and `nexus claude on`. `nexus claude status` should report `Connection: on`, `Provider: Fireworks` and `Model: auto`
+- An Expo SDK 58 app (React 19, React Native 0.80 or newer) running in Expo Go or a development build on the simulator, or a bare React Native app built with Xcode (tested with React Native 0.89.1, new architecture). Expo Go on the iOS simulator is installed by Expo CLI the first time.
+
+Needed only for the features that use them:
+
+- Google Chrome at `/Applications/Google Chrome.app` (or set `SWIPE_CHROME_PATH`) for link screenshots
+- `whisper-cli` (whisper.cpp, e.g. `brew install whisper-cpp`) and a Whisper model in `~/.cache/hyperframes/whisper/models` (`ggml-small.en.bin`, or `ggml-medium.en.bin` as fallback) for voice input
+- [GitHub CLI](https://cli.github.com) (`gh` on your `PATH`) signed in, for pull request mode (`--pr`)
+- `cloudflared` (`brew install cloudflared`) for remote mode (`--remote`), which exposes the Swipe server and a credential-protected Metro proxy through two Cloudflare quick tunnels and prints one hand-off link
+- `FIGMA_TOKEN` (or `--figma-token-file`) for Figma frame links
+- A [Mobbin](https://mobbin.com) account on a Pro, Team or Enterprise plan for Mobbin inspiration (no extra package to install; connect with `npx expo-swipe mobbin login`)
+- An iPhone on the same Wi-Fi as the Mac with Expo Go for SDK 58, for LAN mode on a real phone
 - [Bun](https://bun.sh) 1.4.2 or newer, for the test suite only
-- [Claude Code](https://claude.com/claude-code) CLI (`claude` on your `PATH`)
-- [Nexus](https://ultra-fast-buildathon.fireworks.ai) CLI (`nexus` on your `PATH`) with a Fireworks account
-- Optional: [GitHub CLI](https://cli.github.com) (`gh` on your `PATH`) signed in, for pull request mode
-- Optional: `cloudflared` (`brew install cloudflared`) for remote mode (`--remote`), which exposes the Swipe server and a credential-protected Metro proxy through two Cloudflare quick tunnels and prints one hand-off link
-- Optional: a [Mobbin](https://mobbin.com) account on a Pro, Team or Enterprise plan for Mobbin inspiration (no extra package to install; connect with `npx expo-swipe mobbin login`)
-- Expo Go on the iOS simulator (Expo CLI installs it the first time)
 
 ## Setup from a fresh clone
 

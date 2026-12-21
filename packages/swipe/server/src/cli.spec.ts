@@ -289,6 +289,31 @@ export default function App() { return <SwipeRoot><View /></SwipeRoot>; }
     expect(stdout.join('\n')).toContain('fix: npx expo-swipe mobbin login');
   });
 
+  it('init --write refuses an untracked config file and explains how to proceed', async () => {
+    const f = fixture();
+    f.files[`${ROOT}/App.tsx`] = `import { View } from 'react-native';\nexport default function App() { return <View />; }\n`;
+    const before = f.files[`${ROOT}/App.tsx`];
+    f.deps.run = async (cmd: string, args: string[]) => {
+      if (cmd === 'git' && args[0] === 'status' && args.includes('App.tsx')) {
+        return { code: 0, stdout: '?? App.tsx\n', stderr: '' };
+      }
+      if (cmd === 'git' && args[0] === 'status') return { code: 0, stdout: '', stderr: '' };
+      if (cmd === 'git' && args[0] === 'rev-parse') return { code: 0, stdout: 'true\n', stderr: '' };
+      if (cmd === 'nexus') return { code: 0, stdout: 'Connection: on\nModel: auto\n', stderr: '' };
+      return { code: 127, stdout: '', stderr: '' };
+    };
+    const { rt, stderr } = subRuntime(f);
+    const code = await runCli(['init', '--write'], rt);
+    expect(code).toBe(1);
+    expect(f.written).toEqual({});
+    expect(f.files[`${ROOT}/App.tsx`]).toBe(before);
+    const message = stderr.join('\n');
+    expect(message).toContain('App.tsx');
+    expect(message).toContain('untracked or has uncommitted changes');
+    expect(message).toContain('Commit it');
+    expect(message).toContain('--force');
+  });
+
   it('recognises init and doctor only as the first argument', () => {
     const { rt, started, stderr } = runtime();
     expect(runCli(['--root', 'doctor'], rt)).toBe(0);

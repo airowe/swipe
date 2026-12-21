@@ -170,7 +170,7 @@ async function runSubcommand(argv: readonly string[], runtime: CliRuntime): Prom
   }
   if (options.write && result.conflicts.length > 0) {
     runtime.stderr(
-      `Refusing to write: uncommitted changes in ${result.conflicts.join(', ')}. Commit or stash them, or pass --force.`,
+      `Refusing to write: ${result.conflicts.join(', ')} ${result.conflicts.length === 1 ? 'is' : 'are'} untracked or ${result.conflicts.length === 1 ? 'has' : 'have'} uncommitted changes. Commit ${result.conflicts.length === 1 ? 'it' : 'them'} (or stash your changes), or pass --force to overwrite ${result.conflicts.length === 1 ? 'it' : 'them'}.`,
     );
     return 1;
   }

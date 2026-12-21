@@ -48,14 +48,74 @@ function importedSources(program: t.Program): string[] {
   return sources;
 }
 
+type TopLevelBinding =
+  | { kind: 'local'; node: t.Node | null }
+  | { kind: 'imported' };
+
+function topLevelBindings(program: t.Program): Map<string, TopLevelBinding> {
+  const bindings = new Map<string, TopLevelBinding>();
+  const bindDeclaration = (declaration: t.Node | null | undefined) => {
+    if (!declaration) return;
+    if (
+      declaration.type === 'FunctionDeclaration' ||
+      declaration.type === 'ClassDeclaration' ||
+      declaration.type === 'TSDeclareFunction'
+    ) {
+      if (declaration.id?.name) bindings.set(declaration.id.name, { kind: 'local', node: declaration });
+    } else if (declaration.type === 'VariableDeclaration') {
+      for (const declarator of declaration.declarations) {
+        if (declarator.id.type === 'Identifier') {
+          bindings.set(declarator.id.name, { kind: 'local', node: declarator.init ?? null });
+        }
+      }
+    } else if (declaration.type === 'TSEnumDeclaration' || declaration.type === 'TSModuleDeclaration') {
+      if (declaration.id?.type === 'Identifier') {
+        bindings.set(declaration.id.name, { kind: 'local', node: declaration });
+      }
+    }
+  };
+  for (const statement of program.body) {
+    if (statement.type === 'ImportDeclaration') {
+      for (const specifier of statement.specifiers) {
+        bindings.set(specifier.local.name, { kind: 'imported' });
+      }
+    } else if (
+      statement.type === 'VariableDeclaration' ||
+      statement.type === 'FunctionDeclaration' ||
+      statement.type === 'ClassDeclaration' ||
+      statement.type === 'TSEnumDeclaration' ||
+      statement.type === 'TSModuleDeclaration'
+    ) {
+      bindDeclaration(statement);
+    } else if (statement.type === 'ExportNamedDeclaration') {
+      bindDeclaration(statement.declaration);
+    } else if (statement.type === 'ExportDefaultDeclaration') {
+      bindDeclaration(statement.declaration);
+    }
+  }
+  return bindings;
+}
+
+function resolveLocalBinding(program: t.Program, name: string): t.Node | null {
+  const binding = topLevelBindings(program).get(name);
+  return binding?.kind === 'local' ? binding.node : null;
+}
+
 function findComponentNode(program: t.Program, name: string): t.Node | null {
   for (const statement of program.body) {
     if (statement.type === 'ExportDefaultDeclaration') {
-      return statement.declaration;
+      const declaration = statement.declaration;
+      if (declaration.type === 'Identifier') {
+        return resolveLocalBinding(program, declaration.name) ?? declaration;
+      }
+      return declaration;
     }
     if (statement.type !== 'ExportNamedDeclaration') continue;
     const declaration = statement.declaration;
-    if (declaration?.type === 'FunctionDeclaration' && declaration.id?.name === name) {
+    if (
+      (declaration?.type === 'FunctionDeclaration' || declaration?.type === 'ClassDeclaration') &&
+      declaration.id?.name === name
+    ) {
       return declaration;
     }
     if (declaration?.type === 'VariableDeclaration') {
@@ -66,13 +126,14 @@ function findComponentNode(program: t.Program, name: string): t.Node | null {
       }
     }
     for (const specifier of statement.specifiers) {
-      if (
-        specifier.type === 'ExportSpecifier' &&
-        specifier.exported.type === 'Identifier' &&
-        specifier.exported.name === name
-      ) {
-        return statement;
+      if (specifier.type !== 'ExportSpecifier') continue;
+      const exported = exportedName(specifier.exported);
+      if (exported !== name && exported !== 'default') continue;
+      if (!statement.source) {
+        const local = resolveLocalBinding(program, specifier.local.name);
+        if (local) return local;
       }
+      return statement;
     }
   }
   return null;
@@ -83,20 +144,21 @@ export function exportsComponent(program: t.Program, name: string): boolean {
     if (statement.type === 'ExportDefaultDeclaration') return true;
     if (statement.type !== 'ExportNamedDeclaration') continue;
     const declaration = statement.declaration;
-    if (declaration?.type === 'FunctionDeclaration' && declaration.id?.name === name) return true;
+    if (
+      (declaration?.type === 'FunctionDeclaration' || declaration?.type === 'ClassDeclaration') &&
+      declaration.id?.name === name
+    ) {
+      return true;
+    }
     if (declaration?.type === 'VariableDeclaration') {
       for (const declarator of declaration.declarations) {
         if (declarator.id.type === 'Identifier' && declarator.id.name === name) return true;
       }
     }
     for (const specifier of statement.specifiers) {
-      if (
-        specifier.type === 'ExportSpecifier' &&
-        specifier.exported.type === 'Identifier' &&
-        specifier.exported.name === name
-      ) {
-        return true;
-      }
+      if (specifier.type !== 'ExportSpecifier') continue;
+      const exported = exportedName(specifier.exported);
+      if (exported === name || exported === 'default') return true;
     }
   }
   return false;
@@ -158,41 +220,79 @@ function collectExports(program: t.Program): ExportInfo {
         declaration.type === 'TSTypeAliasDeclaration'
       ) {
         if (declaration.id?.name) named.set(declaration.id.name, 'type');
-      } else if (declaration.type === 'FunctionDeclaration' || declaration.type === 'ClassDeclaration') {
+      } else if (
+        declaration.type === 'FunctionDeclaration' ||
+        declaration.type === 'ClassDeclaration' ||
+        declaration.type === 'TSDeclareFunction'
+      ) {
         if (declaration.id?.name) named.set(declaration.id.name, 'value');
       } else if (declaration.type === 'VariableDeclaration') {
+        const declarationKind: ExportKind = declaration.declare ? 'value' : statementKind;
         for (const declarator of declaration.declarations) {
           const names: string[] = [];
           patternNames(declarator.id, names);
-          for (const name of names) named.set(name, statementKind);
+          for (const name of names) named.set(name, declarationKind);
         }
-      } else if (declaration.type === 'TSEnumDeclaration') {
-        if (declaration.id?.name) named.set(declaration.id.name, 'value');
+      } else if (
+        declaration.type === 'TSEnumDeclaration' ||
+        declaration.type === 'TSModuleDeclaration'
+      ) {
+        if (declaration.id) named.set(exportedName(declaration.id), 'value');
       }
     }
     for (const specifier of statement.specifiers) {
       if (specifier.type === 'ExportSpecifier') {
+        const exported = exportedName(specifier.exported);
+        if (exported === 'default') {
+          defaultExport = true;
+          continue;
+        }
         const kind: ExportKind =
           statementKind === 'type' || specifier.exportKind === 'type' ? 'type' : 'value';
-        named.set(exportedName(specifier.exported), kind);
+        named.set(exported, kind);
       }
       if (specifier.type === 'ExportDefaultSpecifier') {
-        named.set(specifier.exported.name, 'value');
+        if (specifier.exported.name === 'default') defaultExport = true;
+        else named.set(specifier.exported.name, 'value');
       }
       if (specifier.type === 'ExportNamespaceSpecifier') {
-        named.set(specifier.exported.name, 'value');
+        if (specifier.exported.name === 'default') defaultExport = true;
+        else named.set(specifier.exported.name, 'value');
       }
     }
   }
   return { defaultExport, named, hasExportAll };
 }
 
-function isComponentExport(node: t.Node): boolean {
+function isNonComponentExpression(node: t.Node): boolean {
+  return (
+    node.type === 'NumericLiteral' ||
+    node.type === 'StringLiteral' ||
+    node.type === 'BooleanLiteral' ||
+    node.type === 'NullLiteral' ||
+    node.type === 'BigIntLiteral' ||
+    node.type === 'RegExpLiteral' ||
+    node.type === 'ObjectExpression' ||
+    node.type === 'ArrayExpression' ||
+    node.type === 'TemplateLiteral' ||
+    node.type === 'UnaryExpression' ||
+    node.type === 'BinaryExpression' ||
+    node.type === 'NewExpression' ||
+    node.type === 'JSXElement' ||
+    node.type === 'JSXFragment'
+  );
+}
+
+function isComponentExport(
+  node: t.Node | null,
+  bindings: Map<string, TopLevelBinding>,
+  seen: Set<string>,
+): boolean {
+  if (node === null) return true;
   if (
     node.type === 'FunctionDeclaration' ||
     node.type === 'FunctionExpression' ||
     node.type === 'ArrowFunctionExpression' ||
-    node.type === 'Identifier' ||
     node.type === 'CallExpression' ||
     node.type === 'ClassDeclaration' ||
     node.type === 'ClassExpression'
@@ -205,24 +305,55 @@ function isComponentExport(node: t.Node): boolean {
     node.type === 'TSNonNullExpression' ||
     node.type === 'TSTypeAssertion'
   ) {
-    return isComponentExport(node.expression);
+    return isComponentExport(node.expression, bindings, seen);
   }
-  return false;
+  if (node.type === 'Identifier') {
+    const binding = bindings.get(node.name);
+    // Imported or unknown bindings cannot be checked statically: accept them
+    // rather than reject a good version.
+    if (!binding || binding.kind === 'imported') return true;
+    if (seen.has(node.name)) return true;
+    seen.add(node.name);
+    return isComponentExport(binding.node, bindings, seen);
+  }
+  // Only one branch has to be a possible component, and each branch follows
+  // identifiers on its own.
+  if (node.type === 'ConditionalExpression') {
+    return [node.consequent, node.alternate].some((branch) =>
+      isComponentExport(branch, bindings, new Set(seen)),
+    );
+  }
+  if (node.type === 'LogicalExpression') {
+    return [node.left, node.right].some((branch) =>
+      isComponentExport(branch, bindings, new Set(seen)),
+    );
+  }
+  return !isNonComponentExpression(node);
 }
 
 function defaultExportIsComponent(program: t.Program): boolean {
+  const bindings = topLevelBindings(program);
   for (const statement of program.body) {
     if (statement.type === 'ExportDefaultDeclaration') {
-      return isComponentExport(statement.declaration);
+      return isComponentExport(statement.declaration, bindings, new Set());
     }
-    if (statement.type === 'ExportNamedDeclaration') {
-      for (const specifier of statement.specifiers) {
-        if (
-          specifier.type === 'ExportSpecifier' &&
-          exportedName(specifier.exported) === 'default'
-        ) {
-          return true;
-        }
+    if (statement.type !== 'ExportNamedDeclaration') continue;
+    for (const specifier of statement.specifiers) {
+      if (specifier.type === 'ExportSpecifier') {
+        if (exportedName(specifier.exported) !== 'default') continue;
+        if (statement.source) return true;
+        return isComponentExport(
+          { type: 'Identifier', name: specifier.local.name } as t.Identifier,
+          bindings,
+          new Set(),
+        );
+      }
+      if (
+        (specifier.type === 'ExportDefaultSpecifier' ||
+          specifier.type === 'ExportNamespaceSpecifier') &&
+        specifier.exported.name === 'default'
+      ) {
+        return true;
       }
     }
   }

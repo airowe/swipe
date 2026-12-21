@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -302,5 +302,33 @@ describe('path safety on writing and reading routes', () => {
     const keep = await post(base, '/keep', { jobId, versionIndex: snapshot.versions[0].index }, headers);
     expect(keep.status).toBe(400);
     expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('secret');
+  });
+
+  it('rejects a keep when the target file is swapped for a dangling symlink pointing outside', async () => {
+    const { root, outside } = makeApp();
+    const { base } = await start(root, { token: TOKEN });
+    const postRedesign = await post(
+      base,
+      '/redesign',
+      {
+        componentId: 'src/Card.tsx#Card',
+        relativeFile: 'src/Card.tsx',
+        name: 'Card',
+        signature: '',
+        allowedImports: ['react-native'],
+        complaint: 'make it pop',
+      },
+      headers,
+    );
+    const { jobId } = (await postRedesign.json()) as { jobId: string };
+    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`, { headers })).json()) as {
+      versions: Array<{ index: number }>;
+    };
+    rmSync(join(root, 'src/Card.tsx'));
+    const outsideTarget = join(outside, 'created-by-keep.tsx');
+    symlinkSync(outsideTarget, join(root, 'src/Card.tsx'));
+    const keep = await post(base, '/keep', { jobId, versionIndex: snapshot.versions[0].index }, headers);
+    expect(keep.status).toBe(400);
+    expect(existsSync(outsideTarget)).toBe(false);
   });
 });
