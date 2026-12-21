@@ -11,7 +11,7 @@ Swipe is a development tool for Expo SDK 58 and bare React Native apps: a Babel 
 - Hand-off guide: [Handing a build to a designer with Swipe](https://github.com/airowe/swipe/blob/main/docs/HANDOFF.md)
 - Releases: [CHANGELOG.md](https://github.com/airowe/swipe/blob/main/CHANGELOG.md) and [GitHub releases](https://github.com/airowe/swipe/releases)
 
-**Releases:** 0.6.1 makes kept versions keep the file's module contract and writes kept files atomically. 0.6.0 adds the `init` and `doctor` setup commands. One-link remote hand-off, Metro through the tunnel, persistent pairing and multiple devices ship from 0.5.0; 0.5.1 adds two remote-mode security fixes, so use it for `--remote`.
+**Releases:** 0.6.2 fixes a failed-login lockout bypass in `--lan` and `--remote` and makes `doctor` checks stricter (Babel preset resolution, config parsing, installed version, Metro on the port). 0.6.1 makes kept versions keep the file's module contract and writes kept files atomically. 0.6.0 adds the `init` and `doctor` setup commands. One-link remote hand-off, Metro through the tunnel, persistent pairing and multiple devices ship from 0.5.0; 0.5.1 adds two remote-mode security fixes, so use it for `--remote`.
 
 ## Requirements
 
