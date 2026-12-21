@@ -58,7 +58,8 @@
     "build:server": "tsc -p server/tsconfig.json",
     "build:client": "tsc -p client/tsconfig.build.json",
     "build": "npm run build:babel && npm run build:server && npm run build:client",
-    "prepack": "npm run build",
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "prepack": "npm run clean && npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "peerDependencies": {
