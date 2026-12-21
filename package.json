@@ -13,6 +13,8 @@
     "build:server": "tsc -p packages/swipe/server/tsconfig.json",
     "build:client": "tsc -p packages/swipe/client/tsconfig.build.json",
     "build": "npm run build:babel && npm run build:server && npm run build:client",
+    "check:pack": "node scripts/check-pack.mjs",
+    "check:release": "node scripts/check-release-consistency.mjs",
     "postinstall": "npm run build",
     "server": "node packages/swipe/bin/expo-swipe.js --root example",
     "server:phone": "node packages/swipe/bin/expo-swipe.js --root example --lan"
