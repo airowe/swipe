@@ -6,7 +6,7 @@ Swipe is a development tool. It runs next to your app on your Mac, edits your so
 
 > **Releases.** `expo-swipe` 0.6.0 adds `init` and `doctor`. 0.5.1 is 0.5.0 (one-link remote hand-off, Metro through the tunnel, persistent pairing, multiple devices) plus two remote-mode security fixes; do not use 0.5.0 with `--remote`. See the [changelog](../CHANGELOG.md), [GitHub releases](https://github.com/airowe/swipe/releases) and [SECURITY.md](../SECURITY.md).
 
-> **Status.** On 2026-12-21, `expo-swipe init`/`doctor` and the startup checks were verified with the packed 0.5.0 tarball in fresh Expo SDK 58 (Expo Router and `App.tsx`) and bare React Native 0.89.1 apps on the iPhone 18 Pro simulator: doctor failed on the expected missing steps, init dry run printed diffs and changed nothing, `init --write` applied, doctor passed, the app's typecheck passed after init (and after Keep in the Expo Router and bare apps; in the `App.tsx` app the generated version dropped `export default`, a pre-existing 0.5.0 validation gap noted in the troubleshooting table), and Swipe selected a component and kept a version. The notes below are from 2026-12-19.
+> **Status.** On 2026-12-21, `expo-swipe init`/`doctor` and the startup checks were verified with the packed 0.5.0 tarball in fresh Expo SDK 58 (Expo Router and `App.tsx`) and bare React Native 0.89.1 apps on the iPhone 18 Pro simulator: doctor failed on the expected missing steps, init dry run printed diffs and changed nothing, `init --write` applied, doctor passed, the app's typecheck passed after init (and after Keep in the Expo Router and bare apps; in the `App.tsx` app the generated version dropped `export default`, a pre-existing validation gap fixed in 0.6.1), and Swipe selected a component and kept a version. The notes below are from 2026-12-19.
 >
 > Verified on 2026-12-19 on the iPhone 18 Pro simulator (iOS 27.2), installing the packed `expo-swipe` 0.2.0 tarball with `npm install --save-dev` in two fresh apps outside this repository:
 >
@@ -339,7 +339,8 @@ Verified on 2026-12-19 on the iPhone 18 Pro simulator (iOS 27.2, Expo Go 58.0.9)
 
 - **Components are exported** from files inside your project root. Swipe selects the nearest exported component around the view you tapped.
 - **One file per change.** A kept version rewrites the component's source file, so every place that component is used changes together.
-- **Versions reuse your imports.** A generated version may only import modules the file already imports, plus `react` and `react-native`. It must keep the same export name and the same hooks in the same order, which is how your screen state survives while you swipe.
+- **Versions reuse your imports.** A generated version may only import modules the file already imports, plus `react` and `react-native`. It must keep the same hooks in the same order, which is how your screen state survives while you swipe.
+- **Versions keep the file's exports.** A generated version keeps the original export kind and name of the component (`export default` or named), keeps every other export of the file (types, constants, helper components) with the same name and kind, and must parse as a whole file. A reply that breaks any of these is dropped before it is offered.
 - **Direct style controls work on literals.** Colour, size and spacing controls edit literal values in `StyleSheet.create`. Values that come from tokens (for example `colors.brand`) are changed through Nexus on Keep.
 - **App-wide Theme** looks for a source file named like `theme`, `colors` or `palette` that exports colour literals. **Navigation** looks for a root layout named `_layout`, `RootLayout` or `App`.
 
@@ -418,7 +419,7 @@ Keeping `expo-swipe` in `devDependencies` makes it harder to ship by accident.
 | Requests return 401 on a phone | The `/swipe-token` Metro route is missing, or `--token-file` does not match the path Metro reads |
 | Versions never arrive | `nexus claude status` does not report `Connection: on`, or the pool has not finished warming |
 | Keep is refused | The file changed on disk after the versions were generated. Send the request again |
-| A kept version fails typecheck with `has no default export` | Pre-existing 0.5.0 validation gap: `validateVersion` accepts a named export of the same component when the original used `export default`. Restore `export default` manually; not changed in this work |
+| Fewer than four versions appear, or a version is missing | Swipe dropped a reply that would not fit the file: wrong syntax, an import the file does not allow, different hooks, or a changed module contract (`export default` vs named export, or another export of the file removed or renamed). Send the request again |
 | No request chips in a bare React Native app | Expected: on-device suggestions need Expo (`expo-swipe/expo` with `expo-ai`) |
 
 ## Updating Swipe

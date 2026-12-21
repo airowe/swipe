@@ -327,3 +327,46 @@ describe('startAppJob', () => {
     expect(final.question).toBeNull();
   });
 });
+
+describe('validateLayoutCode module contract', () => {
+  const defaultLayout = `import { NavigationContainer } from '@react-navigation/native';
+import { ShopScreen } from './screens/ShopScreen';
+
+export default function App() {
+  return (
+    <NavigationContainer>
+      <ShopScreen />
+    </NavigationContainer>
+  );
+}
+`;
+
+  const options = {
+    name: 'App',
+    allowedImports: ['@react-navigation/native', './screens/ShopScreen'],
+    installed: ['@react-navigation/native'],
+    filename: 'App.tsx',
+    originalSource: defaultLayout,
+  };
+
+  it('rejects a layout that drops the original default export', () => {
+    const named = `import { NavigationContainer } from '@react-navigation/native';
+import { ShopScreen } from './screens/ShopScreen';
+
+export function App() {
+  return (
+    <NavigationContainer>
+      <ShopScreen />
+    </NavigationContainer>
+  );
+}
+`;
+    const result = validateLayoutCode({ ...options, code: named });
+    expect(result).toEqual({ ok: false, reason: expect.stringMatching(/default export/i) });
+  });
+
+  it('accepts a layout that keeps the default export', () => {
+    const result = validateLayoutCode({ ...options, code: defaultLayout });
+    expect(result.ok).toBe(true);
+  });
+});

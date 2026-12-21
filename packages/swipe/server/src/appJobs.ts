@@ -1,7 +1,9 @@
 import { posix } from 'node:path';
 import type * as t from '@babel/types';
 import {
+  checkModuleContract,
   compileSource,
+  describeModuleExports,
   exportsComponent,
   extractCode,
   parseProgram,
@@ -355,6 +357,7 @@ export function validateLayoutCode(input: {
   filename: string;
   extraFiles?: readonly string[];
   requireComponent?: boolean;
+  originalSource?: string;
 }): AppValidateResult {
   let program: t.Program;
   try {
@@ -371,6 +374,18 @@ export function validateLayoutCode(input: {
   if (importProblem) return { ok: false, reason: importProblem };
   if (input.requireComponent !== false && !exportsComponent(program, input.name)) {
     return { ok: false, reason: `export: component ${input.name} is not exported` };
+  }
+  if (input.originalSource !== undefined && input.requireComponent !== false) {
+    let originalProgram: t.Program | null = null;
+    try {
+      originalProgram = parseProgram(input.originalSource);
+    } catch {
+      originalProgram = null;
+    }
+    if (originalProgram) {
+      const contractProblem = checkModuleContract(program, originalProgram, input.name);
+      if (contractProblem) return { ok: false, reason: contractProblem };
+    }
   }
   try {
     return { ok: true, compiled: compileSource(input.code, input.filename), source: input.code };
@@ -436,13 +451,24 @@ export function buildNavigationPrompt(input: {
   allowedImports: readonly string[];
   installed: readonly string[];
 }): string {
+  const shape = describeModuleExports(input.source, input.name);
+  const exportRule = shape?.defaultExport
+    ? shape.namedComponent
+      ? `- Export the component as \`export default function ${input.name}()\` with no props, and keep the named export \`${input.name}\`.`
+      : `- Export the component as \`export default function ${input.name}()\` with no props.`
+    : `- Export the component as \`export function ${input.name}()\` with no props.`;
+  const otherExports =
+    shape && shape.otherExports.length > 0
+      ? [`- Keep these other exports from the original file, with the same names and kinds: ${shape.otherExports.join(', ')}.`]
+      : [];
   return [
     'Redesign the root layout of this React Native app. Return only the complete TSX file, with no explanation and no markdown fences.',
     '',
     `Navigation direction: ${input.direction}`,
     '',
     'Rules:',
-    `- Export the component as \`export function ${input.name}()\` with no props.`,
+    exportRule,
+    ...otherExports,
     '- Use only navigators and modules that are already installed and imported in this file; do not add packages.',
     `- Allowed imports: ${input.allowedImports.join(', ')}.`,
     `- Installed packages: ${input.installed.join(', ')}.`,

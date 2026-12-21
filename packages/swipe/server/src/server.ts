@@ -9,6 +9,7 @@ import { startRedesignJob, type AskFn, type RedesignJob, type RedesignRequest } 
 import { analyzeComponent, applyChanges, buildAdjustPrompt, describeChange } from './adjust';
 import { findUsageFile, removeComponentUsages } from './deleteUsage';
 import { extractCode, validateVersion } from './extract';
+import { writeFileAtomic } from './atomicWrite';
 import type { AdjustChange } from '../../shared/adjust';
 import {
   NAVIGATION_DIRECTIONS,
@@ -687,13 +688,20 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         ...(entry.request.asset && assetBytes ? [entry.request.asset.relativePath] : []),
       ]);
       const content = version.source.endsWith('\n') ? version.source : `${version.source}\n`;
-      await writeFile(entry.target, content, 'utf8');
       let asset: string | undefined;
+      let assetTarget: string | undefined;
       if (entry.request.asset && assetBytes) {
-        const assetTarget = resolve(root, entry.request.asset.relativePath);
+        assetTarget = resolve(root, entry.request.asset.relativePath);
         await mkdir(dirname(assetTarget), { recursive: true });
-        await writeFile(assetTarget, assetBytes);
+        await writeFileAtomic(assetTarget, assetBytes);
         asset = entry.request.asset.relativePath;
+      }
+      try {
+        await writeFileAtomic(entry.target, content);
+      } catch (error) {
+        if (assetTarget) await unlink(assetTarget).catch(() => {});
+        sendJson(res, 500, { error: `writing ${entry.request.relativeFile} failed: ${(error as Error).message}` });
+        return;
       }
       const diff = await gitDiff(root, entry.request.relativeFile);
       if (diff) console.log(diff);
@@ -945,6 +953,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
           installed,
           filename: parsed.relativeFile,
           extraFiles,
+          originalSource: source,
         });
         if (!check.ok) return fail(check.reason);
         for (const file of files) {
@@ -1046,6 +1055,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       allowedImports: previewAllowed,
       expectedSignature: request.signature,
       filename: request.relativeFile,
+      originalSource: source,
       ...(previewTokens ? { tokenContext: previewTokens } : {}),
     });
     if (!check.ok) {
@@ -1102,7 +1112,12 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     }
     const prClean = await checkPrClean([usageFile]);
     const content = result.source.endsWith('\n') ? result.source : `${result.source}\n`;
-    await writeFile(target, content, 'utf8');
+    try {
+      await writeFileAtomic(target, content);
+    } catch (error) {
+      sendJson(res, 500, { error: `writing ${usageFile} failed: ${(error as Error).message}` });
+      return;
+    }
     const diff = await gitDiff(root, usageFile);
     if (diff) console.log(diff);
     const pr = await recordPr(prClean, {
@@ -1172,6 +1187,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         allowedImports: keepAllowed,
         expectedSignature: request.signature,
         filename: request.relativeFile,
+        originalSource: source,
         ...(keepTokens ? { tokenContext: keepTokens } : {}),
       });
       if (!check.ok) {
@@ -1186,6 +1202,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         allowedImports: keepAllowed,
         expectedSignature: request.signature,
         filename: request.relativeFile,
+        originalSource: source,
         ...(keepTokens ? { tokenContext: keepTokens } : {}),
       });
       if (!check.ok) {
@@ -1196,7 +1213,12 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     }
     const prClean = await checkPrClean([request.relativeFile]);
     const content = finalSource.endsWith('\n') ? finalSource : `${finalSource}\n`;
-    await writeFile(target, content, 'utf8');
+    try {
+      await writeFileAtomic(target, content);
+    } catch (error) {
+      sendJson(res, 500, { error: `writing ${request.relativeFile} failed: ${(error as Error).message}` });
+      return;
+    }
     const diff = await gitDiff(root, request.relativeFile);
     if (diff) console.log(diff);
     const tokenUsage = keepTokens ? countTokenUsage(finalSource, keepTokens) : undefined;

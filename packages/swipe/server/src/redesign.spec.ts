@@ -137,6 +137,29 @@ describe('startRedesignJob', () => {
     expect(job.snapshot().done).toBe(true);
   });
 
+  it('drops a version that changes the module contract before it is offered', async () => {
+    const original = `import { View, Text } from 'react-native';
+export default function Card() { return <View><Text>hi</Text></View>; }`;
+    const namedOnly = `import { View, Text } from 'react-native';
+export function Card() { return <View><Text>hi</Text></View>; }`;
+    const keepsDefault = `import { View, Text } from 'react-native';
+export default function Card() { return <View><Text>hi</Text></View>; }`;
+    const replies = [namedOnly, keepsDefault, namedOnly, keepsDefault];
+    let call = 0;
+    const job = startRedesignJob({
+      source: original,
+      request: { ...request, name: 'Card', allowedImports: ['react-native'] },
+      ask: (_prompt, direction) =>
+        Promise.resolve(direction === 'plan' ? '{"type":"plan","text":"Plan"}' : replies[call++]),
+    });
+    await job.finished;
+    expect(job.snapshot().versions).toHaveLength(2);
+    expect(job.snapshot().dropped).toBe(2);
+    for (const version of job.snapshot().versions) {
+      expect(version.source).toContain('export default function Card');
+    }
+  });
+
   it('counts a rejected request as dropped', async () => {
     const job = startRedesignJob({
       source: 'x',

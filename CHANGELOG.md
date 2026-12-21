@@ -4,6 +4,14 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-21
+
+### Fixed
+
+- Generated versions, Style/Adjust edits and Navigation layouts now keep the module contract of the file they replace. Before a version is offered it must keep the original export kind and name of the component (`export default` stays `export default`, a named export stays named), keep every other export of the file (types, constants, helper components) with the same name and kind, and parse as a whole file. A version that would change the contract is dropped and counted like any other invalid version, so Keep can no longer write a file that breaks the files importing it (for example `export default function App()` turning into `export function App()`).
+- The version, Adjust and Navigation prompts now ask for the original export kind and list the other exports the file must keep.
+- Every single-file write path (component Keep, Style/Adjust Keep, Delete, and the image attached to a Keep) writes through a temp file in the same folder and renames it into place, so a crash mid-write leaves the original file intact instead of truncated.
+
 ## [0.6.0] - 2026-12-21
 
 ### Added

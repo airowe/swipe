@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -123,6 +123,81 @@ describe('keep', () => {
     expect(body.error).toMatch(/changed/i);
     expect(readFileSync(join(root, 'src/components/Card.tsx'), 'utf8')).toBe(edited);
     expect(log).not.toHaveBeenCalled();
+  });
+
+  it('drops a version that turns export default into a named export before Keep can write it', async () => {
+    const root = makeRepo();
+    const app = `import { View, Text } from 'react-native';
+
+export default function App() {
+  return <View><Text>app</Text></View>;
+}
+`;
+    writeFileSync(join(root, 'App.tsx'), app);
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'app');
+    const named = `import { View, Text } from 'react-native';
+export function App() { return <View><Text>kept</Text></View>; }`;
+    const { base } = await start(root, () => Promise.resolve(named));
+    const response = await fetch(`${base}/redesign`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        componentId: 'App.tsx#App',
+        relativeFile: 'App.tsx',
+        name: 'App',
+        signature: '',
+        allowedImports: ['react-native'],
+        complaint: 'make it pop',
+      }),
+    });
+    const { jobId } = (await response.json()) as { jobId: string };
+    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as {
+      versions: unknown[];
+      dropped: number;
+      done: boolean;
+    };
+    expect(snapshot.done).toBe(true);
+    expect(snapshot.versions).toHaveLength(0);
+    expect(snapshot.dropped).toBe(4);
+    expect(readFileSync(join(root, 'App.tsx'), 'utf8')).toBe(app);
+  });
+
+  it('keeps a default-exported component atomically and leaves no temp file behind', async () => {
+    const root = makeRepo();
+    const fixed = `import { View, Text } from 'react-native';
+export default function App() { return <View><Text>app</Text></View>; }
+`;
+    writeFileSync(join(root, 'App.tsx'), fixed);
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'app');
+    const kept = `import { View, Text } from 'react-native';
+export default function App() { return <View><Text>kept</Text></View>; }`;
+    const { base } = await start(root, () => Promise.resolve(kept));
+    const response = await fetch(`${base}/redesign`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        componentId: 'App.tsx#App',
+        relativeFile: 'App.tsx',
+        name: 'App',
+        signature: '',
+        allowedImports: ['react-native'],
+        complaint: 'make it pop',
+      }),
+    });
+    const { jobId } = (await response.json()) as { jobId: string };
+    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as {
+      versions: Array<{ source: string }>;
+      done: boolean;
+    };
+    expect(snapshot.versions).toHaveLength(4);
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    cleanup.push(() => log.mockRestore());
+    const keep = await postKeep(base, { jobId, versionIndex: 0 });
+    expect(keep.status).toBe(200);
+    expect(readFileSync(join(root, 'App.tsx'), 'utf8')).toBe(`${kept}\n`);
+    expect(readdirSync(root).filter((name) => name.includes('.swipe-tmp-'))).toEqual([]);
   });
 
   it('rejects an unknown job, an out-of-range version and a malformed body', async () => {

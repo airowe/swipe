@@ -1,3 +1,5 @@
+import { describeModuleExports } from './extract';
+
 export const DIRECTIONS = [
   'Bold and high-contrast',
   'Warm and editorial',
@@ -132,6 +134,32 @@ export function parsePlanResponse(reply: string): PlanReply {
   return { type: 'plan', text: firstLine.trim().slice(0, 200) || 'Redesign the component' };
 }
 
+function exportRuleLines(name: string, originalSource: string): string[] {
+  const shape = describeModuleExports(originalSource, name);
+  const lines: string[] = [];
+  if (shape?.defaultExport) {
+    lines.push(
+      shape.namedComponent
+        ? `- Export the component as \`export default function ${name}(...)\` and keep the named export \`${name}\`, with the same props it accepts now.`
+        : `- Export the component as \`export default function ${name}(...)\` with the same props it accepts now.`,
+    );
+  } else if (shape?.namedComponent) {
+    lines.push(
+      `- Export the component as \`export function ${name}(...)\` with the same props it accepts now.`,
+    );
+  } else {
+    lines.push(
+      `- Export the component as \`export function ${name}(...)\` with the same props it accepts now.`,
+    );
+  }
+  if (shape && shape.otherExports.length > 0) {
+    lines.push(
+      `- Keep these other exports from the original file, with the same names and kinds: ${shape.otherExports.join(', ')}.`,
+    );
+  }
+  return lines;
+}
+
 export function buildPrompt(input: PromptInput): string {
   const hookRule = input.signature
     ? `Keep exactly the same hooks, in the same order and with the same arguments. The hook signature must match: ${input.signature}`
@@ -154,7 +182,7 @@ export function buildPrompt(input: PromptInput): string {
     ...referenceLines(input.referenceNotes),
     ...(input.tokenLines && input.tokenLines.length > 0 ? [...input.tokenLines, ''] : []),
     'Rules:',
-    `- Export the component as \`export function ${input.name}(...)\` with the same props it accepts now.`,
+    ...exportRuleLines(input.name, input.source),
     '- Copy the original props type declaration exactly, including any optional ref props, so the file still typechecks under TypeScript strict mode.',
     `- ${hookRule}`,
     `- Only import from these modules: ${input.allowedImports.join(', ')}. Do not import anything else.`,
