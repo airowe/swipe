@@ -85,7 +85,13 @@ import {
   type PoolStatus,
   type VersionPayload,
 } from './redesignClient';
-import { inspirationLabel, type ReferenceImage } from './referenceImage';
+import {
+  canAddToComponent,
+  effectiveImageMode,
+  inspirationLabel,
+  type ImageMode,
+  type ReferenceImage,
+} from './referenceImage';
 import { getLastProps, resetComponent, swapComponent } from './registry';
 import { DEFAULT_SERVER_URL } from './serverUrl';
 import type { SwipeImpl, SwipeMeta } from './types';
@@ -176,7 +182,7 @@ export function RedesignPanel({
   const [suggestions, setSuggestions] = useState<string[] | null>(null);
   const [linkInput, setLinkInput] = useState('');
   const [inputMode, setInputMode] = useState<InputMode>('Keyboard');
-  const [imageMode, setImageMode] = useState<'reference' | 'add'>('reference');
+  const [imageMode, setImageMode] = useState<ImageMode>('reference');
   const [diffOpen, setDiffOpen] = useState(false);
   const [imageFocus, setImageFocus] = useState<ImageFocus | null>(null);
   const [pool, setPool] = useState<PoolStatus | null>(null);
@@ -273,8 +279,9 @@ export function RedesignPanel({
   const kept = preview.status === 'kept';
   const versionsActive = readyCount > 0 && chosen !== null && !kept;
   const adjustMode = inAdjust;
-  const focusNeeded = attached !== null && imageMode === 'reference' && !aspectMatches(frame, attached);
-  const overlayEligible = attached !== null && imageMode === 'reference' && !focusNeeded;
+  const activeImageMode = effectiveImageMode(imageMode, attached);
+  const focusNeeded = attached !== null && activeImageMode === 'reference' && !aspectMatches(frame, attached);
+  const overlayEligible = attached !== null && activeImageMode === 'reference' && !focusNeeded;
   const showingOverlay =
     !adjustMode && overlayShowing(overlayEligible, overlayVisible, preview.status);
   const adjustChanges = useMemo(
@@ -546,7 +553,7 @@ export function RedesignPanel({
     fresh = false,
   ): Promise<boolean> => {
     const imageForSend = imageOverride !== undefined ? imageOverride : attachedRef.current;
-    const addImage = imageMode === 'add' && imageForSend !== null;
+    const addImage = effectiveImageMode(imageMode, imageForSend) === 'add';
     const rawText = (textOverride ?? complaint).trim();
     const text = rawText || (addImage ? 'Add this photo to the component' : '');
     if (
@@ -564,7 +571,7 @@ export function RedesignPanel({
       const image = imageForSend;
       if (
         image &&
-        imageMode !== 'add' &&
+        !addImage &&
         !aspectMatches(frameRef.current, image) &&
         !imageFocusRef.current
       ) {
@@ -1321,7 +1328,7 @@ export function RedesignPanel({
   const keeping = preview.status === 'keeping';
   const inputLocked = busy || keeping || kept || warming || linking || recording || transcribing;
   const focusChosen = !focusNeeded || imageFocus !== null;
-  const addImageReady = imageMode === 'add' && attached !== null;
+  const addImageReady = activeImageMode === 'add';
   const sendDisabled = inputLocked || (!complaint.trim() && !addImageReady) || (!addImageReady && !focusChosen);
   const showSuggestions =
     suggestions !== null &&
@@ -1449,7 +1456,7 @@ export function RedesignPanel({
 
   const attribution = attached ? inspirationLabel(attached) : null;
 
-  const attachedPreview = attached && imageMode === 'reference' ? (
+  const attachedPreview = attached && activeImageMode === 'reference' ? (
     <View style={styles.attachedBlock} testID="attached-preview">
       {attribution ? (
         <Text testID="inspiration-attribution" style={styles.modeHint}>
@@ -1696,14 +1703,14 @@ export function RedesignPanel({
       <MobbinSearch onSearch={searchInspiration} onChoose={chooseInspiration} />
     ) : null;
 
-  const imageModeSwitch = attached ? (
+  const imageModeSwitch = canAddToComponent(attached) ? (
     <View style={styles.imageSwitch} testID="image-mode-switch">
       <Pressable
         testID="image-mode-reference"
         accessibilityRole="button"
         accessibilityLabel="Use as reference"
-        accessibilityState={{ selected: imageMode === 'reference' }}
-        style={[styles.imageSwitchButton, imageMode === 'reference' && styles.imageSwitchActive]}
+        accessibilityState={{ selected: activeImageMode === 'reference' }}
+        style={[styles.imageSwitchButton, activeImageMode === 'reference' && styles.imageSwitchActive]}
         onPress={() => setImageMode('reference')}
       >
         <Text style={styles.imageSwitchText}>Use as reference</Text>
@@ -1712,8 +1719,8 @@ export function RedesignPanel({
         testID="image-mode-add"
         accessibilityRole="button"
         accessibilityLabel="Add to component"
-        accessibilityState={{ selected: imageMode === 'add' }}
-        style={[styles.imageSwitchButton, imageMode === 'add' && styles.imageSwitchActive]}
+        accessibilityState={{ selected: activeImageMode === 'add' }}
+        style={[styles.imageSwitchButton, activeImageMode === 'add' && styles.imageSwitchActive]}
         onPress={() => setImageMode('add')}
       >
         <Text style={styles.imageSwitchText}>Add to component</Text>

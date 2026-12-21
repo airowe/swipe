@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import {
   base64Bytes,
+  canAddToComponent,
+  effectiveImageMode,
   fitWithin,
   inspirationLabel,
   MAX_REFERENCE_IMAGE_BYTES,
@@ -18,6 +20,32 @@ describe('inspirationLabel', () => {
     };
     expect(inspirationLabel(mobbin)).toBe('Inspiration: Airbnb (Mobbin)');
     expect(inspirationLabel(plain)).toBeNull();
+  });
+});
+
+describe('Mobbin images cannot be added to the component', () => {
+  const plain: ReferenceImage = { base64: 'aGVsbG8=', mimeType: 'image/png', width: 10, height: 20 };
+  const mobbin: ReferenceImage = {
+    ...plain,
+    inspiration: { appName: 'Airbnb', mobbinUrl: 'https://mobbin.com/screens/screen-1' },
+  };
+
+  it.each([
+    ['a plain image', true, plain],
+    ['a Mobbin inspiration', false, mobbin],
+    ['no image', false, null],
+  ] as const)('canAddToComponent for %s is %p', (_label, expected, image) => {
+    expect(canAddToComponent(image)).toBe(expected);
+  });
+
+  it.each([
+    ['add', 'a plain image', 'add', plain],
+    ['reference', 'a plain image', 'reference', plain],
+    ['add', 'a Mobbin inspiration', 'reference', mobbin],
+    ['reference', 'a Mobbin inspiration', 'reference', mobbin],
+    ['add', 'no image', 'reference', null],
+  ] as const)('effectiveImageMode %p with %s resolves to %p', (mode, _label, expected, image) => {
+    expect(effectiveImageMode(mode, image)).toBe(expected);
   });
 });
 
