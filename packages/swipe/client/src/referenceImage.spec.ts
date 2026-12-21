@@ -1,5 +1,25 @@
 import { describe, expect, it } from 'bun:test';
-import { base64Bytes, fitWithin, MAX_REFERENCE_IMAGE_BYTES, MAX_REFERENCE_IMAGE_DIMENSION } from './referenceImage';
+import {
+  base64Bytes,
+  fitWithin,
+  inspirationLabel,
+  MAX_REFERENCE_IMAGE_BYTES,
+  MAX_REFERENCE_IMAGE_DIMENSION,
+  type ReferenceImage,
+} from './referenceImage';
+
+describe('inspirationLabel', () => {
+  const plain: ReferenceImage = { base64: 'aGVsbG8=', mimeType: 'image/png', width: 10, height: 20 };
+
+  it('labels a Mobbin inspiration and returns null for a plain image', () => {
+    const mobbin: ReferenceImage = {
+      ...plain,
+      inspiration: { appName: 'Airbnb', mobbinUrl: 'https://mobbin.com/screens/screen-1' },
+    };
+    expect(inspirationLabel(mobbin)).toBe('Inspiration: Airbnb (Mobbin)');
+    expect(inspirationLabel(plain)).toBeNull();
+  });
+});
 
 describe('fitWithin', () => {
   it('keeps small images unchanged', () => {
