@@ -234,3 +234,51 @@ describe('validateGeneratedFiles', () => {
     });
   });
 });
+
+describe('validateGeneratedFiles defaultExportFiles', () => {
+  const ROUTE = 'app/index.tsx';
+  const SECOND_ROUTE = 'app/stats.tsx';
+
+  function routes(source: string, defaultExportFiles: readonly string[] = [ROUTE]) {
+    return validateGeneratedFiles({
+      files: [{ relativeFile: ROUTE, source }],
+      mainFile: ROUTE,
+      allowedImports: [],
+      installedPackages: [],
+      defaultExportFiles,
+    });
+  }
+
+  it.each([
+    ['a default-exported function', "import { Text } from 'react-native';\nexport default function Home() { return <Text>Hi</Text>; }"],
+    ['a default-exported arrow', "import { Text } from 'react-native';\nexport default () => <Text>Hi</Text>;"],
+    [
+      'a local arrow exported as default',
+      "import { Text } from 'react-native';\nconst Home = () => <Text>Hi</Text>;\nexport default Home;",
+    ],
+    [
+      'a default export specifier',
+      "import { Text } from 'react-native';\nfunction Home() { return <Text>Hi</Text>; }\nexport { Home as default };",
+    ],
+  ])('accepts %s', (_label, source) => {
+    expect(routes(source).ok).toBe(true);
+  });
+
+  it.each([
+    ['only a named export', "import { Text } from 'react-native';\nexport function Home() { return <Text>Hi</Text>; }"],
+    ['a default-exported object', 'export default { title: "Home" };'],
+    ['a default-exported JSX element', "import { Text } from 'react-native';\nexport default <Text>Hi</Text>;"],
+  ])('rejects %s, naming the file', (_label, source) => {
+    expect(reasonOf(routes(source))).toBe(`${ROUTE}: must default-export a component`);
+  });
+
+  it('requires every listed file to be in the candidate', () => {
+    const source = "import { Text } from 'react-native';\nexport default function Home() { return <Text>Hi</Text>; }";
+    expect(reasonOf(routes(source, [ROUTE, SECOND_ROUTE]))).toBe(`${SECOND_ROUTE}: must default-export a component`);
+  });
+
+  it('does not check files that are not listed', () => {
+    const source = "import { Text } from 'react-native';\nexport function Home() { return <Text>Hi</Text>; }";
+    expect(routes(source, []).ok).toBe(true);
+  });
+});

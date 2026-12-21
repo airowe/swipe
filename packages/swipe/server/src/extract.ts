@@ -331,7 +331,7 @@ function isComponentExport(
   return !isNonComponentExpression(node);
 }
 
-function defaultExportIsComponent(program: t.Program): boolean {
+export function defaultExportIsComponent(program: t.Program): boolean {
   const bindings = topLevelBindings(program);
   for (const statement of program.body) {
     if (statement.type === 'ExportDefaultDeclaration') {
