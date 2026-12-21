@@ -65,7 +65,7 @@ it('stores tokens with 0600 file mode and 0700 folder mode, and clears them', ()
 });
 it('derives the RFC 7636 S256 challenge', () => {
   expect(createPkcePair('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk').challenge)
-    .toBe('E9Melhoa2OwvFrEMTJguojpYqzs7dL1qGQz0Zlz1wI');
+    .toBe('E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM');
 });
 it('discovers protected-resource metadata then authorization-server metadata', async () => {
   // fake fetch: /.well-known/oauth-protected-resource/mcp -> { authorization_servers: ['https://auth.mobbin.test'] }
@@ -586,7 +586,7 @@ In all three docs:
 
 - [ ] **Step 2: Add changelog entry**
 
-Check `https://registry.npmjs.org/expo-swipe` and `packages/swipe/package.json`; follow `RELEASING.md`: add the feature under `[Unreleased]` if the manifest version is already published, otherwise under the current unpublished version entry. Describe the feature and the off-by-default flag without stating publish state.
+Check `https://registry.npmjs.org/expo-swipe` and `packages/swipe/package.json`; follow `RELEASING.md`: add the feature under `[Unreleased]` if the manifest version is already on the registry, otherwise under the current manifest version's entry. Describe the feature and the off-by-default flag without claiming whether it is on the registry.
 
 - [ ] **Step 3: Run gates and commit**
 
