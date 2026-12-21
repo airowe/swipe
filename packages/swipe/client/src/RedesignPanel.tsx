@@ -36,6 +36,8 @@ import { Icon, type IconName } from './Icon';
 import { IMAGE_FOCUS_OPTIONS, withImageFocus, type ImageFocus } from './imageFocus';
 import { INPUT_MODES, modeAfterTranscription, type InputMode } from './inputModes';
 import { fetchLinkScreenshot, linkHost, parseLinkMessage } from './linkClient';
+import { fetchMobbinImage, searchMobbin, type MobbinPlatform, type MobbinSearchScreen } from './mobbinClient';
+import { MobbinSearch } from './MobbinSearch';
 import type { OnDeviceAssistant } from './onDevice';
 import { OpacitySlider } from './OpacitySlider';
 import {
@@ -78,11 +80,12 @@ import {
   fetchPoolStatus,
   fetchSwipeToken,
   keepVersion,
+  referencePayload,
   streamRedesign,
   type PoolStatus,
   type VersionPayload,
 } from './redesignClient';
-import type { ReferenceImage } from './referenceImage';
+import { inspirationLabel, type ReferenceImage } from './referenceImage';
 import { getLastProps, resetComponent, swapComponent } from './registry';
 import { DEFAULT_SERVER_URL } from './serverUrl';
 import type { SwipeImpl, SwipeMeta } from './types';
@@ -479,9 +482,8 @@ export function RedesignPanel({
         ...(baseSource !== undefined ? { baseSource } : {}),
         ...(history.length > 0 ? { history } : {}),
         ...(versions.length > 0 ? { versions } : {}),
-        ...(image ? { image: { base64: image.base64, mimeType: image.mimeType } } : {}),
+        ...referencePayload(image),
         ...(addImage ? { addImage: true } : {}),
-        ...(image?.notes ? { referenceNotes: image.notes } : {}),
       })) {
         if (runIdRef.current !== runId) return;
         if (event.type === 'plan') {
@@ -633,6 +635,40 @@ export function RedesignPanel({
     setImageFocus(null);
     setImageMode('reference');
   }, []);
+
+  const searchInspiration = useCallback(
+    async (query: string, platform: MobbinPlatform): Promise<MobbinSearchScreen[]> => {
+      try {
+        const token = await fetchSwipeToken(metroOrigin);
+        return await searchMobbin(serverUrl, { query, platform }, token ?? undefined);
+      } catch (error) {
+        throw new Error(errorMessage(error, serverUrl));
+      }
+    },
+    [metroOrigin, serverUrl],
+  );
+
+  const chooseInspiration = useCallback(
+    async (screen: MobbinSearchScreen) => {
+      let image: ReferenceImage;
+      try {
+        const token = await fetchSwipeToken(metroOrigin);
+        image = await fetchMobbinImage(serverUrl, screen.id, token ?? undefined);
+      } catch (error) {
+        throw new Error(errorMessage(error, serverUrl));
+      }
+      setAttached(image);
+      setImageMode('reference');
+      setImageFocus(null);
+      setOverlayVisible(true);
+      setOverlayOpacity(0.5);
+      onVersionShownRef.current();
+      setInputMode('Keyboard');
+      setStatusNotice(null);
+      addMessage('assistant', `Attached ${screen.appName} from Mobbin as the reference image.`);
+    },
+    [addMessage, metroOrigin, serverUrl],
+  );
 
   const matchThis = useCallback(() => {
     const image = attachedRef.current;
@@ -1277,6 +1313,10 @@ export function RedesignPanel({
   );
 
   const warming = pool !== null && !pool.ready;
+  const mobbinEnabled = pool?.mobbin === true;
+  useEffect(() => {
+    if (!mobbinEnabled && inputMode === 'Inspiration') setInputMode('Keyboard');
+  }, [inputMode, mobbinEnabled]);
   const busy = preview.status === 'streaming';
   const keeping = preview.status === 'keeping';
   const inputLocked = busy || keeping || kept || warming || linking || recording || transcribing;
@@ -1407,8 +1447,15 @@ export function RedesignPanel({
     </>
   );
 
+  const attribution = attached ? inspirationLabel(attached) : null;
+
   const attachedPreview = attached && imageMode === 'reference' ? (
     <View style={styles.attachedBlock} testID="attached-preview">
+      {attribution ? (
+        <Text testID="inspiration-attribution" style={styles.modeHint}>
+          {attribution}
+        </Text>
+      ) : null}
       {focusNeeded ? (
         <View style={styles.focusBlock} testID="image-focus">
           <View style={styles.row}>
@@ -1571,13 +1618,15 @@ export function RedesignPanel({
     </View>
   );
 
-  const inputMeta: Array<{ mode: InputMode; icon: IconName; label: string; testID: string }> = [
+  const allInputs: Array<{ mode: InputMode; icon: IconName; label: string; testID: string }> = [
     { mode: 'Keyboard', icon: 'keyboard', label: 'Keyboard input', testID: 'mode-keyboard' },
     { mode: 'Microphone', icon: 'mic', label: 'Microphone input', testID: 'mode-microphone' },
     { mode: 'Photo', icon: 'photo', label: 'Photo input', testID: 'mode-photo' },
     { mode: 'Camera', icon: 'camera', label: 'Camera input', testID: 'mode-camera' },
     { mode: 'Link', icon: 'link', label: 'Link input', testID: 'mode-link' },
+    { mode: 'Inspiration', icon: 'sparkles', label: 'Mobbin inspiration', testID: 'mode-inspiration' },
   ];
+  const inputMeta = allInputs.filter(({ mode }) => mode !== 'Inspiration' || mobbinEnabled);
 
   const pickInput = (mode: InputMode) => {
     setInputMode(mode);
@@ -1643,6 +1692,8 @@ export function RedesignPanel({
           </Text>
         ) : null}
       </View>
+    ) : inputMode === 'Inspiration' && mobbinEnabled ? (
+      <MobbinSearch onSearch={searchInspiration} onChoose={chooseInspiration} />
     ) : null;
 
   const imageModeSwitch = attached ? (

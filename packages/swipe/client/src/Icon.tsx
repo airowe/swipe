@@ -14,6 +14,7 @@ export type IconName =
   | 'photo'
   | 'camera'
   | 'link'
+  | 'sparkles'
   | 'send'
   | 'fill'
   | 'text'
@@ -154,6 +155,17 @@ function Glyph({ name, color }: { name: IconName; color: string }) {
         <>
           <View style={box({ left: 2, top: 9.5, width: 12, height: 7, borderWidth: 2, borderColor: color, borderRadius: 3.5, transform: [{ rotate: '-45deg' }] })} />
           <View style={box({ left: 10, top: 7.5, width: 12, height: 7, borderWidth: 2, borderColor: color, borderRadius: 3.5, transform: [{ rotate: '-45deg' }] })} />
+        </>
+      );
+    case 'sparkles':
+      return (
+        <>
+          <View style={box({ left: 8.75, top: 4, width: 2.5, height: 16, borderRadius: 1.25, backgroundColor: color })} />
+          <View style={box({ left: 2, top: 10.75, width: 16, height: 2.5, borderRadius: 1.25, backgroundColor: color })} />
+          <View style={box({ left: 7, top: 9, width: 6, height: 6, borderRadius: 1, backgroundColor: color, transform: [{ rotate: '45deg' }] })} />
+          <View style={box({ left: 18, top: 2, width: 1.8, height: 6, borderRadius: 0.9, backgroundColor: color })} />
+          <View style={box({ left: 15.9, top: 4.1, width: 6, height: 1.8, borderRadius: 0.9, backgroundColor: color })} />
+          <View style={box({ left: 17, top: 17, width: 3.5, height: 3.5, borderRadius: 0.8, backgroundColor: color, transform: [{ rotate: '45deg' }] })} />
         </>
       );
     case 'send':
