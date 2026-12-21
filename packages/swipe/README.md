@@ -196,6 +196,10 @@ Search Mobbin's library of real app screens from the Ask composer and attach one
 
 The prompts tell the model to use the screen only for layout, hierarchy and interaction patterns, not to copy its branding, copy, logos or exact visuals. Swipe uses Mobbin's Standard Search only (0 AI credits). Mobbin allows 60 requests per 60 seconds per user (a 429 comes back with Mobbin's `Retry-After`), and its high-resolution image URLs expire after 30 days. Search text goes to Mobbin and its AI query-interpretation providers; see [Mobbin's privacy and data page](https://docs.mobbin.com/mcp/privacy-and-data). Not yet verified with a live Mobbin account on a simulator or phone.
 
+## Add a component and New screen
+
+**Add component** (Scope → **Add component**, with a component selected) asks for a name and a description, generates four self-contained components (one named export, no props, imports limited to `react`, `react-native`, the parent file's imports and the design-token module) and previews each one live as the last child of the selected component's root JSX element. Swipe makes the parent edit itself. **Keep** writes the new file (by default `src/components/<Name>.tsx` or `components/<Name>.tsx`, never under `app/`) and the parent together, with rollback, and answers `409` without writing if either changed. **New screen** (Scope → **Whole app** → **New screen**) works in Expo Router apps only (`app/_layout.tsx` or `src/app/_layout.tsx`): it asks for a route slug and a description, previews four self-contained screens full-screen inside Swipe, and **Keep** writes one new route file, `app/<route>.tsx` or `src/app/<route>.tsx`. Other apps get a clear message and no file is written. **Discard** writes nothing in either flow. Both flows are covered by unit and route tests and have not yet been checked on a simulator or phone. See the [full guide](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md#add-a-component).
+
 ## Optional props
 
 | Prop | What it enables |

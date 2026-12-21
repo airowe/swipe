@@ -405,6 +405,36 @@ The plan and version prompts name the app and its Mobbin link as data and tell t
 
 Not yet verified on a simulator or phone with a live Mobbin account. The steps above describe the implementation; the login, search, image download, routes and error messages are covered by unit and route tests with stubbed Mobbin responses. Please open an issue if a step fails.
 
+## Add a component
+
+With a component selected, Swipe can generate a new component and place it inside the selected one.
+
+1. Select the component, open **Scope** in the pill and tap **Add component**.
+2. Enter a name for the new component (a capitalized name with letters and digits, like `PromoBanner`) and describe it. The panel shows the file it will write: `src/components/<Name>.tsx` when the selected component lives under `src/` (the server also uses `src/` when your project has a `src` folder), otherwise `components/<Name>.tsx` at the project root. Swipe never picks a path under `app/` for you, because Expo Router treats every file there as a route. Type a different path in the optional file field to override it; the file name must still be `<Name>.tsx`.
+3. Tap **Send**. Four versions come back and appear live inside the selected component. Swipe adds `<Name />` as the last child of the selected component's root JSX element and the matching import at the top of its file. Swipe makes this edit itself; the model only writes the new component.
+4. Swipe through the versions with the arrows, then tap **Keep** or **Discard**.
+
+**What the new component may do.** It is self-contained: one named export with that name and no props. It may import only `react`, `react-native`, the modules the selected component's file already imports (by package name, or a relative path when the new file sits in the same folder as the parent), and the app's design-token module. A version that breaks any of these is dropped before it is shown.
+
+**What the selected component must look like.** It is exported from its file and has a single `return` of JSX (an element or a fragment). A component with several returns, a conditional root (`cond ? <A /> : <B />`) or a root that is not JSX is refused with a message, and its file is not touched.
+
+**Keep and Discard.** **Discard** writes nothing. **Keep** writes the new component file and the edited parent file together, and returns one `git diff` for both. It answers `409` and writes neither file if the parent file changed since the versions were made or the new file appeared in the meantime. If writing the parent fails after the new file was written, the new file is removed and the parent is left as it was. In [pull request mode](#pull-request-mode-hand-off) both files go into the same commit.
+
+## New screen (Expo Router)
+
+In an Expo Router app, Swipe can generate a new route screen.
+
+1. Open **Scope** in the pill, tap **Whole app**, then **New screen**.
+2. Enter a route slug (lowercase letters, digits and dashes, like `promo`; the default is `new-screen`) and describe the screen, then tap **Send**.
+3. Four screens come back. The chosen one is shown full-screen inside Swipe's own overlay, with a fixed strip at the bottom: arrows to move between versions, **Keep** and **Discard**.
+4. **Keep** writes `app/<route>.tsx` (or `src/app/<route>.tsx` when your router lives in `src/app`), and shows the route path (`/<route>`) and the diff. Open that path in the app to see the new screen. **Discard** writes nothing.
+
+**What Swipe expects.** The app has `app/_layout.tsx` or `src/app/_layout.tsx`. Each screen is one self-contained file that exports a default component with no props, and imports only `react`, `react-native` and the packages your root layout already imports. The preview uses the modules your root layout has loaded, so a screen that imports anything else is dropped before it is shown.
+
+**Conflicts and limits.** If the route file already exists, Send is refused with a message; if it appears between generation and **Keep**, Keep answers `409` and writes nothing. React Navigation and other apps without Expo Router get a clear message from the server and no file is written; they are not supported in this version. Swipe does not add the new route to your tabs or menus, so open it by its path.
+
+Add a component and New screen are covered by unit and route tests with fake Nexus replies. They have not yet been checked on a simulator or a phone. Please open an issue if a step fails.
+
 ## What Swipe expects from your code
 
 - **Components are exported** from files inside your project root. Swipe selects the nearest exported component around the view you tapped.
@@ -412,7 +442,7 @@ Not yet verified on a simulator or phone with a live Mobbin account. The steps a
 - **Versions reuse your imports.** A generated version may only import modules the file already imports, plus `react` and `react-native`. It must keep the same hooks in the same order, which is how your screen state survives while you swipe.
 - **Versions keep the file's exports.** A generated version keeps the original export kind and name of the component (`export default` or named), keeps every other export of the file (types, constants, helper components) with the same name and kind, and must parse as a whole file. A reply that breaks any of these is dropped before it is offered.
 - **Direct style controls work on literals.** Colour, size and spacing controls edit literal values in `StyleSheet.create`. Values that come from tokens (for example `colors.brand`) are changed through Nexus on Keep.
-- **App-wide Theme** looks for a source file named like `theme`, `colors` or `palette` that exports colour literals. **Navigation** looks for a root layout named `_layout`, `RootLayout` or `App`.
+- **App-wide Theme** looks for a source file named like `theme`, `colors` or `palette` that exports colour literals. **Navigation** looks for a root layout named `_layout`, `RootLayout` or `App`. **New screen** needs an Expo Router root layout at `app/_layout.tsx` or `src/app/_layout.tsx`.
 
 ## Before you ship
 
