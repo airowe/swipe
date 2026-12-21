@@ -240,6 +240,7 @@ describe('exchangeMobbinCode', () => {
     expect(form.get('redirect_uri')).toBe(REDIRECT_URI);
     expect(form.get('client_id')).toBe(CLIENT_ID);
     expect(form.get('code_verifier')).toBe('verifier-xyz');
+    expect(form.get('resource')).toBe(MOBBIN_MCP_URL);
   });
 
   it('rejects without echoing the request when the token endpoint fails', async () => {
@@ -285,6 +286,7 @@ describe('refreshMobbinTokens', () => {
     expect(form.get('grant_type')).toBe('refresh_token');
     expect(form.get('refresh_token')).toBe(TOKENS.refreshToken);
     expect(form.get('client_id')).toBe(CLIENT_ID);
+    expect(form.get('resource')).toBe(MOBBIN_MCP_URL);
   });
 
   it('uses a rotated refresh token when the response includes one', async () => {
@@ -354,6 +356,7 @@ describe('loginMobbin', () => {
     expect(params.get('code_challenge_method')).toBe('S256');
     expect(params.get('redirect_uri')).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
     expect(params.get('state')).toMatch(/^[A-Za-z0-9_-]{20,}$/);
+    expect(params.get('resource')).toBe(MOBBIN_MCP_URL);
 
     const tokenCall = calls.find((call) => call.url === METADATA.tokenEndpoint);
     const form = new URLSearchParams(tokenCall?.body ?? '');
