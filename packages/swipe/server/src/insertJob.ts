@@ -8,6 +8,7 @@ import { parseCandidateFiles } from './candidateFiles';
 import { describeModuleExports, findComponentNode, parseProgram } from './extract';
 import { validateGeneratedFiles } from './generateValidation';
 import { insertComponentIntoParent, relativeImportPath } from './insertComponent';
+import { createJobRunner, runDirections, type Candidate, type JobSnapshot, type VersionJob } from './jobRunner';
 import type { NexusImage } from './nexus';
 import { buildInsertPrompt, DIRECTIONS, type PromptInspiration } from './prompt';
 import type { AddedComponent, AskFn, VersionEvent } from './redesign';
@@ -30,25 +31,9 @@ export type InsertJobRequest = InsertRequest & { componentFile: string };
 
 export type InsertVersionEvent = VersionEvent & { added: AddedComponent };
 
-export type InsertJobSnapshot = {
-  versions: InsertVersionEvent[];
-  dropped: number;
-  done: boolean;
-  plan: null;
-  question: null;
-};
+export type InsertJobSnapshot = JobSnapshot<InsertVersionEvent>;
 
-export type InsertJob = {
-  snapshot: () => InsertJobSnapshot;
-  waitForVersions: (since: number, timeoutMs: number) => Promise<InsertJobSnapshot>;
-  finished: Promise<void>;
-};
-
-type Waiter = {
-  since: number;
-  resolve: (snapshot: InsertJobSnapshot) => void;
-  timer: ReturnType<typeof setTimeout>;
-};
+export type InsertJob = VersionJob<InsertVersionEvent>;
 
 type InsertCandidate =
   | { ok: true; parentSource: string; parentCode: string; added: AddedComponent }
@@ -185,76 +170,38 @@ export function startInsertJob(input: {
     tokenImportPath: input.tokens?.importPath,
   });
   const tokenLines = input.tokens ? tokenPromptLines(input.tokens) : undefined;
-  const versions: InsertVersionEvent[] = [];
-  const waiters = new Set<Waiter>();
-  let dropped = 0;
-  let done = false;
-  let remaining = directions.length;
-  let resolveFinished!: () => void;
-  const finished = new Promise<void>((resolve) => {
-    resolveFinished = resolve;
-  });
-
-  const snapshot = (): InsertJobSnapshot => ({ versions: [...versions], dropped, done, plan: null, question: null });
-
-  const notify = () => {
-    for (const waiter of waiters) {
-      if (versions.length > waiter.since || done) {
-        waiters.delete(waiter);
-        clearTimeout(waiter.timer);
-        waiter.resolve(snapshot());
-      }
-    }
-  };
-
-  const drop = (reason: string, direction: string) => {
-    dropped += 1;
-    input.onDrop?.(reason, direction);
-  };
-
-  const settleOne = () => {
-    remaining -= 1;
-    if (remaining === 0) {
-      done = true;
-      resolveFinished();
-    }
-    notify();
-  };
-
-  if (directions.length === 0) {
-    done = true;
-    resolveFinished();
-  }
-
-  for (const direction of directions) {
-    const prompt = buildInsertPrompt({
-      parentName: request.name,
-      parentSource: input.parentSource,
-      componentName: request.componentName,
-      componentFile: request.componentFile,
-      complaint: request.complaint,
-      allowedImports: componentImports,
-      direction,
-      ...(tokenLines ? { tokenLines } : {}),
-      ...(request.referenceNotes ? { referenceNotes: request.referenceNotes } : {}),
-      ...(request.inspiration ? { inspiration: request.inspiration } : {}),
-    });
-    input
-      .ask(prompt, direction, request.image)
-      .then((reply) => {
-        const candidate = buildInsertCandidate({
-          reply,
+  const runner = createJobRunner<InsertVersionEvent>(directions.length);
+  runDirections(runner, {
+    directions,
+    ask: (direction) =>
+      input.ask(
+        buildInsertPrompt({
+          parentName: request.name,
           parentSource: input.parentSource,
-          request,
-          componentImports,
-          ...(input.tokens ? { tokens: input.tokens } : {}),
-        });
-        if (!candidate.ok) {
-          drop(candidate.reason, direction);
-          return;
-        }
-        versions.push({
-          index: versions.length,
+          componentName: request.componentName,
+          componentFile: request.componentFile,
+          complaint: request.complaint,
+          allowedImports: componentImports,
+          direction,
+          ...(tokenLines ? { tokenLines } : {}),
+          ...(request.referenceNotes ? { referenceNotes: request.referenceNotes } : {}),
+          ...(request.inspiration ? { inspiration: request.inspiration } : {}),
+        }),
+        direction,
+        request.image,
+      ),
+    accept: (reply, direction): Candidate<InsertVersionEvent> => {
+      const candidate = buildInsertCandidate({
+        reply,
+        parentSource: input.parentSource,
+        request,
+        componentImports,
+        ...(input.tokens ? { tokens: input.tokens } : {}),
+      });
+      if (!candidate.ok) return candidate;
+      return {
+        ok: true,
+        version: {
           code: candidate.parentCode,
           source: candidate.parentSource,
           signature: request.signature,
@@ -262,32 +209,12 @@ export function startInsertJob(input: {
           direction,
           added: candidate.added,
           ...(input.tokens ? { tokenModule: { source: input.tokens.importPath, module: input.tokens.module } } : {}),
-        });
-      })
-      .catch((error: unknown) => {
-        drop(`ask failed: ${(error as Error)?.message ?? String(error)}`, direction);
-      })
-      .finally(settleOne);
-  }
-
-  return {
-    snapshot,
-    finished,
-    waitForVersions(since, timeoutMs) {
-      if (versions.length > since || done) return Promise.resolve(snapshot());
-      return new Promise<InsertJobSnapshot>((resolve) => {
-        const waiter: Waiter = {
-          since,
-          resolve,
-          timer: setTimeout(() => {
-            waiters.delete(waiter);
-            resolve(snapshot());
-          }, timeoutMs),
-        };
-        waiters.add(waiter);
-      });
+        },
+      };
     },
-  };
+    ...(input.onDrop ? { onDrop: input.onDrop } : {}),
+  });
+  return runner.job;
 }
 
 export type InsertKeepFs = AtomicWriteFs & {

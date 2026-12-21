@@ -7,6 +7,7 @@ import {
   exportsComponent,
   parseProgram,
 } from './extract';
+import { createJobRunner, runDirections, type Candidate, type JobSnapshot, type VersionJob } from './jobRunner';
 import type { AskFn } from './redesign';
 import type { CandidateFileBase } from '../../shared/app';
 
@@ -30,25 +31,9 @@ export type AppVersionEvent = {
   files: CandidateFileBase[];
 };
 
-export type AppJobSnapshot = {
-  versions: AppVersionEvent[];
-  dropped: number;
-  done: boolean;
-  plan: null;
-  question: null;
-};
+export type AppJobSnapshot = JobSnapshot<AppVersionEvent>;
 
-export type AppJob = {
-  snapshot: () => AppJobSnapshot;
-  waitForVersions: (since: number, timeoutMs: number) => Promise<AppJobSnapshot>;
-  finished: Promise<void>;
-};
-
-type Waiter = {
-  since: number;
-  resolve: (snapshot: AppJobSnapshot) => void;
-  timer: ReturnType<typeof setTimeout>;
-};
+export type AppJob = VersionJob<AppVersionEvent>;
 
 function unwrapExpression(node: t.Node | null | undefined): t.Node | null {
   if (!node) return null;
@@ -424,84 +409,25 @@ export function startAppJob(input: {
   buildPrompt: (direction: string) => string;
   validate: (reply: string) => Promise<CandidateValidation>;
 }): AppJob {
-  const versions: AppVersionEvent[] = [];
-  const waiters = new Set<Waiter>();
-  let dropped = 0;
-  let done = false;
-  let remaining = input.directions.length;
-  let resolveFinished!: () => void;
-  const finished = new Promise<void>((resolve) => {
-    resolveFinished = resolve;
-  });
-
-  const snapshot = (): AppJobSnapshot => ({
-    versions: [...versions],
-    dropped,
-    done,
-    plan: null,
-    question: null,
-  });
-
-  const notify = () => {
-    for (const waiter of waiters) {
-      if (versions.length > waiter.since || done) {
-        waiters.delete(waiter);
-        clearTimeout(waiter.timer);
-        waiter.resolve(snapshot());
-      }
-    }
-  };
-
-  const settleOne = () => {
-    remaining -= 1;
-    if (remaining === 0) {
-      done = true;
-      resolveFinished();
-    }
-    notify();
-  };
-
-  for (const direction of input.directions) {
-    input
-      .ask(input.buildPrompt(direction), direction)
-      .then(async (reply) => {
-        const result = await input.validate(reply);
-        if (!result.ok) {
-          dropped += 1;
-          return;
-        }
-        versions.push({
-          index: versions.length,
+  const runner = createJobRunner<AppVersionEvent>(input.directions.length);
+  runDirections(runner, {
+    directions: input.directions,
+    ask: (direction) => input.ask(input.buildPrompt(direction), direction),
+    accept: async (reply, direction): Promise<Candidate<AppVersionEvent>> => {
+      const result = await input.validate(reply);
+      if (!result.ok) return result;
+      return {
+        ok: true,
+        version: {
           code: result.code,
           source: result.source,
           signature: '',
           name: input.name,
           direction,
           files: result.files,
-        });
-      })
-      .catch(() => {
-        dropped += 1;
-      })
-      .finally(settleOne);
-  }
-
-  return {
-    snapshot,
-    finished,
-    waitForVersions(since, timeoutMs) {
-      if (versions.length > since || done) return Promise.resolve(snapshot());
-      return new Promise<AppJobSnapshot>((resolve) => {
-        const waiter: Waiter = {
-          since,
-          resolve,
-          timer: setTimeout(() => {
-            waiters.delete(waiter);
-            resolve(snapshot());
-          }, timeoutMs),
-        };
-        waiters.add(waiter);
-      });
+        },
+      };
     },
-  };
+  });
+  return runner.job;
 }
