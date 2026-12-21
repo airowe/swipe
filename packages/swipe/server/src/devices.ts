@@ -36,6 +36,7 @@ export type DeviceStore = {
   revokeAll: () => number;
   list: () => PublicDevice[];
   expiresAt: () => number | null;
+  onSecretRevoked: (listener: (secret: string) => void) => () => void;
 };
 
 function digest(value: string): Buffer {
@@ -79,13 +80,26 @@ export function createDeviceStore(options: {
     expiresAt: number;
   } | null = null;
   const devices: StoredDevice[] = [];
+  const revocationListeners = new Set<(secret: string) => void>();
   let nextId = 1;
+
+  const notifyRevoked = (secrets: Iterable<string>) => {
+    for (const secret of secrets) {
+      for (const listener of [...revocationListeners]) listener(secret);
+    }
+  };
 
   const prune = () => {
     const current = now();
-    if (activeLink && current > activeLink.expiresAt) activeLink = null;
+    if (activeLink && current > activeLink.expiresAt) {
+      notifyRevoked([activeLink.metroSecret]);
+      activeLink = null;
+    }
     for (let index = devices.length - 1; index >= 0; index -= 1) {
-      if (current > devices[index].expiresAt) devices.splice(index, 1);
+      if (current > devices[index].expiresAt) {
+        notifyRevoked([devices[index].metroSecret]);
+        devices.splice(index, 1);
+      }
     }
   };
 
@@ -104,6 +118,7 @@ export function createDeviceStore(options: {
   return {
     createLink() {
       prune();
+      if (activeLink) notifyRevoked([activeLink.metroSecret]);
       const code = randomCode();
       const metroSecret = randomSecret();
       const expiresAt = now() + pairingTtlMs;
@@ -178,13 +193,19 @@ export function createDeviceStore(options: {
       const index = devices.findIndex((device) => device.id === id);
       if (index === -1) return null;
       const [removed] = devices.splice(index, 1);
+      notifyRevoked([removed.metroSecret]);
       return publicDevice(removed);
     },
     revokeAll() {
       prune();
       const count = devices.length;
+      const revoked = [
+        ...(activeLink ? [activeLink.metroSecret] : []),
+        ...devices.map((device) => device.metroSecret),
+      ];
       devices.length = 0;
       activeLink = null;
+      notifyRevoked(revoked);
       return count;
     },
     list() {
@@ -194,6 +215,12 @@ export function createDeviceStore(options: {
     expiresAt() {
       prune();
       return activeLink ? activeLink.expiresAt : null;
+    },
+    onSecretRevoked(listener) {
+      revocationListeners.add(listener);
+      return () => {
+        revocationListeners.delete(listener);
+      };
     },
   };
 }

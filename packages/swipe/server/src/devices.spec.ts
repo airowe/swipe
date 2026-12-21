@@ -106,6 +106,35 @@ describe('DeviceStore', () => {
     expect(store.list()).toEqual([]);
   });
 
+  it('notifies listeners when metro secrets stop being valid', () => {
+    const store = createDeviceStore({ now: () => 0 });
+    const revoked: string[] = [];
+    const unsubscribe = store.onSecretRevoked((secret) => revoked.push(secret));
+    const linkA = store.createLink();
+    const a = store.redeem(linkA.code)!;
+    const linkB = store.createLink();
+    const b = store.redeem(linkB.code)!;
+    const pending = store.createLink();
+
+    store.revoke(a.id);
+    expect(revoked).toEqual([a.metroSecret]);
+
+    const replacement = store.createLink();
+    expect(revoked).toEqual([a.metroSecret, pending.metroSecret]);
+
+    store.revokeAll();
+    expect(revoked).toEqual([
+      a.metroSecret,
+      pending.metroSecret,
+      replacement.metroSecret,
+      b.metroSecret,
+    ]);
+
+    unsubscribe();
+    store.revokeAll();
+    expect(revoked).toHaveLength(4);
+  });
+
   it('reports the active link expiry', () => {
     let now = 0;
     const store = createDeviceStore({ now: () => now, pairingTtlMs: 500 });

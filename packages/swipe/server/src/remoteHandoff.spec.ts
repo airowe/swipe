@@ -46,7 +46,10 @@ function fakeRunner(options: { failPort?: number; missing?: boolean } = {}) {
   return { runner, state };
 }
 
-function fakeProxyFactory(state: { proxies: Array<{ options: MetroProxyOptions; closed: boolean }> }) {
+function fakeProxyFactory(state: {
+  proxies: Array<{ options: MetroProxyOptions; closed: boolean }>;
+  closedSecrets?: string[];
+}) {
   return (options: MetroProxyOptions): MetroProxy => {
     const entry = { options, closed: false };
     state.proxies.push(entry);
@@ -58,6 +61,9 @@ function fakeProxyFactory(state: { proxies: Array<{ options: MetroProxyOptions; 
         return port;
       },
       port: () => port,
+      closeSecret: (secret) => {
+        state.closedSecrets?.push(secret);
+      },
       close: async () => {
         entry.closed = true;
       },
@@ -228,5 +234,39 @@ describe('startRemoteHandoff', () => {
     expect(logs.join('\n')).toContain('[swipe] Metro tunnel is off');
     await handoff.stop();
     expect(state.stops).toBe(2);
+  });
+
+  it('closes open Metro connections for secrets that are revoked', async () => {
+    let secretIndex = 0;
+    const devices = createDeviceStore({
+      now: () => 0,
+      randomCode: () => 'pairing-code',
+      randomSecret: () => `${'s'.repeat(31)}${secretIndex++}`,
+    });
+    const { runner } = fakeRunner();
+    const proxyState = {
+      proxies: [] as Array<{ options: MetroProxyOptions; closed: boolean }>,
+      closedSecrets: [] as string[],
+    };
+    const handoff = await startRemoteHandoff({
+      devices,
+      runner,
+      swipePort: 4318,
+      metroPort: 8081,
+      scheme: 'swipeshop',
+      probeMetro: async () => true,
+      createProxy: fakeProxyFactory(proxyState),
+      log: () => {},
+      timeoutMs: 500,
+    });
+    expect(handoff.mode).toBe('one-link');
+
+    const device = devices.redeem('pairing-code')!;
+    devices.revoke(device.id);
+    devices.createLink();
+    devices.revokeAll();
+
+    expect(proxyState.closedSecrets).toEqual([`${'s'.repeat(31)}0`, `${'s'.repeat(31)}1`]);
+    await handoff.stop();
   });
 });
