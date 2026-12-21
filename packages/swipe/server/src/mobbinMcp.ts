@@ -1,5 +1,8 @@
+import { withDeadline } from './deadline';
 import {
   MOBBIN_MCP_URL,
+  MOBBIN_REQUEST_TIMEOUT_MS,
+  MobbinOAuthError,
   defaultMobbinTokenPath,
   readMobbinTokens,
   refreshMobbinTokens,
@@ -17,6 +20,8 @@ const MAX_ERROR_TEXT_LENGTH = 500;
 const NOT_CONNECTED_MESSAGE = "Mobbin is not connected. Run 'npx expo-swipe mobbin login'.";
 const AUTH_MESSAGE = "Mobbin rejected the saved login. Run 'npx expo-swipe mobbin login' again.";
 const RATE_LIMITED_MESSAGE = 'Mobbin rate limit reached. Try again later.';
+const TIMEOUT_MESSAGE = 'Mobbin did not answer in time';
+const INTERRUPTED_MESSAGE = 'The connection to Mobbin broke before it finished answering';
 
 export type MobbinErrorCode = 'not-connected' | 'auth' | 'rate-limited' | 'failed';
 
@@ -41,6 +46,7 @@ export type MobbinToolCallerOptions = {
   fetchFn?: typeof fetch;
   now?: () => number;
   endpoint?: string;
+  timeoutMs?: number;
 };
 
 type JsonRpcMessage = Record<string, unknown>;
@@ -74,11 +80,18 @@ function sseMessages(text: string): string[] {
   return messages;
 }
 
+async function readBody(response: Response): Promise<string> {
+  try {
+    return await response.text();
+  } catch {
+    throw new MobbinError('failed', INTERRUPTED_MESSAGE);
+  }
+}
+
 // Returns the JSON-RPC response from a JSON or SSE body; SSE server
 // notifications and requests that precede it are skipped.
-export async function parseMcpResponse(response: Response): Promise<unknown> {
-  const contentType = (response.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase();
-  const text = await response.text();
+export function parseMcpBody(contentTypeHeader: string | null, text: string): unknown {
+  const contentType = (contentTypeHeader ?? '').split(';')[0]?.trim().toLowerCase();
   if (contentType === 'application/json') {
     const body = parseJson(text);
     const message = Array.isArray(body) ? body.find(isJsonRpcResponse) : body;
@@ -123,8 +136,18 @@ async function discardBody(response: Response): Promise<void> {
   } catch {}
 }
 
+// An HTTP answer whose body has already been read, so nothing after the
+// request's deadline can wait on the network.
+type McpReply = { status: number; ok: boolean; headers: Headers; text: string };
+
 // Session-expired is signalled with 404 on a request that carried a session id.
 class SessionExpired extends Error {}
+
+// A refused refresh needs a new login; a refresh that failed on the way does not.
+function refreshFailure(error: unknown): MobbinError {
+  if (error instanceof MobbinOAuthError && !error.rejected) return new MobbinError('failed', error.message);
+  return new MobbinError('auth', AUTH_MESSAGE);
+}
 
 export async function createMobbinToolCaller(
   options: MobbinToolCallerOptions = {},
@@ -133,6 +156,7 @@ export async function createMobbinToolCaller(
   const fetchFn = options.fetchFn ?? fetch;
   const now = options.now ?? Date.now;
   const endpoint = options.endpoint ?? MOBBIN_MCP_URL;
+  const timeoutMs = options.timeoutMs ?? MOBBIN_REQUEST_TIMEOUT_MS;
 
   let nextId = 1;
   let sessionId: string | null = null;
@@ -152,9 +176,9 @@ export async function createMobbinToolCaller(
     if (latest.accessToken !== stale.accessToken && now() < latest.expiresAt - REFRESH_SKEW_MS) return latest;
     let next: MobbinTokens;
     try {
-      next = await refreshMobbinTokens(latest, fetchFn, now);
-    } catch {
-      throw new MobbinError('auth', AUTH_MESSAGE);
+      next = await refreshMobbinTokens(latest, fetchFn, now, timeoutMs);
+    } catch (error) {
+      throw refreshFailure(error);
     }
     try {
       writeMobbinTokens(tokenPath, next);
@@ -178,52 +202,59 @@ export async function createMobbinToolCaller(
     return now() >= tokens.expiresAt - REFRESH_SKEW_MS ? refresh(tokens) : tokens;
   }
 
-  async function post(message: JsonRpcMessage, accessToken: string): Promise<Response> {
+  // One deadline covers the request and reading its body, so a stalled
+  // connection or an event stream that never ends cannot hold the session or
+  // any caller waiting on it.
+  function post(message: JsonRpcMessage, accessToken: string): Promise<McpReply> {
     const headers: Record<string, string> = {
       authorization: `Bearer ${accessToken}`,
       accept: ACCEPT,
       'content-type': 'application/json',
     };
     if (sessionId !== null) headers['mcp-session-id'] = sessionId;
-    try {
-      return await fetchFn(endpoint, { method: 'POST', headers, body: JSON.stringify(message) });
-    } catch {
-      throw new MobbinError('failed', 'Could not reach Mobbin');
-    }
+    return withDeadline(
+      timeoutMs,
+      async (signal) => {
+        let response: Response;
+        try {
+          response = await fetchFn(endpoint, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(message),
+            signal: signal as unknown as RequestInit['signal'],
+          });
+        } catch {
+          throw new MobbinError('failed', 'Could not reach Mobbin');
+        }
+        const { status, ok } = response;
+        if (!ok) await discardBody(response);
+        return { status, ok, headers: response.headers, text: ok ? await readBody(response) : '' };
+      },
+      () => new MobbinError('failed', TIMEOUT_MESSAGE),
+    );
   }
 
   // Sends one JSON-RPC message, refreshing the token once on 401, and maps HTTP failures.
-  async function send(message: JsonRpcMessage): Promise<Response> {
+  async function send(message: JsonRpcMessage): Promise<McpReply> {
     let tokens = await currentTokens();
     const sentSession = sessionId;
-    let response = await post(message, tokens.accessToken);
-    if (response.status === 401) {
-      await discardBody(response);
+    let reply = await post(message, tokens.accessToken);
+    if (reply.status === 401) {
       tokens = await refresh(tokens);
-      response = await post(message, tokens.accessToken);
-      if (response.status === 401) {
-        await discardBody(response);
-        throw new MobbinError('auth', AUTH_MESSAGE);
-      }
+      reply = await post(message, tokens.accessToken);
+      if (reply.status === 401) throw new MobbinError('auth', AUTH_MESSAGE);
     }
-    if (response.status === 429) {
-      await discardBody(response);
-      throw new MobbinError('rate-limited', RATE_LIMITED_MESSAGE, retryAfterSeconds(response.headers.get('retry-after')));
+    if (reply.status === 429) {
+      throw new MobbinError('rate-limited', RATE_LIMITED_MESSAGE, retryAfterSeconds(reply.headers.get('retry-after')));
     }
-    if (response.status === 404 && sentSession !== null) {
-      await discardBody(response);
-      throw new SessionExpired();
-    }
-    if (!response.ok) {
-      await discardBody(response);
-      throw new MobbinError('failed', `Mobbin request failed (HTTP ${response.status})`);
-    }
-    return response;
+    if (reply.status === 404 && sentSession !== null) throw new SessionExpired();
+    if (!reply.ok) throw new MobbinError('failed', `Mobbin request failed (HTTP ${reply.status})`);
+    return reply;
   }
 
   async function request(method: string, params: Record<string, unknown>): Promise<unknown> {
-    const response = await send({ jsonrpc: '2.0', id: nextId++, method, params });
-    const message = await parseMcpResponse(response);
+    const reply = await send({ jsonrpc: '2.0', id: nextId++, method, params });
+    const message = parseMcpBody(reply.headers.get('content-type'), reply.text);
     if (!isRecord(message)) throw new MobbinError('failed', 'Mobbin returned an invalid JSON-RPC response');
     if ('error' in message) throw new MobbinError('failed', rpcErrorMessage(message.error));
     return message.result;
@@ -231,17 +262,16 @@ export async function createMobbinToolCaller(
 
   async function initialize(): Promise<void> {
     sessionId = null;
-    const response = await send({
+    const reply = await send({
       jsonrpc: '2.0',
       id: nextId++,
       method: 'initialize',
       params: { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: CLIENT_INFO },
     });
-    const newSessionId = response.headers.get('mcp-session-id');
-    const message = await parseMcpResponse(response);
+    const message = parseMcpBody(reply.headers.get('content-type'), reply.text);
     if (isRecord(message) && 'error' in message) throw new MobbinError('failed', rpcErrorMessage(message.error));
-    sessionId = newSessionId;
-    await discardBody(await send({ jsonrpc: '2.0', method: 'notifications/initialized' }));
+    sessionId = reply.headers.get('mcp-session-id');
+    await send({ jsonrpc: '2.0', method: 'notifications/initialized' });
   }
 
   function ensureSession(): Promise<void> {

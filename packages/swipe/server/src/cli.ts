@@ -33,7 +33,7 @@ export const CLAUDE_MISSING_MESSAGE =
 
 export type MobbinCliDeps = {
   tokenPath: string;
-  login: (options?: { tokenPath?: string }) => Promise<MobbinTokens>;
+  login: (options: { tokenPath: string; onAuthorizeUrl: (url: string) => void }) => Promise<MobbinTokens>;
   readTokens: (path: string) => MobbinTokens | null;
   clearTokens: (path: string) => boolean;
 };
@@ -209,8 +209,13 @@ async function runMobbinSubcommand(
     runtime.stdout(deps.clearTokens(deps.tokenPath) ? 'Mobbin disconnected.' : 'Mobbin was not connected.');
     return 0;
   }
+  // The URL carries only the client id, state and PKCE challenge, never a secret.
+  const onAuthorizeUrl = (url: string) => {
+    runtime.stdout(`Opening Mobbin login in your browser. If it does not open, visit: ${url}`);
+    runtime.stdout('Waiting for the Mobbin login to finish in the browser (Ctrl+C to cancel).');
+  };
   try {
-    await deps.login({ tokenPath: deps.tokenPath });
+    await deps.login({ tokenPath: deps.tokenPath, onAuthorizeUrl });
   } catch (error) {
     if (error instanceof MobbinError) {
       runtime.stderr(error.message);

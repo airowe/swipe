@@ -43,6 +43,8 @@ export function MobbinSearch({ onSearch, onChoose }: MobbinSearchProps) {
     busyRef.current = true;
     setLoading(true);
     setError(null);
+    // Results from the last search must not stay pickable once a new one starts or fails.
+    setResults(null);
     try {
       setResults(await onSearch(trimmed, platform));
     } catch (caught) {

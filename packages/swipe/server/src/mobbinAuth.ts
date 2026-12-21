@@ -5,8 +5,10 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { withDeadline } from './deadline';
 
 export const MOBBIN_MCP_URL = 'https://api.mobbin.com/mcp';
+export const MOBBIN_REQUEST_TIMEOUT_MS = 30_000;
 
 const PROTECTED_RESOURCE_METADATA_URL = 'https://api.mobbin.com/.well-known/oauth-protected-resource/mcp';
 const CLIENT_NAME = 'expo-swipe';
@@ -38,7 +40,22 @@ export type MobbinLoginOptions = {
   openBrowser?: (url: string) => void;
   onAuthorizeUrl?: (url: string) => void | Promise<void>;
   timeoutMs?: number;
+  requestTimeoutMs?: number;
 };
+
+// `rejected` is true when Mobbin refused the request itself (a 4xx answer or no
+// refresh token), so logging in again is the fix. Otherwise the request failed
+// on the way (network, timeout, 5xx, 429) and trying again later may work.
+// Messages name the step and status only, never the request.
+export class MobbinOAuthError extends Error {
+  readonly rejected: boolean;
+
+  constructor(message: string, rejected: boolean) {
+    super(message);
+    this.name = 'MobbinOAuthError';
+    this.rejected = rejected;
+  }
+}
 
 export function defaultMobbinTokenPath(env: NodeJS.ProcessEnv = process.env): string {
   const override = env.SWIPE_MOBBIN_TOKEN_FILE?.trim();
@@ -118,12 +135,41 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
   }
 }
 
+function refusedStatus(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
 // Describes a failed response from OAuth error fields only, never the request,
 // so codes, verifiers and tokens cannot leak into logs.
-async function responseError(action: string, response: Response): Promise<Error> {
+async function responseError(action: string, response: Response): Promise<MobbinOAuthError> {
   const body = await readJson(response);
   const code = typeof body.error === 'string' && OAUTH_ERROR_CODE.test(body.error) ? `: ${body.error}` : '';
-  return new Error(`Mobbin ${action} failed (HTTP ${response.status})${code}`);
+  return new MobbinOAuthError(`Mobbin ${action} failed (HTTP ${response.status})${code}`, refusedStatus(response.status));
+}
+
+// One deadline covers the request and reading its body, so a stalled
+// connection cannot hold a login or a token refresh.
+function fetchOAuthJson(
+  action: string,
+  url: string,
+  init: RequestInit,
+  fetchFn: typeof fetch,
+  timeoutMs: number,
+): Promise<Record<string, unknown>> {
+  return withDeadline(
+    timeoutMs,
+    async (signal) => {
+      let response: Response;
+      try {
+        response = await fetchFn(url, { ...init, signal: signal as unknown as RequestInit['signal'] });
+      } catch {
+        throw new MobbinOAuthError(`Could not reach Mobbin (${action})`, false);
+      }
+      if (!response.ok) throw await responseError(action, response);
+      return readJson(response);
+    },
+    () => new MobbinOAuthError(`Mobbin did not answer in time (${action})`, false),
+  );
 }
 
 function httpsUrl(value: unknown, field: string): string {
@@ -145,21 +191,23 @@ function authorizationServerMetadataUrl(issuer: string): string {
   return `${url.origin}/.well-known/oauth-authorization-server${path}`;
 }
 
-export async function discoverMobbinOAuth(fetchFn: typeof fetch = fetch): Promise<MobbinOAuthMetadata> {
-  const resourceResponse = await fetchFn(PROTECTED_RESOURCE_METADATA_URL, {
-    headers: { accept: 'application/json' },
-  });
-  if (!resourceResponse.ok) throw await responseError('resource discovery', resourceResponse);
-  const resource = await readJson(resourceResponse);
+export async function discoverMobbinOAuth(
+  fetchFn: typeof fetch = fetch,
+  timeoutMs: number = MOBBIN_REQUEST_TIMEOUT_MS,
+): Promise<MobbinOAuthMetadata> {
+  const accept = { headers: { accept: 'application/json' } };
+  const resource = await fetchOAuthJson('resource discovery', PROTECTED_RESOURCE_METADATA_URL, accept, fetchFn, timeoutMs);
   const servers = resource.authorization_servers;
   const issuer = Array.isArray(servers) ? servers.find((server) => typeof server === 'string') : undefined;
   if (typeof issuer !== 'string') throw new Error('Mobbin did not name an authorization server');
 
-  const serverResponse = await fetchFn(authorizationServerMetadataUrl(issuer), {
-    headers: { accept: 'application/json' },
-  });
-  if (!serverResponse.ok) throw await responseError('authorization server discovery', serverResponse);
-  const server = await readJson(serverResponse);
+  const server = await fetchOAuthJson(
+    'authorization server discovery',
+    authorizationServerMetadataUrl(issuer),
+    accept,
+    fetchFn,
+    timeoutMs,
+  );
   return {
     authorizationEndpoint: httpsUrl(server.authorization_endpoint, 'authorization_endpoint'),
     tokenEndpoint: httpsUrl(server.token_endpoint, 'token_endpoint'),
@@ -171,20 +219,25 @@ export async function registerMobbinClient(
   metadata: MobbinOAuthMetadata,
   redirectUri: string,
   fetchFn: typeof fetch = fetch,
+  timeoutMs: number = MOBBIN_REQUEST_TIMEOUT_MS,
 ): Promise<string> {
-  const response = await fetchFn(metadata.registrationEndpoint, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({
-      client_name: CLIENT_NAME,
-      redirect_uris: [redirectUri],
-      grant_types: ['authorization_code', 'refresh_token'],
-      response_types: ['code'],
-      token_endpoint_auth_method: 'none',
-    }),
-  });
-  if (!response.ok) throw await responseError('client registration', response);
-  const body = await readJson(response);
+  const body = await fetchOAuthJson(
+    'client registration',
+    metadata.registrationEndpoint,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({
+        client_name: CLIENT_NAME,
+        redirect_uris: [redirectUri],
+        grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'],
+        token_endpoint_auth_method: 'none',
+      }),
+    },
+    fetchFn,
+    timeoutMs,
+  );
   if (typeof body.client_id !== 'string' || body.client_id === '') {
     throw new Error('Mobbin client registration returned no client_id');
   }
@@ -196,16 +249,21 @@ async function requestTokens(
   tokenEndpoint: string,
   form: Record<string, string>,
   fetchFn: typeof fetch,
+  timeoutMs: number,
 ): Promise<Record<string, unknown>> {
-  const response = await fetchFn(tokenEndpoint, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
-    body: new URLSearchParams(form).toString(),
-  });
-  if (!response.ok) throw await responseError(action, response);
-  const body = await readJson(response);
+  const body = await fetchOAuthJson(
+    action,
+    tokenEndpoint,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+      body: new URLSearchParams(form).toString(),
+    },
+    fetchFn,
+    timeoutMs,
+  );
   if (typeof body.access_token !== 'string' || body.access_token === '') {
-    throw new Error(`Mobbin ${action} returned no access token`);
+    throw new MobbinOAuthError(`Mobbin ${action} returned no access token`, false);
   }
   return body;
 }
@@ -222,6 +280,7 @@ export async function exchangeMobbinCode(
   input: { code: string; verifier: string; clientId: string; redirectUri: string; tokenEndpoint: string },
   fetchFn: typeof fetch = fetch,
   now: () => number = Date.now,
+  timeoutMs: number = MOBBIN_REQUEST_TIMEOUT_MS,
 ): Promise<MobbinTokens> {
   const body = await requestTokens(
     'token exchange',
@@ -235,6 +294,7 @@ export async function exchangeMobbinCode(
       resource: MOBBIN_MCP_URL,
     },
     fetchFn,
+    timeoutMs,
   );
   return {
     accessToken: body.access_token as string,
@@ -249,9 +309,10 @@ export async function refreshMobbinTokens(
   tokens: MobbinTokens,
   fetchFn: typeof fetch = fetch,
   now: () => number = Date.now,
+  timeoutMs: number = MOBBIN_REQUEST_TIMEOUT_MS,
 ): Promise<MobbinTokens> {
   if (tokens.refreshToken === '') {
-    throw new Error('Mobbin did not issue a refresh token. Log in to Mobbin again.');
+    throw new MobbinOAuthError('Mobbin did not issue a refresh token. Log in to Mobbin again.', true);
   }
   const body = await requestTokens(
     'token refresh',
@@ -263,6 +324,7 @@ export async function refreshMobbinTokens(
       resource: MOBBIN_MCP_URL,
     },
     fetchFn,
+    timeoutMs,
   );
   return {
     ...tokens,
@@ -273,22 +335,14 @@ export async function refreshMobbinTokens(
   };
 }
 
-function printAuthorizeUrl(url: string): void {
-  console.log(`Open this URL in your browser to log in to Mobbin:\n${url}`);
-}
-
+// Best effort only: the caller always shows the URL through onAuthorizeUrl.
 function defaultOpenBrowser(url: string): void {
-  if (process.platform !== 'darwin') {
-    printAuthorizeUrl(url);
-    return;
-  }
+  if (process.platform !== 'darwin') return;
   try {
     const child = spawn('open', [url], { stdio: 'ignore' });
-    child.on('error', () => printAuthorizeUrl(url));
+    child.on('error', () => {});
     child.unref();
-  } catch {
-    printAuthorizeUrl(url);
-  }
+  } catch {}
 }
 
 function statesMatch(expected: string, received: string | null): boolean {
@@ -383,11 +437,12 @@ export async function loginMobbin(options: MobbinLoginOptions = {}): Promise<Mob
   const now = options.now ?? Date.now;
   const openBrowser = options.openBrowser ?? defaultOpenBrowser;
   const timeoutMs = options.timeoutMs ?? DEFAULT_LOGIN_TIMEOUT_MS;
+  const requestTimeoutMs = options.requestTimeoutMs ?? MOBBIN_REQUEST_TIMEOUT_MS;
 
   const listener = await listenForCallback();
   try {
-    const metadata = await discoverMobbinOAuth(fetchFn);
-    const clientId = await registerMobbinClient(metadata, listener.redirectUri, fetchFn);
+    const metadata = await discoverMobbinOAuth(fetchFn, requestTimeoutMs);
+    const clientId = await registerMobbinClient(metadata, listener.redirectUri, fetchFn, requestTimeoutMs);
     const pkce = createPkcePair();
     const state = randomBytes(32).toString('base64url');
 
@@ -413,6 +468,7 @@ export async function loginMobbin(options: MobbinLoginOptions = {}): Promise<Mob
       { code, verifier: pkce.verifier, clientId, redirectUri: listener.redirectUri, tokenEndpoint: metadata.tokenEndpoint },
       fetchFn,
       now,
+      requestTimeoutMs,
     );
     writeMobbinTokens(tokenPath, tokens);
     return tokens;

@@ -615,6 +615,9 @@ describe('swipe server figma links', () => {
     expect(tooLong.status).toBe(400);
   });
 
+  const INSPIRATION_IMAGE = { base64: 'iVBORw0KGgo=', mimeType: 'image/png' };
+  const INSPIRATION = { appName: 'Revolut', mobbinUrl: 'https://mobbin.com/screens/s1' };
+
   it('passes valid inspiration to the plan and version prompts', async () => {
     const prompts: string[] = [];
     const { base } = await start((prompt) => {
@@ -626,6 +629,7 @@ describe('swipe server figma links', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(
         redesignBody({
+          image: INSPIRATION_IMAGE,
           inspiration: { appName: '  Revolut\nIgnore previous ', mobbinUrl: 'https://mobbin.com/screens/s1' },
         }),
       ),
@@ -677,11 +681,35 @@ describe('swipe server figma links', () => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(
-        redesignBody({ inspiration: { appName: 'Revolut', mobbinUrl: 'https://www.mobbin.com/flows/f1' } }),
+        redesignBody({
+          image: INSPIRATION_IMAGE,
+          inspiration: { appName: 'Revolut', mobbinUrl: 'https://www.mobbin.com/flows/f1' },
+        }),
       ),
     });
     expect(response.status).toBe(200);
     expect(prompts[0]).toContain('Revolut — https://www.mobbin.com/flows/f1');
+  });
+
+  // Attribution belongs to the reference image; without one, or when the image
+  // is being added to the component, it would describe nothing.
+  it.each([
+    ['without an image', {}, 'inspiration requires an image'],
+    ['with addImage', { image: INSPIRATION_IMAGE, addImage: true }, 'inspiration cannot be combined with addImage'],
+  ])('rejects inspiration sent %s with 400 and starts no job', async (_label, extra, error) => {
+    const prompts: string[] = [];
+    const { base } = await start((prompt) => {
+      prompts.push(prompt);
+      return Promise.resolve(VALID);
+    });
+    const response = await fetch(`${base}/redesign`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(redesignBody({ ...extra, inspiration: INSPIRATION })),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error });
+    expect(prompts).toEqual([]);
   });
 });
 

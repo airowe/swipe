@@ -335,7 +335,11 @@ describe('runCli mobbin', () => {
   };
 
   function mobbinRuntime(deps: Partial<NonNullable<CliRuntime['mobbinDeps']>> = {}) {
-    const calls = { login: [] as Array<{ tokenPath?: string } | undefined>, read: [] as string[], clear: [] as string[] };
+    const calls = {
+      login: [] as Array<Parameters<NonNullable<CliRuntime['mobbinDeps']>['login']>[0]>,
+      read: [] as string[],
+      clear: [] as string[],
+    };
     const mobbinDeps: NonNullable<CliRuntime['mobbinDeps']> = {
       tokenPath: TOKEN_PATH,
       login: async (options) => {
@@ -390,10 +394,30 @@ describe('runCli mobbin', () => {
   it('mobbin login calls login and prints Mobbin connected. without printing tokens', async () => {
     const { rt, stdout, stderr, started, calls } = mobbinRuntime();
     expect(await runCli(['mobbin', 'login'], rt)).toBe(0);
-    expect(calls.login).toEqual([{ tokenPath: TOKEN_PATH }]);
+    expect(calls.login.map((options) => options.tokenPath)).toEqual([TOKEN_PATH]);
     expect(stdout).toEqual(['Mobbin connected.']);
     expect(stderr).toEqual([]);
     expect(started).toEqual([]);
+    expectNoSecrets([...stdout, ...stderr]);
+  });
+
+  it('mobbin login always prints the sign-in URL, then a waiting line, before it connects', async () => {
+    const authorizeUrl = 'https://auth.mobbin.com/authorize?client_id=client-1&state=abc&code_challenge=xyz';
+    const { rt, stdout, stderr } = mobbinRuntime({
+      login: async (options) => {
+        await options.onAuthorizeUrl(authorizeUrl);
+        return TOKENS;
+      },
+    });
+
+    expect(await runCli(['mobbin', 'login'], rt)).toBe(0);
+
+    expect(stdout).toEqual([
+      `Opening Mobbin login in your browser. If it does not open, visit: ${authorizeUrl}`,
+      'Waiting for the Mobbin login to finish in the browser (Ctrl+C to cancel).',
+      'Mobbin connected.',
+    ]);
+    expect(stderr).toEqual([]);
     expectNoSecrets([...stdout, ...stderr]);
   });
 

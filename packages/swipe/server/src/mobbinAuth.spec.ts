@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   MOBBIN_MCP_URL,
+  MobbinOAuthError,
   clearMobbinTokens,
   createPkcePair,
   defaultMobbinTokenPath,
@@ -296,6 +297,106 @@ describe('refreshMobbinTokens', () => {
     const refreshed = await refreshMobbinTokens(TOKENS, fetchFn, () => NOW);
     expect(refreshed.refreshToken).toBe('refresh-new');
   });
+
+  // `rejected` means Mobbin refused the login itself, so logging in again is the fix.
+  it.each([
+    ['a 400 invalid_grant', () => jsonResponse({ error: 'invalid_grant' }, 400), true],
+    ['a 401 invalid_client', () => jsonResponse({ error: 'invalid_client' }, 401), true],
+    ['a 503', () => new Response('unavailable', { status: 503 }), false],
+    ['a 429', () => new Response('slow down', { status: 429 }), false],
+    ['a 408', () => new Response('timeout', { status: 408 }), false],
+    ['a 200 without an access token', () => jsonResponse({}), false],
+  ])('marks a refresh that gets %s as rejected=%p', async (_label, route, rejected) => {
+    const { fetchFn } = fakeFetch({ [METADATA.tokenEndpoint]: route });
+    const error = await caught(refreshMobbinTokens(TOKENS, fetchFn, () => NOW));
+    expect(error).toBeInstanceOf(MobbinOAuthError);
+    expect((error as MobbinOAuthError).rejected).toBe(rejected);
+    expect((error as Error).message).not.toContain(TOKENS.refreshToken);
+  });
+
+  it('marks a refresh that cannot reach Mobbin as not rejected', async () => {
+    const fetchFn = (async () => {
+      throw new TypeError('fetch failed');
+    }) as unknown as typeof fetch;
+    const error = await caught(refreshMobbinTokens(TOKENS, fetchFn, () => NOW));
+    expect(error).toBeInstanceOf(MobbinOAuthError);
+    expect((error as MobbinOAuthError).rejected).toBe(false);
+    expect((error as Error).message).toBe('Could not reach Mobbin (token refresh)');
+  });
+
+  it('marks a missing refresh token as rejected without calling Mobbin', async () => {
+    const { fetchFn, calls } = fakeFetch(oauthServerRoutes({}));
+    const error = await caught(refreshMobbinTokens({ ...TOKENS, refreshToken: '' }, fetchFn, () => NOW));
+    expect(error).toBeInstanceOf(MobbinOAuthError);
+    expect((error as MobbinOAuthError).rejected).toBe(true);
+    expect(calls).toHaveLength(0);
+  });
+});
+
+async function caught(promise: Promise<unknown>): Promise<unknown> {
+  return promise.then(
+    () => {
+      throw new Error('expected the promise to reject');
+    },
+    (error: unknown) => error,
+  );
+}
+
+describe('OAuth request deadline', () => {
+  const DEADLINE_MS = 20;
+  const EXCHANGE_INPUT = {
+    code: 'code-xyz',
+    verifier: 'verifier-xyz',
+    clientId: CLIENT_ID,
+    redirectUri: REDIRECT_URI,
+    tokenEndpoint: METADATA.tokenEndpoint,
+  };
+
+  type Step = (fetchFn: typeof fetch) => Promise<unknown>;
+  const steps: Array<[string, Step]> = [
+    ['resource discovery', (fetchFn) => discoverMobbinOAuth(fetchFn, DEADLINE_MS)],
+    ['client registration', (fetchFn) => registerMobbinClient(METADATA, REDIRECT_URI, fetchFn, DEADLINE_MS)],
+    ['token exchange', (fetchFn) => exchangeMobbinCode(EXCHANGE_INPUT, fetchFn, () => NOW, DEADLINE_MS)],
+    ['token refresh', (fetchFn) => refreshMobbinTokens(TOKENS, fetchFn, () => NOW, DEADLINE_MS)],
+  ];
+
+  // Ignores the abort signal, like a stalled socket the runtime has not noticed.
+  function stalledFetch(): { fetchFn: typeof fetch; signals: AbortSignal[] } {
+    const signals: AbortSignal[] = [];
+    const fetchFn = ((_input: string | URL | Request, init?: RequestInit) => {
+      if (init?.signal) signals.push(init.signal as AbortSignal);
+      return new Promise<Response>(() => {});
+    }) as unknown as typeof fetch;
+    return { fetchFn, signals };
+  }
+
+  function endlessBodyFetch(): typeof fetch {
+    return (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"access_token":'));
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )) as unknown as typeof fetch;
+  }
+
+  it.each(steps)('%s gives up when Mobbin never answers and aborts the request', async (action, step) => {
+    const { fetchFn, signals } = stalledFetch();
+    const error = await caught(step(fetchFn));
+    expect(error).toBeInstanceOf(MobbinOAuthError);
+    expect((error as Error).message).toBe(`Mobbin did not answer in time (${action})`);
+    expect((error as MobbinOAuthError).rejected).toBe(false);
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(true);
+  });
+
+  it.each(steps)('%s gives up when the response body never finishes', async (action, step) => {
+    const error = await caught(step(endlessBodyFetch()));
+    expect(error).toBeInstanceOf(MobbinOAuthError);
+    expect((error as Error).message).toBe(`Mobbin did not answer in time (${action})`);
+  });
 });
 
 describe('loginMobbin', () => {
@@ -395,6 +496,23 @@ describe('loginMobbin', () => {
     });
 
     await expect(login).rejects.toThrow(/timed out/i);
+    expect(readMobbinTokens(path)).toBeNull();
+  });
+
+  it('login gives up when Mobbin discovery never answers, before opening the browser', async () => {
+    const path = join(dir, 'mobbin.json');
+    const fetchFn = (() => new Promise<Response>(() => {})) as unknown as typeof fetch;
+    const opened: string[] = [];
+    const login = loginMobbin({
+      tokenPath: path,
+      fetchFn,
+      openBrowser: (url) => opened.push(url),
+      timeoutMs: 5000,
+      requestTimeoutMs: 20,
+    });
+
+    await expect(login).rejects.toThrow('Mobbin did not answer in time (resource discovery)');
+    expect(opened).toEqual([]);
     expect(readMobbinTokens(path)).toBeNull();
   });
 });

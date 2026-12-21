@@ -1,3 +1,5 @@
+import { withDeadline } from './deadline';
+import { toInspiration } from './inspiration';
 import {
   MobbinError,
   createMobbinToolCaller,
@@ -88,11 +90,10 @@ function toPreview(block: MobbinToolContent | undefined): MobbinPreview | undefi
 function toScreen(raw: unknown, preview: MobbinPreview | undefined): MobbinScreen | null {
   if (!isRecord(raw)) return null;
   const id = screenId(raw.id ?? raw.screen_id);
-  const appName = nonEmptyString(raw.app_name ?? raw.appName);
-  const mobbinUrl = nonEmptyString(raw.mobbin_url ?? raw.mobbinUrl);
+  const inspiration = toInspiration(raw.app_name ?? raw.appName, raw.mobbin_url ?? raw.mobbinUrl);
   const imageUrl = nonEmptyString(raw.image_url ?? raw.imageUrl);
-  if (!id || !appName || !mobbinUrl || !imageUrl) return null;
-  const screen: MobbinScreen = { id, appName, mobbinUrl, imageUrl };
+  if (!id || typeof inspiration === 'string' || !imageUrl) return null;
+  const screen: MobbinScreen = { id, appName: inspiration.appName, mobbinUrl: inspiration.mobbinUrl, imageUrl };
   const title = nonEmptyString(raw.title);
   const width = positiveNumber(raw.width);
   const height = positiveNumber(raw.height);
@@ -105,13 +106,19 @@ function toScreen(raw: unknown, preview: MobbinPreview | undefined): MobbinScree
 
 // Image blocks are paired with the raw screen list by position, before
 // invalid entries are dropped, so one bad entry cannot shift the previews.
+// Screens that all fail to parse mean Mobbin changed its fields, which must
+// not look like a search with no matches.
 export function parseMobbinSearchResult(result: MobbinToolResult): MobbinScreen[] {
   const images = (result.content ?? []).filter((block) => block.type === 'image');
+  const raw = rawScreens(result);
   const screens: MobbinScreen[] = [];
-  for (const [index, raw] of rawScreens(result).entries()) {
-    const screen = toScreen(raw, toPreview(images[index]));
+  for (const [index, entry] of raw.entries()) {
+    const screen = toScreen(entry, toPreview(images[index]));
     if (screen) screens.push(screen);
     if (screens.length === MAX_SCREENS) break;
+  }
+  if (raw.length > 0 && screens.length === 0) {
+    throw new MobbinError('failed', 'Mobbin returned screens in an unexpected format');
   }
   return screens;
 }
@@ -221,19 +228,9 @@ async function downloadImage(imageUrl: string, fetchFn: typeof fetch, timeoutMs:
     throw imageFailure('its address is not a valid URL');
   }
   if (url.protocol !== 'https:') throw imageFailure('its address is not https');
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      reject(imageFailure('the download timed out'));
-    }, timeoutMs);
-  });
-  try {
-    return await Promise.race([fetchImage(url, fetchFn, controller.signal), deadline]);
-  } finally {
-    clearTimeout(timer);
-  }
+  return withDeadline(timeoutMs, (signal) => fetchImage(url, fetchFn, signal), () =>
+    imageFailure('the download timed out'),
+  );
 }
 
 // The image URL may be signed, so it never appears in an error message.

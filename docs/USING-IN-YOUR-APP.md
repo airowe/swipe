@@ -377,7 +377,7 @@ Verified on 2026-12-19 on the iPhone 18 Pro simulator (iOS 27.2, Expo Go 58.0.9)
    npx expo-swipe mobbin login
    ```
 
-   This opens Mobbin's sign-in page in your browser (and prints the URL in case the browser does not open), then waits for the browser to return to a one-time callback on `127.0.0.1`. The login is saved to `~/.swipe/mobbin.json` with file mode 0600; set `SWIPE_MOBBIN_TOKEN_FILE` to keep it elsewhere. It belongs to your user, not the app, so one login serves every app on the Mac, and `--root` is ignored. The login stays on the Mac: it is never sent to the app or included in a model prompt.
+   This prints `Opening Mobbin login in your browser. If it does not open, visit: <url>`, opens Mobbin's sign-in page in your browser, then waits for the browser to return to a one-time callback on `127.0.0.1` (press Ctrl+C to cancel; it gives up after 5 minutes). The URL holds no secret, only the client id, a one-time state value and the PKCE challenge. The login is saved to `~/.swipe/mobbin.json` with file mode 0600; set `SWIPE_MOBBIN_TOKEN_FILE` to keep it elsewhere. It belongs to your user, not the app, so one login serves every app on the Mac, and `--root` is ignored. The login stays on the Mac: it is never sent to the app or included in a model prompt.
 
    `npx expo-swipe mobbin status` prints `Mobbin: connected` or how to connect, with exit code 0 when connected and 1 when not (`--json` prints `{"connected":true}` or `{"connected":false}`). `npx expo-swipe mobbin logout` deletes the saved login from the Mac. To revoke Swipe's access on Mobbin's side as well, use `https://mobbin.com/settings/mcp`.
 2. **Start the server with Mobbin on:**
@@ -397,6 +397,7 @@ The plan and version prompts name the app and its Mobbin link as data and tell t
 
 - Swipe uses Mobbin's Standard Search only (0 AI credits per search) and never uses Deep Search.
 - Mobbin allows 60 requests per 60 seconds per user. When Mobbin answers `429`, the app shows `Mobbin rate limit reached. Try again later.` and the server passes on Mobbin's `Retry-After` header (60 seconds when Mobbin sends none).
+- Each request to Mobbin (search, login steps and refreshing the saved login) gives up after 30 seconds, and the next search starts fresh.
 - Mobbin's high-resolution image URLs expire after 30 days.
 - A search result can be picked for 10 minutes after the search, and only from the same server run; after that, search again.
 
@@ -495,6 +496,8 @@ Keeping `expo-swipe` in `devDependencies` makes it harder to ship by accident.
 | `Mobbin rate limit reached. Try again later.` | Mobbin allows 60 requests per 60 seconds per user. Wait for the time in the server's `Retry-After` response header (the seconds Mobbin asked for, or 60), then search again |
 | `Mobbin rejected the saved login. Run 'npx expo-swipe mobbin login' again.` | Mobbin answered `401` even after Swipe tried to refresh the login, for example because it was revoked. Run `npx expo-swipe mobbin login` again |
 | `unknown Mobbin screen` when picking a result | The search is more than 10 minutes old or the server restarted. Search again |
+| `Mobbin did not answer in time` or `Could not reach Mobbin` | Mobbin took more than 30 seconds or could not be reached from the Mac. The saved login is kept; search again |
+| `Mobbin returned screens in an unexpected format` | Mobbin changed the shape of its search results. Update `expo-swipe`, or open an issue if you are on the latest version |
 
 ## Updating Swipe
 

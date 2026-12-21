@@ -142,6 +142,46 @@ describe('parseMobbinSearchResult', () => {
     );
   });
 
+  // /redesign refuses these, so the app must never be offered them.
+  it.each([
+    ['another host', { mobbin_url: 'https://evil.test/screens/s1' }],
+    ['a lookalike host', { mobbin_url: 'https://mobbin.com.evil.test/screens/s1' }],
+    ['http', { mobbin_url: 'http://mobbin.com/screens/s1' }],
+    ['whitespace in the link', { mobbin_url: 'https://mobbin.com/screens/s1 extra' }],
+    ['a control character in the link', { mobbin_url: 'https://mobbin.com/screens/s1\u0007' }],
+    ['a link over 500 characters', { mobbin_url: `https://mobbin.com/${'x'.repeat(482)}` }],
+    ['an app name over 120 characters', { app_name: 'x'.repeat(121) }],
+    ['an app name of only control characters', { app_name: '\u0000\n' }],
+  ])('drops a screen with %s', (_label, override) => {
+    const screens = [{ ...REVOLUT, id: 'bad', ...override }, REVOLUT];
+    expect(parseMobbinSearchResult(textResult({ screens })).map((screen) => screen.id)).toEqual([REVOLUT.id]);
+  });
+
+  it('cleans control characters and padding out of the app name it returns', () => {
+    const [screen] = parseMobbinSearchResult(textResult({ screens: [{ ...REVOLUT, app_name: ' Revolut\tBank ' }] }));
+    expect(screen?.appName).toBe('Revolut Bank');
+  });
+
+  it('returns no screens, without an error, when Mobbin found none', () => {
+    expect(parseMobbinSearchResult(textResult({ screens: [] }))).toEqual([]);
+  });
+
+  it('throws MobbinError failed when Mobbin returns screens but none can be read', () => {
+    const screens = [
+      { screenId: 's1', name: 'Revolut', url: 'https://mobbin.com/screens/s1' },
+      { ...REVOLUT, mobbin_url: 'https://evil.test/x' },
+    ];
+    let thrown: unknown;
+    try {
+      parseMobbinSearchResult(textResult({ screens }));
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(MobbinError);
+    expect((thrown as MobbinError).code).toBe('failed');
+    expect((thrown as MobbinError).message).toBe('Mobbin returned screens in an unexpected format');
+  });
+
   it('ignores non-numeric or non-positive dimensions', () => {
     const [screen] = parseMobbinSearchResult(textResult({ screens: [{ ...REVOLUT, width: '390', height: 0 }] }));
     expect(screen).not.toHaveProperty('width');

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MOBBIN_MCP_URL, readMobbinTokens, writeMobbinTokens, type MobbinTokens } from './mobbinAuth';
-import { MobbinError, createMobbinToolCaller, parseMcpResponse } from './mobbinMcp';
+import { MobbinError, createMobbinToolCaller, parseMcpBody } from './mobbinMcp';
 
 const ENDPOINT = 'https://mcp.mobbin.test/mcp';
 const TOKEN_ENDPOINT = 'https://auth.mobbin.test/token';
@@ -23,8 +23,18 @@ const REFRESHED = { access_token: 'access-new', refresh_token: 'refresh-new', ex
 const SEARCH_ARGS = { query: 'paywall', platform: 'ios' };
 const TOOL_RESULT = { content: [{ type: 'text', text: '{"screens":[]}' }] };
 
+const DEADLINE_MS = 20;
+const TIMEOUT_MESSAGE = 'Mobbin did not answer in time';
+
 type RpcMessage = { jsonrpc?: string; id?: number; method?: string; params?: Record<string, unknown> };
-type FetchCall = { url: string; method: string; headers: Headers; body: string; message: RpcMessage };
+type FetchCall = {
+  url: string;
+  method: string;
+  headers: Headers;
+  body: string;
+  message: RpcMessage;
+  signal?: AbortSignal;
+};
 type Handler = (call: FetchCall) => Response | Promise<Response>;
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -69,7 +79,14 @@ function fakeServer(handlers: {
     try {
       message = JSON.parse(raw) as RpcMessage;
     } catch {}
-    const call: FetchCall = { url, method: init?.method ?? 'GET', headers: new Headers(init?.headers), body: raw, message };
+    const call: FetchCall = {
+      url,
+      method: init?.method ?? 'GET',
+      headers: new Headers(init?.headers),
+      body: raw,
+      message,
+      ...(init?.signal ? { signal: init.signal as AbortSignal } : {}),
+    };
     calls.push(call);
     if (url === TOKEN_ENDPOINT) {
       return handlers.token ? handlers.token(call) : jsonResponse({ error: 'invalid_grant' }, 400);
@@ -98,24 +115,41 @@ async function rejection(promise: Promise<unknown>): Promise<MobbinError> {
   throw new Error('expected a MobbinError rejection');
 }
 
+// Never settles and ignores the abort signal, like a socket that stalled unnoticed.
+const stalled = () => new Promise<Response>(() => {});
+
+function endlessBody(contentType: string, first: string): Response {
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(first));
+      },
+    }),
+    { status: 200, headers: { 'content-type': contentType } },
+  );
+}
+
 function expectNoSecrets(message: string, tokens: MobbinTokens = TOKENS): void {
   for (const secret of [tokens.accessToken, tokens.refreshToken, REFRESHED.access_token, REFRESHED.refresh_token]) {
     expect(message).not.toContain(secret);
   }
 }
 
-describe('parseMcpResponse', () => {
-  it('parses a JSON response into the JSON-RPC message', async () => {
-    const message = { jsonrpc: '2.0', id: 3, result: { ok: true } };
-    expect(await parseMcpResponse(jsonResponse(message))).toEqual(message);
-  });
+describe('parseMcpBody', () => {
+  it.each(['application/json', 'application/json; charset=utf-8'])(
+    'parses a %s body into the JSON-RPC message',
+    (contentType) => {
+      const message = { jsonrpc: '2.0', id: 3, result: { ok: true } };
+      expect(parseMcpBody(contentType, JSON.stringify(message))).toEqual(message);
+    },
+  );
 
-  it('parses an SSE response and ignores ping/comment lines', async () => {
+  it('parses an SSE body and ignores ping/comment lines', () => {
     const body = ': ping\nevent: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"ok":true}}\n\n';
-    expect(await parseMcpResponse(sseResponse(body))).toEqual({ jsonrpc: '2.0', id: 1, result: { ok: true } });
+    expect(parseMcpBody('text/event-stream', body)).toEqual({ jsonrpc: '2.0', id: 1, result: { ok: true } });
   });
 
-  it('skips SSE server notifications and joins multi-line data before the response', async () => {
+  it('skips SSE server notifications and joins multi-line data before the response', () => {
     const body = [
       'event: message',
       'data: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progress":1}}',
@@ -126,16 +160,23 @@ describe('parseMcpResponse', () => {
       '',
       '',
     ].join('\r\n');
-    expect(await parseMcpResponse(sseResponse(body))).toEqual({ jsonrpc: '2.0', id: 2, result: { ok: true } });
+    expect(parseMcpBody('text/event-stream', body)).toEqual({ jsonrpc: '2.0', id: 2, result: { ok: true } });
   });
 
   it.each([
-    ['an SSE stream with no response', sseResponse(': ping\n\n')],
-    ['malformed JSON', new Response('{not json', { headers: { 'content-type': 'application/json' } })],
-    ['an unexpected content type', new Response('<html>', { headers: { 'content-type': 'text/html' } })],
-  ])('throws MobbinError failed for %s', async (_label, response) => {
-    const error = await rejection(parseMcpResponse(response));
-    expect(error.code).toBe('failed');
+    ['an SSE stream with no response', 'text/event-stream', ': ping\n\n'],
+    ['malformed JSON', 'application/json', '{not json'],
+    ['an unexpected content type', 'text/html', '<html>'],
+    ['no content type', null, '{}'],
+  ])('throws MobbinError failed for %s', (_label, contentType, body) => {
+    let thrown: unknown;
+    try {
+      parseMcpBody(contentType, body);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(MobbinError);
+    expect((thrown as MobbinError).code).toBe('failed');
   });
 });
 
@@ -152,8 +193,14 @@ describe('createMobbinToolCaller', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  function caller(server: FakeServer, now: () => number = () => NOW) {
-    return createMobbinToolCaller({ tokenPath, fetchFn: server.fetchFn, now, endpoint: ENDPOINT });
+  function caller(server: FakeServer, now: () => number = () => NOW, timeoutMs?: number) {
+    return createMobbinToolCaller({
+      tokenPath,
+      fetchFn: server.fetchFn,
+      now,
+      endpoint: ENDPOINT,
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    });
   }
 
   it('defaults to the Mobbin MCP endpoint', async () => {
@@ -361,6 +408,30 @@ describe('createMobbinToolCaller', () => {
     expect(server.tokenCalls()).toHaveLength(0);
   });
 
+  it.each([
+    ['answers 503', () => new Response('unavailable', { status: 503 }), 'Mobbin token refresh failed (HTTP 503)'],
+    ['answers 429', () => new Response('slow down', { status: 429 }), 'Mobbin token refresh failed (HTTP 429)'],
+    [
+      'cannot be reached',
+      () => Promise.reject(new TypeError('fetch failed')),
+      'Could not reach Mobbin (token refresh)',
+    ],
+  ])('throws MobbinError failed, not auth, when the token endpoint %s', async (_label, token, message) => {
+    writeMobbinTokens(tokenPath, TOKENS);
+    const server = fakeServer({
+      toolsCall: () => new Response('unauthorized', { status: 401 }),
+      token,
+    });
+    const { callTool } = await caller(server);
+
+    const error = await rejection(callTool('search_screens', SEARCH_ARGS));
+
+    expect(error.code).toBe('failed');
+    expect(error.message).toBe(message);
+    expectNoSecrets(error.message);
+    expect(readMobbinTokens(tokenPath)).toEqual(TOKENS);
+  });
+
   it('throws MobbinError auth when the expired token cannot be refreshed', async () => {
     writeMobbinTokens(tokenPath, TOKENS);
     const server = fakeServer({ toolsCall: (call) => rpcResult(call.message.id, TOOL_RESULT) });
@@ -462,6 +533,28 @@ describe('createMobbinToolCaller', () => {
     expect(error.code).toBe('failed');
   });
 
+  it('throws MobbinError failed, not the raw stream error, when the tool result breaks partway', async () => {
+    writeMobbinTokens(tokenPath, TOKENS);
+    const server = fakeServer({
+      toolsCall: () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('{"jsonrpc":"2.0",'));
+              controller.error(new Error('socket hang up at 10.0.0.1'));
+            },
+          }),
+          { headers: { 'content-type': 'application/json' } },
+        ),
+    });
+    const { callTool } = await caller(server);
+
+    const error = await rejection(callTool('search_screens', SEARCH_ARGS));
+
+    expect(error.code).toBe('failed');
+    expect(error.message).toBe('The connection to Mobbin broke before it finished answering');
+  });
+
   it('starts a new session once when Mobbin reports the session as expired (404)', async () => {
     writeMobbinTokens(tokenPath, TOKENS);
     let initializeCount = 0;
@@ -502,5 +595,79 @@ describe('createMobbinToolCaller', () => {
     expect(error.code).toBe('failed');
     expect(await callTool('search_screens', SEARCH_ARGS)).toEqual(TOOL_RESULT);
     expect(initializeCount).toBe(2);
+  });
+
+  describe('request deadline', () => {
+    it('gives up on an initialize that never answers, aborts it, and starts over on the next call', async () => {
+      writeMobbinTokens(tokenPath, TOKENS);
+      let initializeCount = 0;
+      const server = fakeServer({
+        initialize: (call) => {
+          initializeCount += 1;
+          return initializeCount === 1 ? stalled() : initializeOk(call);
+        },
+        toolsCall: (call) => rpcResult(call.message.id, TOOL_RESULT),
+      });
+      const { callTool } = await caller(server, () => NOW, DEADLINE_MS);
+
+      const error = await rejection(callTool('search_screens', SEARCH_ARGS));
+
+      expect(error.code).toBe('failed');
+      expect(error.message).toBe(TIMEOUT_MESSAGE);
+      expect(server.calls[0]?.signal?.aborted).toBe(true);
+      expect(await callTool('search_screens', SEARCH_ARGS)).toEqual(TOOL_RESULT);
+      expect(initializeCount).toBe(2);
+    });
+
+    it('releases every caller waiting on a stalled initialize', async () => {
+      writeMobbinTokens(tokenPath, TOKENS);
+      const server = fakeServer({ initialize: stalled, toolsCall: (call) => rpcResult(call.message.id, TOOL_RESULT) });
+      const { callTool } = await caller(server, () => NOW, DEADLINE_MS);
+
+      const errors = await Promise.all([
+        rejection(callTool('search_screens', SEARCH_ARGS)),
+        rejection(callTool('search_screens', SEARCH_ARGS)),
+      ]);
+
+      expect(errors.map((error) => error.message)).toEqual([TIMEOUT_MESSAGE, TIMEOUT_MESSAGE]);
+      expect(server.calls.filter((call) => call.message.method === 'initialize')).toHaveLength(1);
+    });
+
+    it.each([
+      ['a JSON body', 'application/json', '{"jsonrpc":"2.0",'],
+      ['an event stream', 'text/event-stream', ': ping\n\n'],
+    ])('gives up on a tool result whose %s never finishes', async (_label, contentType, first) => {
+      writeMobbinTokens(tokenPath, TOKENS);
+      const server = fakeServer({ toolsCall: () => endlessBody(contentType, first) });
+      const { callTool } = await caller(server, () => NOW, DEADLINE_MS);
+
+      const error = await rejection(callTool('search_screens', SEARCH_ARGS));
+
+      expect(error.code).toBe('failed');
+      expect(error.message).toBe(TIMEOUT_MESSAGE);
+      expect(server.toolCalls()[0]?.signal?.aborted).toBe(true);
+    });
+
+    it('gives up on a token refresh that never answers and refreshes again on the next call', async () => {
+      writeMobbinTokens(tokenPath, TOKENS);
+      let tokenAttempts = 0;
+      const server = fakeServer({
+        toolsCall: (call) => rpcResult(call.message.id, TOOL_RESULT),
+        token: () => {
+          tokenAttempts += 1;
+          return tokenAttempts === 1 ? stalled() : jsonResponse(REFRESHED);
+        },
+      });
+      const { callTool } = await caller(server, () => NOW + HOUR_MS, DEADLINE_MS);
+
+      const error = await rejection(callTool('search_screens', SEARCH_ARGS));
+
+      expect(error.code).toBe('failed');
+      expect(error.message).toBe(`${TIMEOUT_MESSAGE} (token refresh)`);
+      expect(server.tokenCalls()[0]?.signal?.aborted).toBe(true);
+      expect(await callTool('search_screens', SEARCH_ARGS)).toEqual(TOOL_RESULT);
+      expect(tokenAttempts).toBe(2);
+      expect(readMobbinTokens(tokenPath)?.accessToken).toBe(REFRESHED.access_token);
+    });
   });
 });

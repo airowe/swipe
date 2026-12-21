@@ -65,6 +65,7 @@ import {
   type FigmaFrameResult,
   type FigmaLink,
 } from './figma';
+import { toInspiration } from './inspiration';
 import type { MobbinPlatform, MobbinSearchInput, MobbinService } from './mobbin';
 import { MobbinError } from './mobbinMcp';
 
@@ -98,9 +99,6 @@ const DEFAULT_POLL_TIMEOUT_MS = 15_000;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_REFERENCE_NOTES_CHARS = 8000;
-const MAX_INSPIRATION_APP_NAME_CHARS = 120;
-const MAX_INSPIRATION_URL_CHARS = 500;
-const MOBBIN_URL = /^https:\/\/(www\.)?mobbin\.com\/[^\s\u0000-\u001f\u007f]*$/;
 const MAX_MOBBIN_QUERY_CHARS = 200;
 const MAX_MOBBIN_LIMIT = 6;
 const DEFAULT_MOBBIN_LIMIT = 4;
@@ -472,6 +470,8 @@ function parseRequest(body: unknown): RedesignRequest | string {
   }
   const inspiration = parseInspiration(record.inspiration);
   if (typeof inspiration === 'string') return inspiration;
+  if (inspiration && !image) return 'inspiration requires an image';
+  if (inspiration && record.addImage === true) return 'inspiration cannot be combined with addImage';
   return {
     componentId: record.componentId as string,
     relativeFile: record.relativeFile as string,
@@ -493,20 +493,7 @@ function parseInspiration(value: unknown): PromptInspiration | null | string {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'object' || Array.isArray(value)) return 'inspiration must be an object';
   const record = value as Record<string, unknown>;
-  if (typeof record.appName !== 'string') return 'inspiration.appName must be a non-empty string';
-  const appName = record.appName.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
-  if (!appName) return 'inspiration.appName must be a non-empty string';
-  if (appName.length > MAX_INSPIRATION_APP_NAME_CHARS) {
-    return `inspiration.appName is too long (max ${MAX_INSPIRATION_APP_NAME_CHARS} characters)`;
-  }
-  if (
-    typeof record.mobbinUrl !== 'string' ||
-    record.mobbinUrl.length > MAX_INSPIRATION_URL_CHARS ||
-    !MOBBIN_URL.test(record.mobbinUrl)
-  ) {
-    return 'inspiration.mobbinUrl must be a mobbin.com URL';
-  }
-  return { appName, mobbinUrl: record.mobbinUrl };
+  return toInspiration(record.appName, record.mobbinUrl);
 }
 
 function parseMobbinSearch(body: unknown): MobbinSearchInput | string {
@@ -552,6 +539,10 @@ function sendMobbinError(res: ServerResponse, error: MobbinError): void {
     case 'failed':
       sendJson(res, 502, { error: error.message });
       return;
+    default:
+      // A code added without a mapping fails to compile here, and still gets an answer at runtime.
+      error.code satisfies never;
+      sendJson(res, 502, { error: error.message });
   }
 }
 

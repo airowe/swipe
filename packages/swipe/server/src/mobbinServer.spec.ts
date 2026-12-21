@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createSwipeServer, type SwipeServerOptions } from './server';
 import type { MobbinScreen, MobbinSearchInput, MobbinService } from './mobbin';
-import { MobbinError } from './mobbinMcp';
+import { MobbinError, type MobbinErrorCode } from './mobbinMcp';
 
 const ROOT = resolve(import.meta.dir, '../../../../example');
 const TOKEN = 'swipe-test-token';
@@ -199,6 +199,12 @@ describe('Mobbin routes', () => {
       },
       { error: new MobbinError('auth', 'Mobbin rejected the saved login.'), status: 502, message: 'Mobbin rejected the saved login.' },
       { error: new MobbinError('failed', 'Mobbin search failed (HTTP 500)'), status: 502, message: 'Mobbin search failed (HTTP 500)' },
+      // A code added later without a route mapping still gets an answer.
+      {
+        error: new MobbinError('surprise' as MobbinErrorCode, 'Mobbin did something new'),
+        status: 502,
+        message: 'Mobbin did something new',
+      },
     ];
     for (const { error, status, message, retryAfter } of cases) {
       const base = await start({ mobbin: failingService(error) });
