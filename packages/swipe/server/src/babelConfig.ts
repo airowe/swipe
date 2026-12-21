@@ -1,11 +1,21 @@
+import { isBuiltin } from 'node:module';
+import { dirname, isAbsolute } from 'node:path';
 import { parse } from '@babel/parser';
+
+export type ModuleResolver = (name: string, fromDir: string) => string | null;
 
 export type BabelConfigInput = {
   root: string;
   file: string;
   source: string;
   isExpo: boolean;
+  resolveModule?: ModuleResolver;
 };
+
+export type BabelModuleCheck =
+  | { status: 'resolved' }
+  | { status: 'unresolved'; modules: string[] }
+  | { status: 'unknown'; reason: string };
 
 export type BabelAnalysis =
   | { status: 'present'; hasPlugin: true }
@@ -65,7 +75,7 @@ function propertyKeyName(node: any): string | null {
 }
 
 function isSwipeBabelSource(value: unknown): boolean {
-  return typeof value === 'string' && value.replace(/\\/g, '/').includes('expo-swipe/babel');
+  return typeof value === 'string' && value.replace(/\\/g, '/') === 'expo-swipe/babel';
 }
 
 function isSwipeRequire(node: any): boolean {
@@ -78,22 +88,24 @@ function isSwipeRequire(node: any): boolean {
   );
 }
 
-function arrayUsesPlugin(
-  array: any,
-  source: string,
-  pluginNames: Set<string>,
-): boolean {
+function containsSwipeRequire(node: any): boolean {
+  let found = false;
+  walkAst(node, (child) => {
+    if (isSwipeRequire(child)) found = true;
+  });
+  return found;
+}
+
+function arrayUsesPlugin(array: any, pluginNames: Set<string>): boolean {
   for (const element of array.elements ?? []) {
     if (!element) continue;
     if (element.type === 'StringLiteral' && isSwipeBabelSource(element.value)) return true;
     if (element.type === 'ArrayExpression') {
-      if (arrayUsesPlugin(element, source, pluginNames)) return true;
+      if (arrayUsesPlugin(element, pluginNames)) return true;
       continue;
     }
     if (element.type === 'Identifier' && pluginNames.has(element.name)) return true;
-    if (element.start != null && element.end != null && isSwipeBabelSource(source.slice(element.start, element.end))) {
-      return true;
-    }
+    if (containsSwipeRequire(element)) return true;
   }
   return false;
 }
@@ -176,10 +188,203 @@ export function analyzeBabelConfig(source: string, file: string): BabelAnalysis 
       propertyKeyName(node.key) === 'plugins' &&
       node.value?.type === 'ArrayExpression'
     ) {
-      if (arrayUsesPlugin(node.value, source, pluginNames)) found = true;
+      if (arrayUsesPlugin(node.value, pluginNames)) found = true;
     }
   });
   return found ? { status: 'present', hasPlugin: true } : { status: 'missing', hasPlugin: false };
+}
+
+const BABEL_PLUGIN_PREFIX_RE = /^(?!@|module:|[^/]+\/|babel-plugin-)/;
+const BABEL_PRESET_PREFIX_RE = /^(?!@|module:|[^/]+\/|babel-preset-)/;
+const BABEL_PLUGIN_ORG_RE = /^(@babel\/)(?!plugin-|[^/]+\/)/;
+const BABEL_PRESET_ORG_RE = /^(@babel\/)(?!preset-|[^/]+\/)/;
+const OTHER_PLUGIN_ORG_RE = /^(@(?!babel\/)[^/]+\/)(?![^/]*babel-plugin(?:-|\/|$)|[^/]+\/)/;
+const OTHER_PRESET_ORG_RE = /^(@(?!babel\/)[^/]+\/)(?![^/]*babel-preset(?:-|\/|$)|[^/]+\/)/;
+const OTHER_ORG_DEFAULT_RE = /^(@(?!babel$)[^/]+)$/;
+const EXACT_RE = /^module:/;
+
+export function standardizeBabelName(kind: 'preset' | 'plugin', name: string): string {
+  if (isAbsolute(name)) return name;
+  const isPreset = kind === 'preset';
+  return name
+    .replace(isPreset ? BABEL_PRESET_PREFIX_RE : BABEL_PLUGIN_PREFIX_RE, `babel-${kind}-`)
+    .replace(isPreset ? BABEL_PRESET_ORG_RE : BABEL_PLUGIN_ORG_RE, `$1${kind}-`)
+    .replace(isPreset ? OTHER_PRESET_ORG_RE : OTHER_PLUGIN_ORG_RE, `$1babel-${kind}-`)
+    .replace(OTHER_ORG_DEFAULT_RE, `$1/babel-${kind}`)
+    .replace(EXACT_RE, '');
+}
+
+function isRequireResolveCall(node: any): boolean {
+  return (
+    node?.type === 'CallExpression' &&
+    node.callee?.type === 'MemberExpression' &&
+    node.callee.object?.type === 'Identifier' &&
+    node.callee.object.name === 'require' &&
+    propertyKeyName(node.callee.property) === 'resolve'
+  );
+}
+
+function evalStaticPath(
+  node: any,
+  root: string,
+  resolveModule: ModuleResolver,
+): string | null {
+  if (!node) return null;
+  if (node.type === 'StringLiteral') return node.value;
+  if (node.type === 'Identifier' && node.name === '__dirname') return root;
+  if (
+    node.type === 'CallExpression' &&
+    node.callee?.type === 'MemberExpression' &&
+    propertyKeyName(node.callee.property) === 'dirname' &&
+    node.arguments?.length === 1
+  ) {
+    const object = node.callee.object;
+    const isPathObject =
+      (object?.type === 'Identifier' && object.name === 'path') ||
+      (object?.type === 'CallExpression' &&
+        object.callee?.type === 'Identifier' &&
+        object.callee.name === 'require' &&
+        object.arguments?.length === 1 &&
+        object.arguments[0]?.value === 'path');
+    if (!isPathObject) return null;
+    const inner = evalStaticPath(node.arguments[0], root, resolveModule);
+    return inner ? dirname(inner) : null;
+  }
+  if (
+    isRequireResolveCall(node) &&
+    node.arguments?.length === 1 &&
+    node.arguments[0]?.type === 'StringLiteral'
+  ) {
+    return resolveModule(node.arguments[0].value, root);
+  }
+  return null;
+}
+
+function stringValueOf(node: any): string | null {
+  if (!node) return null;
+  if (node.type === 'StringLiteral') return node.value;
+  if (
+    node.type === 'TemplateLiteral' &&
+    (node.expressions?.length ?? 0) === 0 &&
+    (node.quasis?.length ?? 0) === 1
+  ) {
+    return node.quasis[0].value?.cooked ?? null;
+  }
+  return null;
+}
+
+function collectModuleSpecifiers(
+  program: any,
+  root: string,
+  resolveModule: ModuleResolver,
+  unresolved: string[],
+): void {
+  const addUnresolved = (name: string) => {
+    if (!unresolved.includes(name)) unresolved.push(name);
+  };
+  const check = (name: string, fromDir = root) => {
+    if (!name || isBuiltin(name)) return;
+    if (resolveModule(name, fromDir) === null) addUnresolved(name);
+  };
+  const checkEntry = (element: any, kind: 'preset' | 'plugin') => {
+    if (!element) return;
+    if (element.type === 'ArrayExpression') {
+      checkEntry(element.elements?.[0], kind);
+      return;
+    }
+    const literal = stringValueOf(element);
+    if (literal !== null) {
+      check(standardizeBabelName(kind, literal));
+    }
+  };
+  walkAst(program, (node) => {
+    if (
+      node.type === 'ImportDeclaration' ||
+      ((node.type === 'ExportNamedDeclaration' || node.type === 'ExportAllDeclaration') && node.source)
+    ) {
+      if (node.source?.type === 'StringLiteral') check(node.source.value);
+    }
+    if (
+      node.type === 'CallExpression' &&
+      node.callee?.type === 'Identifier' &&
+      node.callee.name === 'require' &&
+      node.arguments?.length === 1 &&
+      node.arguments[0]?.type === 'StringLiteral'
+    ) {
+      check(node.arguments[0].value);
+    }
+    if (isRequireResolveCall(node)) {
+      const specifier = node.arguments?.[0]?.type === 'StringLiteral' ? node.arguments[0].value : null;
+      if (!specifier || isBuiltin(specifier)) return;
+      if (node.arguments?.length === 1) {
+        check(specifier);
+        return;
+      }
+      const options = node.arguments?.[1];
+      const pathsProperty =
+        options?.type === 'ObjectExpression'
+          ? options.properties?.find(
+              (prop: any) => prop.type === 'ObjectProperty' && propertyKeyName(prop.key) === 'paths',
+            )
+          : null;
+      const paths = pathsProperty?.value;
+      if (paths?.type === 'ArrayExpression') {
+        const dirs: string[] = (paths.elements ?? [])
+          .map((element: any) => evalStaticPath(element, root, resolveModule))
+          .filter((dir: unknown): dir is string => typeof dir === 'string');
+        if (dirs.length > 0 && !dirs.some((dir) => resolveModule(specifier, dir) !== null)) {
+          addUnresolved(specifier);
+        }
+      }
+    }
+    if (
+      node.type === 'ObjectProperty' &&
+      (propertyKeyName(node.key) === 'presets' || propertyKeyName(node.key) === 'plugins') &&
+      node.value?.type === 'ArrayExpression'
+    ) {
+      const kind = propertyKeyName(node.key) === 'presets' ? 'preset' : 'plugin';
+      for (const element of node.value.elements ?? []) checkEntry(element, kind);
+    }
+  });
+}
+
+export function checkBabelModules(
+  source: string,
+  file: string,
+  resolveModule: ModuleResolver,
+  root = process.cwd(),
+): BabelModuleCheck {
+  const lower = file.toLowerCase();
+  if (lower.endsWith('.json') || lower === '.babelrc' || lower.endsWith('.babelrc')) {
+    const parsed = parseJsonConfig(source);
+    if (!parsed || typeof parsed !== 'object') {
+      return { status: 'unknown', reason: `${file} is not valid JSON` };
+    }
+    const unresolved: string[] = [];
+    const check = (name: string) => {
+      if (!name || isBuiltin(name)) return;
+      if (resolveModule(name, root) === null && !unresolved.includes(name)) unresolved.push(name);
+    };
+    for (const [key, kind] of [
+      ['presets', 'preset'],
+      ['plugins', 'plugin'],
+    ] as const) {
+      const entries = Array.isArray(parsed[key]) ? parsed[key] : [];
+      for (const entry of entries) {
+        const literal =
+          typeof entry === 'string' ? entry : Array.isArray(entry) && typeof entry[0] === 'string' ? entry[0] : null;
+        if (literal !== null) check(standardizeBabelName(kind, literal));
+      }
+    }
+    return unresolved.length === 0 ? { status: 'resolved' } : { status: 'unresolved', modules: unresolved };
+  }
+  const program = parseConfigSource(source, file);
+  if (!program) {
+    return { status: 'unknown', reason: `could not parse ${file}` };
+  }
+  const unresolved: string[] = [];
+  collectModuleSpecifiers(program, root, resolveModule, unresolved);
+  return unresolved.length === 0 ? { status: 'resolved' } : { status: 'unresolved', modules: unresolved };
 }
 
 export function createBabelConfig(isExpo: boolean): string {
@@ -359,9 +564,35 @@ function insertObjectProperty(
   return edits;
 }
 
+function findPresetElements(program: any): Array<{ node: any; kind: 'preset' }> {
+  const elements: any[] = [];
+  walkAst(program, (node) => {
+    if (
+      node.type === 'ObjectProperty' &&
+      propertyKeyName(node.key) === 'presets' &&
+      node.value?.type === 'ArrayExpression'
+    ) {
+      for (const element of node.value.elements ?? []) {
+        if (!element) continue;
+        if (element.type === 'ArrayExpression') {
+          if (element.elements?.[0]) elements.push(element.elements[0]);
+        } else {
+          elements.push(element);
+        }
+      }
+    }
+  });
+  return elements.map((node) => ({ node, kind: 'preset' as const }));
+}
+
 export function planBabelConfigEdit(input: BabelConfigInput): BabelEditPlan {
   const analysis = analyzeBabelConfig(input.source, input.file);
-  if (analysis.status === 'present') return { ok: true, content: input.source };
+  const moduleCheck = input.resolveModule
+    ? checkBabelModules(input.source, input.file, input.resolveModule, input.root)
+    : { status: 'resolved' as const };
+  if (analysis.status === 'present' && moduleCheck.status !== 'unresolved') {
+    return { ok: true, content: input.source };
+  }
   const lower = input.file.toLowerCase();
   if (
     !lower.endsWith('.js') &&
@@ -392,48 +623,84 @@ export function planBabelConfigEdit(input: BabelConfigInput): BabelEditPlan {
       manual: `Add the Swipe Babel plugin to ${input.file} manually: require('expo-swipe/babel') and add [swipePlugin, { root: __dirname }] to the returned plugins array. See docs/USING-IN-YOUR-APP.md step 2.`,
     };
   }
-  let pluginsProperty: any = null;
-  for (const prop of configObject.properties ?? []) {
-    if (prop.type === 'ObjectProperty' && propertyKeyName(prop.key) === 'plugins') {
-      pluginsProperty = prop;
-    }
-  }
-  if (pluginsProperty && pluginsProperty.value?.type !== 'ArrayExpression') {
-    return {
-      ok: false,
-      manual: `The plugins value in ${input.file} is not an array literal. Add [swipePlugin, { root: __dirname }] to it manually.`,
-    };
-  }
   const edits: TextEdit[] = [];
-  const pluginEntry = '[swipePlugin, { root: __dirname }]';
-  if (pluginsProperty) {
-    const edit = appendArrayElement(input.source, pluginsProperty.value, pluginEntry);
-    if (!edit) {
+  const prefixLines: string[] = [];
+  const needsPlugin = analysis.status !== 'present';
+  if (needsPlugin) {
+    let pluginsProperty: any = null;
+    for (const prop of configObject.properties ?? []) {
+      if (prop.type === 'ObjectProperty' && propertyKeyName(prop.key) === 'plugins') {
+        pluginsProperty = prop;
+      }
+    }
+    if (pluginsProperty && pluginsProperty.value?.type !== 'ArrayExpression') {
       return {
         ok: false,
-        manual: `Could not safely edit the plugins array in ${input.file}. Add [swipePlugin, { root: __dirname }] manually.`,
+        manual: `The plugins value in ${input.file} is not an array literal. Add [swipePlugin, { root: __dirname }] to it manually.`,
       };
     }
-    edits.push(edit);
-  } else {
-    const propEdits = insertObjectProperty(input.source, configObject, 'plugins', `[${pluginEntry}]`);
-    if (!propEdits) {
-      return {
-        ok: false,
-        manual: `Could not safely edit ${input.file}. Add plugins: [[swipePlugin, { root: __dirname }]] manually.`,
-      };
+    const pluginEntry = '[swipePlugin, { root: __dirname }]';
+    if (pluginsProperty) {
+      const edit = appendArrayElement(input.source, pluginsProperty.value, pluginEntry);
+      if (!edit) {
+        return {
+          ok: false,
+          manual: `Could not safely edit the plugins array in ${input.file}. Add [swipePlugin, { root: __dirname }] manually.`,
+        };
+      }
+      edits.push(edit);
+    } else {
+      const propEdits = insertObjectProperty(input.source, configObject, 'plugins', `[${pluginEntry}]`);
+      if (!propEdits) {
+        return {
+          ok: false,
+          manual: `Could not safely edit ${input.file}. Add plugins: [[swipePlugin, { root: __dirname }]] manually.`,
+        };
+      }
+      edits.push(...propEdits);
     }
-    edits.push(...propEdits);
+    const hasRequire = /require\(\s*['"]expo-swipe\/babel['"]\s*\)/.test(input.source);
+    const hasPluginModule = /\bswipePluginModule\b/.test(input.source);
+    const hasPluginBinding = /\bswipePlugin\b/.test(input.source);
+    if (!hasRequire && !hasPluginModule) prefixLines.push(PLUGIN_LINES[0]);
+    if (!hasPluginBinding) prefixLines.push(PLUGIN_LINES[1]);
   }
 
-  const hasRequire = /require\(\s*['"]expo-swipe\/babel['"]\s*\)/.test(input.source);
-  const hasPluginModule = /\bswipePluginModule\b/.test(input.source);
-  const hasPluginBinding = /\bswipePlugin\b/.test(input.source);
-  const missingLines: string[] = [];
-  if (!hasRequire && !hasPluginModule) missingLines.push(PLUGIN_LINES[0]);
-  if (!hasPluginBinding) missingLines.push(PLUGIN_LINES[1]);
-  if (missingLines.length > 0) {
-    edits.push({ start: 0, end: 0, text: `${missingLines.join('\n')}\n` });
+  let rewritesPreset = false;
+  if (input.resolveModule && moduleCheck.status === 'unresolved') {
+    const expoPackage = input.isExpo ? input.resolveModule('expo/package.json', input.root) : null;
+    const expoDir = expoPackage ? dirname(expoPackage) : null;
+    for (const { node } of findPresetElements(program)) {
+      const literal = stringValueOf(node);
+      if (literal === null) continue;
+      const standardized = standardizeBabelName('preset', literal);
+      if (input.resolveModule(standardized, input.root) !== null) continue;
+      if (
+        standardized === 'babel-preset-expo' &&
+        expoDir !== null &&
+        input.resolveModule('babel-preset-expo', expoDir) !== null &&
+        node.start != null &&
+        node.end != null
+      ) {
+        edits.push({ start: node.start, end: node.end, text: 'expoPreset' });
+        rewritesPreset = true;
+      }
+    }
+    if (rewritesPreset) {
+      const expoPresetLines: string[] = [];
+      if (!/\bconst\s+path\s*=\s*require\(\s*['"]path['"]\s*\)/.test(input.source)) {
+        expoPresetLines.push("const path = require('path');");
+      }
+      if (!/\bexpoPreset\b/.test(input.source)) {
+        expoPresetLines.push(
+          "const expoPreset = require.resolve('babel-preset-expo', { paths: [path.dirname(require.resolve('expo/package.json'))] });",
+        );
+      }
+      prefixLines.unshift(...expoPresetLines);
+    }
+  }
+  if (prefixLines.length > 0) {
+    edits.push({ start: 0, end: 0, text: `${prefixLines.join('\n')}\n` });
   }
   const content = applyEdits(input.source, edits);
   const check = analyzeBabelConfig(content, input.file);
@@ -442,6 +709,21 @@ export function planBabelConfigEdit(input: BabelConfigInput): BabelEditPlan {
       ok: false,
       manual: `Could not verify the edit to ${input.file}. Add the Swipe Babel plugin manually.`,
     };
+  }
+  if (input.resolveModule) {
+    const verified = checkBabelModules(content, input.file, input.resolveModule, input.root);
+    if (verified.status === 'unresolved') {
+      return {
+        ok: false,
+        manual: `Cannot resolve ${verified.modules.join(', ')} from ${input.root}. Install the missing package or resolve it through expo as shown in docs/USING-IN-YOUR-APP.md step 2, then add [swipePlugin, { root: __dirname }] to ${input.file}.`,
+      };
+    }
+    if (verified.status === 'unknown') {
+      return {
+        ok: false,
+        manual: `Could not verify the modules loaded by ${input.file} (${verified.reason}). Add the Swipe Babel plugin manually.`,
+      };
+    }
   }
   return { ok: true, content };
 }

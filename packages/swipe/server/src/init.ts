@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { findOnPath } from './cliArgs';
 import {
   analyzeBabelConfig,
+  checkBabelModules,
   createBabelConfig,
   planBabelConfigEdit,
 } from './babelConfig';
@@ -139,15 +140,32 @@ export async function planInit(options: InitOptions, deps: InitDeps): Promise<In
 
   const babelFile = findFirst(root, deps, BABEL_FILES);
   if (!babelFile) {
-    addChange('babel.config.js', null, createBabelConfig(isExpo));
+    const content = createBabelConfig(isExpo);
+    const modules = checkBabelModules(content, 'babel.config.js', deps.resolveModule, root);
+    if (modules.status === 'resolved') {
+      addChange('babel.config.js', null, content);
+    } else {
+      const detail = modules.status === 'unresolved' ? modules.modules.join(', ') : modules.reason;
+      manual.push({
+        file: 'babel.config.js',
+        message: `Cannot resolve ${detail} from ${root}. Install the missing package, then add the Swipe Babel plugin as shown in docs/USING-IN-YOUR-APP.md step 2.`,
+      });
+    }
   } else {
     const source = deps.readFile(join(root, babelFile));
     if (source === null) {
       manual.push({ file: babelFile, message: `Could not read ${babelFile}. Add the Swipe Babel plugin manually.` });
     } else {
       const analysis = analyzeBabelConfig(source, babelFile);
-      if (analysis.status !== 'present') {
-        const plan = planBabelConfigEdit({ root, file: babelFile, source, isExpo });
+      const modules = checkBabelModules(source, babelFile, deps.resolveModule, root);
+      if (analysis.status !== 'present' || modules.status === 'unresolved') {
+        const plan = planBabelConfigEdit({
+          root,
+          file: babelFile,
+          source,
+          isExpo,
+          resolveModule: deps.resolveModule,
+        });
         if (plan.ok) {
           if (plan.content !== source) addChange(babelFile, source, plan.content);
         } else {

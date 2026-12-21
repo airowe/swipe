@@ -103,6 +103,7 @@ export async function startRemoteHandoff(options: RemoteHandoffOptions): Promise
       },
       authorize: (secret) => devices.secretForMetro(secret) !== null,
       bootstrapFor,
+      trustProxy: true,
       log: (line) => log(line),
     });
     await proxy.listen();

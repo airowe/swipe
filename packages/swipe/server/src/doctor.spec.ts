@@ -6,6 +6,7 @@ import {
   runModeChecks,
   type DoctorDeps,
   type DoctorOptions,
+  type MetroProbeStatus,
 } from './doctor';
 import type { Runner, RunnerResult } from './prMode';
 
@@ -49,7 +50,7 @@ type Fixture = {
   dirs: string[];
   executables: string[];
   run?: (cmd: string, args: string[]) => RunnerResult | Promise<RunnerResult>;
-  probeMetro?: (port: number) => Promise<boolean>;
+  probeMetro?: (port: number) => Promise<MetroProbeStatus>;
 };
 
 function baseFixture(): Fixture {
@@ -57,6 +58,7 @@ function baseFixture(): Fixture {
     files: {
       [`${ROOT}/package.json`]: PACKAGE_JSON,
       [`${ROOT}/node_modules/expo-swipe/package.json`]: JSON.stringify({ name: 'expo-swipe', version: '0.5.0' }),
+      [`${ROOT}/node_modules/babel-preset-expo/package.json`]: JSON.stringify({ name: 'babel-preset-expo', version: '15.0.0' }),
       [`${ROOT}/babel.config.js`]: BABEL_WITH_PLUGIN,
       [`${ROOT}/App.tsx`]: APP_TSX_GUARDED,
       [`${ROOT}/.gitignore`]: 'node_modules\n.swipe-token\n',
@@ -66,7 +68,7 @@ function baseFixture(): Fixture {
     dirs: [],
     executables: ['claude', 'nexus', 'cloudflared', 'gh'],
     run: defaultRun,
-    probeMetro: async () => true,
+    probeMetro: async () => 'metro',
   };
 }
 
@@ -82,6 +84,30 @@ function defaultRun(cmd: string, args: string[]): RunnerResult {
   }
   if (cmd === 'gh' && args[0] === 'auth') return ok('Logged in to github.com account tester\n');
   return { code: 127, stdout: '', stderr: `unexpected command ${cmd} ${args.join(' ')}` };
+}
+
+function fixtureResolveModule(fixture: Fixture) {
+  const exists = (path: string) =>
+    path in fixture.files ||
+    fixture.dirs.includes(path) ||
+    Object.keys(fixture.files).some((key) => key.startsWith(`${path}/`));
+  return (name: string, fromDir: string): string | null => {
+    if (name.startsWith('node:')) return name;
+    if (name.startsWith('.') || name.startsWith('/')) {
+      const target = name.startsWith('/') ? name : `${fromDir}/${name}`;
+      return exists(target) || exists(`${target}/index.js`) ? target : null;
+    }
+    const parts = name.split('/');
+    const pkg = name.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+    let dir = fromDir;
+    for (;;) {
+      const candidate = `${dir}/node_modules/${pkg}/package.json`;
+      if (exists(candidate)) return candidate;
+      const slash = dir.lastIndexOf('/');
+      if (slash <= 0) return null;
+      dir = dir.slice(0, slash);
+    }
+  };
 }
 
 function makeDeps(fixture: Fixture): DoctorDeps {
@@ -103,7 +129,8 @@ function makeDeps(fixture: Fixture): DoctorDeps {
     isExecutable: (file) => fixture.executables.some((name) => file.endsWith(`/${name}`)),
     env: { PATH: '/bin' },
     run,
-    probeMetro: fixture.probeMetro ?? (async () => true),
+    probeMetro: fixture.probeMetro ?? (async () => 'metro'),
+    resolveModule: fixtureResolveModule(fixture),
   };
 }
 
@@ -168,6 +195,31 @@ describe('runDoctor', () => {
       const check = await checkById('package', fixture);
       expect(check.status).toBe('unknown');
     });
+
+    it('fails when node_modules does not satisfy the version package.json expects, even when the local CLI matches it', async () => {
+      const fixture = baseFixture();
+      fixture.files[`${ROOT}/package.json`] = JSON.stringify({
+        dependencies: { expo: '~58.1.4' },
+        devDependencies: { 'expo-swipe': '^0.6.0' },
+      });
+      fixture.files[`${ROOT}/node_modules/expo-swipe/package.json`] = JSON.stringify({ version: '0.5.0' });
+      const check = await checkById('package', fixture, { version: '0.5.0' });
+      expect(check.status).toBe('fail');
+      expect(check.detail).toContain('0.5.0');
+      expect(check.detail).toContain('^0.6.0');
+      expect(check.fix).toContain('npm install');
+    });
+
+    it('passes and says what is compared when node_modules matches package.json', async () => {
+      const fixture = baseFixture();
+      fixture.files[`${ROOT}/package.json`] = JSON.stringify({
+        dependencies: { expo: '~58.1.4' },
+        devDependencies: { 'expo-swipe': '^0.5.0' },
+      });
+      const check = await checkById('package', fixture, { version: '0.5.0' });
+      expect(check.status).toBe('pass');
+      expect(check.detail).toBe('node_modules 0.5.0 matches package.json "^0.5.0"');
+    });
   });
 
   describe('babel check', () => {
@@ -192,6 +244,37 @@ describe('runDoctor', () => {
       const check = await checkById('babel', fixture);
       expect(check.status).toBe('unknown');
       expect(check.detail).toBeTruthy();
+    });
+
+    it('fails when a preset in an existing config is not resolvable from the app folder', async () => {
+      const fixture = baseFixture();
+      delete fixture.files[`${ROOT}/node_modules/babel-preset-expo/package.json`];
+      fixture.files[`${ROOT}/node_modules/expo/package.json`] = JSON.stringify({ name: 'expo', version: '58.1.4' });
+      fixture.files[`${ROOT}/node_modules/expo/node_modules/babel-preset-expo/package.json`] =
+        JSON.stringify({ name: 'babel-preset-expo', version: '15.0.0' });
+      const check = await checkById('babel', fixture);
+      expect(check.status).toBe('fail');
+      expect(check.detail).toContain('babel-preset-expo');
+      expect(check.fix).toContain('init --write');
+    });
+
+    it('passes when the preset is resolved through expo', async () => {
+      const fixture = baseFixture();
+      delete fixture.files[`${ROOT}/node_modules/babel-preset-expo/package.json`];
+      fixture.files[`${ROOT}/node_modules/expo/package.json`] = JSON.stringify({ name: 'expo', version: '58.1.4' });
+      fixture.files[`${ROOT}/node_modules/expo/node_modules/babel-preset-expo/package.json`] =
+        JSON.stringify({ name: 'babel-preset-expo', version: '15.0.0' });
+      fixture.files[`${ROOT}/babel.config.js`] = `const path = require('path');
+const swipePluginModule = require('expo-swipe/babel');
+const swipePlugin = swipePluginModule.default ?? swipePluginModule;
+const expoPreset = require.resolve('babel-preset-expo', { paths: [path.dirname(require.resolve('expo/package.json'))] });
+module.exports = function (api) {
+  api.cache(true);
+  return { presets: [expoPreset], plugins: [[swipePlugin, { root: __dirname }]] };
+};
+`;
+      const check = await checkById('babel', fixture);
+      expect(check.status).toBe('pass');
     });
   });
 
@@ -365,10 +448,21 @@ describe('runDoctor', () => {
 
     it('fails when Metro is not reachable', async () => {
       const fixture = baseFixture();
-      fixture.probeMetro = async () => false;
+      fixture.probeMetro = async () => 'closed';
       const check = await checkById('metro', fixture, { remote: true });
       expect(check.status).toBe('fail');
+      expect(check.detail).toContain('Metro is not listening');
       expect(check.fix).toContain('expo start');
+    });
+
+    it('fails and reports something else listening when a non-Metro server answers', async () => {
+      const fixture = baseFixture();
+      fixture.probeMetro = async () => 'other';
+      const check = await checkById('metro', fixture, { remote: true });
+      expect(check.status).toBe('fail');
+      expect(check.detail).toBe('something else is listening on 8081');
+      const custom = await checkById('metro', fixture, { remote: true, metroPort: 9999 });
+      expect(custom.detail).toBe('something else is listening on 9999');
     });
   });
 
@@ -424,8 +518,17 @@ describe('runDoctor', () => {
 });
 
 describe('negative control', () => {
-  const cases: Array<{ id: string; mutate: (f: Fixture) => void; opts?: Partial<DoctorOptions> }> = [
-    { id: 'package', mutate: (f) => delete f.files[`${ROOT}/node_modules/expo-swipe/package.json`] },
+  const cases: Array<{
+    id: string;
+    mutate: (f: Fixture) => void;
+    opts?: Partial<DoctorOptions>;
+    expected?: string[];
+  }> = [
+    {
+      id: 'package',
+      mutate: (f) => delete f.files[`${ROOT}/node_modules/expo-swipe/package.json`],
+      expected: ['package', 'babel'],
+    },
     { id: 'babel', mutate: (f) => delete f.files[`${ROOT}/babel.config.js`] },
     { id: 'provider', mutate: (f) => delete f.files[`${ROOT}/App.tsx`] },
     {
@@ -450,7 +553,7 @@ describe('negative control', () => {
       },
     },
     { id: 'cloudflared', opts: { remote: true }, mutate: (f) => { f.executables = f.executables.filter((e) => e !== 'cloudflared'); } },
-    { id: 'metro', opts: { remote: true }, mutate: (f) => { f.probeMetro = async () => false; } },
+    { id: 'metro', opts: { remote: true }, mutate: (f) => { f.probeMetro = async () => 'closed'; } },
     { id: 'gh', opts: { pr: true }, mutate: (f) => { f.executables = f.executables.filter((e) => e !== 'gh'); } },
     {
       id: 'push-remote',
@@ -471,7 +574,7 @@ describe('negative control', () => {
       const report = await runDoctor(options(testCase.opts), makeDeps(fixture));
       expect(report.ok).toBe(false);
       const failed = report.checks.filter((c) => c.status === 'fail' || c.status === 'unknown');
-      expect(failed.map((c) => c.id)).toEqual([testCase.id]);
+      expect(failed.map((c) => c.id)).toEqual(testCase.expected ?? [testCase.id]);
     });
   }
 });

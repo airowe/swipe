@@ -46,31 +46,53 @@ module.exports = config;
 `;
 }
 
+function isRouteLiteral(node: any): boolean {
+  return (
+    node?.type === 'StringLiteral' &&
+    typeof node.value === 'string' &&
+    node.value.split('?')[0] === '/swipe-token'
+  );
+}
+
+function isComputedOperand(node: any): boolean {
+  if (!node) return false;
+  return !['StringLiteral', 'NumericLiteral', 'BooleanLiteral', 'NullLiteral'].includes(node.type);
+}
+
 export function analyzeMetroConfig(source: string, file: string): MetroAnalysis {
-  const lower = file.toLowerCase();
-  if (!lower.endsWith('.js') && !lower.endsWith('.cjs')) {
-    if (source.includes('/swipe-token')) return { status: 'present', hasRoute: true };
-    return {
-      status: 'unknown',
-      hasRoute: false,
-      reason: `${file} is not a CommonJS config this tool can parse`,
-    };
-  }
   const program = parseConfigSource(source, file);
   if (!program) {
     return { status: 'unknown', hasRoute: false, reason: `could not parse ${file}` };
   }
   let found = false;
   walkAst(program, (node) => {
+    if (found) return;
     if (
-      node.type === 'StringLiteral' &&
-      typeof node.value === 'string' &&
-      node.value.split('?')[0] === '/swipe-token'
+      node.type === 'BinaryExpression' &&
+      ['===', '==', '!==', '!='].includes(node.operator) &&
+      ((isRouteLiteral(node.left) && isComputedOperand(node.right)) ||
+        (isRouteLiteral(node.right) && isComputedOperand(node.left)))
+    ) {
+      found = true;
+    }
+    if (
+      node.type === 'CallExpression' &&
+      node.callee?.type === 'MemberExpression' &&
+      propertyKeyName(node.callee.property) === 'startsWith' &&
+      isComputedOperand(node.callee.object) &&
+      isRouteLiteral(node.arguments?.[0])
     ) {
       found = true;
     }
   });
   return found ? { status: 'present', hasRoute: true } : { status: 'missing', hasRoute: false };
+}
+
+function propertyKeyName(node: any): string | null {
+  if (!node) return null;
+  if (node.type === 'Identifier') return node.name;
+  if (node.type === 'StringLiteral') return node.value;
+  return null;
 }
 
 function findConfigDeclaration(program: any): any | null {

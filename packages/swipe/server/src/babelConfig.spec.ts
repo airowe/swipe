@@ -1,10 +1,22 @@
 import { describe, expect, it } from 'bun:test';
 import {
   analyzeBabelConfig,
+  checkBabelModules,
   createBabelConfig,
   planBabelConfigEdit,
   type BabelConfigInput,
+  type ModuleResolver,
 } from './babelConfig';
+
+function resolver(map: Record<string, string>): ModuleResolver {
+  return (name, fromDir) => map[`${fromDir}:${name}`] ?? map[name] ?? null;
+}
+
+const RESOLVABLE_EXPO: Record<string, string> = {
+  'expo-swipe/babel': '/app/node_modules/expo-swipe/babel.js',
+  'expo/package.json': '/app/node_modules/expo/package.json',
+  '/app/node_modules/expo:babel-preset-expo': '/app/node_modules/expo/node_modules/babel-preset-expo/index.js',
+};
 
 const expoFunction = `const path = require('path');
 
@@ -68,6 +80,85 @@ module.exports = function (api) {
     const result = analyzeBabelConfig('module.exports = (', 'babel.config.js');
     expect(result.status).toBe('unknown');
     expect(result.reason).toBeTruthy();
+  });
+
+  it('ignores the plugin name inside a comment or an unrelated string', () => {
+    const commentDecoy = `const other = require('./other');
+module.exports = function (api) {
+  api.cache(true);
+  return { presets: ['babel-preset-expo'], plugins: [other(/* expo-swipe/babel */)] };
+};
+`;
+    const stringDecoy = `module.exports = { presets: ['babel-preset-expo'], plugins: ['not-expo-swipe/babel'] };\n`;
+    const objectDecoy = `module.exports = { presets: ['babel-preset-expo'], plugins: [{ note: 'expo-swipe/babel' }] };\n`;
+    const unrelated = `const note = 'expo-swipe/babel';\nmodule.exports = { plugins: [require('./other')] };\n`;
+    for (const source of [commentDecoy, stringDecoy, objectDecoy, unrelated]) {
+      expect(analyzeBabelConfig(source, 'babel.config.js')).toEqual({
+        status: 'missing',
+        hasPlugin: false,
+      });
+    }
+  });
+
+  it('still detects a plugin passed directly through require in the array', () => {
+    const source = `module.exports = { presets: ['babel-preset-expo'], plugins: [require('expo-swipe/babel')] };\n`;
+    expect(analyzeBabelConfig(source, 'babel.config.js')).toEqual({ status: 'present', hasPlugin: true });
+  });
+});
+
+describe('checkBabelModules', () => {
+  it('resolves presets and plugins the way Babel does from the app folder', () => {
+    const source = `const swipePlugin = require('expo-swipe/babel');
+module.exports = function (api) {
+  api.cache(true);
+  return { presets: ['babel-preset-expo'], plugins: [swipePlugin] };
+};
+`;
+    expect(
+      checkBabelModules(
+        source,
+        'babel.config.js',
+        resolver({
+          ...RESOLVABLE_EXPO,
+          'babel-preset-expo': '/app/node_modules/babel-preset-expo/index.js',
+        }),
+      ),
+    ).toEqual({ status: 'resolved' });
+  });
+
+  it('reports a preset that cannot be resolved from the app folder', () => {
+    const source = `const swipePlugin = require('expo-swipe/babel');
+module.exports = function (api) {
+  api.cache(true);
+  return { presets: ['babel-preset-expo'], plugins: [swipePlugin] };
+};
+`;
+    expect(checkBabelModules(source, 'babel.config.js', resolver(RESOLVABLE_EXPO))).toEqual({
+      status: 'unresolved',
+      modules: ['babel-preset-expo'],
+    });
+  });
+
+  it('reports the swipe plugin require when it cannot be resolved', () => {
+    const source = `const swipePlugin = require('expo-swipe/babel');
+module.exports = { plugins: [swipePlugin] };
+`;
+    expect(checkBabelModules(source, 'babel.config.js', resolver({}))).toEqual({
+      status: 'unresolved',
+      modules: ['expo-swipe/babel'],
+    });
+  });
+
+  it('accepts a preset resolved through expo with require.resolve paths', () => {
+    expect(checkBabelModules(createBabelConfig(true), 'babel.config.js', resolver(RESOLVABLE_EXPO))).toEqual({
+      status: 'resolved',
+    });
+  });
+
+  it('reports an unresolvable preset in a JSON config', () => {
+    expect(
+      checkBabelModules('{"presets":["babel-preset-expo"],"plugins":["expo-swipe/babel"]}', '.babelrc', resolver({ 'expo-swipe/babel': '/x' })),
+    ).toEqual({ status: 'unresolved', modules: ['babel-preset-expo'] });
   });
 });
 
@@ -164,5 +255,47 @@ describe('planBabelConfigEdit', () => {
     const source = `module.exports = function () {\n  return { presets: ['babel-preset-expo'], plugins: getPlugins() };\n};\n`;
     const result = plan({ file: 'babel.config.js', source, isExpo: true });
     expect(result.ok).toBe(false);
+  });
+
+  it('rewrites an unresolvable babel-preset-expo to resolve through expo', () => {
+    const source = `module.exports = function (api) {
+  api.cache(true);
+  return {
+    presets: ['babel-preset-expo'],
+  };
+};
+`;
+    const result = plan({
+      file: 'babel.config.js',
+      source,
+      isExpo: true,
+      resolveModule: resolver(RESOLVABLE_EXPO),
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.content).toContain("const expoPreset = require.resolve('babel-preset-expo'");
+    expect(result.content).toContain("const path = require('path');");
+    expect(result.content).toContain('presets: [expoPreset],');
+    expect(analyzeBabelConfig(result.content, 'babel.config.js').hasPlugin).toBe(true);
+    expect(
+      checkBabelModules(result.content, 'babel.config.js', resolver(RESOLVABLE_EXPO)),
+    ).toEqual({ status: 'resolved' });
+  });
+
+  it('reports a manual step instead of producing a config with an unresolvable preset', () => {
+    const source = `module.exports = function (api) {
+  api.cache(true);
+  return { presets: ['babel-preset-expo'] };
+};
+`;
+    const result = plan({
+      file: 'babel.config.js',
+      source,
+      isExpo: true,
+      resolveModule: resolver({ 'expo-swipe/babel': '/app/node_modules/expo-swipe/babel.js' }),
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.manual).toContain('babel-preset-expo');
   });
 });

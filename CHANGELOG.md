@@ -6,8 +6,17 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [0.6.1] - 2026-12-21
 
+### Security
+
+- Failed-authentication lockout: `CF-Connecting-IP` is now trusted only in remote mode and only when the socket peer is loopback (the local `cloudflared` connector). In `--lan` and from any other peer the socket address is used, so rotating the header can no longer bypass the per-address lockout. Rate limits, lockout duration and `401` responses are unchanged.
+- Remote mode: `SECURITY.md` and `docs/HANDOFF.md` now state plainly that the hand-off link is the pairing secret until it is redeemed or expires: while unredeemed, its Metro credential loads a bundle whose bootstrap carries the single-use pairing code, so anyone with the link can pair one device. The code is single use, later bundle fetches after redemption carry no code, and the link and code expire after 10 minutes.
+
 ### Fixed
 
+- `doctor` now resolves every preset and plugin named by the Babel config from the app folder the way Babel does, and fails when one cannot be resolved (for example a bare `babel-preset-expo` in a fresh Expo app where the preset is nested under `expo`). `init` rewrites an existing unresolvable `babel-preset-expo` preset to resolve through `expo`, and refuses to write a config whose presets or plugins cannot be resolved.
+- The Babel and Metro config checks now decide from the parsed AST instead of text matching, so a plugin or route name inside a comment or an unrelated string no longer produces a false pass.
+- `doctor`'s package check compares the version installed in the app's `node_modules` with the version `package.json` expects (and with the running CLI when it differs) instead of comparing the CLI with itself when run through local `npx`, and its detail line names what is compared.
+- `doctor`'s Metro check now confirms Metro answers its `/status` route and reports `something else is listening on <port>` for a non-Metro process on the port.
 - Generated versions, Style/Adjust edits and Navigation layouts now keep the module contract of the file they replace. Before a version is offered it must keep the original export kind and name of the component (`export default` stays `export default`, a named export stays named), keep every other export of the file (types, constants, helper components) with the same name and kind, and parse as a whole file. A version that would change the contract is dropped and counted like any other invalid version, so Keep can no longer write a file that breaks the files importing it (for example `export default function App()` turning into `export function App()`).
 - The version, Adjust and Navigation prompts now ask for the original export kind and list the other exports the file must keep.
 - Every single-file write path (component Keep, Style/Adjust Keep, Delete, and the image attached to a Keep) writes through a temp file in the same folder and renames it into place, so a crash mid-write leaves the original file intact instead of truncated.

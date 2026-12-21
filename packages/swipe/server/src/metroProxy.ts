@@ -34,6 +34,7 @@ export type MetroProxyOptions = {
   authorize: (secret: string) => boolean;
   bootstrapFor: (secret: string) => MetroBootstrap | null;
   authLimiter?: RateLimiter;
+  trustProxy?: boolean;
   log?: (line: string) => void;
   maxRequestBytes?: number;
   maxBundleBytes?: number;
@@ -200,7 +201,9 @@ export function createMetroProxy(options: MetroProxyOptions): MetroProxy {
     | { ok: true; secret: string; rest: string; search: string }
     | { ok: false; status: 400 | 401 | 404 }
     | { ok: false; status: 429; retryAfterMs: number } => {
-    const address = clientAddress(headers, remoteAddress);
+    const address = clientAddress(headers, remoteAddress, {
+      trustProxy: options.trustProxy === true,
+    });
     const parsed = parsePrefixPath(rawUrl ?? '/');
     const limiter = parsed ? authLimiter : rootLimiter;
     const limit = limiter.check(address);

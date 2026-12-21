@@ -157,6 +157,7 @@ export default function App() { return <SwipeRoot><View /></SwipeRoot>; }
     const files: Record<string, string> = {
       [`${ROOT}/package.json`]: JSON.stringify({ dependencies: { expo: '~58.1.4', 'expo-ai': '^0.3.0' } }),
       [`${ROOT}/node_modules/expo-swipe/package.json`]: JSON.stringify({ version: '0.1.0' }),
+      [`${ROOT}/node_modules/babel-preset-expo/package.json`]: JSON.stringify({ version: '15.0.0' }),
       [`${ROOT}/babel.config.js`]: babelWithPlugin,
       [`${ROOT}/App.tsx`]: guardedApp,
     };
@@ -173,7 +174,20 @@ export default function App() { return <SwipeRoot><View /></SwipeRoot>; }
         if (cmd === 'nexus') return { code: 0, stdout: 'Connection: on\nModel: auto\n', stderr: '' };
         return { code: 127, stdout: '', stderr: '' };
       },
-      probeMetro: async () => true,
+      probeMetro: async () => 'metro' as const,
+      resolveModule: (name: string, fromDir: string): string | null => {
+        if (name.startsWith('node:')) return name;
+        const parts = name.split('/');
+        const pkg = name.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+        let dir = fromDir;
+        for (;;) {
+          const candidate = `${dir}/node_modules/${pkg}/package.json`;
+          if (candidate in files) return candidate;
+          const slash = dir.lastIndexOf('/');
+          if (slash <= 0) return null;
+          dir = dir.slice(0, slash);
+        }
+      },
       writeFile: (path: string, content: string) => {
         files[path] = content;
         written[path] = content;
@@ -197,7 +211,7 @@ export default function App() { return <SwipeRoot><View /></SwipeRoot>; }
     const { rt, stdout, started } = subRuntime(f);
     const code = await runCli(['doctor'], rt);
     expect(code).toBe(0);
-    expect(stdout.join('\n')).toContain('PASS  expo-swipe installed: 0.1.0');
+    expect(stdout.join('\n')).toContain('PASS  expo-swipe installed: node_modules 0.1.0 matches CLI 0.1.0');
     expect(stdout.join('\n')).toContain('PASS  Babel plugin: babel.config.js');
     expect(stdout.join('\n')).toContain('N/A   Metro /swipe-token route');
     expect(started).toEqual([]);

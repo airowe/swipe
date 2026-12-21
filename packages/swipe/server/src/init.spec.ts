@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { planInit, runInit, type InitDeps, type InitOptions } from './init';
+import type { MetroProbeStatus } from './doctor';
 import type { Runner, RunnerResult } from './prMode';
 
 const ROOT = '/app';
@@ -35,7 +36,7 @@ type Fixture = {
   dirs: string[];
   executables: string[];
   run?: (cmd: string, args: string[]) => RunnerResult | Promise<RunnerResult>;
-  probeMetro?: (port: number) => Promise<boolean>;
+  probeMetro?: (port: number) => Promise<MetroProbeStatus>;
   written: Record<string, string>;
 };
 
@@ -59,6 +60,11 @@ function fixture(overrides: Partial<Fixture> = {}): Fixture {
         dependencies: { expo: '~58.1.4', 'react-native': '0.88.2', 'expo-ai': '^0.3.0' },
       }),
       [`${ROOT}/node_modules/expo-swipe/package.json`]: JSON.stringify({ version: '0.5.0' }),
+      [`${ROOT}/node_modules/expo/package.json`]: JSON.stringify({ name: 'expo', version: '58.1.4' }),
+      [`${ROOT}/node_modules/expo/node_modules/babel-preset-expo/package.json`]: JSON.stringify({
+        name: 'babel-preset-expo',
+        version: '15.0.0',
+      }),
       [`${ROOT}/App.tsx`]: APP_TSX,
       [`${ROOT}/babel.config.js`]: BABEL_EXPO,
       [`${ROOT}/app.json`]: JSON.stringify({ expo: { name: 'Shop', slug: 'shop' } }, null, 2),
@@ -68,9 +74,31 @@ function fixture(overrides: Partial<Fixture> = {}): Fixture {
     dirs: [],
     executables: ['claude', 'nexus', 'cloudflared', 'gh'],
     run: defaultRun,
-    probeMetro: async () => true,
+    probeMetro: async () => 'metro',
     written: {},
     ...overrides,
+  };
+}
+
+function fixtureResolveModule(f: Fixture) {
+  const exists = (path: string) =>
+    path in f.files || f.dirs.includes(path) || Object.keys(f.files).some((key) => key.startsWith(`${path}/`));
+  return (name: string, fromDir: string): string | null => {
+    if (name.startsWith('node:')) return name;
+    if (name.startsWith('.') || name.startsWith('/')) {
+      const target = name.startsWith('/') ? name : `${fromDir}/${name}`;
+      return exists(target) || exists(`${target}/index.js`) ? target : null;
+    }
+    const parts = name.split('/');
+    const pkg = name.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+    let dir = fromDir;
+    for (;;) {
+      const candidate = `${dir}/node_modules/${pkg}/package.json`;
+      if (exists(candidate)) return candidate;
+      const slash = dir.lastIndexOf('/');
+      if (slash <= 0) return null;
+      dir = dir.slice(0, slash);
+    }
   };
 }
 
@@ -93,7 +121,8 @@ function makeDeps(f: Fixture): InitDeps {
     isExecutable: (file) => f.executables.some((name) => file.endsWith(`/${name}`)),
     env: { PATH: '/bin' },
     run,
-    probeMetro: f.probeMetro ?? (async () => true),
+    probeMetro: f.probeMetro ?? (async () => 'metro'),
+    resolveModule: fixtureResolveModule(f),
     writeFile: (path, content) => {
       f.files[path] = content;
       f.written[path] = content;
@@ -227,6 +256,27 @@ describe('planInit', () => {
     const plan = await planInit(options({ lan: true }), makeDeps(f));
     expect(plan.changes.some((c) => c.file === 'metro.config.js')).toBe(false);
     expect(plan.manual.some((m) => m.file === 'metro.config.js')).toBe(true);
+  });
+
+  it('fixes an existing babel.config.js whose preset only resolves through expo', async () => {
+    const f = fixture();
+    const plan = await planInit(options(), makeDeps(f));
+    const babel = plan.changes.find((c) => c.file === 'babel.config.js')!;
+    expect(babel.after).toContain("require.resolve('babel-preset-expo'");
+    expect(babel.after).toContain('presets: [expoPreset],');
+    const deps = makeDeps(f);
+    const result = await runInit(options({ write: true }), deps);
+    expect(result.doctor.checks.find((c) => c.id === 'babel')!.status).toBe('pass');
+  });
+
+  it('prints a manual step instead of writing a Babel config whose preset cannot be resolved', async () => {
+    const f = fixture();
+    delete f.files[`${ROOT}/node_modules/expo/node_modules/babel-preset-expo/package.json`];
+    const deps = makeDeps(f);
+    const result = await runInit(options({ write: true }), deps);
+    expect(f.written[`${ROOT}/babel.config.js`]).toBeUndefined();
+    expect(result.plan.manual.some((m) => m.file === 'babel.config.js' && m.message.includes('babel-preset-expo'))).toBe(true);
+    expect(result.doctor.checks.find((c) => c.id === 'babel')!.status).toBe('fail');
   });
 
   it('plans no changes when everything is already set up', async () => {

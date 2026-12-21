@@ -68,15 +68,22 @@ export class RateLimiter {
   }
 }
 
+function isLoopback(address: string): boolean {
+  return address === '::1' || /^127\./.test(address);
+}
+
 export function clientAddress(
   headers: Record<string, string | string[] | undefined>,
   remoteAddress: string | undefined,
+  options: { trustProxy?: boolean } = {},
 ): string {
-  const header = headers['cf-connecting-ip'];
-  const forwarded = Array.isArray(header) ? header[0] : header;
-  if (typeof forwarded === 'string' && forwarded.trim()) return forwarded.trim();
-  if (!remoteAddress) return 'unknown';
-  return remoteAddress.replace(/^::ffff:/, '');
+  const peer = remoteAddress ? remoteAddress.replace(/^::ffff:/, '') : undefined;
+  if (options.trustProxy && peer && isLoopback(peer)) {
+    const header = headers['cf-connecting-ip'];
+    const forwarded = Array.isArray(header) ? header[0] : header;
+    if (typeof forwarded === 'string' && forwarded.trim()) return forwarded.trim();
+  }
+  return peer || 'unknown';
 }
 
 function isInside(root: string, target: string): boolean {

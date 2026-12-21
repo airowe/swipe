@@ -56,9 +56,20 @@ describe('RateLimiter', () => {
 });
 
 describe('clientAddress', () => {
-  it('prefers CF-Connecting-IP behind the tunnel and falls back to the socket address', () => {
-    expect(clientAddress({ 'cf-connecting-ip': '203.0.113.9' }, '127.0.0.1')).toBe('203.0.113.9');
-    expect(clientAddress({ 'cf-connecting-ip': ['203.0.113.9'] }, '127.0.0.1')).toBe('203.0.113.9');
+  it('trusts CF-Connecting-IP only from a loopback peer when proxy trust is enabled', () => {
+    expect(
+      clientAddress({ 'cf-connecting-ip': '203.0.113.9' }, '127.0.0.1', { trustProxy: true }),
+    ).toBe('203.0.113.9');
+    expect(
+      clientAddress({ 'cf-connecting-ip': ['203.0.113.9'] }, '::ffff:127.0.0.1', { trustProxy: true }),
+    ).toBe('203.0.113.9');
+    expect(
+      clientAddress({ 'cf-connecting-ip': '203.0.113.9' }, '192.168.1.5', { trustProxy: true }),
+    ).toBe('192.168.1.5');
+    expect(clientAddress({ 'cf-connecting-ip': '203.0.113.9' }, '127.0.0.1')).toBe('127.0.0.1');
+    expect(
+      clientAddress({ 'cf-connecting-ip': '203.0.113.9' }, '127.0.0.1', { trustProxy: false }),
+    ).toBe('127.0.0.1');
     expect(clientAddress({}, '::ffff:192.168.1.5')).toBe('192.168.1.5');
     expect(clientAddress({}, undefined)).toBe('unknown');
   });
