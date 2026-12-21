@@ -34,6 +34,7 @@ export async function startRemoteHandoff(options: RemoteHandoffOptions): Promise
   const { devices, runner, log, metroPort } = options;
   const tunnels: TunnelProcess[] = [];
   let proxy: MetroProxy | null = null;
+  let detachRevocation: (() => void) | null = null;
   let metroTunnelUrl: string | null = null;
   let swipeUrl: string | null = null;
   let mode: RemoteHandoff['mode'] = 'none';
@@ -69,6 +70,8 @@ export async function startRemoteHandoff(options: RemoteHandoffOptions): Promise
       }
     }
     tunnels.length = 0;
+    detachRevocation?.();
+    detachRevocation = null;
     if (proxy) {
       await proxy.close().catch(() => {});
       proxy = null;
@@ -103,6 +106,7 @@ export async function startRemoteHandoff(options: RemoteHandoffOptions): Promise
       log: (line) => log(line),
     });
     await proxy.listen();
+    detachRevocation = devices.onSecretRevoked((secret) => proxy?.closeSecret(secret));
     const started = await startRemoteTunnel({
       port: proxy.port(),
       runner,
@@ -116,6 +120,8 @@ export async function startRemoteHandoff(options: RemoteHandoffOptions): Promise
       );
       await proxy.close().catch(() => {});
       proxy = null;
+      detachRevocation?.();
+      detachRevocation = null;
     } else {
       metroTunnelUrl = started.url;
       tunnels.push({ stop: started.stop, exited: Promise.resolve(null) });

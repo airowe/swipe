@@ -4,7 +4,7 @@
 
 Swipe is a development tool. It runs next to your app on your Mac, edits your source files when you tap **Keep**, and is not meant to ship in a release build.
 
-> **Releases.** `expo-swipe` 0.4.0 is on npm; 0.5.0 (one-link remote hand-off, Metro through the tunnel, persistent pairing, multiple devices) is on `main` and is not yet published to npm. See the [changelog](../CHANGELOG.md), [GitHub releases](https://github.com/airowe/swipe/releases) and [SECURITY.md](../SECURITY.md).
+> **Releases.** `expo-swipe` 0.6.0 adds `init` and `doctor`. 0.5.1 is 0.5.0 (one-link remote hand-off, Metro through the tunnel, persistent pairing, multiple devices) plus two remote-mode security fixes; do not use 0.5.0 with `--remote`. See the [changelog](../CHANGELOG.md), [GitHub releases](https://github.com/airowe/swipe/releases) and [SECURITY.md](../SECURITY.md).
 
 > **Status.** On 2026-12-21, `expo-swipe init`/`doctor` and the startup checks were verified with the packed 0.5.0 tarball in fresh Expo SDK 58 (Expo Router and `App.tsx`) and bare React Native 0.89.1 apps on the iPhone 18 Pro simulator: doctor failed on the expected missing steps, init dry run printed diffs and changed nothing, `init --write` applied, doctor passed, the app's typecheck passed after init (and after Keep in the Expo Router and bare apps; in the `App.tsx` app the generated version dropped `export default`, a pre-existing 0.5.0 validation gap noted in the troubleshooting table), and Swipe selected a component and kept a version. The notes below are from 2026-12-19.
 >

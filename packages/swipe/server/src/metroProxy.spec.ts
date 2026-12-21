@@ -304,6 +304,10 @@ describe('Metro proxy', () => {
       `${PREFIX}/swipe-token`,
       `${PREFIX}/swipe-token/`,
       `${PREFIX}/SWIPE-TOKEN`,
+      `${PREFIX}/swipe%2Dtoken`,
+      `${PREFIX}/swipe%2dtoken`,
+      `${PREFIX}/swipe%252Dtoken`,
+      `${PREFIX}/%73wipe-token`,
       `${PREFIX}/a/%2e%2e/swipe-token`,
       `${PREFIX}/%2e%2e/swipe-token`,
       `${PREFIX}/a/..%2fswipe-token`,
@@ -347,6 +351,32 @@ describe('Metro proxy', () => {
     const wrong = await upgrade(port, `/m/${'w'.repeat(32)}/hot`);
     expect(wrong.status).toContain('401');
     expect(metro.upgrades).toHaveLength(2);
+  });
+
+  it('closes open websocket connections when their secret is revoked', async () => {
+    const metro = fakeMetro();
+    const metroPort = await listen(metro.server);
+    const { proxy, port } = await startProxy(metroPort);
+    const socket = connect(port, '127.0.0.1');
+    socket.on('error', () => {});
+    const closed = new Promise<void>((resolve) => socket.once('close', () => resolve()));
+    await new Promise<void>((resolve, reject) => {
+      socket.once('error', reject);
+      socket.on('connect', () => {
+        socket.write(
+          `GET ${PREFIX}/hot HTTP/1.1\r\nHost: abc-def.trycloudflare.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+        );
+      });
+      socket.once('data', () => resolve());
+    });
+    proxy.closeSecret(SECRET);
+    await Promise.race([
+      closed,
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('websocket stayed open')), 500),
+      ),
+    ]);
+    expect(metro.upgrades).toEqual(['/hot']);
   });
 
   it('never logs the metro secret', async () => {

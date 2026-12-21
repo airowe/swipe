@@ -43,6 +43,7 @@ export type MetroProxy = {
   server: Server;
   listen: (port?: number, host?: string) => Promise<number>;
   port: () => number;
+  closeSecret: (secret: string) => void;
   close: () => Promise<void>;
 };
 
@@ -102,18 +103,26 @@ function parsePrefixPath(rawUrl: string): { secret: string; rest: string; search
 function safeRestPath(rest: string): string | null {
   if (!rest.startsWith('/')) return null;
   if (rest.includes('\0')) return null;
+  const decodedSegments: string[] = [];
   for (const segment of rest.split('/')) {
-    let decoded: string;
-    try {
-      decoded = decodeURIComponent(segment);
-    } catch {
-      return null;
+    let decoded = segment;
+    for (let pass = 0; pass < 4; pass += 1) {
+      let next: string;
+      try {
+        next = decodeURIComponent(decoded);
+      } catch {
+        if (pass === 0) return null;
+        break;
+      }
+      if (next === decoded) break;
+      decoded = next;
     }
     if (decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\') || decoded.includes('\0')) {
       return null;
     }
+    decodedSegments.push(decoded);
   }
-  const lower = rest.toLowerCase();
+  const lower = decodedSegments.join('/').toLowerCase();
   for (const blocked of BLOCKED_PATHS) {
     if (lower === blocked || lower.startsWith(`${blocked}/`)) return null;
   }
@@ -180,6 +189,7 @@ export function createMetroProxy(options: MetroProxyOptions): MetroProxy {
   const maxBundleBytes = options.maxBundleBytes ?? MAX_BUNDLE_BYTES;
   const log = options.log ?? (() => {});
   const sockets = new Set<Duplex>();
+  const secretConnections = new Map<string, Set<{ socket: Duplex; upstream: Socket }>>();
   let listeningPort = 0;
 
   const authenticate = (
@@ -377,15 +387,30 @@ export function createMetroProxy(options: MetroProxyOptions): MetroProxy {
       socket.pipe(upstream);
     });
     sockets.add(upstream);
+    const connection = { socket, upstream };
+    const connections = secretConnections.get(auth.secret) ?? new Set();
+    connections.add(connection);
+    secretConnections.set(auth.secret, connections);
+    const untrack = () => {
+      const current = secretConnections.get(auth.secret);
+      if (!current) return;
+      current.delete(connection);
+      if (current.size === 0) secretConnections.delete(auth.secret);
+    };
     const teardown = () => {
+      untrack();
       sockets.delete(upstream);
       upstream.destroy();
       socket.destroy();
     };
-    upstream.on('close', () => sockets.delete(upstream));
+    upstream.on('close', () => {
+      untrack();
+      sockets.delete(upstream);
+    });
     upstream.on('error', teardown);
     socket.on('error', teardown);
     socket.on('close', () => {
+      untrack();
       sockets.delete(upstream);
       upstream.destroy();
     });
@@ -407,10 +432,21 @@ export function createMetroProxy(options: MetroProxyOptions): MetroProxy {
     port() {
       return listeningPort;
     },
+    closeSecret(secret) {
+      const connections = secretConnections.get(secret);
+      if (!connections) return;
+      for (const { socket, upstream } of connections) {
+        sockets.delete(upstream);
+        upstream.destroy();
+        socket.destroy();
+      }
+      secretConnections.delete(secret);
+    },
     close() {
       return new Promise<void>((resolve) => {
         for (const socket of sockets) socket.destroy();
         sockets.clear();
+        secretConnections.clear();
         server.close(() => resolve());
         server.closeAllConnections?.();
       });
