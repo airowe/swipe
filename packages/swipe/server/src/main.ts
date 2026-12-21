@@ -16,6 +16,12 @@ import {
   type TunnelRunner,
 } from './remote';
 import { startRemoteHandoff, type RemoteHandoff } from './remoteHandoff';
+import {
+  createNodeDoctorDeps,
+  formatFixLine,
+  runModeChecks,
+  type DoctorDeps,
+} from './doctor';
 
 export type StartServerOptions = {
   root: string;
@@ -35,6 +41,7 @@ export type StartServerOptions = {
   deviceLabel?: string;
   metroProbe?: () => Promise<boolean>;
   terminalKeys?: boolean;
+  doctorDeps?: DoctorDeps;
 };
 
 function attachTerminalKeys(onKey: (key: string) => void): () => void {
@@ -76,6 +83,22 @@ function lanAddresses(): string[] {
 
 export async function startServer(options: StartServerOptions): Promise<void> {
   const { root, port, poolSize, lan, tokenFile } = options;
+  const modeChecks = await runModeChecks(
+    {
+      root,
+      version: '',
+      lan,
+      remote: options.remote === true,
+      pr: options.pr === true,
+      ...(options.metroPort !== undefined ? { metroPort: options.metroPort } : {}),
+    },
+    options.doctorDeps ?? createNodeDoctorDeps(),
+  );
+  for (const check of modeChecks) {
+    if (check.status === 'fail' || check.status === 'unknown') {
+      console.log(formatFixLine(check));
+    }
+  }
   let pullRequest: Awaited<ReturnType<typeof preflightPullRequest>> | null = null;
   if (options.pr) {
     pullRequest = await preflightPullRequest({ root, runner: options.prRunner });

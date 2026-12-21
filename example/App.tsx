@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { SwipeProvider } from 'expo-swipe/expo';
 import { pickReferenceImage } from './src/attachImage';
@@ -21,13 +22,15 @@ function isDark(hex: string): boolean {
   return (r * 299 + g * 587 + b * 114) / 1000 < 128;
 }
 
+const SwipeRoot = __DEV__ ? SwipeProvider : Fragment;
+
 export default function App() {
   const voice = useVoiceRecorder();
   const { colors } = useTheme();
   return (
-    <SwipeProvider pickImage={pickReferenceImage} voice={voice} applyTheme={applyThemeExports}>
+    <SwipeRoot pickImage={pickReferenceImage} voice={voice} applyTheme={applyThemeExports}>
       <StatusBar style={isDark(colors.background) ? 'light' : 'dark'} />
       <RootLayout />
-    </SwipeProvider>
+    </SwipeRoot>
   );
 }

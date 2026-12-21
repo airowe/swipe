@@ -32,9 +32,21 @@ npm install --save-dev expo-swipe
 
 For an Expo app, `npx expo install expo-ai` too if you want on-device request chips and transcript cleanup, and import `SwipeProvider` from `expo-swipe/expo`. A bare React Native app needs no Expo packages and imports `SwipeProvider` from `expo-swipe`. Metro needs no extra configuration in either app.
 
+## Quick setup: init and doctor
+
+From your app folder:
+
+```sh
+npx expo-swipe init            # dry run: prints unified diffs
+npx expo-swipe init --write    # applies safe edits and runs doctor
+npx expo-swipe doctor          # read-only check with one-line fixes
+```
+
+`init` creates or edits the Babel config, wraps the root component (`src/app/_layout.tsx`, `app/_layout.tsx` or `App.tsx`) in `<SwipeProvider>` behind `__DEV__`, and uses `expo-swipe/expo` only when `expo-ai` is installed (otherwise the main `expo-swipe` entry). Add `--lan` for the Metro `/swipe-token` route and `.swipe-token` in `.gitignore`, `--remote` for `app.json`'s `expo.scheme` plus install commands for `expo-dev-client` and `cloudflared`, and `--pr` to check `gh`. It never installs packages, runs a package manager, edits native folders, stages or commits; `--write` refuses files with uncommitted changes unless `--force`; a second run plans nothing. Unparseable or computed shapes are left untouched and printed as manual steps. `doctor` checks the package version, Babel plugin, `SwipeProvider` guard and entry, git repository, `claude`, Nexus, and the mode-specific pieces; `--json` prints JSON and the exit code is 0 only when every applicable check passes. The server prints the same one-line fix at startup for a missing piece of `--lan`, `--remote` or `--pr`.
+
 ## Setup (Expo)
 
-1. Add the Babel plugin in `babel.config.js`:
+1. Add the Babel plugin in `babel.config.js` (or run `npx expo-swipe init --write`):
 
    ```js
    const path = require('path');
@@ -112,6 +124,8 @@ Upgrading from 0.1.x: the main `expo-swipe` entry no longer loads `expo` or `exp
 
 ```
 npx expo-swipe [options]
+npx expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--json]
+npx expo-swipe init [--root <dir>] [--lan] [--remote] [--pr] [--write] [--force]
 
   --root <dir>         App folder to edit (default: current directory; env SWIPE_ROOT)
   --port <n>           Port to listen on (default: 4318; env SWIPE_PORT)
@@ -127,7 +141,7 @@ npx expo-swipe [options]
   --version            Show the version
 ```
 
-A flag wins over its environment variable. `--root` must be the same folder you passed as `root` to the Babel plugin.
+A flag wins over its environment variable. `--root` must be the same folder you passed as `root` to the Babel plugin. `init` and `doctor` are only recognised as the first argument; the default command still starts the server with the same flags as before.
 
 ## Pull request mode
 
@@ -170,7 +184,7 @@ Copy the implementations from the [example app](https://github.com/airowe/swipe/
 
 ## Before you ship
 
-The Babel plugin is a no-op in production (`api.env('production')`). Guard it in `babel.config.js` too, render `SwipeProvider` only when `__DEV__` is true, and keep `expo-swipe` in `devDependencies`. The full guard is in the [guide](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md#before-you-ship).
+The Babel plugin is a no-op in production (`api.env('production')`). Guard it in `babel.config.js` too, render `SwipeProvider` only when `__DEV__` is true (`init` uses `const SwipeRoot = __DEV__ ? SwipeProvider : Fragment;`), and keep `expo-swipe` in `devDependencies`. The full guard is in the [guide](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md#before-you-ship).
 
 ## License
 

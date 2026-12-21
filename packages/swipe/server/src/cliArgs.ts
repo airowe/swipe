@@ -29,8 +29,14 @@ export type CliParseResult =
 type Env = Record<string, string | undefined>;
 
 export const HELP_TEXT = `Usage: expo-swipe [options]
+       expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--json]
+       expo-swipe init [--root <dir>] [--lan] [--remote] [--pr] [--write] [--force]
 
 Starts the Swipe server for the Expo app in the current directory.
+
+Subcommands (only recognised as the first argument):
+  doctor               Check the app setup and print one line per check with fixes
+  init                 Plan setup edits (dry run; --write applies them)
 
 Options:
   --root <dir>         App folder to edit (default: current directory; env SWIPE_ROOT)
@@ -195,6 +201,146 @@ export function parseCliArgs(
 
 function flagValueFrom(argv: readonly string[], name: string): boolean {
   return argv.some((arg) => arg === name || arg.startsWith(`${name}=`));
+}
+
+
+export type DoctorSubcommandOptions = {
+  command: 'doctor';
+  root: string;
+  lan: boolean;
+  remote: boolean;
+  pr: boolean;
+  metroPort: number;
+  json: boolean;
+  help: boolean;
+};
+
+export type InitSubcommandOptions = {
+  command: 'init';
+  root: string;
+  lan: boolean;
+  remote: boolean;
+  pr: boolean;
+  metroPort: number;
+  write: boolean;
+  force: boolean;
+  help: boolean;
+};
+
+export type SubcommandParseResult =
+  | { ok: true; options: DoctorSubcommandOptions | InitSubcommandOptions }
+  | { ok: false; error: string };
+
+export function parseSubcommandArgs(
+  argv: readonly string[],
+  env: Env,
+  cwd: string,
+): SubcommandParseResult {
+  const first = argv[0];
+  if (first !== 'doctor' && first !== 'init') {
+    return { ok: false, error: `Unknown command: ${first ?? ''}` };
+  }
+  const command = first;
+  let root = envValue(env, 'SWIPE_ROOT') ?? cwd;
+  let lan = env.SWIPE_LAN === '1';
+  let remote = env.SWIPE_REMOTE === '1';
+  let pr = env.SWIPE_PR === '1';
+  let metroPortText = envValue(env, 'SWIPE_METRO_PORT') ?? String(DEFAULT_METRO_PORT);
+  let json = false;
+  let write = false;
+  let force = false;
+  let help = false;
+
+  for (let i = 1; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--help') {
+      help = true;
+      continue;
+    }
+    if (arg === '--lan') {
+      lan = true;
+      continue;
+    }
+    if (arg === '--remote') {
+      remote = true;
+      continue;
+    }
+    if (arg === '--pr') {
+      pr = true;
+      continue;
+    }
+    if (arg === '--json') {
+      if (command !== 'doctor') return { ok: false, error: 'Unknown option: --json' };
+      json = true;
+      continue;
+    }
+    if (arg === '--write') {
+      if (command !== 'init') return { ok: false, error: 'Unknown option: --write' };
+      write = true;
+      continue;
+    }
+    if (arg === '--force') {
+      if (command !== 'init') return { ok: false, error: 'Unknown option: --force' };
+      force = true;
+      continue;
+    }
+    const name = arg.includes('=') ? arg.slice(0, arg.indexOf('=')) : arg;
+    if (name === '--root' || name === '--metro-port') {
+      const equals = arg.indexOf('=');
+      const inline = equals === -1 ? undefined : arg.slice(equals + 1);
+      let value: string;
+      if (inline !== undefined) {
+        if (inline === '') return { ok: false, error: `${name} needs a value` };
+        value = inline;
+      } else {
+        const next = argv[i + 1];
+        if (next === undefined || next.startsWith('--')) {
+          return { ok: false, error: `${name} needs a value` };
+        }
+        value = next;
+        i += 1;
+      }
+      if (name === '--root') root = value;
+      else metroPortText = value;
+      continue;
+    }
+    if (arg.startsWith('-')) return { ok: false, error: `Unknown option: ${arg}` };
+    return { ok: false, error: `Unexpected argument: ${arg}` };
+  }
+
+  const metroPort = parseInteger(metroPortText, 1, 65535);
+  if (metroPort === null) {
+    return { ok: false, error: `Invalid --metro-port: ${metroPortText}` };
+  }
+  if (command === 'doctor') {
+    return {
+      ok: true,
+      options: {
+        command: 'doctor',
+        root: resolve(cwd, root),
+        lan,
+        remote,
+        pr,
+        metroPort,
+        json,
+        help,
+      },
+    };
+  }
+  return {
+    ok: true,
+    options: {
+      command: 'init',
+      root: resolve(cwd, root),
+      lan,
+      remote,
+      pr,
+      metroPort,
+      write,
+      force,
+      help,
+    },
+  };
 }
 
 export function findOnPath(

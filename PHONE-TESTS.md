@@ -9,7 +9,7 @@ on 2026-12-18 and the steps below still need a physical-phone pass.
 
 ## Setup
 
-1. On the Mac, run `npm run server:phone` (LAN mode) and `npx expo start --lan` in `example/`, on a Wi-Fi network you trust.
+1. On the Mac, run `npm run server:phone` (LAN mode) and `npx expo start --lan` in `example/`, on a Wi-Fi network you trust. Run `npx expo-swipe doctor --root example --lan` first and fix any failures (or use `npx expo-swipe init --root example --lan --write`).
 2. Open the project in Expo Go on the phone (scan the QR code) and wait for **Swipe Shop** to load.
 3. Tap the round Swipe button at the bottom right (Swipe off), tap a product card, and confirm a dark pill appears just above the tab bar with a short grab bar at its top edge, four icons (Ask, Style, Scope, More), a tag reading `ProductCard x3` with a bin icon on the selection outline, eight resize handles on the card, and dashed outlines on the other product cards.
 ## Chat
@@ -167,3 +167,14 @@ These steps cover the one-link hand-off on a physical iPhone with a development 
 88. Select a component, send a request, keep one version. Confirm the Kept card shows the pull request line; on the remote confirm the session branch commit has `Swipe-Device: Designer` and the pull request body has `Device: Designer` and `device: Designer` on the keep.
 89. Press `p` in the server terminal and scan the new link on a second iPhone (or a second simulator development build). Confirm the second device pairs as `2 (device-2)` or `(Designer-2)`, both devices can keep, and their keeps are attributed separately. Press `1` in the terminal and confirm the first device gets `401` on its next request and its stored pairing is cleared; press `r` and confirm all devices are revoked and their links stop working.
 90. From another machine or phone outside the tunnel, request the Metro tunnel address without the secret path and with `/swipe-token`; confirm `401` (and `404` for `/swipe-token` with the valid secret path). Stop the server with Ctrl+C and confirm both tunnel addresses return Cloudflare's `530` and no `cloudflared` process from this server remains.
+
+## Setup checks: init and doctor
+
+Steps 91–96 cover the CLI setup checks. They were verified on 2026-12-21 with the packed 0.5.0 tarball in fresh apps outside this repository (Expo SDK 58 with Expo Router, Expo SDK 58 with `App.tsx`, and bare React Native 0.89.1) on the iPhone 18 Pro simulator (iOS 27.2); a physical-phone pass is pending.
+
+91. In a fresh app, run `npx expo-swipe doctor`. Confirm it prints one line per check (`PASS`, `FAIL`, `N/A`, or `UNKNOWN` with a reason), exits 1 when an applicable check fails, and that each failure has a `fix:` command or pasted lines. Run `npx expo-swipe doctor --json` and confirm the same results as JSON.
+92. Run `npx expo-swipe init` (no flags). Confirm it prints unified diffs for the Babel config and the root component (`src/app/_layout.tsx`, `app/_layout.tsx`, or `App.tsx`), writes nothing (`git status` unchanged), and prints install commands only for missing packages. Run `npx expo-swipe init --write`, confirm `npx expo-swipe doctor` passes, the app's typecheck passes, and a second `npx expo-swipe init` plans no changes.
+93. Modify a target file without committing it, run `npx expo-swipe init --write`, and confirm it refuses and names the file; rerun with `--force` to apply.
+94. Run `npx expo-swipe doctor --lan` and `npx expo-swipe init --lan --write`. Confirm the Metro `/swipe-token` route is added to `metro.config.js` (or created in an Expo app with none) and `.swipe-token` is added to `.gitignore`. Run `npx expo-swipe doctor --remote` and `--pr` and confirm the URL scheme, `expo-dev-client`, `cloudflared`, Metro port, `gh` sign-in and git remote checks, with `UNKNOWN` ("could not tell") for a computed `app.config.ts` rather than a guessed pass.
+95. Start the server with a mode flag while one required piece is missing (for example `--lan` without the Metro route) and confirm it prints the same one-line fix as `doctor` before starting.
+96. In each fresh app, start the server and Metro, turn Swipe on, select a component, send a request, wait for versions, and tap **Keep**. Confirm the kept file is written and the app keeps running. (Known 0.5.0 issue seen in the `App.tsx` test app: a generated version can drop `export default`, which `Keep` writes and typecheck then rejects; tracked as a validation gap, not part of `init`/`doctor`.)

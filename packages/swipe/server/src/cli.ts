@@ -1,6 +1,18 @@
 import { accessSync, constants, readFileSync, statSync } from 'node:fs';
-import { findOnPath, HELP_TEXT, parseCliArgs } from './cliArgs';
+import { findOnPath, HELP_TEXT, parseCliArgs, parseSubcommandArgs } from './cliArgs';
 import { startServer, type StartServerOptions } from './main';
+import {
+  createNodeDoctorDeps,
+  formatDoctorReport,
+  runDoctor,
+  type DoctorDeps,
+} from './doctor';
+import {
+  createNodeInitDeps,
+  formatInitPlan,
+  runInit,
+  type InitDeps,
+} from './init';
 
 export const CLAUDE_MISSING_MESSAGE =
   "Swipe needs Claude Code (routed through Fireworks Nexus) installed: 'claude' was not found on PATH. Install Claude Code, then run 'nexus login' and 'nexus claude on'.";
@@ -14,6 +26,8 @@ export type CliRuntime = {
   isExecutable?: (file: string) => boolean;
   readFile?: (path: string) => string;
   start?: (options: StartServerOptions) => void;
+  doctorDeps?: DoctorDeps;
+  initDeps?: InitDeps;
 };
 
 function executableFile(file: string): boolean {
@@ -26,7 +40,10 @@ function executableFile(file: string): boolean {
   }
 }
 
-export function runCli(argv: readonly string[], runtime: CliRuntime): number {
+export function runCli(argv: readonly string[], runtime: CliRuntime): number | Promise<number> {
+  if (argv[0] === 'doctor' || argv[0] === 'init') {
+    return runSubcommand(argv, runtime);
+  }
   const parsed = parseCliArgs(argv, runtime.env, runtime.cwd);
   if (!parsed.ok) {
     runtime.stderr(parsed.error);
@@ -71,5 +88,67 @@ export function runCli(argv: readonly string[], runtime: CliRuntime): number {
     metroPort: parsed.options.metroPort,
     deviceLabel: parsed.options.deviceLabel,
   });
+  return 0;
+}
+
+async function runSubcommand(argv: readonly string[], runtime: CliRuntime): Promise<number> {
+  const parsed = parseSubcommandArgs(argv, runtime.env, runtime.cwd);
+  if (!parsed.ok) {
+    runtime.stderr(parsed.error);
+    runtime.stderr('Run expo-swipe --help for usage.');
+    return 1;
+  }
+  if (parsed.options.help) {
+    runtime.stdout(HELP_TEXT.trimEnd());
+    return 0;
+  }
+  if (parsed.options.command === 'doctor') {
+    const options = parsed.options;
+    const deps = runtime.doctorDeps ?? createNodeDoctorDeps();
+    const report = await runDoctor(
+      {
+        root: options.root,
+        version: runtime.version,
+        lan: options.lan,
+        remote: options.remote,
+        pr: options.pr,
+        metroPort: options.metroPort,
+      },
+      deps,
+    );
+    if (options.json) {
+      runtime.stdout(JSON.stringify(report, null, 2));
+    } else {
+      for (const line of formatDoctorReport(report)) runtime.stdout(line);
+    }
+    return report.ok ? 0 : 1;
+  }
+  const options = parsed.options;
+  const deps = runtime.initDeps ?? createNodeInitDeps();
+  const result = await runInit(
+    {
+      root: options.root,
+      version: runtime.version,
+      lan: options.lan,
+      remote: options.remote,
+      pr: options.pr,
+      write: options.write,
+      force: options.force,
+      metroPort: options.metroPort,
+    },
+    deps,
+  );
+  for (const line of formatInitPlan(result.plan, { write: options.write })) {
+    runtime.stdout(line);
+  }
+  if (options.write && result.conflicts.length > 0) {
+    runtime.stderr(
+      `Refusing to write: uncommitted changes in ${result.conflicts.join(', ')}. Commit or stash them, or pass --force.`,
+    );
+    return 1;
+  }
+  if (options.write) {
+    for (const line of formatDoctorReport(result.doctor)) runtime.stdout(line);
+  }
   return 0;
 }

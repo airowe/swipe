@@ -28,7 +28,7 @@ More screenshots from each build stage are in [`docs/`](docs).
 
 ## Documentation
 
-- [Using Swipe in your own Expo or React Native app](docs/USING-IN-YOUR-APP.md) — install, Babel config, `SwipeProvider`, CLI flags, bare React Native, design tokens, Figma links, pull request mode, shipping guard.
+- [Using Swipe in your own Expo or React Native app](docs/USING-IN-YOUR-APP.md) — one-command setup with `init` and `doctor`, install, Babel config, `SwipeProvider`, CLI flags, bare React Native, design tokens, Figma links, pull request mode, shipping guard.
 - [Handing a build to a designer with Swipe](docs/HANDOFF.md) — development builds, internal distribution, `--lan --pr`, what the designer and developer do, limits.
 - [PHONE-TESTS.md](PHONE-TESTS.md) — ordered manual test script for the simulator and a real iPhone.
 - [CHANGELOG.md](CHANGELOG.md) — release history for `expo-swipe`.
@@ -47,9 +47,18 @@ npm install --save-dev expo-swipe
 
 Expo apps that want on-device request chips and transcript cleanup also run `npx expo install expo-ai` and import `SwipeProvider` from `expo-swipe/expo`. Bare React Native apps import `SwipeProvider` from `expo-swipe`, use `module:@react-native/babel-preset` in `babel.config.js`, and install no Expo packages.
 
-Then add the Babel plugin, wrap your app in `SwipeProvider`, and start the server with `npx expo-swipe`. The step-by-step guide, including the CLI flags and the bare React Native setup, is [Using Swipe in your own Expo or React Native app](docs/USING-IN-YOUR-APP.md). `expo-swipe` contains the in-app client, the Babel plugin and the server; the example app in this repo imports it by name.
+Then set up the app with the CLI and check it:
 
-Pull request mode and the one-link remote hand-off ship in `expo-swipe` 0.5.0 (on `main`, pending npm publish); the latest version on npm is 0.4.0.
+```sh
+npx expo-swipe init            # dry run: prints unified diffs for Babel config and SwipeProvider
+npx expo-swipe init --write    # applies safe edits, then runs doctor
+npx expo-swipe doctor          # read-only check with one-line fixes (--lan, --remote, --pr)
+npx expo-swipe                 # start the server
+```
+
+`init` creates or edits the Babel config and wraps your root component in `<SwipeProvider>` behind `__DEV__`, using `expo-swipe/expo` only when `expo-ai` is installed (otherwise the main `expo-swipe` entry). `--lan` adds the Metro `/swipe-token` route and `.swipe-token` in `.gitignore`; `--remote` adds the URL scheme and prints the `expo-dev-client`/`cloudflared` install commands; `--pr` prints the `gh` auth command when needed. It never installs packages or touches native folders, leaves shapes it cannot parse safely to you, and is idempotent. `doctor` checks the package, Babel plugin, `SwipeProvider` guard, git repository, `claude` and Nexus, plus the mode-specific pieces for `--lan`, `--remote` and `--pr`, and prints fixes. The server prints the same one-line fix at startup when a required piece for a mode is missing. The manual steps, CLI flags and bare React Native setup are in [Using Swipe in your own Expo or React Native app](docs/USING-IN-YOUR-APP.md). `expo-swipe` contains the in-app client, the Babel plugin and the server; the example app in this repo imports it by name.
+
+Pull request mode, the one-link remote hand-off, `init` and `doctor` ship in `expo-swipe` 0.5.0 (on `main`, pending npm publish); the latest version on npm is 0.4.0.
 
 ## Requirements
 
