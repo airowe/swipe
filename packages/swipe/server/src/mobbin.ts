@@ -10,6 +10,7 @@ const MAX_SCREENS = 6;
 const REGISTRY_TTL_MS = 10 * 60_000;
 const REGISTRY_CAP = 200;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const DEFAULT_IMAGE_TIMEOUT_MS = 20_000;
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png']);
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const PNG_IHDR = [0x49, 0x48, 0x44, 0x52];
@@ -35,6 +36,7 @@ export type MobbinServiceOptions = {
   fetchFn?: typeof fetch;
   now?: () => number;
   callTool?: MobbinToolCaller;
+  imageTimeoutMs?: number;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -176,7 +178,8 @@ function imageFailure(reason: string): MobbinError {
   return new MobbinError('failed', `Could not use the Mobbin screen image: ${reason}`);
 }
 
-async function readCappedBody(response: Response): Promise<Uint8Array> {
+// The abort listener also stops a body whose stream is not tied to the fetch signal.
+async function readCappedBody(response: Response, signal: AbortSignal): Promise<Uint8Array> {
   const tooLarge = () => imageFailure('it is larger than 4 MB');
   const body = response.body;
   if (!body) {
@@ -185,23 +188,32 @@ async function readCappedBody(response: Response): Promise<Uint8Array> {
     return bytes;
   }
   const reader = body.getReader();
+  const cancel = () => {
+    reader.cancel().catch(() => {});
+  };
+  signal.addEventListener('abort', cancel, { once: true });
   const chunks: Uint8Array[] = [];
   let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > MAX_IMAGE_BYTES) {
-      await reader.cancel().catch(() => {});
-      throw tooLarge();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (signal.aborted) throw imageFailure('the download timed out');
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_IMAGE_BYTES) {
+        await reader.cancel().catch(() => {});
+        throw tooLarge();
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+  } finally {
+    signal.removeEventListener('abort', cancel);
   }
   return Buffer.concat(chunks);
 }
 
-// The image URL may be signed, so it never appears in an error message.
-async function downloadImage(imageUrl: string, fetchFn: typeof fetch): Promise<MobbinImage> {
+// One deadline covers both the request and the body read.
+async function downloadImage(imageUrl: string, fetchFn: typeof fetch, timeoutMs: number): Promise<MobbinImage> {
   let url: URL;
   try {
     url = new URL(imageUrl);
@@ -209,9 +221,26 @@ async function downloadImage(imageUrl: string, fetchFn: typeof fetch): Promise<M
     throw imageFailure('its address is not a valid URL');
   }
   if (url.protocol !== 'https:') throw imageFailure('its address is not https');
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(imageFailure('the download timed out'));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([fetchImage(url, fetchFn, controller.signal), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// The image URL may be signed, so it never appears in an error message.
+async function fetchImage(url: URL, fetchFn: typeof fetch, signal: AbortSignal): Promise<MobbinImage> {
   let response: Response;
   try {
-    response = await fetchFn(url.href);
+    response = await fetchFn(url.href, { signal });
   } catch {
     throw imageFailure('Mobbin could not be reached');
   }
@@ -231,7 +260,7 @@ async function downloadImage(imageUrl: string, fetchFn: typeof fetch): Promise<M
   }
   let bytes: Uint8Array;
   try {
-    bytes = await readCappedBody(response);
+    bytes = await readCappedBody(response, signal);
   } catch (error) {
     if (error instanceof MobbinError) throw error;
     throw imageFailure('the download was interrupted');
@@ -250,6 +279,7 @@ function toSummary({ id, appName, title, mobbinUrl, preview }: MobbinScreen): Mo
 
 export function createMobbinService(options: MobbinServiceOptions = {}): MobbinService {
   const fetchFn = options.fetchFn ?? fetch;
+  const imageTimeoutMs = options.imageTimeoutMs ?? DEFAULT_IMAGE_TIMEOUT_MS;
   const now = options.now ?? Date.now;
   const registry = new Map<string, { screen: MobbinScreen; expiresAt: number }>();
   let caller: Promise<MobbinToolCaller> | null = options.callTool ? Promise.resolve(options.callTool) : null;
@@ -297,7 +327,7 @@ export function createMobbinService(options: MobbinServiceOptions = {}): MobbinS
         registry.delete(id);
         return null;
       }
-      const image = await downloadImage(entry.screen.imageUrl, fetchFn);
+      const image = await downloadImage(entry.screen.imageUrl, fetchFn, imageTimeoutMs);
       return { image, screen: entry.screen };
     },
   };

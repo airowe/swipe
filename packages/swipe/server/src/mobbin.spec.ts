@@ -264,6 +264,52 @@ describe('createMobbinService', () => {
     expect((error as MobbinError).message).not.toContain(imageUrl);
   });
 
+  describe('download timeout', () => {
+    const TIMEOUT_MS = 20;
+
+    async function timedOutError(fetchFn: typeof fetch): Promise<unknown> {
+      const { callTool } = recordingCaller(textResult({ screens: [REVOLUT] }));
+      const service = createMobbinService({ callTool, fetchFn, imageTimeoutMs: TIMEOUT_MS });
+      await service.search(SEARCH_INPUT);
+      return rejection(service.image('s1'));
+    }
+
+    function expectTimedOut(error: unknown): void {
+      expect(error).toBeInstanceOf(MobbinError);
+      expect((error as MobbinError).code).toBe('failed');
+      expect((error as MobbinError).message).toContain('timed out');
+    }
+
+    it('aborts a request that never responds', async () => {
+      let signal: AbortSignal | undefined;
+      const fetchFn = ((_input: RequestInfo | URL, init?: RequestInit) => {
+        signal = init?.signal ?? undefined;
+        return new Promise<Response>((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        });
+      }) as typeof fetch;
+
+      expectTimedOut(await timedOutError(fetchFn));
+      expect(signal?.aborted).toBe(true);
+    });
+
+    it('gives up on a body that stops sending bytes', async () => {
+      let cancelled = false;
+      const stalled = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(PNG_BYTES.slice(0, 8));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      const { fetchFn } = fetchReturning(() => new Response(stalled, { headers: { 'content-type': 'image/png' } }));
+
+      expectTimedOut(await timedOutError(fetchFn));
+      expect(cancelled).toBe(true);
+    });
+  });
+
   it('returns null for an unknown or expired screenId', async () => {
     const time = clock(0);
     const { callTool } = recordingCaller(textResult({ screens: [REVOLUT] }));
