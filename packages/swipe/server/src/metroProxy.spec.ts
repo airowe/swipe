@@ -91,11 +91,13 @@ async function startProxy(
     publicHost?: string;
     maxRequestBytes?: number;
     limiter?: RateLimiter;
+    trustProxy?: boolean;
   } = {},
 ) {
   const logs: string[] = [];
   const proxy = createMetroProxy({
     metroPort,
+    trustProxy: options.trustProxy ?? true,
     publicHost: () => options.publicHost ?? 'abc-def.trycloudflare.com',
     authorize: options.authorize ?? ((secret) => secret === SECRET),
     bootstrapFor: (secret) =>
@@ -280,6 +282,28 @@ describe('Metro proxy', () => {
       headers: { 'cf-connecting-ip': '203.0.113.9' },
     });
     expect(other.status).toBe(200);
+  });
+
+  it('ignores a client-supplied CF-Connecting-IP when the proxy does not trust the peer', async () => {
+    const metro = fakeMetro();
+    const metroPort = await listen(metro.server);
+    const { port } = await startProxy(metroPort, {
+      limiter: new RateLimiter({ maxFailures: 2 }),
+      trustProxy: false,
+    });
+    const wrong = `/m/${'w'.repeat(32)}/`;
+    expect(
+      (await fetch(`http://127.0.0.1:${port}${wrong}`, { headers: { 'cf-connecting-ip': '198.51.100.1' } }))
+        .status,
+    ).toBe(401);
+    expect(
+      (await fetch(`http://127.0.0.1:${port}${wrong}`, { headers: { 'cf-connecting-ip': '198.51.100.2' } }))
+        .status,
+    ).toBe(401);
+    const locked = await fetch(`http://127.0.0.1:${port}${PREFIX}/`, {
+      headers: { 'cf-connecting-ip': '198.51.100.3' },
+    });
+    expect(locked.status).toBe(429);
   });
 
   it('keeps dev-client root probes from locking out the credentialed path', async () => {

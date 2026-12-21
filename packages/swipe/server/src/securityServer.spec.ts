@@ -96,8 +96,38 @@ describe('token hardening', () => {
     const locked = await fetch(`${base}/health`, { headers: { 'x-swipe-token': TOKEN } });
     expect(locked.status).toBe(429);
     expect(locked.headers.get('retry-after')).toBeTruthy();
-    const other = await fetch(`${base}/health`, {
+  });
+
+  it('does not let a client rotate CF-Connecting-IP to bypass the lockout', async () => {
+    const { root } = makeApp();
+    const { base } = await start(root, { token: TOKEN });
+    for (let i = 1; i <= 5; i += 1) {
+      const res = await fetch(`${base}/health`, {
+        headers: { 'x-swipe-token': 'wrong', 'cf-connecting-ip': `198.51.100.${i}` },
+      });
+      expect(res.status).toBe(401);
+    }
+    const locked = await fetch(`${base}/health`, {
+      headers: { 'x-swipe-token': TOKEN, 'cf-connecting-ip': '198.51.100.99' },
+    });
+    expect(locked.status).toBe(429);
+  });
+
+  it('uses CF-Connecting-IP from the loopback tunnel peer in remote mode', async () => {
+    const { root } = makeApp();
+    const { base } = await start(root, { token: TOKEN, remote: true });
+    for (let i = 0; i < 5; i += 1) {
+      const res = await fetch(`${base}/health`, {
+        headers: { 'x-swipe-token': 'wrong', 'cf-connecting-ip': '203.0.113.7' },
+      });
+      expect(res.status).toBe(401);
+    }
+    const locked = await fetch(`${base}/health`, {
       headers: { 'x-swipe-token': TOKEN, 'cf-connecting-ip': '203.0.113.7' },
+    });
+    expect(locked.status).toBe(429);
+    const other = await fetch(`${base}/health`, {
+      headers: { 'x-swipe-token': TOKEN, 'cf-connecting-ip': '203.0.113.8' },
     });
     expect(other.status).toBe(200);
   });

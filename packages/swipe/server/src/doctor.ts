@@ -1,12 +1,16 @@
 import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { findOnPath } from './cliArgs';
-import { analyzeBabelConfig } from './babelConfig';
+import { analyzeBabelConfig, checkBabelModules } from './babelConfig';
+import { satisfiesVersion } from './versionRange';
 import { analyzeMetroConfig } from './metroConfig';
 import { analyzeScheme } from './appConfig';
 import { analyzeRootComponent, findRootComponent } from './rootComponent';
 import { spawnRunner, type Runner, type RunnerResult } from './prMode';
-import { probeMetro } from './remote';
+import { probeMetroStatus, type MetroProbeStatus } from './remote';
+
+export type { MetroProbeStatus } from './remote';
 
 export type DoctorMode = 'lan' | 'remote' | 'pr';
 export type CheckStatus = 'pass' | 'fail' | 'skip' | 'unknown';
@@ -36,7 +40,8 @@ export type DoctorDeps = {
   isExecutable: (file: string) => boolean;
   env: Record<string, string | undefined>;
   run: Runner;
-  probeMetro: (port: number) => Promise<boolean>;
+  probeMetro: (port: number) => Promise<MetroProbeStatus>;
+  resolveModule: (name: string, fromDir: string) => string | null;
 };
 
 export type DoctorReport = {
@@ -45,6 +50,14 @@ export type DoctorReport = {
   version: string;
   checks: CheckResult[];
 };
+
+export function resolveNodeModule(name: string, fromDir: string): string | null {
+  try {
+    return createRequire(join(fromDir, 'package.json')).resolve(name);
+  } catch {
+    return null;
+  }
+}
 
 function executableFile(file: string): boolean {
   try {
@@ -76,7 +89,8 @@ export function createNodeDoctorDeps(): DoctorDeps {
     isExecutable: executableFile,
     env: process.env,
     run: spawnRunner,
-    probeMetro: (port) => probeMetro(port),
+    probeMetro: (port) => probeMetroStatus(port),
+    resolveModule: resolveNodeModule,
   };
 }
 
@@ -167,6 +181,14 @@ export function findInstalledPackage(
   }
 }
 
+function declaredExpoSwipeSpec(parsed: any): string | null {
+  for (const field of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) {
+    const value = parsed?.[field]?.['expo-swipe'];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return null;
+}
+
 function checkPackage(ctx: CheckContext): CheckResult {
   const installedPackage = findInstalledPackage(ctx.options.root, 'expo-swipe', ctx.deps);
   const manifest = installedPackage?.source ?? null;
@@ -193,16 +215,34 @@ function checkPackage(ctx: CheckContext): CheckResult {
       detail: 'node_modules/expo-swipe/package.json has no version',
     });
   }
+  const pkg = readPackageJson(ctx);
+  const declared = pkg ? declaredExpoSwipeSpec(pkg.parsed) : null;
+  if (declared !== null) {
+    const satisfied = satisfiesVersion(installed, declared);
+    if (satisfied === false) {
+      return makeCheck('package', 'expo-swipe installed', [], {
+        status: 'fail',
+        detail: `node_modules has ${installed} but package.json expects "${declared}"`,
+        fix: 'npm install',
+      });
+    }
+    if (satisfied === true && installed === ctx.options.version) {
+      return makeCheck('package', 'expo-swipe installed', [], {
+        status: 'pass',
+        detail: `node_modules ${installed} matches package.json "${declared}"`,
+      });
+    }
+  }
   if (installed !== ctx.options.version) {
     return makeCheck('package', 'expo-swipe installed', [], {
       status: 'fail',
-      detail: `installed ${installed} but the CLI is ${ctx.options.version}`,
+      detail: `node_modules has ${installed} but the CLI is ${ctx.options.version}`,
       fix: `npm install --save-dev expo-swipe@${ctx.options.version}`,
     });
   }
   return makeCheck('package', 'expo-swipe installed', [], {
     status: 'pass',
-    detail: installed,
+    detail: `node_modules ${installed} matches CLI ${ctx.options.version}`,
   });
 }
 
@@ -231,6 +271,20 @@ function checkBabel(ctx: CheckContext): CheckResult {
   }
   const analysis = analyzeBabelConfig(source, file);
   if (analysis.status === 'present') {
+    const modules = checkBabelModules(source, file, ctx.deps.resolveModule, ctx.options.root);
+    if (modules.status === 'unresolved') {
+      return makeCheck('babel', 'Babel plugin', [], {
+        status: 'fail',
+        detail: `${file} cannot resolve ${modules.modules.join(', ')} from the app folder`,
+        fix: 'npx expo-swipe init --write (or resolve the preset through expo as shown in docs/USING-IN-YOUR-APP.md step 2)',
+      });
+    }
+    if (modules.status === 'unknown') {
+      return makeCheck('babel', 'Babel plugin', [], {
+        status: 'unknown',
+        detail: modules.reason,
+      });
+    }
     return makeCheck('babel', 'Babel plugin', [], { status: 'pass', detail: file });
   }
   if (analysis.status === 'unknown') {
@@ -533,11 +587,18 @@ function checkCloudflared(ctx: CheckContext): CheckResult {
 
 async function checkMetroReachable(ctx: CheckContext): Promise<CheckResult> {
   const port = ctx.options.metroPort ?? 8081;
-  const reachable = await ctx.deps.probeMetro(port);
-  if (reachable) {
+  const status = await ctx.deps.probeMetro(port);
+  if (status === 'metro') {
     return makeCheck('metro', `Metro reachable on port ${port}`, ['remote'], {
       status: 'pass',
       detail: `127.0.0.1:${port}`,
+    });
+  }
+  if (status === 'other') {
+    return makeCheck('metro', `Metro reachable on port ${port}`, ['remote'], {
+      status: 'fail',
+      detail: `something else is listening on ${port}`,
+      fix: `Stop the other process on port ${port} or pass --metro-port <n>`,
     });
   }
   return makeCheck('metro', `Metro reachable on port ${port}`, ['remote'], {

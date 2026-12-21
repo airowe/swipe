@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import { createDeviceStore } from './devices';
 import { buildOneLink } from './pairing';
-import { formatOneLinkStartup, handleRemoteKey, probeMetro } from './remote';
+import { formatOneLinkStartup, handleRemoteKey, probeMetro, probeMetroStatus } from './remote';
 import { startRemoteHandoff } from './remoteHandoff';
 import type { TunnelProcess, TunnelRunner } from './remote';
-import type { MetroProxy, MetroProxyOptions } from './metroProxy';
-import { createServer } from 'node:net';
+import { createMetroProxy, type MetroProxy, type MetroProxyOptions } from './metroProxy';
+import { createSwipeServer } from './server';
+import { createServer } from 'node:http';
 
 function fakeRunner(options: { failPort?: number; missing?: boolean } = {}) {
   const state = {
@@ -133,14 +134,34 @@ describe('handleRemoteKey', () => {
 });
 
 describe('probeMetro', () => {
-  it('detects a listening Metro port and a closed one', async () => {
-    const server = createServer();
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const address = server.address();
-    const port = typeof address === 'object' && address ? address.port : 0;
-    expect(await probeMetro(port, '127.0.0.1', 500)).toBe(true);
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    expect(await probeMetro(port, '127.0.0.1', 200)).toBe(false);
+  it('detects a Metro status response, a non-Metro listener and a closed port', async () => {
+    const metro = createServer((req, res) => {
+      if (req.url === '/status') {
+        res.writeHead(200, { 'content-type': 'text/plain' });
+        res.end('packager-status:running');
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => metro.listen(0, '127.0.0.1', resolve));
+    const metroPort = (metro.address() as { port: number }).port;
+    expect(await probeMetro(metroPort, '127.0.0.1', 500)).toBe(true);
+    expect(await probeMetroStatus(metroPort, '127.0.0.1', 500)).toBe('metro');
+    await new Promise<void>((resolve) => metro.close(() => resolve()));
+
+    const other = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('hello');
+    });
+    await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+    const otherPort = (other.address() as { port: number }).port;
+    expect(await probeMetro(otherPort, '127.0.0.1', 500)).toBe(false);
+    expect(await probeMetroStatus(otherPort, '127.0.0.1', 500)).toBe('other');
+    await new Promise<void>((resolve) => other.close(() => resolve()));
+
+    expect(await probeMetro(metroPort, '127.0.0.1', 200)).toBe(false);
+    expect(await probeMetroStatus(metroPort, '127.0.0.1', 200)).toBe('closed');
   });
 });
 
@@ -234,6 +255,83 @@ describe('startRemoteHandoff', () => {
     expect(logs.join('\n')).toContain('[swipe] Metro tunnel is off');
     await handoff.stop();
     expect(state.stops).toBe(2);
+  });
+
+  it('treats an unredeemed hand-off link as the pairing secret and drops the code after redemption or expiry', async () => {
+    let now = 1_000;
+    const devices = createDeviceStore({ now: () => now, pairingTtlMs: 10 * 60_000 });
+    const metro = createServer((req, res) => {
+      if ((req.url ?? '').split('?')[0].endsWith('.bundle')) {
+        res.writeHead(200, { 'content-type': 'application/javascript' });
+        res.end('__d(function(){});\n');
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => metro.listen(0, '127.0.0.1', resolve));
+    const metroPort = (metro.address() as { port: number }).port;
+    const server = createSwipeServer({
+      root: process.cwd(),
+      token: 'global-token',
+      devices,
+      ask: async () => '',
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const swipePort = (server.address() as { port: number }).port;
+    const { runner } = fakeRunner();
+    const handoff = await startRemoteHandoff({
+      devices,
+      runner,
+      swipePort,
+      metroPort,
+      scheme: 'swipeshop',
+      probeMetro: async () => true,
+      createProxy: (options) => createMetroProxy(options),
+      log: () => {},
+      timeoutMs: 500,
+    });
+    try {
+      const bootstrapOf = (text: string) => {
+        const match = /g\.__SWIPE_PAIRING__=(\{.*?\});/.exec(text);
+        return match ? (JSON.parse(match[1]) as { serverUrl: string; code?: string }) : null;
+      };
+      const fetchBundle = (secret: string) =>
+        fetch(`http://127.0.0.1:${handoff.proxy!.port()}/m/${secret}/index.bundle`);
+      const exchange = (code: string) =>
+        fetch(`http://127.0.0.1:${swipePort}/pair/exchange`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ code }),
+        });
+      const secret = handoff.metroUrl!.split('/m/')[1].replace(/\/$/, '');
+
+      const first = bootstrapOf(await (await fetchBundle(secret)).text());
+      expect(typeof first?.code).toBe('string');
+      const repeated = bootstrapOf(await (await fetchBundle(secret)).text());
+      expect(repeated?.code).toBe(first?.code);
+
+      const paired = await exchange(first!.code!);
+      expect(paired.status).toBe(200);
+      const device = (await paired.json()) as { token: string; expiresAt: number };
+      expect(device.expiresAt).toBe(now + 24 * 60 * 60_000);
+
+      expect((await exchange(first!.code!)).status).toBe(401);
+      const afterRedeem = await fetchBundle(secret);
+      expect(afterRedeem.status).toBe(200);
+      expect(bootstrapOf(await afterRedeem.text())?.code).toBeUndefined();
+
+      const next = devices.createLink();
+      const nextBundle = bootstrapOf(await (await fetchBundle(next.metroSecret)).text());
+      expect(typeof nextBundle?.code).toBe('string');
+      now += 10 * 60_000 + 1;
+      expect((await exchange(nextBundle!.code!)).status).toBe(401);
+      expect((await fetchBundle(next.metroSecret)).status).toBe(401);
+    } finally {
+      await handoff.stop();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await new Promise<void>((resolve) => metro.close(() => resolve()));
+    }
   });
 
   it('closes open Metro connections for secrets that are revoked', async () => {

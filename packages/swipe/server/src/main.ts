@@ -129,6 +129,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
     tokensPath: options.tokens,
     ...(pullRequest?.ok ? { pullRequest: pullRequest.manager } : {}),
     ...(devices ? { devices } : {}),
+    remote: options.remote === true,
   });
 
   let remoteHandoff: RemoteHandoff | null = null;

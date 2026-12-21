@@ -33,6 +33,19 @@ describe('analyzeMetroConfig', () => {
     expect(result.status).toBe('unknown');
     expect(result.reason).toBeTruthy();
   });
+
+  it('ignores a decoy /swipe-token string that is not a route comparison', () => {
+    const decoys = [
+      `const note = '/swipe-token';\nconst config = {};\nmodule.exports = config;\n`,
+      `const config = {};\nconst note = '/swipe-token';\nmodule.exports = config;\n`,
+      `const note = '/swipe-token';\nexport default note;\n`,
+      `// req.url === '/swipe-token'\nconst config = {};\nmodule.exports = config;\n`,
+    ];
+    expect(analyzeMetroConfig(decoys[0], 'metro.config.js')).toEqual({ status: 'missing', hasRoute: false });
+    expect(analyzeMetroConfig(decoys[1], 'metro.config.cjs')).toEqual({ status: 'missing', hasRoute: false });
+    expect(analyzeMetroConfig(decoys[2], 'metro.config.mjs')).toEqual({ status: 'missing', hasRoute: false });
+    expect(analyzeMetroConfig(decoys[3], 'metro.config.js')).toEqual({ status: 'missing', hasRoute: false });
+  });
 });
 
 describe('createMetroConfig', () => {

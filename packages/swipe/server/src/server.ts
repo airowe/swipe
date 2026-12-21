@@ -80,6 +80,7 @@ export type SwipeServerOptions = {
   pullRequest?: PullRequestManager;
   pairing?: PairingStore;
   devices?: DeviceStore;
+  remote?: boolean;
   authLimiter?: RateLimiter;
   pairLimiter?: RateLimiter;
 };
@@ -1359,7 +1360,9 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
           sendJson(res, 200, { ok: true });
           return;
         }
-        const address = clientAddress(req.headers, req.socket.remoteAddress);
+        const address = clientAddress(req.headers, req.socket.remoteAddress, {
+          trustProxy: options.remote === true,
+        });
         const pairingEnabled = options.devices !== undefined || (options.pairing !== undefined && token !== undefined);
         if (req.method === 'POST' && url.pathname === '/pair/exchange' && pairingEnabled) {
           const limit = pairLimiter.check(address);

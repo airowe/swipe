@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { connect } from 'node:net';
+import { request as httpRequest } from 'node:http';
 import { accessSync, constants, statSync } from 'node:fs';
 import { findOnPath } from './cliArgs';
 import { buildOneLink, buildPairingLink } from './pairing';
@@ -170,24 +170,59 @@ export async function runShutdown(input: {
   input.exit(0);
 }
 
+export type MetroProbeStatus = 'metro' | 'other' | 'closed';
+
+export async function probeMetroStatus(
+  port: number,
+  host = '127.0.0.1',
+  timeoutMs = 500,
+): Promise<MetroProbeStatus> {
+  return new Promise<MetroProbeStatus>((resolve) => {
+    let settled = false;
+    let connected = false;
+    const finish = (value: MetroProbeStatus) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const req = httpRequest(
+      { host, port, path: '/status', method: 'GET', headers: { accept: 'text/plain' } },
+      (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => {
+          if (body.length < 256) body += chunk;
+        });
+        res.on('end', () => {
+          finish(
+            res.statusCode === 200 && body.trim() === 'packager-status:running' ? 'metro' : 'other',
+          );
+        });
+        res.on('error', () => finish('other'));
+      },
+    );
+    req.on('socket', (socket) => {
+      socket.once('connect', () => {
+        connected = true;
+      });
+    });
+    req.setTimeout(timeoutMs, () => {
+      req.destroy();
+      finish(connected ? 'other' : 'closed');
+    });
+    req.on('error', (error: NodeJS.ErrnoException) => {
+      finish(error.code === 'ECONNREFUSED' ? 'closed' : connected ? 'other' : 'closed');
+    });
+    req.end();
+  });
+}
+
 export async function probeMetro(
   port: number,
   host = '127.0.0.1',
   timeoutMs = 500,
 ): Promise<boolean> {
-  return new Promise<boolean>((resolve) => {
-    const socket = connect(port, host);
-    let settled = false;
-    const finish = (value: boolean) => {
-      if (settled) return;
-      settled = true;
-      socket.destroy();
-      resolve(value);
-    };
-    socket.setTimeout(timeoutMs, () => finish(false));
-    socket.once('connect', () => finish(true));
-    socket.once('error', () => finish(false));
-  });
+  return (await probeMetroStatus(port, host, timeoutMs)) === 'metro';
 }
 
 export function formatOneLinkStartup(input: {
