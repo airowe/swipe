@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
+import { connect } from 'node:net';
 import { accessSync, constants, statSync } from 'node:fs';
 import { findOnPath } from './cliArgs';
-import { buildPairingLink } from './pairing';
+import { buildOneLink, buildPairingLink } from './pairing';
+import type { DeviceLink, PublicDevice } from './devices';
 import { renderQrTerminal, encodeQr } from './qr';
 
 export type TunnelProcess = {
@@ -141,13 +143,23 @@ export async function startRemoteTunnel(options: {
 }
 
 export async function runShutdown(input: {
-  tunnel: TunnelProcess | null;
+  tunnel?: TunnelProcess | null;
+  tunnels?: TunnelProcess[];
+  closeProxy?: () => Promise<void> | void;
   closePool: () => void;
   closeServer: (done: () => void) => void;
   exit: (code: number) => void;
 }): Promise<void> {
+  const tunnels = [...(input.tunnels ?? []), ...(input.tunnel ? [input.tunnel] : [])];
+  for (const tunnel of tunnels) {
+    try {
+      await tunnel.stop();
+    } catch {
+      // keep shutting down
+    }
+  }
   try {
-    if (input.tunnel) await input.tunnel.stop();
+    await input.closeProxy?.();
   } catch {
     // keep shutting down
   }
@@ -156,6 +168,77 @@ export async function runShutdown(input: {
     input.closeServer(() => resolve());
   });
   input.exit(0);
+}
+
+export async function probeMetro(
+  port: number,
+  host = '127.0.0.1',
+  timeoutMs = 500,
+): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    const socket = connect(port, host);
+    let settled = false;
+    const finish = (value: boolean) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(value);
+    };
+    socket.setTimeout(timeoutMs, () => finish(false));
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
+  });
+}
+
+export function formatOneLinkStartup(input: {
+  serverUrl: string;
+  metroUrl: string;
+  scheme: string;
+  code: string;
+  ttlMs?: number;
+}): string {
+  const link = buildOneLink({ scheme: input.scheme, manifestUrl: input.metroUrl });
+  const minutes = Math.max(1, Math.round((input.ttlMs ?? 10 * 60_000) / 60_000));
+  const qr = renderQrTerminal(encodeQr(link).modules);
+  return [
+    "[swipe] remote mode: this server can change your app's source and run code workers. Anyone with the link can reach it until you stop the server.",
+    `[swipe] remote address: ${input.serverUrl}`,
+    `[swipe] metro address: ${input.metroUrl}`,
+    `[swipe] hand-off link: ${link}`,
+    `[swipe] pairing code: single use, expires in ${minutes} minutes. Scan to open the app and pair:`,
+    qr,
+  ].join('\n');
+}
+
+export type RemoteKeyContext = {
+  createLink: () => DeviceLink;
+  revoke: (id: number) => PublicDevice | null;
+  revokeAll: () => number;
+  printLink: (link: DeviceLink) => void;
+  log: (line: string) => void;
+};
+
+export function handleRemoteKey(key: string, context: RemoteKeyContext): boolean {
+  if (key === 'p') {
+    context.printLink(context.createLink());
+    return true;
+  }
+  if (key === 'r') {
+    const count = context.revokeAll();
+    context.log(`[swipe] revoked all devices (${count})`);
+    return true;
+  }
+  if (/^[1-9]$/.test(key)) {
+    const id = Number.parseInt(key, 10);
+    const device = context.revoke(id);
+    context.log(
+      device
+        ? `[swipe] revoked device ${device.id} (${device.label})`
+        : `[swipe] no device ${id}`,
+    );
+    return true;
+  }
+  return false;
 }
 
 export function formatRemoteStartup(input: {

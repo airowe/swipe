@@ -112,6 +112,31 @@ describe('runShutdown', () => {
   });
 });
 
+describe('runShutdown with multiple tunnels', () => {
+  it('stops every tunnel and closes the proxy before the pool and server', async () => {
+    const calls: string[] = [];
+    const make = (name: string): TunnelProcess => ({
+      exited: Promise.resolve(0),
+      stop: async () => {
+        calls.push(`${name}.stop`);
+      },
+    });
+    await runShutdown({
+      tunnels: [make('metro'), make('swipe')],
+      closeProxy: async () => {
+        calls.push('proxy.close');
+      },
+      closePool: () => calls.push('pool.close'),
+      closeServer: (done) => {
+        calls.push('server.close');
+        done();
+      },
+      exit: (code) => calls.push(`exit:${code}`),
+    });
+    expect(calls).toEqual(['metro.stop', 'swipe.stop', 'proxy.close', 'pool.close', 'server.close', 'exit:0']);
+  });
+});
+
 describe('formatRemoteStartup', () => {
   it('prints the warning, address, pairing link with code in the fragment, QR and never the token', () => {
     const text = formatRemoteStartup({
