@@ -2,7 +2,8 @@ import { describe, expect, it } from 'bun:test';
 import { validateExtraFileCode } from './appJobs';
 import { analyzeBabelConfig, checkBabelModules } from './babelConfig';
 import { exportsComponent, parseProgram } from './extract';
-import { scaffoldAppFiles, slugifyAppName, type GeneratedFile } from './newAppTemplate';
+import { validateGeneratedFiles, type GeneratedFile } from './generateValidation';
+import { scaffoldAppFiles, slugifyAppName } from './newAppTemplate';
 import { analyzeRootComponent } from './rootComponent';
 
 const SWIPE_VERSION = '0.6.2';
@@ -92,6 +93,19 @@ describe('scaffoldAppFiles', () => {
         result: 'ok',
       });
     }
+  });
+
+  it('passes the shared generated-file validator', () => {
+    const files = scaffold();
+    const result = validateGeneratedFiles({
+      files: files.filter(
+        (file) => file.relativeFile.startsWith('app/') || file.relativeFile.startsWith('src/'),
+      ),
+      mainFile: 'app/index.tsx',
+      allowedImports: ['expo-router', 'expo-status-bar', 'react', 'react-native', ...installedPackages(files)],
+      installedPackages: installedPackages(files),
+    });
+    expect(result.ok).toBe(true);
   });
 
   it('default-exports a component from every route file', () => {

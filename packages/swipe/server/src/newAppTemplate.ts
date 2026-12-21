@@ -1,7 +1,7 @@
 import { createBabelConfig } from './babelConfig';
+import type { GeneratedFile } from './generateValidation';
 
-// Structural match for GeneratedFile in generateValidation.ts (shared candidate-file protocol).
-export type GeneratedFile = { relativeFile: string; source: string };
+export type { GeneratedFile } from './generateValidation';
 
 export type ScaffoldInput = { name: string; slug: string; swipeVersion: string };
 
