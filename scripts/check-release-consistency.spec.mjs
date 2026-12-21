@@ -24,6 +24,9 @@ const CHANGELOG = `# Changelog
 - Another thing.
 `;
 
+const README_RELEASE_LINE = `**Releases:** \`expo-swipe\` ${VERSION} fixes a thing. 1.2.2 did another.\n`;
+const PACKAGE_README_RELEASE_LINE = `**Releases:** ${VERSION} fixes a thing. 1.2.2 did another.\n`;
+
 function fixture(overrides = {}) {
   return {
     manifestVersion: VERSION,
@@ -31,6 +34,10 @@ function fixture(overrides = {}) {
     manifestTestVersion: VERSION,
     changelog: CHANGELOG,
     docs: [{ path: 'README.md', text: 'Install with npm install expo-swipe.\n' }],
+    readmes: [
+      { path: 'README.md', text: README_RELEASE_LINE },
+      { path: 'packages/swipe/README.md', text: PACKAGE_README_RELEASE_LINE },
+    ],
     ...overrides,
   };
 }
@@ -101,6 +108,37 @@ describe('checkReleaseConsistency', () => {
     expect(violations).toEqual([
       'docs/GUIDE.md:1 states publish state ("unpublished"): Version 0.3.0 was unpublished.',
     ]);
+  });
+
+  it('fails when README.md names a different newest release', () => {
+    const readmes = [
+      { path: 'README.md', text: README_RELEASE_LINE.replace(VERSION, '1.2.2') },
+      { path: 'packages/swipe/README.md', text: PACKAGE_README_RELEASE_LINE },
+    ];
+    const { violations } = checkReleaseConsistency(fixture({ readmes }));
+    expect(violations).toEqual([
+      'README.md names 1.2.2 as the newest release but packages/swipe/package.json is 1.2.3',
+    ]);
+  });
+
+  it('fails when packages/swipe/README.md names a different newest release', () => {
+    const readmes = [
+      { path: 'README.md', text: README_RELEASE_LINE },
+      { path: 'packages/swipe/README.md', text: PACKAGE_README_RELEASE_LINE.replace(VERSION, '1.2.2') },
+    ];
+    const { violations } = checkReleaseConsistency(fixture({ readmes }));
+    expect(violations).toEqual([
+      'packages/swipe/README.md names 1.2.2 as the newest release but packages/swipe/package.json is 1.2.3',
+    ]);
+  });
+
+  it('fails when a README has no release line naming a version', () => {
+    const readmes = [
+      { path: 'README.md', text: '# Swipe\n' },
+      { path: 'packages/swipe/README.md', text: PACKAGE_README_RELEASE_LINE },
+    ];
+    const { violations } = checkReleaseConsistency(fixture({ readmes }));
+    expect(violations).toEqual(['README.md has no **Releases:** line naming a version']);
   });
 });
 

@@ -39,6 +39,15 @@ function topDatedEntry(changelog) {
   return null;
 }
 
+export function readmeReleaseVersion(text) {
+  for (const line of text.split('\n')) {
+    if (!/^\s*\*\*Releases:\*\*/.test(line)) continue;
+    const match = line.match(/\b(\d+\.\d+\.\d+)\b/);
+    return match ? match[1] : null;
+  }
+  return null;
+}
+
 export function checkTagVersion(tag, manifestVersion) {
   if (!tag.startsWith('v')) return `tag ${tag} must start with v`;
   const version = tag.slice(1);
@@ -48,12 +57,15 @@ export function checkTagVersion(tag, manifestVersion) {
   return null;
 }
 
+const RELEASE_READMES = ['README.md', 'packages/swipe/README.md'];
+
 export function checkReleaseConsistency({
   manifestVersion,
   lockfileVersion,
   manifestTestVersion,
   changelog,
   docs = [],
+  readmes = [],
 }) {
   const violations = [];
 
@@ -85,6 +97,18 @@ export function checkReleaseConsistency({
   violations.push(...findPublishStateStatements('CHANGELOG.md', changelog));
   for (const doc of docs) {
     violations.push(...findPublishStateStatements(doc.path, doc.text));
+  }
+
+  for (const path of RELEASE_READMES) {
+    const readme = readmes.find((doc) => doc.path === path);
+    const named = readme ? readmeReleaseVersion(readme.text) : null;
+    if (!named) {
+      violations.push(`${path} has no **Releases:** line naming a version`);
+    } else if (named !== manifestVersion) {
+      violations.push(
+        `${path} names ${named} as the newest release but packages/swipe/package.json is ${manifestVersion}`,
+      );
+    }
   }
 
   return { violations };
@@ -164,6 +188,10 @@ function main(argv) {
     manifestTestVersion: readManifestTestVersion(manifestTest),
     changelog,
     docs: collectDocs(root),
+    readmes: RELEASE_READMES.map((path) => ({
+      path,
+      text: readFileSync(join(root, path), 'utf8'),
+    })),
   });
 
   if (violations.length > 0) {
