@@ -17,6 +17,12 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - The Babel and Metro config checks now decide from the parsed AST instead of text matching, so a plugin or route name inside a comment or an unrelated string no longer produces a false pass.
 - `doctor`'s package check compares the version installed in the app's `node_modules` with the version `package.json` expects (and with the running CLI when it differs) instead of comparing the CLI with itself when run through local `npx`, and its detail line names what is compared.
 - `doctor`'s Metro check now confirms Metro answers its `/status` route and reports `something else is listening on <port>` for a non-Metro process on the port.
+- The version export contract now recognises `export { Card as default }` as a default export, rejects a version that drops an `export namespace` or `export declare` declaration, and rejects a default export whose local identifier is not a component. A default export that is an imported or otherwise unresolvable identifier is accepted because its shape cannot be checked statically.
+- Kept files are written through symlinks to their final target with the target's permissions kept and the link left in place. A dangling symlink that points outside the project root is refused before a Keep can write through it.
+- `init --write` now says why it refused: the message names each file, says it is untracked or has uncommitted changes, and gives both ways forward (commit it, or pass `--force`).
+- `check-pack` compares the whole packed file list, so a stale file outside `dist/` (for example in `bin/`) fails the check.
+- `check-release-consistency` checks that the release line in `README.md` and `packages/swipe/README.md` names the manifest version as the newest release.
+- Setup docs now state the requirements and install commands for `claude` and `nexus` in one place, say to run commands from the app folder, explain that quick setup and the manual steps are alternatives and how `init --write` handles untracked or changed files, and correct the status notes (the Expo Router template does not typecheck on its own before or after `init`).
 
 ## [0.6.1] - 2026-12-21
 

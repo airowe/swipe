@@ -336,6 +336,8 @@ module.exports = function (api) {
       fixture.executables = ['nexus'];
       const check = await checkById('claude', fixture);
       expect(check.status).toBe('fail');
+      expect(check.fix).toContain('curl -fsSL https://claude.ai/install.sh | bash');
+      expect(check.fix).toContain('https://code.claude.com/docs/en/setup');
       expect(check.fix).toContain('nexus claude on');
     });
   });
@@ -346,6 +348,9 @@ module.exports = function (api) {
       fixture.executables = ['claude'];
       const check = await checkById('nexus', fixture);
       expect(check.status).toBe('fail');
+      expect(check.fix).toContain('curl -fsSL https://nexus.fireworks.ai/install.sh | bash');
+      expect(check.fix).toContain('https://docs.fireworks.ai/nexus/quickstart');
+      expect(check.fix).toContain('nexus claude on');
     });
 
     it('fails when Connection is not on', async () => {

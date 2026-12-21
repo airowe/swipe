@@ -387,7 +387,7 @@ function checkClaude(ctx: CheckContext): CheckResult {
     return makeCheck('claude', 'claude on PATH', [], {
       status: 'fail',
       detail: "'claude' was not found on PATH",
-      fix: "Install Claude Code, then run 'nexus login' and 'nexus claude on'.",
+      fix: "Install Claude Code with 'curl -fsSL https://claude.ai/install.sh | bash' (see https://code.claude.com/docs/en/setup), then run 'nexus login' and 'nexus claude on'.",
     });
   }
   return makeCheck('claude', 'claude on PATH', [], { status: 'pass', detail: found });
@@ -399,7 +399,7 @@ async function checkNexus(ctx: CheckContext): Promise<CheckResult> {
     return makeCheck('nexus', 'Nexus connection', [], {
       status: 'fail',
       detail: "'nexus' was not found on PATH",
-      fix: "Install the Nexus CLI, then run 'nexus login' and 'nexus claude on'.",
+      fix: "Install the Nexus CLI with 'curl -fsSL https://nexus.fireworks.ai/install.sh | bash' (see https://docs.fireworks.ai/nexus/quickstart; needs Node.js 22 or later), then run 'nexus login' and 'nexus claude on'.",
     });
   }
   const result: RunnerResult = await ctx.deps.run('nexus', ['claude', 'status'], {
