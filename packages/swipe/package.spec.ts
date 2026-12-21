@@ -6,6 +6,13 @@ describe('expo-swipe package manifest', () => {
     expect(manifest.version).toBe('0.6.0');
   });
 
+  it('clears old build output before packing so stale files cannot ship', () => {
+    expect(manifest.scripts.clean).toBe(
+      "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    );
+    expect(manifest.scripts.prepack).toBe('npm run clean && npm run build');
+  });
+
   it('exposes the Expo entry point alongside the main and babel entries', () => {
     expect(manifest.exports['.']).toBeDefined();
     expect(manifest.exports['./expo']).toEqual({
