@@ -260,3 +260,54 @@ export function buildInsertPrompt(input: InsertPromptInput): string {
     input.parentSource,
   ].join('\n');
 }
+
+export type ScreenPromptInput = {
+  appName: string;
+  layoutSource: string;
+  allowedImports: readonly string[];
+  route: string;
+  routerDir?: 'app' | 'src/app';
+  prompt: string;
+  direction: string;
+  componentName?: string;
+  tokenLines?: readonly string[];
+  referenceNotes?: string;
+  inspiration?: PromptInspiration;
+};
+
+export function screenNameForRoute(route: string): string {
+  const pascal = route
+    .split('-')
+    .filter(Boolean)
+    .map((word) => `${word[0].toUpperCase()}${word.slice(1)}`)
+    .join('');
+  if (/^[0-9]/.test(pascal)) return `Route${pascal}Screen`;
+  return pascal.endsWith('Screen') ? pascal : `${pascal}Screen`;
+}
+
+export function buildScreenPrompt(input: ScreenPromptInput): string {
+  const file = `${input.routerDir ?? 'app'}/${input.route}.tsx`;
+  const name = input.componentName ?? screenNameForRoute(input.route);
+  return [
+    'Create one new screen for this Expo Router app. Return only the complete TSX source of the new screen file, with no explanation and no markdown fences.',
+    '',
+    `App: ${toSingleLine(input.appName)}`,
+    `Route: /${input.route} (file: ${file})`,
+    `Design direction: ${input.direction}`,
+    `What the user wants: "${input.prompt}"`,
+    '',
+    ...referenceLines(input.referenceNotes),
+    ...inspirationLines(input.inspiration),
+    ...(input.tokenLines && input.tokenLines.length > 0 ? [...input.tokenLines, ''] : []),
+    'Rules:',
+    `- Export the screen as \`export default function ${name}()\` with no props, route params or navigation props. It must render on its own.`,
+    `- You may use React hooks such as useState inside ${name}.`,
+    `- Only import from these modules: ${input.allowedImports.join(', ')}. Do not import anything else.`,
+    '- Stay self-contained in this one file: React Native primitives, the allowed imports above and local constants and components only.',
+    '- Do not return the root layout or any other file.',
+    '- Keep the code compact, around 60-120 lines, and return only the TSX code.',
+    '',
+    'Root layout of the app (for context only; do not return it):',
+    input.layoutSource,
+  ].join('\n');
+}

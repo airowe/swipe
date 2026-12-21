@@ -263,49 +263,68 @@ async function removeCreatedFolders(fs: InsertKeepFs, deepest: string, firstCrea
   }
 }
 
-// Creates the new component file without ever replacing an existing file
-// (a hard link from a temp file fails if the target exists), then replaces
-// the parent atomically. If the parent write fails, the new file and any
-// folders made for it are removed again.
-export async function keepInsertFiles(
-  input: { componentTarget: string; componentContent: string; parentTarget: string; parentContent: string },
+export type NewFileResult =
+  | { ok: true; undo: () => Promise<void> }
+  | { ok: false; conflict: boolean; error: string };
+
+// Creates a new file without ever replacing an existing one (a hard link from a
+// temp file fails if the target exists). Folders made for it are removed again
+// on failure or by undo.
+export async function createNewFile(
+  target: string,
+  content: string,
   fs: InsertKeepFs = nodeKeepFs,
-): Promise<InsertKeepResult> {
-  const folder = dirname(input.componentTarget);
+): Promise<NewFileResult> {
+  const folder = dirname(target);
   let firstCreated: string | undefined;
   try {
     firstCreated = await fs.mkdir(folder, { recursive: true });
   } catch (error) {
     return { ok: false, conflict: false, error: (error as Error).message };
   }
-  const temp = `${input.componentTarget}.swipe-tmp-${randomUUID()}`;
-  let partialComponent = false;
+  const temp = `${target}.swipe-tmp-${randomUUID()}`;
+  let partial = false;
   try {
-    await fs.writeFile(temp, input.componentContent, 'utf8');
+    await fs.writeFile(temp, content, 'utf8');
     try {
-      await fs.link(temp, input.componentTarget);
+      await fs.link(temp, target);
     } catch (error) {
       if (!LINK_UNSUPPORTED.has(errorCode(error) ?? '') || !fs.writeFileExclusive) throw error;
       try {
-        await fs.writeFileExclusive(input.componentTarget, input.componentContent);
+        await fs.writeFileExclusive(target, content);
       } catch (writeError) {
-        partialComponent = errorCode(writeError) !== 'EEXIST';
+        partial = errorCode(writeError) !== 'EEXIST';
         throw writeError;
       }
     }
   } catch (error) {
     await fs.unlink(temp).catch(() => {});
-    if (partialComponent) await fs.unlink(input.componentTarget).catch(() => {});
+    if (partial) await fs.unlink(target).catch(() => {});
     await removeCreatedFolders(fs, folder, firstCreated);
-    const conflict = errorCode(error) === 'EEXIST';
-    return { ok: false, conflict, error: (error as Error).message };
+    return { ok: false, conflict: errorCode(error) === 'EEXIST', error: (error as Error).message };
   }
   await fs.unlink(temp).catch(() => {});
+  return {
+    ok: true,
+    undo: async () => {
+      await fs.unlink(target).catch(() => {});
+      await removeCreatedFolders(fs, folder, firstCreated);
+    },
+  };
+}
+
+// Creates the new component file, then replaces the parent atomically. If the
+// parent write fails, the new file and any folders made for it are removed.
+export async function keepInsertFiles(
+  input: { componentTarget: string; componentContent: string; parentTarget: string; parentContent: string },
+  fs: InsertKeepFs = nodeKeepFs,
+): Promise<InsertKeepResult> {
+  const created = await createNewFile(input.componentTarget, input.componentContent, fs);
+  if (!created.ok) return created;
   try {
     await writeFileAtomic(input.parentTarget, input.parentContent, fs);
   } catch (error) {
-    await fs.unlink(input.componentTarget).catch(() => {});
-    await removeCreatedFolders(fs, folder, firstCreated);
+    await created.undo();
     return { ok: false, conflict: false, error: (error as Error).message };
   }
   return { ok: true };

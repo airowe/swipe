@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { askNexus, type NexusImage } from './nexus';
 import {
   startRedesignJob,
@@ -15,6 +16,7 @@ import {
 import { generatedPathProblem } from './generateValidation';
 import { componentNameForFile, insertComponentIntoParent, relativeImportPath } from './insertComponent';
 import {
+  createNewFile,
   defaultComponentFile,
   keepInsertFiles,
   startInsertJob,
@@ -22,6 +24,16 @@ import {
   type InsertJobRequest,
   type InsertRequest,
 } from './insertJob';
+import {
+  findRouterRoot,
+  ROUTE_SLUG,
+  screenAllowedImports,
+  screenComponentName,
+  startScreenJob,
+  type ScreenJob,
+  type ScreenJobRequest,
+  type ScreenRequest,
+} from './screenJob';
 import { analyzeComponent, applyChanges, buildAdjustPrompt, describeChange } from './adjust';
 import { findUsageFile, removeComponentUsages } from './deleteUsage';
 import { extractCode, validateVersion } from './extract';
@@ -195,7 +207,14 @@ type InsertJobEntry = {
   componentTarget: string;
 };
 
-type JobEntry = ComponentJobEntry | AppJobEntry | InsertJobEntry;
+type ScreenJobEntry = {
+  kind: 'screen';
+  job: ScreenJob;
+  request: ScreenJobRequest;
+  target: string;
+};
+
+type JobEntry = ComponentJobEntry | AppJobEntry | InsertJobEntry | ScreenJobEntry;
 
 async function pathExists(path: string): Promise<boolean> {
   try {
@@ -714,6 +733,55 @@ function componentFileProblem(componentFile: string, componentName: string): str
   return null;
 }
 
+function parseScreenRequest(body: unknown): ScreenRequest | string {
+  if (typeof body !== 'object' || body === null) return 'body must be a JSON object';
+  const record = body as Record<string, unknown>;
+  if (typeof record.prompt !== 'string') return 'prompt must be a string';
+  if (record.prompt.length > MAX_COMPLAINT_CHARS) return `prompt is too long (max ${MAX_COMPLAINT_CHARS} characters)`;
+  const prompt = record.prompt.trim();
+  if (!prompt) return 'prompt is required';
+  if (typeof record.route !== 'string' || record.route.length > MAX_NAME_CHARS || !ROUTE_SLUG.test(record.route)) {
+    return 'route must be lowercase letters, digits and dashes, starting with a letter or digit (for example promo)';
+  }
+  const image = parseImage(record.image);
+  if (typeof image === 'string') return image;
+  if (record.referenceNotes !== undefined && typeof record.referenceNotes !== 'string') {
+    return 'referenceNotes must be a string';
+  }
+  const referenceNotes = typeof record.referenceNotes === 'string' ? record.referenceNotes.trim() : undefined;
+  if (referenceNotes && referenceNotes.length > MAX_REFERENCE_NOTES_CHARS) {
+    return `referenceNotes is too long (max ${MAX_REFERENCE_NOTES_CHARS} characters)`;
+  }
+  const inspiration = parseInspiration(record.inspiration);
+  if (typeof inspiration === 'string') return inspiration;
+  return {
+    prompt,
+    route: record.route,
+    ...(image ? { image } : {}),
+    ...(referenceNotes ? { referenceNotes } : {}),
+    ...(inspiration ? { inspiration } : {}),
+  };
+}
+
+async function readAppName(root: string): Promise<string> {
+  const readJson = async (file: string): Promise<Record<string, unknown> | null> => {
+    try {
+      const parsed: unknown = JSON.parse(await readFile(resolve(root, file), 'utf8'));
+      return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  };
+  const expo = (await readJson('app.json'))?.expo as Record<string, unknown> | undefined;
+  if (typeof expo?.name === 'string' && expo.name.trim()) return expo.name.trim().slice(0, MAX_NAME_CHARS);
+  const name = (await readJson('package.json'))?.name;
+  if (typeof name === 'string' && name.trim()) return name.trim().slice(0, MAX_NAME_CHARS);
+  return basename(root);
+}
+
+const NOT_EXPO_ROUTER =
+  'New screen needs an Expo Router app (app/_layout.tsx or src/app/_layout.tsx). This project has neither, so no screen was generated; React Navigation apps are not supported yet.';
+
 export function createSwipeServer(options: SwipeServerOptions): Server {
   const { root } = options;
   const pollTimeoutMs = options.pollTimeoutMs ?? DEFAULT_POLL_TIMEOUT_MS;
@@ -968,6 +1036,97 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     sendJson(res, 200, { file: parentFile, files, diff, ...(pr ? { pullRequest: pr } : {}) });
   };
 
+  const handleScreen = async (req: IncomingMessage, res: ServerResponse) => {
+    const read = await readJsonRequest(req, res);
+    if (!read.ok) return;
+    const parsed = parseScreenRequest(read.body);
+    if (typeof parsed === 'string') {
+      sendJson(res, 400, { error: parsed });
+      return;
+    }
+    const router = findRouterRoot(root, existsSync);
+    if (!router) {
+      sendJson(res, 400, { error: NOT_EXPO_ROUTER });
+      return;
+    }
+    const relativeFile = `${router.dir}/${parsed.route}.tsx`;
+    const pathIssue = generatedPathProblem(relativeFile);
+    const target = pathIssue ? null : await resolveInsideRoot(root, relativeFile);
+    const layoutTarget = await resolveInsideRoot(root, router.layoutFile);
+    if (!target || !layoutTarget) {
+      sendJson(res, 400, { error: `${relativeFile} must be inside the project root` });
+      return;
+    }
+    if (await pathExists(target)) {
+      sendJson(res, 400, { error: `${relativeFile} already exists; choose another route` });
+      return;
+    }
+    let layoutSource: string;
+    try {
+      layoutSource = await readFile(layoutTarget, 'utf8');
+    } catch {
+      sendJson(res, 404, { error: `source file not found: ${router.layoutFile}` });
+      return;
+    }
+    const request: ScreenJobRequest = {
+      ...parsed,
+      relativeFile,
+      componentName: screenComponentName(parsed.route),
+      allowedImports: screenAllowedImports(layoutSource),
+    };
+    const jobId = randomUUID();
+    jobs.set(jobId, {
+      kind: 'screen',
+      job: startScreenJob({
+        appName: await readAppName(root),
+        layoutSource,
+        request,
+        ask,
+        onDrop: (reason) => log(`[swipe] screen candidate dropped: ${reason}`),
+      }),
+      request,
+      target,
+    });
+    sendJson(res, 200, { jobId });
+  };
+
+  const handleScreenKeep = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    entry: ScreenJobEntry,
+    versionIndex: number,
+  ) => {
+    const version = entry.job.snapshot().versions[versionIndex];
+    const { relativeFile } = entry.request;
+    if ((await resolveInsideRoot(root, relativeFile)) !== entry.target) {
+      sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
+      return;
+    }
+    if (await pathExists(entry.target)) {
+      sendJson(res, 409, { error: `${relativeFile} already exists` });
+      return;
+    }
+    const prClean = await checkPrClean([relativeFile]);
+    const content = withTrailingNewline(version.source);
+    const created = await createNewFile(entry.target, content);
+    if (!created.ok) {
+      if (created.conflict) sendJson(res, 409, { error: `${relativeFile} already exists` });
+      else sendJson(res, 500, { error: `writing ${relativeFile} failed: ${created.error}` });
+      return;
+    }
+    const diff = await gitDiff(root, relativeFile);
+    if (diff) console.log(diff);
+    const pr = await recordPr(prClean, {
+      kind: 'app',
+      component: entry.request.componentName,
+      request: `New screen /${entry.request.route}: ${entry.request.prompt}`,
+      style: version.direction,
+      files: [{ relativeFile, content }],
+      ...(deviceFor(req) ? { device: deviceFor(req) } : {}),
+    });
+    sendJson(res, 200, { file: relativeFile, diff, ...(pr ? { pullRequest: pr } : {}) });
+  };
+
   const handleKeep = async (req: IncomingMessage, res: ServerResponse) => {
     const read = await readJsonRequest(req, res);
     if (!read.ok) return;
@@ -995,6 +1154,10 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     }
     if (entry.kind === 'insert') {
       await handleInsertKeep(req, res, entry, parsed.versionIndex);
+      return;
+    }
+    if (entry.kind === 'screen') {
+      await handleScreenKeep(req, res, entry, parsed.versionIndex);
       return;
     }
     if (entry.kind === 'component') {
@@ -1820,6 +1983,10 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         }
         if (req.method === 'POST' && url.pathname === '/insert') {
           await handleInsert(req, res);
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/generate/screen') {
+          await handleScreen(req, res);
           return;
         }
         if (req.method === 'POST' && url.pathname === '/keep') {
