@@ -1,5 +1,11 @@
 import { accessSync, constants, readFileSync, statSync } from 'node:fs';
-import { findOnPath, HELP_TEXT, parseCliArgs, parseSubcommandArgs } from './cliArgs';
+import {
+  findOnPath,
+  HELP_TEXT,
+  parseCliArgs,
+  parseSubcommandArgs,
+  type MobbinSubcommandOptions,
+} from './cliArgs';
 import { startServer, type StartServerOptions } from './main';
 import {
   createNodeDoctorDeps,
@@ -13,9 +19,24 @@ import {
   runInit,
   type InitDeps,
 } from './init';
+import {
+  clearMobbinTokens,
+  defaultMobbinTokenPath,
+  loginMobbin,
+  readMobbinTokens,
+  type MobbinTokens,
+} from './mobbinAuth';
+import { MobbinError } from './mobbinMcp';
 
 export const CLAUDE_MISSING_MESSAGE =
   "Swipe needs Claude Code (routed through Fireworks Nexus) installed: 'claude' was not found on PATH. Install Claude Code, then run 'nexus login' and 'nexus claude on'.";
+
+export type MobbinCliDeps = {
+  tokenPath: string;
+  login: (options?: { tokenPath?: string }) => Promise<MobbinTokens>;
+  readTokens: (path: string) => MobbinTokens | null;
+  clearTokens: (path: string) => boolean;
+};
 
 export type CliRuntime = {
   cwd: string;
@@ -28,6 +49,7 @@ export type CliRuntime = {
   start?: (options: StartServerOptions) => void;
   doctorDeps?: DoctorDeps;
   initDeps?: InitDeps;
+  mobbinDeps?: MobbinCliDeps;
 };
 
 function executableFile(file: string): boolean {
@@ -41,7 +63,7 @@ function executableFile(file: string): boolean {
 }
 
 export function runCli(argv: readonly string[], runtime: CliRuntime): number | Promise<number> {
-  if (argv[0] === 'doctor' || argv[0] === 'init') {
+  if (argv[0] === 'doctor' || argv[0] === 'init' || argv[0] === 'mobbin') {
     return runSubcommand(argv, runtime);
   }
   const parsed = parseCliArgs(argv, runtime.env, runtime.cwd);
@@ -87,6 +109,7 @@ export function runCli(argv: readonly string[], runtime: CliRuntime): number | P
     pairScheme: parsed.options.pairScheme,
     metroPort: parsed.options.metroPort,
     deviceLabel: parsed.options.deviceLabel,
+    mobbin: parsed.options.mobbin,
   });
   return 0;
 }
@@ -102,6 +125,9 @@ async function runSubcommand(argv: readonly string[], runtime: CliRuntime): Prom
     runtime.stdout(HELP_TEXT.trimEnd());
     return 0;
   }
+  if (parsed.options.command === 'mobbin') {
+    return runMobbinSubcommand(parsed.options, runtime);
+  }
   if (parsed.options.command === 'doctor') {
     const options = parsed.options;
     const deps = runtime.doctorDeps ?? createNodeDoctorDeps();
@@ -112,6 +138,7 @@ async function runSubcommand(argv: readonly string[], runtime: CliRuntime): Prom
         lan: options.lan,
         remote: options.remote,
         pr: options.pr,
+        mobbin: options.mobbin,
         metroPort: options.metroPort,
       },
       deps,
@@ -150,5 +177,47 @@ async function runSubcommand(argv: readonly string[], runtime: CliRuntime): Prom
   if (options.write) {
     for (const line of formatDoctorReport(result.doctor)) runtime.stdout(line);
   }
+  return 0;
+}
+
+function defaultMobbinDeps(env: NodeJS.ProcessEnv): MobbinCliDeps {
+  return {
+    tokenPath: defaultMobbinTokenPath(env),
+    login: loginMobbin,
+    readTokens: readMobbinTokens,
+    clearTokens: clearMobbinTokens,
+  };
+}
+
+async function runMobbinSubcommand(
+  options: MobbinSubcommandOptions,
+  runtime: CliRuntime,
+): Promise<number> {
+  const deps = runtime.mobbinDeps ?? defaultMobbinDeps(runtime.env);
+  if (options.action === 'status') {
+    const connected = (deps.readTokens(deps.tokenPath)?.accessToken ?? '') !== '';
+    if (options.json) {
+      runtime.stdout(JSON.stringify({ connected }));
+    } else {
+      runtime.stdout(
+        connected ? 'Mobbin: connected' : "Mobbin: not connected. Run 'npx expo-swipe mobbin login'.",
+      );
+    }
+    return connected ? 0 : 1;
+  }
+  if (options.action === 'logout') {
+    runtime.stdout(deps.clearTokens(deps.tokenPath) ? 'Mobbin disconnected.' : 'Mobbin was not connected.');
+    return 0;
+  }
+  try {
+    await deps.login({ tokenPath: deps.tokenPath });
+  } catch (error) {
+    if (error instanceof MobbinError) {
+      runtime.stderr(error.message);
+      return 1;
+    }
+    throw error;
+  }
+  runtime.stdout('Mobbin connected.');
   return 0;
 }

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'bun:test';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import {
   formatDoctorReport,
   formatFixLine,
@@ -40,6 +42,16 @@ config.server.enhanceMiddleware = (middleware, server) => (req, res, next) => {
 module.exports = config;
 `;
 
+const MOBBIN_TOKEN_PATH = '/home/dev/.swipe/mobbin.json';
+const MOBBIN_ACCESS_TOKEN = 'mobbin-access-secret-123';
+const MOBBIN_TOKENS = JSON.stringify({
+  accessToken: MOBBIN_ACCESS_TOKEN,
+  refreshToken: 'mobbin-refresh-secret-456',
+  expiresAt: 1_900_000_000_000,
+  clientId: 'client-1',
+  tokenEndpoint: 'https://auth.mobbin.com/token',
+});
+
 const PACKAGE_JSON = JSON.stringify({
   name: 'shop',
   dependencies: { expo: '~58.1.4', 'react-native': '0.88.2', 'expo-dev-client': '~6.0.0', 'expo-ai': '^0.3.0' },
@@ -51,6 +63,7 @@ type Fixture = {
   executables: string[];
   run?: (cmd: string, args: string[]) => RunnerResult | Promise<RunnerResult>;
   probeMetro?: (port: number) => Promise<MetroProbeStatus>;
+  env?: Record<string, string | undefined>;
 };
 
 function baseFixture(): Fixture {
@@ -64,11 +77,13 @@ function baseFixture(): Fixture {
       [`${ROOT}/.gitignore`]: 'node_modules\n.swipe-token\n',
       [`${ROOT}/app.json`]: JSON.stringify({ expo: { name: 'Shop', slug: 'shop', scheme: 'shop' } }, null, 2),
       [`${ROOT}/metro.config.js`]: METRO_WITH_ROUTE,
+      [MOBBIN_TOKEN_PATH]: MOBBIN_TOKENS,
     },
     dirs: [],
     executables: ['claude', 'nexus', 'cloudflared', 'gh'],
     run: defaultRun,
     probeMetro: async () => 'metro',
+    env: { PATH: '/bin', SWIPE_MOBBIN_TOKEN_FILE: MOBBIN_TOKEN_PATH },
   };
 }
 
@@ -127,7 +142,7 @@ function makeDeps(fixture: Fixture): DoctorDeps {
       return [...names];
     },
     isExecutable: (file) => fixture.executables.some((name) => file.endsWith(`/${name}`)),
-    env: { PATH: '/bin' },
+    env: fixture.env ?? { PATH: '/bin' },
     run,
     probeMetro: fixture.probeMetro ?? (async () => 'metro'),
     resolveModule: fixtureResolveModule(fixture),
@@ -135,7 +150,7 @@ function makeDeps(fixture: Fixture): DoctorDeps {
 }
 
 function options(overrides: Partial<DoctorOptions> = {}): DoctorOptions {
-  return { root: ROOT, version: '0.5.0', lan: false, remote: false, pr: false, ...overrides };
+  return { root: ROOT, version: '0.5.0', lan: false, remote: false, pr: false, mobbin: false, ...overrides };
 }
 
 async function checkById(
@@ -157,14 +172,14 @@ describe('runDoctor', () => {
     for (const id of ['package', 'babel', 'provider', 'git', 'claude', 'nexus']) {
       expect(byId[id].status).toBe('pass');
     }
-    for (const id of ['metro-token', 'token-gitignore', 'scheme', 'dev-client', 'cloudflared', 'metro', 'gh', 'push-remote']) {
+    for (const id of ['metro-token', 'token-gitignore', 'scheme', 'dev-client', 'cloudflared', 'metro', 'gh', 'push-remote', 'mobbin']) {
       expect(byId[id].status).toBe('skip');
     }
   });
 
-  it('passes every applicable check with --lan --remote --pr', async () => {
+  it('passes every applicable check with --lan --remote --pr --mobbin', async () => {
     const report = await runDoctor(
-      options({ lan: true, remote: true, pr: true }),
+      options({ lan: true, remote: true, pr: true, mobbin: true }),
       makeDeps(baseFixture()),
     );
     expect(report.ok).toBe(true);
@@ -517,6 +532,59 @@ module.exports = function (api) {
   });
 });
 
+describe('Mobbin check', () => {
+  it('mobbin check is N/A unless --mobbin, fails with login fix when not connected, passes with a token file', async () => {
+    const off = await checkById('mobbin', baseFixture());
+    expect(off.status).toBe('skip');
+    expect(off.detail).toBe('not applicable (requires --mobbin)');
+
+    const missing = baseFixture();
+    delete missing.files[MOBBIN_TOKEN_PATH];
+    const notConnected = await checkById('mobbin', missing, { mobbin: true });
+    expect(notConnected).toMatchObject({
+      status: 'fail',
+      detail: 'Mobbin is not connected',
+      fix: 'npx expo-swipe mobbin login',
+      modes: ['mobbin'],
+    });
+
+    const connected = await checkById('mobbin', baseFixture(), { mobbin: true });
+    expect(connected.status).toBe('pass');
+    expect(connected.detail).toBe(`connected (${MOBBIN_TOKEN_PATH})`);
+    expect(JSON.stringify(connected)).not.toContain(MOBBIN_ACCESS_TOKEN);
+  });
+
+  it('fails when the token file is unreadable JSON or has no access token', async () => {
+    const cases: Array<{ name: string; content: string }> = [
+      { name: 'invalid JSON', content: '{not json' },
+      { name: 'empty access token', content: JSON.stringify({ ...JSON.parse(MOBBIN_TOKENS), accessToken: '' }) },
+      { name: 'missing access token', content: JSON.stringify({ refreshToken: 'r' }) },
+      { name: 'non-object JSON', content: '"token"' },
+    ];
+    for (const { name, content } of cases) {
+      const fixture = baseFixture();
+      fixture.files[MOBBIN_TOKEN_PATH] = content;
+      const check = await checkById('mobbin', fixture, { mobbin: true });
+      expect({ name, status: check.status, detail: check.detail }).toEqual({
+        name,
+        status: 'fail',
+        detail: 'Mobbin is not connected',
+      });
+    }
+  });
+
+  it('reads the default token path under the home folder when SWIPE_MOBBIN_TOKEN_FILE is unset', async () => {
+    const fixture = baseFixture();
+    const defaultPath = join(homedir(), '.swipe', 'mobbin.json');
+    fixture.env = { PATH: '/bin' };
+    delete fixture.files[MOBBIN_TOKEN_PATH];
+    fixture.files[defaultPath] = MOBBIN_TOKENS;
+    const check = await checkById('mobbin', fixture, { mobbin: true });
+    expect(check.status).toBe('pass');
+    expect(check.detail).toBe(`connected (${defaultPath})`);
+  });
+});
+
 describe('negative control', () => {
   const cases: Array<{
     id: string;
@@ -565,6 +633,7 @@ describe('negative control', () => {
             : defaultRun(cmd, args);
       },
     },
+    { id: 'mobbin', opts: { mobbin: true }, mutate: (f) => delete f.files[MOBBIN_TOKEN_PATH] },
   ];
 
   for (const testCase of cases) {
@@ -611,6 +680,16 @@ describe('runModeChecks', () => {
     expect(metro.status).toBe('fail');
     expect(formatFixLine(metro)).toBe(
       `[swipe] Metro /swipe-token route: metro.config.js has no /swipe-token route. Fix: npx expo-swipe init --lan --write`,
+    );
+  });
+
+  it('runs the Mobbin check when Mobbin is on', async () => {
+    const fixture = baseFixture();
+    delete fixture.files[MOBBIN_TOKEN_PATH];
+    const checks = await runModeChecks(options({ mobbin: true }), makeDeps(fixture));
+    expect(checks.map((c) => c.id)).toEqual(['mobbin']);
+    expect(formatFixLine(checks[0])).toBe(
+      '[swipe] Mobbin connection: Mobbin is not connected. Fix: npx expo-swipe mobbin login',
     );
   });
 

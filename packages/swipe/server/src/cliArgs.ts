@@ -18,6 +18,7 @@ export type CliOptions = {
   pairScheme: string | undefined;
   metroPort: number;
   deviceLabel: string | undefined;
+  mobbin: boolean;
   help: boolean;
   version: boolean;
 };
@@ -29,14 +30,16 @@ export type CliParseResult =
 type Env = Record<string, string | undefined>;
 
 export const HELP_TEXT = `Usage: expo-swipe [options]
-       expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--json]
+       expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--mobbin] [--json]
        expo-swipe init [--root <dir>] [--lan] [--remote] [--pr] [--write] [--force]
+       expo-swipe mobbin login|status|logout [--json]
 
 Starts the Swipe server for the Expo app in the current directory.
 
 Subcommands (only recognised as the first argument):
   doctor               Check the app setup and print one line per check with fixes
   init                 Plan setup edits (dry run; --write applies them)
+  mobbin               Connect (login), check (status) or disconnect (logout) your Mobbin account
 
 Options:
   --root <dir>         App folder to edit (default: current directory; env SWIPE_ROOT)
@@ -51,6 +54,7 @@ Options:
   --pair-scheme <name> App URL scheme used in the pairing link (default: expo.scheme in app.json; env SWIPE_PAIR_SCHEME)
   --metro-port <n>     Local Metro port to tunnel in remote mode (default: ${DEFAULT_METRO_PORT}; env SWIPE_METRO_PORT)
   --device-label <name> Label for the next device that pairs in remote mode (default: generated; env SWIPE_DEVICE_LABEL)
+  --mobbin             Turn on Mobbin inspiration search (env SWIPE_MOBBIN=1)
   --help               Show this help
   --version            Show the version
 `;
@@ -91,6 +95,7 @@ export function parseCliArgs(
   let pairScheme = envValue(env, 'SWIPE_PAIR_SCHEME');
   let metroPortText = envValue(env, 'SWIPE_METRO_PORT') ?? String(DEFAULT_METRO_PORT);
   let deviceLabel = envValue(env, 'SWIPE_DEVICE_LABEL');
+  let mobbin = env.SWIPE_MOBBIN === '1';
   let help = false;
   let version = false;
 
@@ -130,6 +135,10 @@ export function parseCliArgs(
     }
     if (arg === '--remote') {
       remote = true;
+      continue;
+    }
+    if (arg === '--mobbin') {
+      mobbin = true;
       continue;
     }
     const name = arg.includes('=') ? arg.slice(0, arg.indexOf('=')) : arg;
@@ -193,6 +202,7 @@ export function parseCliArgs(
       pairScheme,
       metroPort,
       deviceLabel,
+      mobbin,
       help,
       version,
     },
@@ -211,6 +221,7 @@ export type DoctorSubcommandOptions = {
   remote: boolean;
   pr: boolean;
   metroPort: number;
+  mobbin: boolean;
   json: boolean;
   help: boolean;
 };
@@ -227,9 +238,60 @@ export type InitSubcommandOptions = {
   help: boolean;
 };
 
+export type MobbinAction = 'login' | 'status' | 'logout';
+
+export type MobbinSubcommandOptions = {
+  command: 'mobbin';
+  action: MobbinAction;
+  json: boolean;
+  help: boolean;
+};
+
 export type SubcommandParseResult =
-  | { ok: true; options: DoctorSubcommandOptions | InitSubcommandOptions }
+  | { ok: true; options: DoctorSubcommandOptions | InitSubcommandOptions | MobbinSubcommandOptions }
   | { ok: false; error: string };
+
+const MOBBIN_ACTIONS: readonly MobbinAction[] = ['login', 'status', 'logout'];
+
+function isMobbinAction(value: string): value is MobbinAction {
+  return (MOBBIN_ACTIONS as readonly string[]).includes(value);
+}
+
+// The Mobbin login belongs to the user, not the app, so --root is accepted and ignored.
+function parseMobbinArgs(argv: readonly string[]): SubcommandParseResult {
+  let action: MobbinAction | undefined;
+  let json = false;
+  let help = false;
+  for (let i = 1; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--json') {
+      json = true;
+      continue;
+    }
+    if (arg === '--help') {
+      help = true;
+      continue;
+    }
+    if (arg === '--root') {
+      const next = argv[i + 1];
+      if (next === undefined || next.startsWith('--')) return { ok: false, error: '--root needs a value' };
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('--root=')) {
+      if (arg === '--root=') return { ok: false, error: '--root needs a value' };
+      continue;
+    }
+    if (arg.startsWith('-')) return { ok: false, error: `Unknown option: ${arg}` };
+    if (action !== undefined) return { ok: false, error: `Unexpected argument: ${arg}` };
+    if (!isMobbinAction(arg)) return { ok: false, error: `Unknown mobbin action: ${arg}` };
+    action = arg;
+  }
+  if (action === undefined) {
+    return { ok: false, error: 'Missing mobbin action: login, status or logout' };
+  }
+  return { ok: true, options: { command: 'mobbin', action, json, help } };
+}
 
 export function parseSubcommandArgs(
   argv: readonly string[],
@@ -237,6 +299,7 @@ export function parseSubcommandArgs(
   cwd: string,
 ): SubcommandParseResult {
   const first = argv[0];
+  if (first === 'mobbin') return parseMobbinArgs(argv);
   if (first !== 'doctor' && first !== 'init') {
     return { ok: false, error: `Unknown command: ${first ?? ''}` };
   }
@@ -246,6 +309,7 @@ export function parseSubcommandArgs(
   let remote = env.SWIPE_REMOTE === '1';
   let pr = env.SWIPE_PR === '1';
   let metroPortText = envValue(env, 'SWIPE_METRO_PORT') ?? String(DEFAULT_METRO_PORT);
+  let mobbin = env.SWIPE_MOBBIN === '1';
   let json = false;
   let write = false;
   let force = false;
@@ -267,6 +331,11 @@ export function parseSubcommandArgs(
     }
     if (arg === '--pr') {
       pr = true;
+      continue;
+    }
+    if (arg === '--mobbin') {
+      if (command !== 'doctor') return { ok: false, error: 'Unknown option: --mobbin' };
+      mobbin = true;
       continue;
     }
     if (arg === '--json') {
@@ -322,6 +391,7 @@ export function parseSubcommandArgs(
         remote,
         pr,
         metroPort,
+        mobbin,
         json,
         help,
       },

@@ -9,10 +9,11 @@ import { analyzeScheme } from './appConfig';
 import { analyzeRootComponent, findRootComponent } from './rootComponent';
 import { spawnRunner, type Runner, type RunnerResult } from './prMode';
 import { probeMetroStatus, type MetroProbeStatus } from './remote';
+import { defaultMobbinTokenPath } from './mobbinAuth';
 
 export type { MetroProbeStatus } from './remote';
 
-export type DoctorMode = 'lan' | 'remote' | 'pr';
+export type DoctorMode = 'lan' | 'remote' | 'pr' | 'mobbin';
 export type CheckStatus = 'pass' | 'fail' | 'skip' | 'unknown';
 
 export type CheckResult = {
@@ -30,6 +31,7 @@ export type DoctorOptions = {
   lan: boolean;
   remote: boolean;
   pr: boolean;
+  mobbin: boolean;
   metroPort?: number;
 };
 
@@ -691,6 +693,33 @@ async function checkPushRemote(ctx: CheckContext): Promise<CheckResult> {
   });
 }
 
+function hasMobbinAccessToken(source: string | null): boolean {
+  if (source === null) return false;
+  try {
+    const parsed: unknown = JSON.parse(source);
+    if (typeof parsed !== 'object' || parsed === null) return false;
+    const accessToken = (parsed as Record<string, unknown>).accessToken;
+    return typeof accessToken === 'string' && accessToken !== '';
+  } catch {
+    return false;
+  }
+}
+
+function checkMobbin(ctx: CheckContext): CheckResult {
+  const tokenPath = defaultMobbinTokenPath(ctx.deps.env);
+  if (!hasMobbinAccessToken(ctx.deps.readFile(tokenPath))) {
+    return makeCheck('mobbin', 'Mobbin connection', ['mobbin'], {
+      status: 'fail',
+      detail: 'Mobbin is not connected',
+      fix: 'npx expo-swipe mobbin login',
+    });
+  }
+  return makeCheck('mobbin', 'Mobbin connection', ['mobbin'], {
+    status: 'pass',
+    detail: `connected (${tokenPath})`,
+  });
+}
+
 function isApplicable(modes: DoctorMode[], options: DoctorOptions): boolean {
   if (modes.length === 0) return true;
   return modes.some((mode) => options[mode]);
@@ -721,6 +750,7 @@ export async function runDoctor(
     await checkMetroReachable(ctx),
     await checkGh(ctx),
     await checkPushRemote(ctx),
+    checkMobbin(ctx),
   ];
   const filtered = checks.map((check) =>
     isApplicable(check.modes, options)
@@ -756,6 +786,7 @@ export async function runModeChecks(
     checks.push(await checkGh(ctx));
     checks.push(await checkPushRemote(ctx));
   }
+  if (options.mobbin) checks.push(checkMobbin(ctx));
   return checks;
 }
 

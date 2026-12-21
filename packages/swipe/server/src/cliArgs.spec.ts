@@ -38,6 +38,7 @@ describe('parseCliArgs defaults', () => {
       pairScheme: undefined,
       metroPort: 8081,
       deviceLabel: undefined,
+      mobbin: false,
     });
   });
 
@@ -65,6 +66,7 @@ describe('parseCliArgs defaults', () => {
       pairScheme: undefined,
       metroPort: 8081,
       deviceLabel: undefined,
+      mobbin: false,
     });
   });
 
@@ -109,6 +111,7 @@ describe('parseCliArgs flags', () => {
       pairScheme: undefined,
       metroPort: 8081,
       deviceLabel: undefined,
+      mobbin: false,
     });
   });
 
@@ -182,6 +185,13 @@ describe('parseCliArgs flags', () => {
     expect(parse(['--tokens', 'flag.json'], { SWIPE_TOKENS: 'env.ts' }).tokens).toBe('/apps/shop/flag.json');
   });
 
+  it('parses --mobbin and SWIPE_MOBBIN=1', () => {
+    expect(parseCliArgs(['--mobbin'], {}, '/app')).toMatchObject({ ok: true, options: { mobbin: true } });
+    expect(parseCliArgs([], { SWIPE_MOBBIN: '1' }, '/app')).toMatchObject({ ok: true, options: { mobbin: true } });
+    expect(parseCliArgs([], {}, '/app')).toMatchObject({ ok: true, options: { mobbin: false } });
+    expect(parseCliArgs([], { SWIPE_MOBBIN: 'true' }, '/app')).toMatchObject({ ok: true, options: { mobbin: false } });
+  });
+
   it('accepts --figma-token-file and resolves it against the current directory', () => {
     const options = parse(['--figma-token-file', 'secrets/figma-token']);
     expect(options.figmaTokenFile).toBe('/apps/shop/secrets/figma-token');
@@ -250,6 +260,7 @@ describe('parseSubcommandArgs', () => {
         remote: true,
         pr: true,
         metroPort: 9000,
+        mobbin: false,
         json: true,
         help: false,
       },
@@ -290,6 +301,47 @@ describe('parseSubcommandArgs', () => {
       ok: false,
       error: 'Unknown option: --json',
     });
+  });
+
+  it('turns on the doctor Mobbin check with --mobbin or SWIPE_MOBBIN=1, and only for doctor', () => {
+    expect(parseSubcommandArgs(['doctor', '--mobbin'], {}, '/work')).toMatchObject({ ok: true, options: { mobbin: true } });
+    expect(parseSubcommandArgs(['doctor'], { SWIPE_MOBBIN: '1' }, '/work')).toMatchObject({ ok: true, options: { mobbin: true } });
+    expect(parseSubcommandArgs(['doctor'], {}, '/work')).toMatchObject({ ok: true, options: { mobbin: false } });
+    expect(parseSubcommandArgs(['init', '--mobbin'], {}, '/work')).toEqual({
+      ok: false,
+      error: 'Unknown option: --mobbin',
+    });
+  });
+
+  it('parses mobbin login, status, logout and rejects a missing action', () => {
+    const cases: Array<{ argv: string[]; expected: Record<string, unknown> }> = [
+      { argv: ['mobbin', 'login'], expected: { command: 'mobbin', action: 'login', json: false, help: false } },
+      { argv: ['mobbin', 'status'], expected: { command: 'mobbin', action: 'status', json: false, help: false } },
+      { argv: ['mobbin', 'logout'], expected: { command: 'mobbin', action: 'logout', json: false, help: false } },
+      { argv: ['mobbin', 'status', '--json'], expected: { command: 'mobbin', action: 'status', json: true, help: false } },
+      { argv: ['mobbin', '--json', 'status'], expected: { command: 'mobbin', action: 'status', json: true, help: false } },
+      { argv: ['mobbin', 'login', '--help'], expected: { command: 'mobbin', action: 'login', json: false, help: true } },
+      { argv: ['mobbin', 'status', '--root', 'app'], expected: { command: 'mobbin', action: 'status', json: false, help: false } },
+      { argv: ['mobbin', 'status', '--root=app'], expected: { command: 'mobbin', action: 'status', json: false, help: false } },
+    ];
+    for (const { argv, expected } of cases) {
+      expect(parseSubcommandArgs(argv, {}, '/work')).toEqual({ ok: true, options: expected as never });
+    }
+  });
+
+  it('rejects mobbin without a valid action or with options it does not take', () => {
+    const cases: Array<{ argv: string[]; error: string }> = [
+      { argv: ['mobbin'], error: 'Missing mobbin action: login, status or logout' },
+      { argv: ['mobbin', '--json'], error: 'Missing mobbin action: login, status or logout' },
+      { argv: ['mobbin', 'connect'], error: 'Unknown mobbin action: connect' },
+      { argv: ['mobbin', 'login', 'status'], error: 'Unexpected argument: status' },
+      { argv: ['mobbin', 'login', '--lan'], error: 'Unknown option: --lan' },
+      { argv: ['mobbin', 'login', '--write'], error: 'Unknown option: --write' },
+      { argv: ['mobbin', 'login', '--root'], error: '--root needs a value' },
+    ];
+    for (const { argv, error } of cases) {
+      expect(parseSubcommandArgs(argv, {}, '/work')).toEqual({ ok: false, error });
+    }
   });
 
   it('rejects an unknown subcommand and bad values', () => {

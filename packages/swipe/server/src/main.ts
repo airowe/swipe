@@ -39,6 +39,7 @@ export type StartServerOptions = {
   tunnelTimeoutMs?: number;
   metroPort?: number;
   deviceLabel?: string;
+  mobbin?: boolean;
   metroProbe?: () => Promise<boolean>;
   terminalKeys?: boolean;
   doctorDeps?: DoctorDeps;
@@ -90,6 +91,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
       lan,
       remote: options.remote === true,
       pr: options.pr === true,
+      mobbin: options.mobbin === true,
       ...(options.metroPort !== undefined ? { metroPort: options.metroPort } : {}),
     },
     options.doctorDeps ?? createNodeDoctorDeps(),

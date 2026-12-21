@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'bun:test';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { CLAUDE_MISSING_MESSAGE, runCli, type CliRuntime } from './cli';
 import type { StartServerOptions } from './main';
 import type { DoctorDeps } from './doctor';
 import type { InitDeps } from './init';
+import type { MobbinTokens } from './mobbinAuth';
+import { MobbinError } from './mobbinMcp';
 
 function runtime(overrides: Partial<CliRuntime> = {}): {
   rt: CliRuntime;
@@ -31,6 +36,8 @@ describe('runCli', () => {
     const { rt, stdout, stderr, started } = runtime({ isExecutable: () => false });
     expect(runCli(['--help'], rt)).toBe(0);
     expect(stdout.join('\n')).toContain('--pool-size');
+    expect(stdout.join('\n')).toContain('expo-swipe mobbin login|status|logout [--json]');
+    expect(stdout.join('\n')).toContain('--mobbin');
     expect(stderr).toEqual([]);
     expect(started).toEqual([]);
   });
@@ -73,6 +80,7 @@ describe('runCli', () => {
         pairScheme: undefined,
         metroPort: 8081,
         deviceLabel: undefined,
+        mobbin: false,
       },
     ]);
   });
@@ -131,6 +139,15 @@ describe('runCli', () => {
     expect(stderr).toHaveLength(1);
     expect(stderr[0]).toContain('Figma token file');
     expect(started).toEqual([]);
+  });
+
+  it('passes --mobbin to startServer', () => {
+    const fromFlag = runtime();
+    expect(runCli(['--mobbin'], fromFlag.rt)).toBe(0);
+    expect(fromFlag.started[0].mobbin).toBe(true);
+    const fromEnv = runtime({ env: { PATH: '/usr/local/bin', SWIPE_MOBBIN: '1' } });
+    expect(runCli([], fromEnv.rt)).toBe(0);
+    expect(fromEnv.started[0].mobbin).toBe(true);
   });
 
   it('reports parse errors and does not start', () => {
@@ -260,10 +277,154 @@ export default function App() { return <SwipeRoot><View /></SwipeRoot>; }
     expect(stdout.join('\n')).toContain('PASS  SwipeProvider behind __DEV__: App.tsx');
   });
 
+  it('doctor --mobbin reports a missing Mobbin login with the fix', async () => {
+    const f = fixture();
+    const { rt, stdout } = runtime({
+      cwd: ROOT,
+      doctorDeps: { ...f.deps, env: { PATH: '/usr/local/bin', SWIPE_MOBBIN_TOKEN_FILE: '/home/dev/.swipe/mobbin.json' } },
+    });
+    const code = await runCli(['doctor', '--mobbin'], rt);
+    expect(code).toBe(1);
+    expect(stdout.join('\n')).toContain('FAIL  Mobbin connection: Mobbin is not connected');
+    expect(stdout.join('\n')).toContain('fix: npx expo-swipe mobbin login');
+  });
+
   it('recognises init and doctor only as the first argument', () => {
     const { rt, started, stderr } = runtime();
     expect(runCli(['--root', 'doctor'], rt)).toBe(0);
     expect(stderr).toEqual([]);
     expect(started[0].root).toBe('/apps/shop/doctor');
+  });
+});
+
+describe('runCli mobbin', () => {
+  const TOKEN_PATH = '/home/dev/.swipe/mobbin.json';
+  const ACCESS = 'mobbin-access-secret-123';
+  const REFRESH = 'mobbin-refresh-secret-456';
+  const TOKENS: MobbinTokens = {
+    accessToken: ACCESS,
+    refreshToken: REFRESH,
+    expiresAt: 1_900_000_000_000,
+    clientId: 'client-1',
+    tokenEndpoint: 'https://auth.mobbin.com/token',
+  };
+
+  function mobbinRuntime(deps: Partial<NonNullable<CliRuntime['mobbinDeps']>> = {}) {
+    const calls = { login: [] as Array<{ tokenPath?: string } | undefined>, read: [] as string[], clear: [] as string[] };
+    const mobbinDeps: NonNullable<CliRuntime['mobbinDeps']> = {
+      tokenPath: TOKEN_PATH,
+      login: async (options) => {
+        calls.login.push(options);
+        return TOKENS;
+      },
+      readTokens: (path) => {
+        calls.read.push(path);
+        return null;
+      },
+      clearTokens: (path) => {
+        calls.clear.push(path);
+        return false;
+      },
+      ...deps,
+    };
+    return { ...runtime({ mobbinDeps }), calls };
+  }
+
+  function expectNoSecrets(lines: string[]) {
+    const text = lines.join('\n');
+    expect(text).not.toContain(ACCESS);
+    expect(text).not.toContain(REFRESH);
+  }
+
+  it('mobbin status prints connected or not connected without printing tokens', async () => {
+    const connected = mobbinRuntime({ readTokens: () => TOKENS });
+    expect(await runCli(['mobbin', 'status'], connected.rt)).toBe(0);
+    expect(connected.stdout).toEqual(['Mobbin: connected']);
+    expectNoSecrets([...connected.stdout, ...connected.stderr]);
+
+    const connectedJson = mobbinRuntime({ readTokens: () => TOKENS });
+    expect(await runCli(['mobbin', 'status', '--json'], connectedJson.rt)).toBe(0);
+    expect(connectedJson.stdout).toEqual(['{"connected":true}']);
+    expectNoSecrets([...connectedJson.stdout, ...connectedJson.stderr]);
+
+    const missing = mobbinRuntime();
+    expect(await runCli(['mobbin', 'status'], missing.rt)).toBe(1);
+    expect(missing.stdout).toEqual(["Mobbin: not connected. Run 'npx expo-swipe mobbin login'."]);
+    expect(missing.calls.read).toEqual([TOKEN_PATH]);
+
+    const missingJson = mobbinRuntime();
+    expect(await runCli(['mobbin', 'status', '--json'], missingJson.rt)).toBe(1);
+    expect(missingJson.stdout).toEqual(['{"connected":false}']);
+
+    const empty = mobbinRuntime({ readTokens: () => ({ ...TOKENS, accessToken: '' }) });
+    expect(await runCli(['mobbin', 'status', '--json'], empty.rt)).toBe(1);
+    expect(empty.stdout).toEqual(['{"connected":false}']);
+    expectNoSecrets([...empty.stdout, ...empty.stderr]);
+  });
+
+  it('mobbin login calls login and prints Mobbin connected. without printing tokens', async () => {
+    const { rt, stdout, stderr, started, calls } = mobbinRuntime();
+    expect(await runCli(['mobbin', 'login'], rt)).toBe(0);
+    expect(calls.login).toEqual([{ tokenPath: TOKEN_PATH }]);
+    expect(stdout).toEqual(['Mobbin connected.']);
+    expect(stderr).toEqual([]);
+    expect(started).toEqual([]);
+    expectNoSecrets([...stdout, ...stderr]);
+  });
+
+  it('mobbin login prints a MobbinError message and exits 1', async () => {
+    const { rt, stdout, stderr } = mobbinRuntime({
+      login: async () => {
+        throw new MobbinError('failed', 'Mobbin login timed out. Run it again.');
+      },
+    });
+    expect(await runCli(['mobbin', 'login'], rt)).toBe(1);
+    expect(stdout).toEqual([]);
+    expect(stderr).toEqual(['Mobbin login timed out. Run it again.']);
+  });
+
+  it('mobbin logout clears tokens and prints Mobbin disconnected.', async () => {
+    const cleared = mobbinRuntime({ clearTokens: () => true });
+    expect(await runCli(['mobbin', 'logout'], cleared.rt)).toBe(0);
+    expect(cleared.stdout).toEqual(['Mobbin disconnected.']);
+
+    const absent = mobbinRuntime();
+    expect(await runCli(['mobbin', 'logout'], absent.rt)).toBe(0);
+    expect(absent.calls.clear).toEqual([TOKEN_PATH]);
+    expect(absent.stdout).toEqual(['Mobbin was not connected.']);
+  });
+
+  it('mobbin --help prints usage without running the action', async () => {
+    const { rt, stdout, calls } = mobbinRuntime();
+    expect(await runCli(['mobbin', 'login', '--help'], rt)).toBe(0);
+    expect(stdout.join('\n')).toContain('expo-swipe mobbin login|status|logout [--json]');
+    expect(calls.login).toEqual([]);
+  });
+
+  it('mobbin without an action reports the error and usage hint', async () => {
+    const { rt, stderr, calls } = mobbinRuntime();
+    expect(await runCli(['mobbin'], rt)).toBe(1);
+    expect(stderr).toEqual([
+      'Missing mobbin action: login, status or logout',
+      'Run expo-swipe --help for usage.',
+    ]);
+    expect(calls.read).toEqual([]);
+  });
+
+  it('uses SWIPE_MOBBIN_TOKEN_FILE for the default token path', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'swipe-mobbin-cli-'));
+    const tokenPath = join(dir, 'mobbin.json');
+    try {
+      writeFileSync(tokenPath, JSON.stringify(TOKENS));
+      const { rt, stdout } = runtime({ env: { PATH: '/usr/local/bin', SWIPE_MOBBIN_TOKEN_FILE: tokenPath } });
+      expect(await runCli(['mobbin', 'status'], rt)).toBe(0);
+      expect(stdout).toEqual(['Mobbin: connected']);
+      const logout = runtime({ env: { PATH: '/usr/local/bin', SWIPE_MOBBIN_TOKEN_FILE: tokenPath } });
+      expect(await runCli(['mobbin', 'logout'], logout.rt)).toBe(0);
+      expect(logout.stdout).toEqual(['Mobbin disconnected.']);
+      expect(existsSync(tokenPath)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
