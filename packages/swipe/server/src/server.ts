@@ -65,6 +65,8 @@ import {
   type FigmaFrameResult,
   type FigmaLink,
 } from './figma';
+import type { MobbinPlatform, MobbinSearchInput, MobbinService } from './mobbin';
+import { MobbinError } from './mobbinMcp';
 
 export type PoolStatus = {
   warm: number;
@@ -89,6 +91,7 @@ export type SwipeServerOptions = {
   remote?: boolean;
   authLimiter?: RateLimiter;
   pairLimiter?: RateLimiter;
+  mobbin?: MobbinService;
 };
 
 const DEFAULT_POLL_TIMEOUT_MS = 15_000;
@@ -98,6 +101,15 @@ const MAX_REFERENCE_NOTES_CHARS = 8000;
 const MAX_INSPIRATION_APP_NAME_CHARS = 120;
 const MAX_INSPIRATION_URL_CHARS = 500;
 const MOBBIN_URL = /^https:\/\/(www\.)?mobbin\.com\/[^\s\u0000-\u001f\u007f]*$/;
+const MAX_MOBBIN_QUERY_CHARS = 200;
+const MAX_MOBBIN_LIMIT = 6;
+const DEFAULT_MOBBIN_LIMIT = 4;
+const MAX_MOBBIN_SCREEN_ID_CHARS = 200;
+const DEFAULT_MOBBIN_RETRY_AFTER_SECONDS = 60;
+const MOBBIN_PLATFORMS: readonly MobbinPlatform[] = ['ios', 'web'];
+const MOBBIN_NOT_ENABLED = 'Mobbin is not enabled. Start the server with --mobbin.';
+const MOBBIN_NOT_CONNECTED = "Mobbin is not connected. Run 'npx expo-swipe mobbin login' on the Mac.";
+const MOBBIN_RATE_LIMITED = 'Mobbin rate limit reached. Try again later.';
 const MAX_COMPLAINT_CHARS = 4000;
 const MAX_HISTORY_ENTRIES = 50;
 const MAX_HISTORY_TEXT_CHARS = 4000;
@@ -495,6 +507,52 @@ function parseInspiration(value: unknown): PromptInspiration | null | string {
     return 'inspiration.mobbinUrl must be a mobbin.com URL';
   }
   return { appName, mobbinUrl: record.mobbinUrl };
+}
+
+function parseMobbinSearch(body: unknown): MobbinSearchInput | string {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'body must be a JSON object';
+  const record = body as Record<string, unknown>;
+  const query = typeof record.query === 'string' ? record.query.trim() : '';
+  if (!query) return 'query must be a non-empty string';
+  if (query.length > MAX_MOBBIN_QUERY_CHARS) {
+    return `query is too long (max ${MAX_MOBBIN_QUERY_CHARS} characters)`;
+  }
+  const platform = MOBBIN_PLATFORMS.find((candidate) => candidate === record.platform);
+  if (!platform) return 'platform must be ios or web';
+  const limit = record.limit ?? DEFAULT_MOBBIN_LIMIT;
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > MAX_MOBBIN_LIMIT) {
+    return `limit must be an integer from 1 to ${MAX_MOBBIN_LIMIT}`;
+  }
+  return { query, platform, limit };
+}
+
+function parseMobbinImage(body: unknown): { screenId: string } | string {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'body must be a JSON object';
+  const { screenId } = body as Record<string, unknown>;
+  if (typeof screenId !== 'string' || !screenId || screenId.length > MAX_MOBBIN_SCREEN_ID_CHARS) {
+    return `screenId must be a string of 1 to ${MAX_MOBBIN_SCREEN_ID_CHARS} characters`;
+  }
+  return { screenId };
+}
+
+// Messages come from MobbinError, which never carries tokens or signed image URLs.
+function sendMobbinError(res: ServerResponse, error: MobbinError): void {
+  switch (error.code) {
+    case 'not-connected':
+      sendJson(res, 503, { error: MOBBIN_NOT_CONNECTED });
+      return;
+    case 'rate-limited':
+      res.setHeader(
+        'retry-after',
+        String(Math.ceil(error.retryAfterSeconds ?? DEFAULT_MOBBIN_RETRY_AFTER_SECONDS)),
+      );
+      sendJson(res, 429, { error: MOBBIN_RATE_LIMITED });
+      return;
+    case 'auth':
+    case 'failed':
+      sendJson(res, 502, { error: error.message });
+      return;
+  }
 }
 
 function parseHistory(value: unknown): NonNullable<RedesignRequest['history']> | string {
@@ -1370,6 +1428,62 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     }
   };
 
+  const mobbin = options.mobbin;
+
+  const withMobbin = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    run: (service: MobbinService, body: unknown) => Promise<void>,
+  ) => {
+    if (!mobbin) {
+      req.resume();
+      sendJson(res, 503, { error: MOBBIN_NOT_ENABLED });
+      return;
+    }
+    const read = await readJsonRequest(req, res);
+    if (!read.ok) return;
+    try {
+      await run(mobbin, read.body);
+    } catch (error) {
+      if (error instanceof MobbinError) {
+        sendMobbinError(res, error);
+        return;
+      }
+      throw error;
+    }
+  };
+
+  const handleMobbinSearch = (req: IncomingMessage, res: ServerResponse) =>
+    withMobbin(req, res, async (service, body) => {
+      const input = parseMobbinSearch(body);
+      if (typeof input === 'string') {
+        sendJson(res, 400, { error: input });
+        return;
+      }
+      const screens = await service.search(input);
+      sendJson(res, 200, { screens });
+    });
+
+  const handleMobbinImage = (req: IncomingMessage, res: ServerResponse) =>
+    withMobbin(req, res, async (service, body) => {
+      const input = parseMobbinImage(body);
+      if (typeof input === 'string') {
+        sendJson(res, 400, { error: input });
+        return;
+      }
+      const result = await service.image(input.screenId);
+      if (!result) {
+        sendJson(res, 404, { error: 'unknown Mobbin screen' });
+        return;
+      }
+      const { image, screen } = result;
+      sendJson(res, 200, {
+        image: { base64: image.base64, mimeType: image.mimeType, width: image.width, height: image.height },
+        inspiration: { appName: screen.appName, mobbinUrl: screen.mobbinUrl },
+        ...(screen.title ? { title: screen.title } : {}),
+      });
+    });
+
   const handleJob = async (jobId: string, since: number, res: ServerResponse) => {
     const entry = jobs.get(jobId);
     if (!entry) {
@@ -1451,7 +1565,13 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         }
         if (req.method === 'GET' && url.pathname === '/health') {
           const { warm, total } = poolStatus();
-          sendJson(res, 200, { ok: true, ready: total === 0 || warm >= total, warm, total });
+          sendJson(res, 200, {
+            ok: true,
+            ready: total === 0 || warm >= total,
+            warm,
+            total,
+            ...(mobbin ? { mobbin: true } : {}),
+          });
           return;
         }
         if (req.method === 'POST' && url.pathname === '/redesign') {
@@ -1496,6 +1616,14 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         }
         if (req.method === 'POST' && url.pathname === '/screenshot') {
           await handleScreenshot(req, res);
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/mobbin/search') {
+          await handleMobbinSearch(req, res);
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/mobbin/image') {
+          await handleMobbinImage(req, res);
           return;
         }
         const jobMatch = /^\/jobs\/([^/]+)$/.exec(url.pathname);

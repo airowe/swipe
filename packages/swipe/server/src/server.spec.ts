@@ -80,6 +80,16 @@ describe('swipe server', () => {
     });
   });
 
+  it('reports mobbin enabled in /health only when the service is configured', async () => {
+    const health = { ok: true, ready: true, warm: 0, total: 0 };
+    const { base: plain } = await start(() => Promise.resolve(VALID));
+    expect(await (await fetch(`${plain}/health`)).json()).toEqual(health);
+    const { base: withMobbin } = await start(() => Promise.resolve(VALID), 50, {
+      mobbin: { search: () => Promise.resolve([]), image: () => Promise.resolve(null) },
+    });
+    expect(await (await fetch(`${withMobbin}/health`)).json()).toEqual({ ...health, mobbin: true });
+  });
+
   it('starts a redesign job and returns compiled versions when polled', async () => {
     const { base } = await start(() => Promise.resolve(VALID));
     const post = await fetch(`${base}/redesign`, {

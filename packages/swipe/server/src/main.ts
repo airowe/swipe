@@ -8,6 +8,7 @@ import { readPairScheme } from './pairing';
 import { createDeviceStore } from './devices';
 import { generateToken } from './security';
 import { createMetroProxy } from './metroProxy';
+import { createMobbinService } from './mobbin';
 import {
   createCloudflaredRunner,
   handleRemoteKey,
@@ -132,6 +133,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
     ...(pullRequest?.ok ? { pullRequest: pullRequest.manager } : {}),
     ...(devices ? { devices } : {}),
     remote: options.remote === true,
+    mobbin: options.mobbin ? createMobbinService() : undefined,
   });
 
   let remoteHandoff: RemoteHandoff | null = null;
