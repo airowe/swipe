@@ -3,10 +3,11 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expectedDistFiles, verifyTarball } from './check-pack.mjs';
+import { expectedDistFiles, expectedPackageFiles, verifyTarball } from './check-pack.mjs';
 
 const manifest = {
   files: ['dist', 'bin', 'README.md', 'LICENSE'],
+  bin: { 'expo-swipe': 'bin/expo-swipe.js' },
 };
 
 const sources = ['babel/src/index.ts', 'client/src/index.tsx', 'server/src/cli.ts', 'shared/app.ts'];
@@ -96,6 +97,29 @@ describe('verifyTarball', () => {
       'file outside manifest files: notes.txt',
     ]);
   });
+
+  it('fails when the tarball has a file outside dist that the manifest does not account for', () => {
+    const files = [...cleanFiles, 'bin/stale.js'];
+    const { violations } = verifyTarball({ files, sources, manifest });
+    expect(violations).toEqual(['unexpected file in tarball: bin/stale.js']);
+  });
+
+  it('fails when a file the manifest expects is missing from the tarball', () => {
+    const files = cleanFiles.filter((f) => f !== 'bin/expo-swipe.js');
+    const { violations } = verifyTarball({ files, sources, manifest });
+    expect(violations).toEqual(['missing file in tarball: bin/expo-swipe.js']);
+  });
+});
+
+describe('expectedPackageFiles', () => {
+  it('lists package.json, literal manifest files and bin targets, leaving dist to expectedDistFiles', () => {
+    expect(expectedPackageFiles(manifest)).toEqual([
+      'LICENSE',
+      'README.md',
+      'bin/expo-swipe.js',
+      'package.json',
+    ]);
+  });
 });
 
 describe('check-pack CLI negative control', () => {
@@ -130,6 +154,52 @@ describe('check-pack CLI negative control', () => {
       );
 
       rmSync(join(pkg, 'dist/server/src/stale.js'));
+      const ok = execFileSync('node', [script, '--package-dir', pkg, '--skip-build'], {
+        encoding: 'utf8',
+        stdio: 'pipe',
+      });
+      expect(ok).toContain('pack check passed');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('fails on a stale file planted outside dist when the clean step is bypassed', () => {
+    const root = mkdtempSync(join(tmpdir(), 'swipe-pack-negative-outside-'));
+    try {
+      const pkg = join(root, 'pkg');
+      mkdirSync(join(pkg, 'dist/server/src'), { recursive: true });
+      mkdirSync(join(pkg, 'server/src'), { recursive: true });
+      mkdirSync(join(pkg, 'bin'), { recursive: true });
+      writeFileSync(
+        join(pkg, 'package.json'),
+        JSON.stringify({
+          name: 'fixture-pkg',
+          version: '1.0.0',
+          files: ['dist', 'bin'],
+          bin: { 'fixture-pkg': 'bin/expo-swipe.js' },
+        }),
+      );
+      writeFileSync(join(pkg, 'server/src/cli.ts'), 'export const cli = 1;\n');
+      writeFileSync(join(pkg, 'dist/server/src/cli.js'), 'exports.cli = 1;\n');
+      writeFileSync(join(pkg, 'bin/expo-swipe.js'), '#!/usr/bin/env node\n');
+      writeFileSync(join(pkg, 'bin/stale.js'), 'exports.stale = 1;\n');
+
+      const script = join(import.meta.dir, 'check-pack.mjs');
+      let failure;
+      try {
+        execFileSync('node', [script, '--package-dir', pkg, '--skip-build'], {
+          encoding: 'utf8',
+          stdio: 'pipe',
+        });
+      } catch (error) {
+        failure = error;
+      }
+      expect(failure).toBeDefined();
+      expect(failure.status).toBe(1);
+      expect(String(failure.stderr)).toContain('unexpected file in tarball: bin/stale.js');
+
+      rmSync(join(pkg, 'bin/stale.js'));
       const ok = execFileSync('node', [script, '--package-dir', pkg, '--skip-build'], {
         encoding: 'utf8',
         stdio: 'pipe',
