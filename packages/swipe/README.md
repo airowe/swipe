@@ -18,7 +18,7 @@ Swipe is a development tool for Expo SDK 58 and bare React Native apps: a Babel 
 Required:
 
 - macOS with Xcode and an iOS simulator, with an Expo SDK 58 app running in Expo Go or a development build on the simulator, or a bare React Native app built with Xcode
-- Node.js 20 or newer and npm
+- Node.js 22 or newer (the Nexus CLI needs it) and npm
 - git, with your app in a git repository, so every kept change is a reviewable diff (`init --write` also checks the git status of the files it edits)
 - [Claude Code](https://code.claude.com/docs/en/setup) CLI (`claude` on your `PATH`): install with `curl -fsSL https://claude.ai/install.sh | bash` (see https://code.claude.com/docs/en/setup)
 - Nexus CLI (`nexus` on your `PATH`), signed in to Fireworks Nexus: install with `curl -fsSL https://nexus.fireworks.ai/install.sh | bash` (see https://docs.fireworks.ai/nexus/quickstart; needs Node.js 22 or later), then run `nexus login` and `nexus claude on`. `nexus claude status` should report `Connection: on`, `Provider: Fireworks` and `Model: auto`
