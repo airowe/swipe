@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { findOnPath, parseCliArgs, type CliOptions } from './cliArgs';
+import { findOnPath, parseCliArgs, parseSubcommandArgs, type CliOptions } from './cliArgs';
 
 const CWD = '/apps/shop';
 
@@ -235,5 +235,71 @@ describe('findOnPath', () => {
 
   it('skips empty PATH entries', () => {
     expect(findOnPath('claude', ':/usr/local/bin:', isExecutable)).toBe('/usr/local/bin/claude');
+  });
+});
+
+describe('parseSubcommandArgs', () => {
+  it('parses doctor flags', () => {
+    const result = parseSubcommandArgs(['doctor', '--root', 'app', '--lan', '--remote', '--pr', '--json', '--metro-port', '9000'], {}, '/work');
+    expect(result).toEqual({
+      ok: true,
+      options: {
+        command: 'doctor',
+        root: '/work/app',
+        lan: true,
+        remote: true,
+        pr: true,
+        metroPort: 9000,
+        json: true,
+        help: false,
+      },
+    });
+  });
+
+  it('parses init flags', () => {
+    const result = parseSubcommandArgs(['init', '--root=app', '--lan', '--write', '--force'], {}, '/work');
+    expect(result).toEqual({
+      ok: true,
+      options: {
+        command: 'init',
+        root: '/work/app',
+        lan: true,
+        remote: false,
+        pr: false,
+        metroPort: 8081,
+        write: true,
+        force: true,
+        help: false,
+      },
+    });
+  });
+
+  it('defaults the root to the working directory', () => {
+    const result = parseSubcommandArgs(['doctor'], {}, '/work');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.options.root).toBe('/work');
+  });
+
+  it('rejects flags that do not belong to the subcommand', () => {
+    expect(parseSubcommandArgs(['doctor', '--write'], {}, '/work')).toEqual({
+      ok: false,
+      error: 'Unknown option: --write',
+    });
+    expect(parseSubcommandArgs(['init', '--json'], {}, '/work')).toEqual({
+      ok: false,
+      error: 'Unknown option: --json',
+    });
+  });
+
+  it('rejects an unknown subcommand and bad values', () => {
+    expect(parseSubcommandArgs(['frobnicate'], {}, '/work')).toEqual({
+      ok: false,
+      error: 'Unknown command: frobnicate',
+    });
+    const bad = parseSubcommandArgs(['doctor', '--metro-port', 'nope'], {}, '/work');
+    expect(bad.ok).toBe(false);
+    if (bad.ok) return;
+    expect(bad.error).toContain('metro-port');
   });
 });

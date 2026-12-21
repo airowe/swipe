@@ -4,6 +4,19 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-21
+
+### Added
+
+- `npx expo-swipe doctor`: read-only setup check with one line per check (`PASS`/`FAIL`/`N/A`/`UNKNOWN` with reason), exact fixes, `--json`, and exit code 0 only when every applicable check passes. Local checks cover the installed package version against the CLI, Babel plugin, `SwipeProvider` behind `__DEV__` and the right entry (`expo-swipe/expo` only when `expo-ai` is installed), git repository, `claude` on PATH and `nexus claude status` (reports only Connection/Provider/Model, never keys or tokens). `--lan` adds the Metro `/swipe-token` route and `.swipe-token` in `.gitignore`; `--remote` adds URL scheme, `expo-dev-client`, `cloudflared` and Metro reachability; `--pr` adds `gh` sign-in and a reachable git remote. Checks are pure functions over injected file and command readers.
+- `npx expo-swipe init`: dry-run by default with unified diffs; `--write` applies AST-based edits that preserve formatting and then runs doctor. Creates or edits `babel.config.js`/`.cjs`, wraps the root component (`src/app/_layout.tsx`, `app/_layout.tsx` or `App.tsx`) in `<SwipeProvider>` behind `__DEV__`, chooses the main entry when `expo-ai` is absent, and with `--lan`/`--remote`/`--pr` adds the Metro token route (Expo and bare `mergeConfig` shapes), `.gitignore`, `app.json` `expo.scheme`, and prints install/auth commands. Never installs packages, runs a package manager, edits native folders, stages or commits; refuses dirty target files unless `--force`; idempotent; leaves unsupported shapes untouched with manual steps.
+- Server startup prints the same one-line fix as `doctor` when a required piece for `--lan`, `--remote` or `--pr` is missing.
+
+### Changed
+
+- `docs/USING-IN-YOUR-APP.md` leads with `init` and `doctor`; the manual steps remain as the reference.
+- The example app renders `SwipeProvider` behind `__DEV__` (`const SwipeRoot = __DEV__ ? SwipeProvider : Fragment;`).
+
 ## [0.5.1] - 2026-12-21
 
 ### Security

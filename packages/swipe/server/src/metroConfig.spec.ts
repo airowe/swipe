@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'bun:test';
+import {
+  analyzeMetroConfig,
+  createMetroConfig,
+  planMetroConfigEdit,
+} from './metroConfig';
+
+const simpleMetro = `const { getDefaultConfig } = require('expo/metro-config');
+
+const config = getDefaultConfig(__dirname);
+
+module.exports = config;
+`;
+
+describe('analyzeMetroConfig', () => {
+  it('passes when the /swipe-token route is present', () => {
+    const source = `const config = getDefaultConfig(__dirname);\nconfig.server.enhanceMiddleware = (req, res) => { if (req.url === '/swipe-token') res.end(''); };\nmodule.exports = config;\n`;
+    expect(analyzeMetroConfig(source, 'metro.config.js')).toEqual({
+      status: 'present',
+      hasRoute: true,
+    });
+  });
+
+  it('fails when the route is absent', () => {
+    expect(analyzeMetroConfig(simpleMetro, 'metro.config.js')).toEqual({
+      status: 'missing',
+      hasRoute: false,
+    });
+  });
+
+  it('says it cannot tell when the file cannot be parsed', () => {
+    const result = analyzeMetroConfig('module.exports = (', 'metro.config.js');
+    expect(result.status).toBe('unknown');
+    expect(result.reason).toBeTruthy();
+  });
+});
+
+describe('createMetroConfig', () => {
+  it('creates an Expo metro config with the token route', () => {
+    const content = createMetroConfig();
+    expect(content).toContain("require('expo/metro-config')");
+    expect(content).toContain("url === '/swipe-token'");
+    expect(content).toContain("path.resolve(__dirname, '.swipe-token')");
+    expect(analyzeMetroConfig(content, 'metro.config.js').hasRoute).toBe(true);
+  });
+});
+
+describe('planMetroConfigEdit', () => {
+  it('adds the token route to an existing config and keeps the rest', () => {
+    const result = planMetroConfigEdit({ file: 'metro.config.js', source: simpleMetro });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.content).toContain("const { getDefaultConfig } = require('expo/metro-config');");
+    expect(result.content).toContain('module.exports = config;');
+    expect(result.content).toContain("url === '/swipe-token'".replace('swipe', 'swipe'));
+    expect(result.content).toContain("require('fs')");
+    expect(result.content).toContain("require('path')");
+    expect(analyzeMetroConfig(result.content, 'metro.config.js').hasRoute).toBe(true);
+  });
+
+  it('is idempotent', () => {
+    const first = planMetroConfigEdit({ file: 'metro.config.js', source: simpleMetro });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const second = planMetroConfigEdit({ file: 'metro.config.js', source: first.content });
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.content).toBe(first.content);
+  });
+
+  it('does not duplicate fs or path requires when they already exist', () => {
+    const source = `const fs = require('fs');\nconst path = require('path');\nconst { getDefaultConfig } = require('expo/metro-config');\n\nconst config = getDefaultConfig(__dirname);\n\nmodule.exports = config;\n`;
+    const result = planMetroConfigEdit({ file: 'metro.config.js', source });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.content.match(/require\('fs'\)/g)?.length).toBe(1);
+    expect(result.content.match(/require\('path'\)/g)?.length).toBe(1);
+  });
+
+  it('leaves an ESM or unknown metro config to the developer', () => {
+    for (const source of [
+      `import { getDefaultConfig } from 'expo/metro-config';\nconst config = getDefaultConfig(import.meta.url);\nexport default config;\n`,
+      `module.exports = makeConfig();\n`,
+    ]) {
+      const result = planMetroConfigEdit({ file: 'metro.config.js', source });
+      expect(result.ok).toBe(false);
+      if (result.ok) continue;
+      expect(result.manual).toContain('/swipe-token');
+    }
+  });
+
+  it('leaves non-JavaScript metro configs to the developer', () => {
+    const result = planMetroConfigEdit({ file: 'metro.config.ts', source: simpleMetro });
+    expect(result.ok).toBe(false);
+  });
+});
+
+describe('planMetroConfigEdit bare React Native mergeConfig shape', () => {
+  it('adds the route to a config passed to mergeConfig', () => {
+    const source = `const { getDefaultConfig, mergeConfig } = require('@react-native/metro-config');\n\nconst config = {};\n\nmodule.exports = mergeConfig(getDefaultConfig(__dirname), config);\n`;
+    const result = planMetroConfigEdit({ file: 'metro.config.js', source });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.content).toContain("url === '/swipe-token'".replace('swipe-token', 'swipe-token'));
+    expect(result.content).toContain("url === '/swipe-token'");
+    expect(result.content).toContain('module.exports = mergeConfig(getDefaultConfig(__dirname), config);');
+    expect(analyzeMetroConfig(result.content, 'metro.config.js').hasRoute).toBe(true);
+  });
+});

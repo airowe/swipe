@@ -1,0 +1,293 @@
+import { describe, expect, it } from 'bun:test';
+import { planInit, runInit, type InitDeps, type InitOptions } from './init';
+import type { Runner, RunnerResult } from './prMode';
+
+const ROOT = '/app';
+
+const APP_TSX = `import { Text, View } from 'react-native';
+
+export default function App() {
+  return (
+    <View>
+      <Text>Hello</Text>
+    </View>
+  );
+}
+`;
+
+const BABEL_EXPO = `module.exports = function (api) {
+  api.cache(true);
+  return {
+    presets: ['babel-preset-expo'],
+  };
+};
+`;
+
+const METRO_SIMPLE = `const { getDefaultConfig } = require('expo/metro-config');
+
+const config = getDefaultConfig(__dirname);
+
+module.exports = config;
+`;
+
+type Fixture = {
+  files: Record<string, string>;
+  dirs: string[];
+  executables: string[];
+  run?: (cmd: string, args: string[]) => RunnerResult | Promise<RunnerResult>;
+  probeMetro?: (port: number) => Promise<boolean>;
+  written: Record<string, string>;
+};
+
+function defaultRun(cmd: string, args: string[]): RunnerResult {
+  const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
+  if (cmd === 'git' && args[0] === 'rev-parse' && args[1] === '--is-inside-work-tree') return ok('true\n');
+  if (cmd === 'git' && args[0] === 'status') return ok('');
+  if (cmd === 'git' && args[0] === 'remote' && args.length === 1) return ok('origin\n');
+  if (cmd === 'git' && args[0] === 'symbolic-ref') return ok('main\n');
+  if (cmd === 'git' && args[0] === 'rev-parse' && args[1] === 'HEAD') return ok('abc123\n');
+  if (cmd === 'git' && args[0] === 'ls-remote') return ok('');
+  if (cmd === 'nexus') return ok('Connection: on\nProvider: Fireworks\nModel: auto\n');
+  if (cmd === 'gh' && args[0] === 'auth') return ok('Logged in\n');
+  return { code: 127, stdout: '', stderr: `unexpected ${cmd} ${args.join(' ')}` };
+}
+
+function fixture(overrides: Partial<Fixture> = {}): Fixture {
+  return {
+    files: {
+      [`${ROOT}/package.json`]: JSON.stringify({
+        dependencies: { expo: '~58.1.4', 'react-native': '0.88.2', 'expo-ai': '^0.3.0' },
+      }),
+      [`${ROOT}/node_modules/expo-swipe/package.json`]: JSON.stringify({ version: '0.5.0' }),
+      [`${ROOT}/App.tsx`]: APP_TSX,
+      [`${ROOT}/babel.config.js`]: BABEL_EXPO,
+      [`${ROOT}/app.json`]: JSON.stringify({ expo: { name: 'Shop', slug: 'shop' } }, null, 2),
+      [`${ROOT}/metro.config.js`]: METRO_SIMPLE,
+      [`${ROOT}/.gitignore`]: 'node_modules\n',
+    },
+    dirs: [],
+    executables: ['claude', 'nexus', 'cloudflared', 'gh'],
+    run: defaultRun,
+    probeMetro: async () => true,
+    written: {},
+    ...overrides,
+  };
+}
+
+function makeDeps(f: Fixture): InitDeps {
+  const run: Runner = async (cmd, args) => {
+    if (f.run) return f.run(cmd, args);
+    return { code: 127, stdout: '', stderr: 'no runner' };
+  };
+  return {
+    readFile: (path) => f.files[path] ?? null,
+    exists: (path) => path in f.files || f.dirs.includes(path),
+    listDir: (path) => {
+      const prefix = `${path}/`;
+      const names = new Set<string>();
+      for (const key of Object.keys(f.files)) {
+        if (key.startsWith(prefix)) names.add(key.slice(prefix.length).split('/')[0]);
+      }
+      return [...names];
+    },
+    isExecutable: (file) => f.executables.some((name) => file.endsWith(`/${name}`)),
+    env: { PATH: '/bin' },
+    run,
+    probeMetro: f.probeMetro ?? (async () => true),
+    writeFile: (path, content) => {
+      f.files[path] = content;
+      f.written[path] = content;
+    },
+  };
+}
+
+function options(overrides: Partial<InitOptions> = {}): InitOptions {
+  return {
+    root: ROOT,
+    version: '0.5.0',
+    lan: false,
+    remote: false,
+    pr: false,
+    write: false,
+    force: false,
+    ...overrides,
+  };
+}
+
+describe('planInit', () => {
+  it('plans the local setup: babel plugin and SwipeProvider behind __DEV__', async () => {
+    const f = fixture();
+    const plan = await planInit(options(), makeDeps(f));
+    expect(plan.changes.map((c) => c.file).sort()).toEqual(['App.tsx', 'babel.config.js']);
+    const app = plan.changes.find((c) => c.file === 'App.tsx')!;
+    expect(app.diff).toContain('+const SwipeRoot = __DEV__ ? SwipeProvider : Fragment;');
+    expect(app.after).toContain('<SwipeRoot>');
+    const babel = plan.changes.find((c) => c.file === 'babel.config.js')!;
+    expect(babel.diff).toContain("+const swipePluginModule = require('expo-swipe/babel');");
+    expect(plan.installCommands).toEqual([]);
+    expect(plan.manual).toEqual([]);
+  });
+
+  it('creates babel.config.js when an Expo app has none', async () => {
+    const f = fixture();
+    delete f.files[`${ROOT}/babel.config.js`];
+    const plan = await planInit(options(), makeDeps(f));
+    const babel = plan.changes.find((c) => c.file === 'babel.config.js')!;
+    expect(babel.before).toBeNull();
+    expect(babel.diff).toContain('--- /dev/null');
+    expect(babel.after).toContain('babel-preset-expo');
+  });
+
+  it('edits babel.config.cjs and leaves .babelrc to the developer', async () => {
+    const cjs = fixture();
+    cjs.files[`${ROOT}/babel.config.cjs`] = cjs.files[`${ROOT}/babel.config.js`];
+    delete cjs.files[`${ROOT}/babel.config.js`];
+    const cjsPlan = await planInit(options(), makeDeps(cjs));
+    expect(cjsPlan.changes.some((c) => c.file === 'babel.config.cjs')).toBe(true);
+
+    const rc = fixture();
+    rc.files[`${ROOT}/.babelrc`] = '{"presets":["babel-preset-expo"]}';
+    delete rc.files[`${ROOT}/babel.config.js`];
+    const rcPlan = await planInit(options(), makeDeps(rc));
+    expect(rcPlan.changes.some((c) => c.file === '.babelrc')).toBe(false);
+    expect(rcPlan.manual.some((m) => m.file === '.babelrc')).toBe(true);
+  });
+
+  it('leaves an unknown root component shape to the developer', async () => {
+    const f = fixture();
+    f.files[`${ROOT}/App.tsx`] = `export default function App() {\n  if (Math.random() > 0.5) return <View />;\n  return <Text />;\n}\n`;
+    const plan = await planInit(options(), makeDeps(f));
+    expect(plan.changes.some((c) => c.file === 'App.tsx')).toBe(false);
+    expect(plan.manual.some((m) => m.file === 'App.tsx')).toBe(true);
+  });
+
+  it('edits the Expo Router root layout when present', async () => {
+    const f = fixture();
+    delete f.files[`${ROOT}/App.tsx`];
+    f.files[`${ROOT}/src/app/_layout.tsx`] = `import { Stack } from 'expo-router';\n\nexport default function RootLayout() {\n  return <Stack />;\n}\n`;
+    const plan = await planInit(options(), makeDeps(f));
+    expect(plan.changes.some((c) => c.file === 'src/app/_layout.tsx')).toBe(true);
+  });
+
+  it('with --lan adds the metro token route and ignores .swipe-token', async () => {
+    const f = fixture();
+    const plan = await planInit(options({ lan: true }), makeDeps(f));
+    expect(plan.changes.map((c) => c.file)).toContain('metro.config.js');
+    expect(plan.changes.map((c) => c.file)).toContain('.gitignore');
+    expect(plan.changes.find((c) => c.file === '.gitignore')!.after).toBe('node_modules\n.swipe-token\n');
+  });
+
+  it('with --lan creates metro.config.js for an Expo app that has none', async () => {
+    const f = fixture();
+    delete f.files[`${ROOT}/metro.config.js`];
+    const plan = await planInit(options({ lan: true }), makeDeps(f));
+    const metro = plan.changes.find((c) => c.file === 'metro.config.js')!;
+    expect(metro.before).toBeNull();
+    expect(metro.after).toContain("url === '/swipe-token'");
+  });
+
+  it('with --remote adds the URL scheme and prints install commands', async () => {
+    const f = fixture();
+    f.executables = ['claude', 'nexus'];
+    const plan = await planInit(options({ remote: true }), makeDeps(f));
+    const app = plan.changes.find((c) => c.file === 'app.json')!;
+    expect(app.after).toContain('"scheme": "shop"');
+    expect(plan.changes.map((c) => c.file)).toContain('.gitignore');
+    expect(plan.installCommands).toContain('npx expo install expo-dev-client');
+    expect(plan.installCommands).toContain('brew install cloudflared');
+  });
+
+  it('with --remote leaves app.config.ts and an existing Info.plist to the developer', async () => {
+    const f = fixture();
+    f.files[`${ROOT}/app.config.ts`] = 'export default { expo: {} };\n';
+    const plan = await planInit(options({ remote: true }), makeDeps(f));
+    expect(plan.changes.some((c) => c.file === 'app.json')).toBe(false);
+    expect(plan.manual.some((m) => m.file === 'app.config.ts')).toBe(true);
+
+    const bare = fixture();
+    delete bare.files[`${ROOT}/package.json`];
+    bare.files[`${ROOT}/package.json`] = JSON.stringify({ dependencies: { 'react-native': '0.88.2' } });
+    bare.files[`${ROOT}/App.tsx`] = APP_TSX;
+    const barePlan = await planInit(options({ remote: true }), makeDeps(bare));
+    expect(barePlan.manual.some((m) => m.file.includes('Info.plist'))).toBe(true);
+  });
+
+  it('prints install commands for a missing package and missing gh auth', async () => {
+    const f = fixture();
+    delete f.files[`${ROOT}/node_modules/expo-swipe/package.json`];
+    f.executables = ['claude', 'nexus', 'cloudflared'];
+    const plan = await planInit(options({ pr: true }), makeDeps(f));
+    expect(plan.installCommands).toContain('npm install --save-dev expo-swipe');
+    expect(plan.installCommands).toContain('brew install gh');
+  });
+
+  it('leaves an ESM metro config to the developer', async () => {
+    const f = fixture();
+    f.files[`${ROOT}/metro.config.js`] = `import { getDefaultConfig } from 'expo/metro-config';\nconst config = getDefaultConfig(import.meta.url);\nexport default config;\n`;
+    const plan = await planInit(options({ lan: true }), makeDeps(f));
+    expect(plan.changes.some((c) => c.file === 'metro.config.js')).toBe(false);
+    expect(plan.manual.some((m) => m.file === 'metro.config.js')).toBe(true);
+  });
+
+  it('plans no changes when everything is already set up', async () => {
+    const f = fixture();
+    const deps = makeDeps(f);
+    const first = await runInit(options({ write: true, lan: true, remote: true, pr: true }), deps);
+    expect(first.conflicts).toEqual([]);
+    expect(first.written.length).toBeGreaterThan(0);
+    const second = await planInit(options({ lan: true, remote: true, pr: true }), deps);
+    expect(second.changes).toEqual([]);
+    expect(second.manual).toEqual([]);
+  });
+});
+
+describe('runInit', () => {
+  it('dry run writes nothing', async () => {
+    const f = fixture();
+    const deps = makeDeps(f);
+    const result = await runInit(options(), deps);
+    expect(result.written).toEqual([]);
+    expect(Object.keys(f.written)).toEqual([]);
+    expect(result.doctor.checks.find((c) => c.id === 'babel')!.status).toBe('fail');
+  });
+
+  it('writes changes and then reports doctor passing', async () => {
+    const f = fixture();
+    const deps = makeDeps(f);
+    const result = await runInit(options({ write: true }), deps);
+    expect(result.written.sort()).toEqual(['App.tsx', 'babel.config.js']);
+    expect(result.doctor.ok).toBe(true);
+  });
+
+  it('refuses to write when a target file has uncommitted changes, unless --force', async () => {
+    const f = fixture();
+    f.run = (cmd, args) => {
+      if (cmd === 'git' && args[0] === 'status' && args.includes('App.tsx')) {
+        return { code: 0, stdout: ' M App.tsx\n', stderr: '' };
+      }
+      return defaultRun(cmd, args);
+    };
+    const deps = makeDeps(f);
+    const refused = await runInit(options({ write: true }), deps);
+    expect(refused.conflicts).toEqual(['App.tsx']);
+    expect(refused.written).toEqual([]);
+    expect(f.files[`${ROOT}/App.tsx`]).toBe(APP_TSX);
+
+    const forced = await runInit(options({ write: true, force: true }), deps);
+    expect(forced.written.sort()).toEqual(['App.tsx', 'babel.config.js']);
+    expect(forced.conflicts).toEqual([]);
+  });
+});
+
+describe('init entry selection', () => {
+  it('uses the main entry in an Expo app without expo-ai installed', async () => {
+    const f = fixture();
+    f.files[`${ROOT}/package.json`] = JSON.stringify({
+      dependencies: { expo: '~58.1.4', 'react-native': '0.88.2' },
+    });
+    const plan = await planInit(options(), makeDeps(f));
+    const app = plan.changes.find((c) => c.file === 'App.tsx')!;
+    expect(app.after).toContain("import { SwipeProvider } from 'expo-swipe';");
+    expect(app.after).not.toContain('expo-swipe/expo');
+  });
+});

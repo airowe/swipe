@@ -15,7 +15,14 @@ A development build is your own version of Expo Go with `expo-dev-client` and yo
    npm install --save-dev expo-swipe
    ```
 
-   Add the Babel plugin and `<SwipeProvider>` as described in [Using Swipe in your own Expo or React Native app](USING-IN-YOUR-APP.md). Keep the provider behind `__DEV__` (see "Before you ship" in that guide) and make sure `app.json` has a unique `ios.bundleIdentifier`.
+   Then let the CLI add and check the rest:
+
+   ```sh
+   npx expo-swipe init --remote --pr --write
+   npx expo-swipe doctor --remote --pr
+   ```
+
+   `init --remote` adds the Babel plugin, wraps `<SwipeProvider>` behind `__DEV__`, adds `expo.scheme` to `app.json` (when `app.json` is plain JSON) and `.swipe-token` to `.gitignore`, and prints the `expo-dev-client`/`cloudflared` install commands. It leaves computed `app.config.js`/`.ts` and bare React Native `Info.plist` schemes to you. `doctor --remote --pr` checks the URL scheme, `expo-dev-client`, `cloudflared`, Metro, `gh` sign-in and the git remote, and prints the exact fix for anything missing. The manual steps are in [Using Swipe in your own Expo or React Native app](USING-IN-YOUR-APP.md). Keep the provider behind `__DEV__` (see "Before you ship" in that guide) and make sure `app.json` has a unique `ios.bundleIdentifier`.
 
 2. Build and install on the designer's iPhone with one of these methods:
 
@@ -63,6 +70,8 @@ In a second terminal, also from the app folder:
 npx expo-swipe --lan --pr
 ```
 
+If a required piece for a chosen mode is missing (for example the Metro `/swipe-token` route, `.swipe-token` in `.gitignore`, `cloudflared`, `gh` sign-in or a git remote), the server prints the same one-line fix that `npx expo-swipe doctor --lan --pr` prints, then starts as before. Run `npx expo-swipe doctor --lan --pr` beforehand to see every check, and `npx expo-swipe init --lan --write` to add the safe file edits.
+
 - `--lan` listens on `0.0.0.0:4318`, creates a fresh random token at every start, writes it to `.swipe-token` (gitignored) and prints your Mac's LAN address. Every request from the phone must send that token. The app fetches it from Metro's `/swipe-token` route, so add the route to `metro.config.js` once (copy it from the "On a real phone" section of [USING-IN-YOUR-APP.md](USING-IN-YOUR-APP.md)).
 - `--pr` (or `SWIPE_PR=1`) turns on pull request mode. At start Swipe checks that the app folder is inside a git repository with a remote, that `gh` is installed and signed in (`gh auth login` once beforehand), and that a branch is checked out. It prints one line:
   - `[swipe] pull request mode on: base=<branch> branch=swipe/<date>-<id>`, or
@@ -95,6 +104,8 @@ The designer taps **Swipe**, selects a component, describes a change in **Ask** 
 ```sh
 npx expo start --dev-client
 ```
+
+Check the setup first with `npx expo-swipe doctor --remote --pr`; `npx expo-swipe init --remote --write` adds the Babel plugin, `<SwipeProvider>` behind `__DEV__`, `expo.scheme` in `app.json` and `.swipe-token` in `.gitignore` where it can do so safely.
 
 ```sh
 npx expo-swipe --remote --pr

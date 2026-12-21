@@ -4,9 +4,11 @@
 
 Swipe is a development tool. It runs next to your app on your Mac, edits your source files when you tap **Keep**, and is not meant to ship in a release build.
 
-> **Releases.** The current release is `expo-swipe` 0.5.1: 0.5.0 (one-link remote hand-off, Metro through the tunnel, persistent pairing, multiple devices) plus two remote-mode security fixes. See the [changelog](../CHANGELOG.md), [GitHub releases](https://github.com/airowe/swipe/releases) and [SECURITY.md](../SECURITY.md).
+> **Releases.** `expo-swipe` 0.6.0 adds `init` and `doctor`. 0.5.1 is 0.5.0 (one-link remote hand-off, Metro through the tunnel, persistent pairing, multiple devices) plus two remote-mode security fixes; do not use 0.5.0 with `--remote`. See the [changelog](../CHANGELOG.md), [GitHub releases](https://github.com/airowe/swipe/releases) and [SECURITY.md](../SECURITY.md).
 
-> **Status.** Verified on 2026-12-19 on the iPhone 18 Pro simulator (iOS 27.2), installing the packed `expo-swipe` 0.2.0 tarball with `npm install --save-dev` in two fresh apps outside this repository:
+> **Status.** On 2026-12-21, `expo-swipe init`/`doctor` and the startup checks were verified with the packed 0.5.0 tarball in fresh Expo SDK 58 (Expo Router and `App.tsx`) and bare React Native 0.89.1 apps on the iPhone 18 Pro simulator: doctor failed on the expected missing steps, init dry run printed diffs and changed nothing, `init --write` applied, doctor passed, the app's typecheck passed after init (and after Keep in the Expo Router and bare apps; in the `App.tsx` app the generated version dropped `export default`, a pre-existing 0.5.0 validation gap noted in the troubleshooting table), and Swipe selected a component and kept a version. The notes below are from 2026-12-19.
+>
+> Verified on 2026-12-19 on the iPhone 18 Pro simulator (iOS 27.2), installing the packed `expo-swipe` 0.2.0 tarball with `npm install --save-dev` in two fresh apps outside this repository:
 >
 > - **Bare React Native 0.89.1** (new architecture, created with `npx @react-native-community/cli init`, no `expo` or `expo-ai` package installed): the Babel plugin with `module:@react-native/babel-preset`, `SwipeProvider` from `expo-swipe`, `npx expo-swipe`, selecting a component, a typed request, four versions, swiping the strip, and **Keep** writing `src/GreetingCard.tsx` on disk while Fast Refresh kept the app running; Style border Keep; resize; reorder; delete with undo; dock at the top, collapse to the bubble, expand, hide behind the tab and restore. `npm install --save-dev expo-swipe` did not install `expo` or `expo-ai`.
 > - **Expo SDK 58** (`expo` 58.1.4, `react-native` 0.88.2, `react` 19.3.0) in Expo Go 58.0.9, with `npx expo install expo-ai` and `SwipeProvider` from `expo-swipe/expo`: the same core flow (four versions, swipe, **Keep** writing `src/GreetingCard.tsx` while the app hot-reloaded and kept running), and on-device request chips appeared in **Ask**, confirming the on-device runtime is still wired. `tsc --noEmit` resolves the package types.
@@ -14,6 +16,26 @@ Swipe is a development tool. It runs next to your app on your Mac, edits your so
 > Design tokens: verified on 2026-12-19 in the example app and in a scratch app with a W3C `tokens.json`: generated versions used the theme/W3C token expressions with the token import, a Style token swatch edit wrote `theme.colors.surfaceAlt`, and with no token file versions used literals only.
 >
 > Also verified on 2026-12-19 in the example app on the same simulator: a public Figma frame link pasted in **Ask** attached the frame through Figma's REST API, four versions streamed and **Keep** wrote the frame's colours and font into `ProductCard.tsx`; an ordinary link still took the Chrome screenshot path; without `FIGMA_TOKEN` the one-line token message appeared. Not yet verified: a physical phone over LAN mode in either app type, branch links live, live Figma rate-limit responses, installing 0.2.0 from the npm registry (the tarball from `npm pack` was used), the optional props (`pickImage`, `voice`, `applyTheme`) in a bare React Native app, on-device transcript cleanup (the scratch apps had no `voice` prop), Android, and React on the web. Please open an issue if a step fails.
+
+## Quick setup: init and doctor
+
+From your app folder (the folder you pass to `--root`, and the `root` you pass to the Babel plugin):
+
+```sh
+npx expo-swipe init            # dry run: prints each planned change as a unified diff
+npx expo-swipe init --write    # applies the edits, then runs the doctor checks
+npx expo-swipe doctor          # read-only check: one line per check with the fix for failures
+```
+
+`init` edits only files whose shape it can parse safely and preserves formatting outside the lines it changes. It creates `babel.config.js` when an Expo SDK 58 app has none, edits `babel.config.js`/`.cjs`, and wraps the root component (`src/app/_layout.tsx`, `app/_layout.tsx`, or `App.tsx`) in `<SwipeProvider>` behind `__DEV__`. It uses `expo-swipe/expo` only when `expo-ai` is installed; otherwise it uses the main `expo-swipe` entry so the bundle does not fail with `Unable to resolve module expo-ai`.
+
+Mode flags add what those modes need: `--lan` adds the Metro `/swipe-token` route (creating `metro.config.js` in an Expo app that has none) and adds `.swipe-token` to `.gitignore`; `--remote` adds `expo.scheme` to `app.json`, adds `.swipe-token` to `.gitignore`, and prints the install commands for `expo-dev-client` and `cloudflared`; `--pr` prints the `gh` install or `gh auth login` command when needed. `--root <dir>` selects the app folder, and `--force` writes over target files that have uncommitted changes (without it, `init --write` refuses and names those files).
+
+`init` never installs packages, runs a package manager, edits native folders, stages or commits. A second run plans no changes. Shapes it cannot edit with confidence are left untouched and printed as manual steps instead: `.babelrc`/JSON Babel configs, `babel.config.mjs`/`.ts`, ESM `metro.config.js`, computed `app.config.js`/`.ts`, an already-mounted unguarded `SwipeProvider`, a component with several returns, and bare React Native URL schemes in `Info.plist`.
+
+`doctor` checks the app folder and changes nothing. It prints `PASS`, `FAIL`, `N/A` (not applicable for the flags given), or `UNKNOWN` (could not tell, with the reason) per check, and for each failure the exact fix. Local checks: `expo-swipe` installed and its version against the running CLI; the Babel plugin; `SwipeProvider` mounted behind `__DEV__` with the right entry; the git repository; `claude` on `PATH`; and the Nexus connection reported by `nexus claude status` (it reports only `Connection`, `Provider` and `Model`, never keys or tokens). With `--lan`: the Metro `/swipe-token` route and `.swipe-token` ignored by git. With `--remote`: the URL scheme, `expo-dev-client`, `cloudflared` on `PATH`, and Metro reachable on the Metro port (default `8081`). With `--pr`: `gh` installed and authenticated, and a git remote that can be reached. `--json` prints the same results as JSON. Exit code is 0 when every applicable check passes and 1 otherwise.
+
+The server also uses the same checks at startup: when a required piece for the chosen mode (`--lan`, `--remote`, `--pr`) is missing, it prints the same one-line fix before starting.
 
 ## What you need
 
@@ -33,7 +55,7 @@ npm install --save-dev expo-swipe
 npx expo install expo-ai
 ```
 
-`expo-swipe` has no Expo dependency in its main entry. `expo` and `expo-ai` are optional peer dependencies; install `expo-ai` if you want the on-device request chips and transcript cleanup (Apple Intelligence devices on iOS 26 or later; in Expo Go 58.0.9 the native module is included). On devices without the model, or if you skip `expo-ai` and use the main entry, Swipe works the same way on the Mac with no chips and the transcript left unchanged.
+`expo-swipe` has no Expo dependency in its main entry. `expo` and `expo-ai` are optional peer dependencies; install `expo-ai` if you want the on-device request chips and transcript cleanup (Apple Intelligence devices on iOS 26 or later; in Expo Go 58.0.9 the native module is included). If you skip `expo-ai`, import `SwipeProvider` from `expo-swipe` rather than `expo-swipe/expo` (the `expo-swipe/expo` entry requires `expo-ai` to resolve; `init` chooses the right entry for you). On devices without the model, or when using the main entry, Swipe works the same way on the Mac with no chips and the transcript left unchanged.
 
 Metro needs no extra configuration: `expo-swipe` ships compiled JavaScript and type declarations, and it uses your app's single copy of React through peer dependencies.
 
@@ -100,7 +122,7 @@ export default function App() {
 }
 ```
 
-`expo-swipe/expo` wires the on-device runtime (`expo` and `expo-ai`) into `SwipeProvider`. The main entry `expo-swipe` never references Expo, so a bare React Native app can import it without installing Expo packages.
+`expo-swipe/expo` wires the on-device runtime (`expo` and `expo-ai`) into `SwipeProvider`; install `expo-ai` first (`npx expo install expo-ai`). If `expo-ai` is not installed, import from `expo-swipe` instead. The main entry `expo-swipe` never references Expo, so a bare React Native app can import it without installing Expo packages.
 
 **Upgrading from 0.1.x:** the main entry no longer loads `expo` or `expo-ai`. To keep on-device suggestions and transcript cleanup, change the import from `'expo-swipe'` to `'expo-swipe/expo'` (and keep `expo-ai` installed). If you don't need on-device features, you can stay on `'expo-swipe'` and drop `expo-ai`.
 
@@ -386,9 +408,9 @@ Keeping `expo-swipe` in `devDependencies` makes it harder to ship by accident.
 
 | Symptom | Likely cause |
 | --- | --- |
-| Tapping a component selects nothing | The Babel plugin is not active. Check `babel.config.js`, then `npx expo start --clear` (Expo) or `npx react-native start --reset-cache` (bare) |
+| Tapping a component selects nothing | The Babel plugin is not active. Run `npx expo-swipe doctor`; check `babel.config.js`, then `npx expo start --clear` (Expo) or `npx react-native start --reset-cache` (bare) |
 | `Cannot find module 'babel-preset-expo'` | Resolve the preset through `expo` as shown in the Expo step 2, or use `module:@react-native/babel-preset` in a bare app |
-| `Unable to resolve module expo` or `expo-ai` | You imported `SwipeProvider` from `expo-swipe/expo` in an app without Expo. Use `'expo-swipe'` (bare app), or install `expo-ai` with `npx expo install expo-ai` (Expo app with on-device features) |
+| `Unable to resolve module expo` or `expo-ai` | You imported `SwipeProvider` from `expo-swipe/expo` in an app without Expo or without `expo-ai`. Use `'expo-swipe'` (bare app or Expo app without `expo-ai`), or install `expo-ai` with `npx expo install expo-ai` (Expo app with on-device features). `npx expo-swipe doctor` flags this |
 | The Swipe pill says the server cannot be reached | The server is not running, or on a phone it was started without `--lan` / `SWIPE_LAN=1` |
 | Speak says `Voice input is not available in this app.` | Pass `voice` to `SwipeProvider` |
 | Image says `Images are not available in this app.` | Pass `pickImage` to `SwipeProvider` |
@@ -396,6 +418,7 @@ Keeping `expo-swipe` in `devDependencies` makes it harder to ship by accident.
 | Requests return 401 on a phone | The `/swipe-token` Metro route is missing, or `--token-file` does not match the path Metro reads |
 | Versions never arrive | `nexus claude status` does not report `Connection: on`, or the pool has not finished warming |
 | Keep is refused | The file changed on disk after the versions were generated. Send the request again |
+| A kept version fails typecheck with `has no default export` | Pre-existing 0.5.0 validation gap: `validateVersion` accepts a named export of the same component when the original used `export default`. Restore `export default` manually; not changed in this work |
 | No request chips in a bare React Native app | Expected: on-device suggestions need Expo (`expo-swipe/expo` with `expo-ai`) |
 
 ## Updating Swipe

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { CLAUDE_MISSING_MESSAGE, runCli, type CliRuntime } from './cli';
 import type { StartServerOptions } from './main';
+import type { DoctorDeps } from './doctor';
+import type { InitDeps } from './init';
 
 function runtime(overrides: Partial<CliRuntime> = {}): {
   rt: CliRuntime;
@@ -136,5 +138,118 @@ describe('runCli', () => {
     expect(runCli(['--port', 'nope'], rt)).toBe(1);
     expect(stderr[0]).toContain('port');
     expect(started).toEqual([]);
+  });
+});
+
+describe('runCli subcommands', () => {
+  const ROOT = '/apps/shop';
+  const babelWithPlugin = `const swipePluginModule = require('expo-swipe/babel');
+const swipePlugin = swipePluginModule.default ?? swipePluginModule;
+module.exports = function (api) { api.cache(true); return { presets: ['babel-preset-expo'], plugins: [[swipePlugin, { root: __dirname }]] }; };
+`;
+  const guardedApp = `import { Fragment } from 'react';
+import { SwipeProvider } from 'expo-swipe/expo';
+const SwipeRoot = __DEV__ ? SwipeProvider : Fragment;
+export default function App() { return <SwipeRoot><View /></SwipeRoot>; }
+`;
+
+  function fixture() {
+    const files: Record<string, string> = {
+      [`${ROOT}/package.json`]: JSON.stringify({ dependencies: { expo: '~58.1.4', 'expo-ai': '^0.3.0' } }),
+      [`${ROOT}/node_modules/expo-swipe/package.json`]: JSON.stringify({ version: '0.1.0' }),
+      [`${ROOT}/babel.config.js`]: babelWithPlugin,
+      [`${ROOT}/App.tsx`]: guardedApp,
+    };
+    const written: Record<string, string> = {};
+    const deps = {
+      readFile: (path: string) => files[path] ?? null,
+      exists: (path: string) => path in files,
+      listDir: () => [],
+      isExecutable: (file: string) => file === '/usr/local/bin/claude' || file === '/usr/local/bin/nexus',
+      env: { PATH: '/usr/local/bin' },
+      run: async (cmd: string, args: string[]) => {
+        if (cmd === 'git' && args[0] === 'rev-parse') return { code: 0, stdout: 'true\n', stderr: '' };
+        if (cmd === 'git' && args[0] === 'status') return { code: 0, stdout: '', stderr: '' };
+        if (cmd === 'nexus') return { code: 0, stdout: 'Connection: on\nModel: auto\n', stderr: '' };
+        return { code: 127, stdout: '', stderr: '' };
+      },
+      probeMetro: async () => true,
+      writeFile: (path: string, content: string) => {
+        files[path] = content;
+        written[path] = content;
+      },
+    };
+    return { files, written, deps };
+  }
+
+  function subRuntime(f: ReturnType<typeof fixture>) {
+    return runtime({
+      cwd: ROOT,
+      version: '0.1.0',
+      doctorDeps: f.deps,
+      initDeps: f.deps,
+      env: { PATH: '/usr/local/bin' },
+    });
+  }
+
+  it('doctor prints one line per check and exits 0 when everything passes', async () => {
+    const f = fixture();
+    const { rt, stdout, started } = subRuntime(f);
+    const code = await runCli(['doctor'], rt);
+    expect(code).toBe(0);
+    expect(stdout.join('\n')).toContain('PASS  expo-swipe installed: 0.1.0');
+    expect(stdout.join('\n')).toContain('PASS  Babel plugin: babel.config.js');
+    expect(stdout.join('\n')).toContain('N/A   Metro /swipe-token route');
+    expect(started).toEqual([]);
+  });
+
+  it('doctor exits 1 when a check fails and prints the fix', async () => {
+    const f = fixture();
+    f.files[`${ROOT}/babel.config.js`] = `module.exports = function (api) { api.cache(true); return { presets: ['babel-preset-expo'] }; };\n`;
+    const { rt, stdout } = subRuntime(f);
+    const code = await runCli(['doctor'], rt);
+    expect(code).toBe(1);
+    expect(stdout.join('\n')).toContain('FAIL  Babel plugin');
+    expect(stdout.join('\n')).toContain('fix: npx expo-swipe init --write');
+  });
+
+  it('doctor --json prints the same results as JSON', async () => {
+    const f = fixture();
+    const { rt, stdout } = subRuntime(f);
+    const code = await runCli(['doctor', '--json'], rt);
+    expect(code).toBe(0);
+    const parsed = JSON.parse(stdout.join('\n'));
+    expect(parsed.ok).toBe(true);
+    expect(parsed.checks.find((c: any) => c.id === 'babel').status).toBe('pass');
+  });
+
+  it('init is a dry run by default and changes nothing', async () => {
+    const f = fixture();
+    f.files[`${ROOT}/App.tsx`] = `import { View } from 'react-native';\nexport default function App() { return <View />; }\n`;
+    const before = f.files[`${ROOT}/App.tsx`];
+    const { rt, stdout } = subRuntime(f);
+    const code = await runCli(['init'], rt);
+    expect(code).toBe(0);
+    expect(stdout.join('\n')).toContain('+++ b/App.tsx');
+    expect(stdout.join('\n')).toContain('Dry run: no files written');
+    expect(f.files[`${ROOT}/App.tsx`]).toBe(before);
+    expect(f.written).toEqual({});
+  });
+
+  it('init --write applies the changes and prints the doctor result', async () => {
+    const f = fixture();
+    f.files[`${ROOT}/App.tsx`] = `import { View } from 'react-native';\nexport default function App() { return <View />; }\n`;
+    const { rt, stdout } = subRuntime(f);
+    const code = await runCli(['init', '--write'], rt);
+    expect(code).toBe(0);
+    expect(f.written[`${ROOT}/App.tsx`]).toContain('<SwipeRoot>');
+    expect(stdout.join('\n')).toContain('PASS  SwipeProvider behind __DEV__: App.tsx');
+  });
+
+  it('recognises init and doctor only as the first argument', () => {
+    const { rt, started, stderr } = runtime();
+    expect(runCli(['--root', 'doctor'], rt)).toBe(0);
+    expect(stderr).toEqual([]);
+    expect(started[0].root).toBe('/apps/shop/doctor');
   });
 });

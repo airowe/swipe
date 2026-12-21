@@ -1,0 +1,527 @@
+import { describe, expect, it } from 'bun:test';
+import {
+  formatDoctorReport,
+  formatFixLine,
+  runDoctor,
+  runModeChecks,
+  type DoctorDeps,
+  type DoctorOptions,
+} from './doctor';
+import type { Runner, RunnerResult } from './prMode';
+
+const ROOT = '/app';
+
+const BABEL_WITH_PLUGIN = `const swipePluginModule = require('expo-swipe/babel');
+const swipePlugin = swipePluginModule.default ?? swipePluginModule;
+module.exports = function (api) {
+  api.cache(true);
+  return { presets: ['babel-preset-expo'], plugins: [[swipePlugin, { root: __dirname }]] };
+};
+`;
+
+const APP_TSX_GUARDED = `import { Fragment } from 'react';
+import { SwipeProvider } from 'expo-swipe/expo';
+const SwipeRoot = __DEV__ ? SwipeProvider : Fragment;
+export default function App() {
+  return <SwipeRoot><View /></SwipeRoot>;
+}
+`;
+
+const METRO_WITH_ROUTE = `const fs = require('fs');
+const path = require('path');
+const { getDefaultConfig } = require('expo/metro-config');
+const config = getDefaultConfig(__dirname);
+const tokenFile = path.resolve(__dirname, '.swipe-token');
+config.server.enhanceMiddleware = (middleware, server) => (req, res, next) => {
+  if (req.method === 'GET' && req.url === '/swipe-token') { res.end(fs.readFileSync(tokenFile, 'utf8')); return; }
+  middleware(req, res, next);
+};
+module.exports = config;
+`;
+
+const PACKAGE_JSON = JSON.stringify({
+  name: 'shop',
+  dependencies: { expo: '~58.1.4', 'react-native': '0.88.2', 'expo-dev-client': '~6.0.0', 'expo-ai': '^0.3.0' },
+});
+
+type Fixture = {
+  files: Record<string, string>;
+  dirs: string[];
+  executables: string[];
+  run?: (cmd: string, args: string[]) => RunnerResult | Promise<RunnerResult>;
+  probeMetro?: (port: number) => Promise<boolean>;
+};
+
+function baseFixture(): Fixture {
+  return {
+    files: {
+      [`${ROOT}/package.json`]: PACKAGE_JSON,
+      [`${ROOT}/node_modules/expo-swipe/package.json`]: JSON.stringify({ name: 'expo-swipe', version: '0.5.0' }),
+      [`${ROOT}/babel.config.js`]: BABEL_WITH_PLUGIN,
+      [`${ROOT}/App.tsx`]: APP_TSX_GUARDED,
+      [`${ROOT}/.gitignore`]: 'node_modules\n.swipe-token\n',
+      [`${ROOT}/app.json`]: JSON.stringify({ expo: { name: 'Shop', slug: 'shop', scheme: 'shop' } }, null, 2),
+      [`${ROOT}/metro.config.js`]: METRO_WITH_ROUTE,
+    },
+    dirs: [],
+    executables: ['claude', 'nexus', 'cloudflared', 'gh'],
+    run: defaultRun,
+    probeMetro: async () => true,
+  };
+}
+
+function defaultRun(cmd: string, args: string[]): RunnerResult {
+  const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
+  if (cmd === 'git' && args[0] === 'rev-parse' && args[1] === '--is-inside-work-tree') return ok('true\n');
+  if (cmd === 'git' && args[0] === 'remote' && args.length === 1) return ok('origin\n');
+  if (cmd === 'git' && args[0] === 'symbolic-ref') return ok('main\n');
+  if (cmd === 'git' && args[0] === 'rev-parse' && args[1] === 'HEAD') return ok('abc123\n');
+  if (cmd === 'git' && args[0] === 'ls-remote') return ok('');
+  if (cmd === 'nexus' && args[0] === 'claude' && args[1] === 'status') {
+    return ok('Claude Code\nConnection: on\nProvider: Fireworks\nAuth: X-Fireworks-Api-Key header in settings.json\nModel: auto\n');
+  }
+  if (cmd === 'gh' && args[0] === 'auth') return ok('Logged in to github.com account tester\n');
+  return { code: 127, stdout: '', stderr: `unexpected command ${cmd} ${args.join(' ')}` };
+}
+
+function makeDeps(fixture: Fixture): DoctorDeps {
+  const run: Runner = async (cmd, args) => {
+    if (fixture.run) return fixture.run(cmd, args);
+    return { code: 127, stdout: '', stderr: 'no runner' };
+  };
+  return {
+    readFile: (path) => fixture.files[path] ?? null,
+    exists: (path) => path in fixture.files || fixture.dirs.includes(path),
+    listDir: (path) => {
+      const prefix = `${path}/`;
+      const names = new Set<string>();
+      for (const key of Object.keys(fixture.files)) {
+        if (key.startsWith(prefix)) names.add(key.slice(prefix.length).split('/')[0]);
+      }
+      return [...names];
+    },
+    isExecutable: (file) => fixture.executables.some((name) => file.endsWith(`/${name}`)),
+    env: { PATH: '/bin' },
+    run,
+    probeMetro: fixture.probeMetro ?? (async () => true),
+  };
+}
+
+function options(overrides: Partial<DoctorOptions> = {}): DoctorOptions {
+  return { root: ROOT, version: '0.5.0', lan: false, remote: false, pr: false, ...overrides };
+}
+
+async function checkById(
+  id: string,
+  fixture: Fixture,
+  opts: Partial<DoctorOptions> = {},
+) {
+  const report = await runDoctor(options(opts), makeDeps(fixture));
+  const check = report.checks.find((c) => c.id === id);
+  if (!check) throw new Error(`missing check ${id}`);
+  return check;
+}
+
+describe('runDoctor', () => {
+  it('passes local checks and skips mode checks when no mode flag is given', async () => {
+    const report = await runDoctor(options(), makeDeps(baseFixture()));
+    expect(report.ok).toBe(true);
+    const byId = Object.fromEntries(report.checks.map((c) => [c.id, c]));
+    for (const id of ['package', 'babel', 'provider', 'git', 'claude', 'nexus']) {
+      expect(byId[id].status).toBe('pass');
+    }
+    for (const id of ['metro-token', 'token-gitignore', 'scheme', 'dev-client', 'cloudflared', 'metro', 'gh', 'push-remote']) {
+      expect(byId[id].status).toBe('skip');
+    }
+  });
+
+  it('passes every applicable check with --lan --remote --pr', async () => {
+    const report = await runDoctor(
+      options({ lan: true, remote: true, pr: true }),
+      makeDeps(baseFixture()),
+    );
+    expect(report.ok).toBe(true);
+    expect(report.checks.every((c) => c.status === 'pass')).toBe(true);
+  });
+
+  describe('package check', () => {
+    it('fails when expo-swipe is not installed', async () => {
+      const fixture = baseFixture();
+      delete fixture.files[`${ROOT}/node_modules/expo-swipe/package.json`];
+      const check = await checkById('package', fixture);
+      expect(check.status).toBe('fail');
+      expect(check.fix).toContain('npm install --save-dev expo-swipe');
+    });
+
+    it('fails when the installed version differs from the CLI', async () => {
+      const fixture = baseFixture();
+      fixture.files[`${ROOT}/node_modules/expo-swipe/package.json`] = JSON.stringify({ version: '0.4.0' });
+      const check = await checkById('package', fixture);
+      expect(check.status).toBe('fail');
+      expect(check.detail).toContain('0.4.0');
+      expect(check.detail).toContain('0.5.0');
+    });
+
+    it('says it cannot tell when the installed package manifest is unreadable', async () => {
+      const fixture = baseFixture();
+      fixture.files[`${ROOT}/node_modules/expo-swipe/package.json`] = '{ broken';
+      const check = await checkById('package', fixture);
+      expect(check.status).toBe('unknown');
+    });
+  });
+
+  describe('babel check', () => {
+    it('fails when there is no Babel config', async () => {
+      const fixture = baseFixture();
+      delete fixture.files[`${ROOT}/babel.config.js`];
+      const check = await checkById('babel', fixture);
+      expect(check.status).toBe('fail');
+      expect(check.fix).toContain('expo-swipe init');
+    });
+
+    it('fails when the Babel config has no Swipe plugin', async () => {
+      const fixture = baseFixture();
+      fixture.files[`${ROOT}/babel.config.js`] = `module.exports = function (api) { api.cache(true); return { presets: ['babel-preset-expo'] }; };\n`;
+      const check = await checkById('babel', fixture);
+      expect(check.status).toBe('fail');
+    });
+
+    it('says it cannot tell when the Babel config cannot be parsed', async () => {
+      const fixture = baseFixture();
+      fixture.files[`${ROOT}/babel.config.js`] = 'module.exports = (';
+      const check = await checkById('babel', fixture);
+      expect(check.status).toBe('unknown');
+      expect(check.detail).toBeTruthy();
+    });
+  });
+
+  describe('provider check', () => {
+    it('fails when SwipeProvider is missing', async () => {
+      const fixture = baseFixture();
+      fixture.files[`${ROOT}/App.tsx`] = `import { View } from 'react-native';\nexport default function App() { return <View />; }\n`;
+      const check = await checkById('provider', fixture);
+      expect(check.status).toBe('fail');
+    });
+
+    it('fails when SwipeProvider is not guarded by __DEV__', async () => {
+      const fixture = baseFixture();
+      fixture.files[`${ROOT}/App.tsx`] = `import { SwipeProvider } from 'expo-swipe/expo';\nexport default function App() { return <SwipeProvider><View /></SwipeProvider>; }\n`;
+      const check = await checkById('provider', fixture);
+      expect(check.status).toBe('fail');
+      expect(check.detail).toContain('__DEV__');
+    });
+
+    it('says it cannot tell when no root component is found', async () => {
+      const fixture = baseFixture();
+      delete fixture.files[`${ROOT}/App.tsx`];
+      const check = await checkById('provider', fixture);
+      expect(check.status).toBe('unknown');
+      expect(check.detail).toContain('App.tsx');
+    });
+
+    it('says it cannot tell when the root component cannot be parsed', async () => {
+      const fixture = baseFixture();
+      fixture.files[`${ROOT}/App.tsx`] = 'export default function App( {';
+      const check = await checkById('provider', fixture);
+      expect(check.status).toBe('unknown');
+    });
+  });
+
+  describe('git check', () => {
+    it('fails outside a git repository', async () => {
+      const fixture = baseFixture();
+      fixture.run = (cmd, args) =>
+        cmd === 'git' && args[0] === 'rev-parse'
+          ? { code: 128, stdout: '', stderr: 'not a git repository' }
+          : defaultRun(cmd, args);
+      const check = await checkById('git', fixture);
+      expect(check.status).toBe('fail');
+      expect(check.fix).toContain('git');
+    });
+
+    it('says it cannot tell when git is not installed', async () => {
+      const fixture = baseFixture();
+      fixture.run = () => ({ code: 127, stdout: '', stderr: 'git: command not found' });
+      const check = await checkById('git', fixture);
+      expect(check.status).toBe('unknown');
+    });
+  });
+
+  describe('claude check', () => {
+    it('fails when claude is not on PATH', async () => {
+      const fixture = baseFixture();
+      fixture.executables = ['nexus'];
+      const check = await checkById('claude', fixture);
+      expect(check.status).toBe('fail');
+      expect(check.fix).toContain('nexus claude on');
+    });
+  });
+
+  describe('nexus check', () => {
+    it('fails when nexus is missing', async () => {
+      const fixture = baseFixture();
+      fixture.executables = ['claude'];
+      const check = await checkById('nexus', fixture);
+      expect(check.status).toBe('fail');
+    });
+
+    it('fails when Connection is not on', async () => {
+      const fixture = baseFixture();
+      fixture.run = (cmd, args) =>
+        cmd === 'nexus'
+          ? { code: 0, stdout: 'Connection: off\nModel: auto\n', stderr: '' }
+          : defaultRun(cmd, args);
+      const check = await checkById('nexus', fixture);
+      expect(check.status).toBe('fail');
+      expect(check.fix).toContain('nexus claude on');
+    });
+
+    it('reports what the command says without printing keys or tokens', async () => {
+      const fixture = baseFixture();
+      fixture.run = (cmd, args) =>
+        cmd === 'nexus'
+          ? {
+              code: 0,
+              stdout:
+                'Connection: on\nProvider: Fireworks\nAuth: X-Fireworks-Api-Key header in settings.json\nToken: sk-super-secret\nModel: auto\n',
+              stderr: '',
+            }
+          : defaultRun(cmd, args);
+      const check = await checkById('nexus', fixture);
+      expect(check.status).toBe('pass');
+      expect(check.detail).toContain('Connection: on');
+      expect(check.detail).not.toContain('sk-super-secret');
+      expect(check.detail).not.toContain('X-Fireworks');
+    });
+
+    it('says it cannot tell when the status output has no Connection line', async () => {
+      const fixture = baseFixture();
+      fixture.run = (cmd, args) =>
+        cmd === 'nexus' ? { code: 0, stdout: 'something else\n', stderr: '' } : defaultRun(cmd, args);
+      const check = await checkById('nexus', fixture);
+      expect(check.status).toBe('unknown');
+    });
+  });
+
+  describe('lan checks', () => {
+    it('fails when the metro config has no token route', async () => {
+      const fixture = baseFixture();
+      fixture.files[`${ROOT}/metro.config.js`] = `const { getDefaultConfig } = require('expo/metro-config');\nconst config = getDefaultConfig(__dirname);\nmodule.exports = config;\n`;
+      const check = await checkById('metro-token', fixture, { lan: true });
+      expect(check.status).toBe('fail');
+      expect(check.fix).toContain('init --lan');
+    });
+
+    it('says it cannot tell when metro.config.js cannot be parsed', async () => {
+      const fixture = baseFixture();
+      fixture.files[`${ROOT}/metro.config.js`] = 'module.exports = (';
+      const check = await checkById('metro-token', fixture, { lan: true });
+      expect(check.status).toBe('unknown');
+    });
+
+    it('fails when .swipe-token is not ignored', async () => {
+      const fixture = baseFixture();
+      fixture.files[`${ROOT}/.gitignore`] = 'node_modules\n';
+      const check = await checkById('token-gitignore', fixture, { lan: true });
+      expect(check.status).toBe('fail');
+      expect(check.fix).toContain('.swipe-token');
+    });
+  });
+
+  describe('remote checks', () => {
+    it('fails when the URL scheme is missing', async () => {
+      const fixture = baseFixture();
+      fixture.files[`${ROOT}/app.json`] = JSON.stringify({ expo: { name: 'Shop', slug: 'shop' } });
+      const check = await checkById('scheme', fixture, { remote: true });
+      expect(check.status).toBe('fail');
+    });
+
+    it('says it cannot tell when app.config.ts computes the scheme', async () => {
+      const fixture = baseFixture();
+      fixture.files[`${ROOT}/app.json`] = JSON.stringify({ expo: { name: 'Shop', slug: 'shop' } });
+      fixture.files[`${ROOT}/app.config.ts`] = 'export default { expo: {} };\n';
+      const check = await checkById('scheme', fixture, { remote: true });
+      expect(check.status).toBe('unknown');
+      expect(check.detail).toContain('app.config.ts');
+    });
+
+    it('fails when expo-dev-client is not installed', async () => {
+      const fixture = baseFixture();
+      fixture.files[`${ROOT}/package.json`] = JSON.stringify({
+        dependencies: { expo: '~58.1.4', 'react-native': '0.88.2' },
+      });
+      const check = await checkById('dev-client', fixture, { remote: true });
+      expect(check.status).toBe('fail');
+      expect(check.fix).toContain('expo install expo-dev-client');
+    });
+
+    it('fails when cloudflared is not on PATH', async () => {
+      const fixture = baseFixture();
+      fixture.executables = ['claude', 'nexus', 'gh'];
+      const check = await checkById('cloudflared', fixture, { remote: true });
+      expect(check.status).toBe('fail');
+      expect(check.fix).toContain('brew install cloudflared');
+    });
+
+    it('fails when Metro is not reachable', async () => {
+      const fixture = baseFixture();
+      fixture.probeMetro = async () => false;
+      const check = await checkById('metro', fixture, { remote: true });
+      expect(check.status).toBe('fail');
+      expect(check.fix).toContain('expo start');
+    });
+  });
+
+  describe('pr checks', () => {
+    it('fails when gh is not on PATH', async () => {
+      const fixture = baseFixture();
+      fixture.executables = ['claude', 'nexus', 'cloudflared'];
+      const check = await checkById('gh', fixture, { pr: true });
+      expect(check.status).toBe('fail');
+    });
+
+    it('fails when gh is not authenticated', async () => {
+      const fixture = baseFixture();
+      fixture.run = (cmd, args) =>
+        cmd === 'gh' && args[0] === 'auth'
+          ? { code: 1, stdout: '', stderr: 'not logged in' }
+          : defaultRun(cmd, args);
+      const check = await checkById('gh', fixture, { pr: true });
+      expect(check.status).toBe('fail');
+      expect(check.fix).toContain('gh auth login');
+    });
+
+    it('fails when there is no git remote', async () => {
+      const fixture = baseFixture();
+      fixture.run = (cmd, args) =>
+        cmd === 'git' && args[0] === 'remote' && args.length === 1
+          ? { code: 0, stdout: '', stderr: '' }
+          : defaultRun(cmd, args);
+      const check = await checkById('push-remote', fixture, { pr: true });
+      expect(check.status).toBe('fail');
+    });
+
+    it('fails when the remote is not reachable', async () => {
+      const fixture = baseFixture();
+      fixture.run = (cmd, args) =>
+        cmd === 'git' && args[0] === 'ls-remote'
+          ? { code: 128, stdout: '', stderr: 'Could not read from remote repository' }
+          : defaultRun(cmd, args);
+      const check = await checkById('push-remote', fixture, { pr: true });
+      expect(check.status).toBe('fail');
+    });
+
+    it('says it cannot tell when the repository has no commits', async () => {
+      const fixture = baseFixture();
+      fixture.run = (cmd, args) =>
+        cmd === 'git' && args[0] === 'rev-parse' && args[1] === 'HEAD'
+          ? { code: 128, stdout: '', stderr: 'unknown revision' }
+          : defaultRun(cmd, args);
+      const check = await checkById('push-remote', fixture, { pr: true });
+      expect(check.status).toBe('unknown');
+    });
+  });
+});
+
+describe('negative control', () => {
+  const cases: Array<{ id: string; mutate: (f: Fixture) => void; opts?: Partial<DoctorOptions> }> = [
+    { id: 'package', mutate: (f) => delete f.files[`${ROOT}/node_modules/expo-swipe/package.json`] },
+    { id: 'babel', mutate: (f) => delete f.files[`${ROOT}/babel.config.js`] },
+    { id: 'provider', mutate: (f) => delete f.files[`${ROOT}/App.tsx`] },
+    {
+      id: 'git',
+      mutate: (f) => {
+        f.run = (cmd, args) =>
+          cmd === 'git' && args[0] === 'rev-parse'
+            ? { code: 128, stdout: '', stderr: 'no' }
+            : defaultRun(cmd, args);
+      },
+    },
+    { id: 'claude', mutate: (f) => { f.executables = f.executables.filter((e) => e !== 'claude'); } },
+    { id: 'nexus', mutate: (f) => { f.executables = f.executables.filter((e) => e !== 'nexus'); } },
+    { id: 'metro-token', opts: { lan: true }, mutate: (f) => { f.files[`${ROOT}/metro.config.js`] = 'module.exports = {};\n'; } },
+    { id: 'token-gitignore', opts: { lan: true }, mutate: (f) => { f.files[`${ROOT}/.gitignore`] = 'node_modules\n'; } },
+    { id: 'scheme', opts: { remote: true }, mutate: (f) => { f.files[`${ROOT}/app.json`] = '{"expo":{"slug":"shop"}}'; } },
+    {
+      id: 'dev-client',
+      opts: { remote: true },
+      mutate: (f) => {
+        f.files[`${ROOT}/package.json`] = JSON.stringify({ dependencies: { expo: '~58.1.4', 'expo-ai': '^0.3.0' } });
+      },
+    },
+    { id: 'cloudflared', opts: { remote: true }, mutate: (f) => { f.executables = f.executables.filter((e) => e !== 'cloudflared'); } },
+    { id: 'metro', opts: { remote: true }, mutate: (f) => { f.probeMetro = async () => false; } },
+    { id: 'gh', opts: { pr: true }, mutate: (f) => { f.executables = f.executables.filter((e) => e !== 'gh'); } },
+    {
+      id: 'push-remote',
+      opts: { pr: true },
+      mutate: (f) => {
+        f.run = (cmd, args) =>
+          cmd === 'git' && args[0] === 'ls-remote'
+            ? { code: 128, stdout: '', stderr: 'no' }
+            : defaultRun(cmd, args);
+      },
+    },
+  ];
+
+  for (const testCase of cases) {
+    it(`missing ${testCase.id} fails exactly that check`, async () => {
+      const fixture = baseFixture();
+      testCase.mutate(fixture);
+      const report = await runDoctor(options(testCase.opts), makeDeps(fixture));
+      expect(report.ok).toBe(false);
+      const failed = report.checks.filter((c) => c.status === 'fail' || c.status === 'unknown');
+      expect(failed.map((c) => c.id)).toEqual([testCase.id]);
+    });
+  }
+});
+
+describe('formatDoctorReport', () => {
+  it('prints one line per check and the fix for failures', async () => {
+    const fixture = baseFixture();
+    fixture.files[`${ROOT}/babel.config.js`] = `module.exports = function () { return { presets: ['babel-preset-expo'] }; };\n`;
+    const report = await runDoctor(options({ lan: true }), makeDeps(fixture));
+    const text = formatDoctorReport(report).join('\n');
+    expect(text).toContain('FAIL  Babel plugin');
+    expect(text).toContain('fix:');
+    expect(text).toContain('N/A');
+    expect(text).toContain('PASS  git repository');
+    expect(text).not.toContain('\n\n');
+  });
+
+  it('says could not tell for unknown checks', async () => {
+    const fixture = baseFixture();
+    fixture.files[`${ROOT}/App.tsx`] = 'export default function App( {';
+    const report = await runDoctor(options(), makeDeps(fixture));
+    const text = formatDoctorReport(report).join('\n');
+    expect(text).toContain('could not tell');
+  });
+});
+
+describe('runModeChecks', () => {
+  it('only runs the checks for the modes that are on', async () => {
+    const fixture = baseFixture();
+    fixture.files[`${ROOT}/metro.config.js`] = 'module.exports = {};\n';
+    const checks = await runModeChecks(options({ lan: true }), makeDeps(fixture));
+    expect(checks.map((c) => c.id).sort()).toEqual(['metro-token', 'token-gitignore']);
+    const metro = checks.find((c) => c.id === 'metro-token')!;
+    expect(metro.status).toBe('fail');
+    expect(formatFixLine(metro)).toBe(
+      `[swipe] Metro /swipe-token route: metro.config.js has no /swipe-token route. Fix: npx expo-swipe init --lan --write`,
+    );
+  });
+
+  it('returns no checks when no mode is on', async () => {
+    expect(await runModeChecks(options(), makeDeps(baseFixture()))).toEqual([]);
+  });
+});
+
+describe('package resolution in a workspace', () => {
+  it('finds expo-swipe in a parent node_modules folder', async () => {
+    const fixture = baseFixture();
+    delete fixture.files[`${ROOT}/node_modules/expo-swipe/package.json`];
+    fixture.files[`/node_modules/expo-swipe/package.json`] = JSON.stringify({ version: '0.5.0' });
+    const check = await checkById('package', fixture);
+    expect(check.status).toBe('pass');
+  });
+});
