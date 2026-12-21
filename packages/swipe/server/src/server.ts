@@ -206,6 +206,14 @@ async function pathExists(path: string): Promise<boolean> {
   }
 }
 
+async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 function withTrailingNewline(source: string): string {
   return source.endsWith('\n') ? source : `${source}\n`;
 }
@@ -838,7 +846,12 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     }
     const request: InsertJobRequest = {
       ...parsed,
-      componentFile: parsed.componentFile ?? defaultComponentFile(parsed.componentName),
+      componentFile:
+        parsed.componentFile ??
+        defaultComponentFile(parsed.componentName, {
+          parentFile: parsed.relativeFile,
+          hasSrcDir: await isDirectory(resolve(root, 'src')),
+        }),
     };
     const fileProblem = componentFileProblem(request.componentFile, request.componentName);
     if (fileProblem) {

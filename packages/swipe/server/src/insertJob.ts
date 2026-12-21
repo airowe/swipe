@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, readlink, rename, rmdir, unlink, writeFile, chmod } from 'node:fs/promises';
 import { dirname, posix } from 'node:path';
 import type * as t from '@babel/types';
+import { defaultComponentFile } from '../../shared/componentFile';
 import { writeFileAtomic, type AtomicWriteFs } from './atomicWrite';
 import { parseCandidateFiles } from './candidateFiles';
 import { describeModuleExports, findComponentNode, parseProgram } from './extract';
@@ -53,9 +54,7 @@ type InsertCandidate =
   | { ok: true; parentSource: string; parentCode: string; added: AddedComponent }
   | { ok: false; reason: string };
 
-export function defaultComponentFile(componentName: string): string {
-  return `src/components/${componentName}.tsx`;
-}
+export { defaultComponentFile };
 
 // The client previews the new component with the parent's require map, which is
 // keyed by the parent's import strings. A relative string only names the same

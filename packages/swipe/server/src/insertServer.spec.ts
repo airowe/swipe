@@ -168,6 +168,47 @@ describe('POST /insert', () => {
     expect(asked).toBe(0);
   });
 
+  it('defaults the new file to src/components or root components/ by project layout, never app/', async () => {
+    const layouts: Array<{ label: string; extraFiles: Record<string, string>; expectedFile: string; importSource: string }> = [
+      {
+        label: 'no src folder',
+        extraFiles: {},
+        expectedFile: 'components/PromoBanner.tsx',
+        importSource: '../components/PromoBanner',
+      },
+      {
+        label: 'src folder beside app/',
+        extraFiles: { 'src/theme.ts': 'export const theme = {};\n' },
+        expectedFile: 'src/components/PromoBanner.tsx',
+        importSource: '../src/components/PromoBanner',
+      },
+    ];
+    for (const layout of layouts) {
+      const root = mkdtempSync(join(tmpdir(), 'swipe-insert-layout-'));
+      cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+      mkdirSync(join(root, 'app'), { recursive: true });
+      writeFileSync(join(root, 'app/index.tsx'), PARENT);
+      for (const [file, content] of Object.entries(layout.extraFiles)) {
+        mkdirSync(join(root, file, '..'), { recursive: true });
+        writeFileSync(join(root, file), content);
+      }
+      const base = await start(root, () => Promise.resolve(COMPONENT), { tokens: { source: null, file: null, tokens: [], skipped: 0 } });
+      const { jobId, versions } = await startInsert(base, { relativeFile: 'app/index.tsx' });
+      expect({ layout: layout.label, count: versions.length }).toEqual({ layout: layout.label, count: 4 });
+      for (const version of versions) {
+        expect({ layout: layout.label, file: version.added.relativeFile, importSource: version.added.importSource }).toEqual({
+          layout: layout.label,
+          file: layout.expectedFile,
+          importSource: layout.importSource,
+        });
+      }
+      const kept = await post(base, '/keep', { jobId, versionIndex: 0 });
+      expect(kept.status).toBe(200);
+      expect(existsSync(join(root, layout.expectedFile))).toBe(true);
+      expect(existsSync(join(root, 'app/components'))).toBe(false);
+    }
+  });
+
   it('streams four insert versions with parent and added files', async () => {
     const root = makeRepo();
     const prompts: Array<{ prompt: string; direction: string }> = [];
