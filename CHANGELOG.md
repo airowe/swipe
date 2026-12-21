@@ -34,8 +34,6 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [0.5.0] - 2026-12-20
 
-> Published on npm.
-
 ### Added
 
 - One-link remote hand-off: with `--remote` and Metro running, Swipe tunnels the Swipe server and a credential-protected Metro proxy through two `cloudflared` quick tunnels and prints one link and QR code (`<scheme>://?__expo_url=<encoded Metro tunnel URL>`) that opens a development build at the tunnelled bundle and pairs it with the Swipe server in the same step. If Metro is not running it prints one line and continues with the Swipe server only. The existing pairing link still works.
@@ -54,8 +52,6 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [0.4.0] - 2026-12-20
 
-> Published on npm.
-
 ### Added
 
 - Remote mode: `--remote` (or `SWIPE_REMOTE=1`) keeps the server on `127.0.0.1`, detects and starts a `cloudflared` quick tunnel through one injectable runner, and prints a warning, the public address, a pairing link and a QR code. If `cloudflared` is missing it prints one line and leaves the local server running.
@@ -73,8 +69,6 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - `GET /healthz` is the only unauthenticated status check and returns `{"ok":true}`; `GET /health` still requires the token.
 
 ## [0.3.0] - 2026-12-20
-
-> Published on npm.
 
 ### Added
 
