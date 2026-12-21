@@ -33,6 +33,7 @@ export const HELP_TEXT = `Usage: expo-swipe [options]
        expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--mobbin] [--json]
        expo-swipe init [--root <dir>] [--lan] [--remote] [--pr] [--write] [--force]
        expo-swipe mobbin login|status|logout [--json]
+       expo-swipe new <dir> [--prompt <text>] [--no-install] [--dry-run] [--force]
 
 Starts the Swipe server for the Expo app in the current directory.
 
@@ -40,6 +41,9 @@ Subcommands (only recognised as the first argument):
   doctor               Check the app setup and print one line per check with fixes
   init                 Plan setup edits (dry run; --write applies them)
   mobbin               Connect (login), check (status) or disconnect (logout) your Mobbin account
+  new <dir>            Create an Expo Router app in <dir> with Swipe set up, run npm install
+                       (skip with --no-install) and commit it with git (--dry-run shows the
+                       plan; --force writes into a non-empty folder, keeping other files)
 
 Options:
   --root <dir>         App folder to edit (default: current directory; env SWIPE_ROOT)
@@ -247,8 +251,18 @@ export type MobbinSubcommandOptions = {
   help: boolean;
 };
 
+export type NewSubcommandOptions = {
+  command: 'new';
+  dir: string;
+  prompt: string | undefined;
+  install: boolean;
+  dryRun: boolean;
+  force: boolean;
+  help: boolean;
+};
+
 export type SubcommandParseResult =
-  | { ok: true; options: DoctorSubcommandOptions | InitSubcommandOptions | MobbinSubcommandOptions }
+  | { ok: true; options: DoctorSubcommandOptions | InitSubcommandOptions | MobbinSubcommandOptions | NewSubcommandOptions }
   | { ok: false; error: string };
 
 const MOBBIN_ACTIONS: readonly MobbinAction[] = ['login', 'status', 'logout'];
@@ -293,6 +307,50 @@ function parseMobbinArgs(argv: readonly string[]): SubcommandParseResult {
   return { ok: true, options: { command: 'mobbin', action, json, help } };
 }
 
+function parseNewArgs(argv: readonly string[], cwd: string): SubcommandParseResult {
+  let dir: string | undefined;
+  let prompt: string | undefined;
+  let install = true;
+  let dryRun = false;
+  let force = false;
+  let help = false;
+
+  for (let i = 1; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--help') help = true;
+    else if (arg === '--no-install') install = false;
+    else if (arg === '--dry-run') dryRun = true;
+    else if (arg === '--force') force = true;
+    else if (arg === '--prompt' || arg.startsWith('--prompt=')) {
+      const inline = arg === '--prompt' ? undefined : arg.slice('--prompt='.length);
+      const value = inline ?? argv[i + 1];
+      if (value === undefined || value === '' || (inline === undefined && value.startsWith('--'))) {
+        return { ok: false, error: '--prompt needs a value' };
+      }
+      if (inline === undefined) i += 1;
+      prompt = value;
+    } else if (arg.startsWith('-')) return { ok: false, error: `Unknown option: ${arg}` };
+    else if (dir !== undefined) return { ok: false, error: `Unexpected argument: ${arg}` };
+    else dir = arg;
+  }
+
+  if (dir === undefined && !help) {
+    return { ok: false, error: 'new needs a target directory: expo-swipe new <dir>' };
+  }
+  return {
+    ok: true,
+    options: {
+      command: 'new',
+      dir: resolve(cwd, dir ?? '.'),
+      prompt,
+      install,
+      dryRun,
+      force,
+      help,
+    },
+  };
+}
+
 export function parseSubcommandArgs(
   argv: readonly string[],
   env: Env,
@@ -300,6 +358,7 @@ export function parseSubcommandArgs(
 ): SubcommandParseResult {
   const first = argv[0];
   if (first === 'mobbin') return parseMobbinArgs(argv);
+  if (first === 'new') return parseNewArgs(argv, cwd);
   if (first !== 'doctor' && first !== 'init') {
     return { ok: false, error: `Unknown command: ${first ?? ''}` };
   }
