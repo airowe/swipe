@@ -56,9 +56,18 @@ function fakeGh(): FakeGh {
   return { calls: [], prState: 'OPEN', failCreate: false, failAuth: false };
 }
 
+const TEST_GIT_ENV = {
+  GIT_AUTHOR_NAME: 'Test',
+  GIT_AUTHOR_EMAIL: 'test@example.com',
+  GIT_COMMITTER_NAME: 'Test',
+  GIT_COMMITTER_EMAIL: 'test@example.com',
+};
+
 function testRunner(gh: FakeGh): Runner {
   return async (cmd: string, args: string[], options?: RunnerOptions): Promise<RunnerResult> => {
-    if (cmd !== 'gh') return spawnRunner(cmd, args, options);
+    if (cmd !== 'gh') {
+      return spawnRunner(cmd, args, { ...options, env: { ...TEST_GIT_ENV, ...options?.env } });
+    }
     gh.calls.push({ args, stdin: typeof options?.stdin === 'string' ? options.stdin : undefined });
     if (args[0] === '--version') return { code: 0, stdout: 'gh version 2.50.0\n', stderr: '' };
     if (args[0] === 'auth' && args[1] === 'status') {
