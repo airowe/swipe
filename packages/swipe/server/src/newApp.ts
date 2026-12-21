@@ -1,18 +1,21 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { writeFileAtomic } from './atomicWrite';
 import { scaffoldAppFiles, slugifyAppName } from './newAppTemplate';
 import { spawnRunner, type Runner, type RunnerResult } from './prMode';
 import type { AskFn } from './redesign';
 import { resolveInsideRoot } from './security';
+import { writeProjectFiles } from './writeFilesWithRollback';
 
 export type NewAppDeps = {
   exists: (path: string) => boolean;
   listDir: (path: string) => string[] | null;
   mkdir: (path: string) => void;
   writeFile: (path: string, content: string) => void | Promise<void>;
+  removeFile: (path: string) => void | Promise<void>;
   run: Runner;
   ask?: AskFn;
+  // Returns null only when the file does not exist; throws when it exists but cannot be read.
   readFile: (path: string) => string | null;
   env: NodeJS.ProcessEnv;
   resolveTarget?: (root: string, relativeFile: string) => Promise<string | null>;
@@ -90,22 +93,10 @@ async function writeScaffold(
   } catch (error) {
     return `Could not create ${dir}: ${(error as Error).message}`;
   }
-  const resolveTarget = deps.resolveTarget ?? (async (root: string, file: string) => join(root, file));
-  const targets: string[] = [];
-  for (const file of files) {
-    const target = await resolveTarget(dir, file.relativeFile);
-    if (target === null) return `Refusing to write ${file.relativeFile}: it resolves outside ${dir}.`;
-    targets.push(target);
-  }
-  for (const [index, file] of files.entries()) {
-    try {
-      deps.mkdir(dirname(targets[index]));
-      await deps.writeFile(targets[index], file.source);
-    } catch (error) {
-      return `Could not write ${file.relativeFile}: ${(error as Error).message}`;
-    }
-  }
-  return null;
+  const failure = await writeProjectFiles(dir, files, deps);
+  if (failure === null) return null;
+  if (failure.kind === 'outside') return `Refusing to write ${failure.relativeFile}: it resolves outside ${dir}.`;
+  return `Could not write ${failure.relativeFile}: ${failure.error}`;
 }
 
 type GitPlan = { addArgs: string[]; commitArgs: string[] };
@@ -230,11 +221,16 @@ export function createNodeNewAppDeps(): NewAppDeps {
     },
     writeFile: (path, content) => writeFileAtomic(path, content),
     run: spawnRunner,
+    removeFile: (path) => {
+      rmSync(path, { force: true });
+    },
     readFile: (path) => {
       try {
         return readFileSync(path, 'utf8');
-      } catch {
-        return null;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+        throw error;
       }
     },
     env: process.env,

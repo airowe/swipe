@@ -23,6 +23,7 @@ function fakeDeps(options: { files?: Record<string, string>; dirs?: string[]; ru
   const calls: Call[] = [];
   const writes: string[] = [];
   const mkdirs: string[] = [];
+  const removes: string[] = [];
   const handler = options.run ?? defaultRun;
   const deps: NewAppDeps = {
     exists: (path) => path in files || dirs.has(path),
@@ -47,6 +48,10 @@ function fakeDeps(options: { files?: Record<string, string>; dirs?: string[]; ru
       writes.push(path);
       files[path] = content;
     },
+    removeFile: (path) => {
+      removes.push(path);
+      delete files[path];
+    },
     readFile: (path) => files[path] ?? null,
     run: async (cmd: string, args: string[], runOptions?: RunnerOptions) => {
       calls.push({ cmd, args, cwd: runOptions?.cwd });
@@ -54,7 +59,7 @@ function fakeDeps(options: { files?: Record<string, string>; dirs?: string[]; ru
     },
     env: {},
   };
-  return { deps, files, calls, writes, mkdirs };
+  return { deps, files, calls, writes, mkdirs, removes };
 }
 
 function create(
@@ -311,6 +316,41 @@ describe('createNewApp scaffold, install and git', () => {
     const result = await create(f.deps);
     expect(result).toEqual({ ok: false, error: 'Could not write app/_layout.tsx: EACCES: permission denied' });
     expect(f.calls).toEqual([]);
+  });
+
+  it('rolls back the scaffold when a later write fails: new files removed, overwritten files restored', async () => {
+    const f = fakeDeps({
+      files: { [`${DIR}/README.md`]: 'mine', [`${DIR}/app/index.tsx`]: 'old index' },
+      dirs: [DIR, `${DIR}/app`],
+    });
+    const write = f.deps.writeFile;
+    f.deps.writeFile = (path, content) => {
+      if (path.endsWith('/src/theme.ts')) throw new Error('ENOSPC: no space left on device');
+      return write(path, content);
+    };
+    const result = await create(f.deps, { force: true });
+    expect(result).toEqual({ ok: false, error: 'Could not write src/theme.ts: ENOSPC: no space left on device' });
+    expect(f.files).toEqual({ [`${DIR}/README.md`]: 'mine', [`${DIR}/app/index.tsx`]: 'old index' });
+    expect(f.removes).not.toContain(`${DIR}/app/index.tsx`);
+    expect(f.calls).toEqual([]);
+  });
+
+  it('names the files it could not undo when rollback also fails', async () => {
+    const f = fakeDeps();
+    const write = f.deps.writeFile;
+    f.deps.writeFile = (path, content) => {
+      if (path.endsWith('/app/_layout.tsx')) throw new Error('EACCES: permission denied');
+      return write(path, content);
+    };
+    f.deps.removeFile = (path) => {
+      if (path.endsWith('/app.json')) throw new Error('EBUSY');
+      delete f.files[path];
+    };
+    const result = await create(f.deps);
+    expect(result).toEqual({
+      ok: false,
+      error: `Could not write app/_layout.tsx: EACCES: permission denied. Could not undo: ${DIR}/app.json: EBUSY`,
+    });
   });
 
   it('awaits asynchronous writes before installing', async () => {

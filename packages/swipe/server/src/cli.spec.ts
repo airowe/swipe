@@ -501,6 +501,9 @@ describe('runCli new', () => {
       writeFile: (path, content) => {
         files[path] = content;
       },
+      removeFile: (path) => {
+        delete files[path];
+      },
       readFile: (path) => files[path] ?? null,
       run: async (cmd, args) => {
         calls.push({ cmd, args });
