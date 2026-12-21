@@ -1,3 +1,5 @@
+import { notifyPairingRejected } from './pairing';
+
 export type VoiceClip = {
   bytes: Uint8Array;
   mimeType: string;
@@ -33,6 +35,7 @@ export async function transcribeVoice(
     body: clip.bytes as unknown as RequestInit['body'],
   });
   if (!response.ok) {
+    notifyPairingRejected(serverUrl, response);
     throw new Error(`Swipe: transcription failed: ${await readError(response)}`);
   }
   const body = (await response.json()) as {

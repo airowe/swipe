@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
+import type { PairingStorage } from './pairingStorage';
 
 export type Pairing = {
   serverUrl: string;
   token: string;
+  expiresAt?: number;
+  device?: string;
 };
 
 export type PairingLink = {
@@ -10,20 +13,115 @@ export type PairingLink = {
   code: string;
 };
 
+export type PairingBootstrap = {
+  serverUrl: string;
+  code?: string;
+};
+
 let current: Pairing | null = null;
+let storage: PairingStorage | null = null;
 const listeners = new Set<() => void>();
 
-export function getPairing(): Pairing | null {
+function notify(): void {
+  for (const listener of listeners) listener();
+}
+
+function persist(next: Pairing | null): void {
+  if (!storage) return;
+  const adapter = storage;
+  void adapter.save(next).catch(() => {});
+}
+
+function isExpired(pairing: Pairing, now: number): boolean {
+  return pairing.expiresAt !== undefined && pairing.expiresAt <= now;
+}
+
+export function setPairingStorage(next: PairingStorage | null): void {
+  storage = next;
+}
+
+export function getPairingStorage(): PairingStorage | null {
+  return storage;
+}
+
+export function getPairing(now: number = Date.now()): Pairing | null {
+  if (current && isExpired(current, now)) {
+    current = null;
+    persist(null);
+    return null;
+  }
   return current;
 }
 
 export function setPairing(next: Pairing | null): void {
   current = next;
-  for (const listener of listeners) listener();
+  persist(next);
+  notify();
 }
 
 export function clearPairing(): void {
-  setPairing(null);
+  current = null;
+  persist(null);
+  notify();
+}
+
+export async function hydratePairing(
+  expectedServerUrl: string,
+  now: number = Date.now(),
+): Promise<Pairing | null> {
+  if (!storage) return null;
+  const stored = await storage.load();
+  if (!stored) return null;
+  if (stored.serverUrl !== expectedServerUrl || (stored.expiresAt !== undefined && stored.expiresAt <= now)) {
+    await storage.save(null).catch(() => {});
+    return null;
+  }
+  const pairing: Pairing = {
+    serverUrl: stored.serverUrl,
+    token: stored.token,
+    ...(stored.expiresAt !== undefined ? { expiresAt: stored.expiresAt } : {}),
+    ...(stored.device !== undefined ? { device: stored.device } : {}),
+  };
+  current = pairing;
+  notify();
+  return pairing;
+}
+
+export function notifyPairingRejected(
+  serverUrl: string,
+  response: { status: number },
+): boolean {
+  if (response.status !== 401) return false;
+  if (!current || current.serverUrl !== serverUrl) return false;
+  clearPairing();
+  return true;
+}
+
+export function parsePairingBootstrap(raw: unknown): PairingBootstrap | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const record = raw as { serverUrl?: unknown; code?: unknown };
+  if (typeof record.serverUrl !== 'string') return null;
+  let server: URL;
+  try {
+    server = new URL(record.serverUrl);
+  } catch {
+    return null;
+  }
+  if (server.protocol !== 'https:' && server.protocol !== 'http:') return null;
+  if (record.code !== undefined && (typeof record.code !== 'string' || !record.code)) return null;
+  return {
+    serverUrl: server.toString().replace(/\/+$/, ''),
+    ...(typeof record.code === 'string' ? { code: record.code } : {}),
+  };
+}
+
+export function consumePairingBootstrap(
+  globalObject: Record<string, unknown> = globalThis as unknown as Record<string, unknown>,
+): PairingBootstrap | null {
+  const raw = globalObject.__SWIPE_PAIRING__;
+  if (raw === undefined) return null;
+  delete globalObject.__SWIPE_PAIRING__;
+  return parsePairingBootstrap(raw);
 }
 
 export function subscribePairing(listener: () => void): () => void {
@@ -94,9 +192,14 @@ export async function exchangePairingCode(
     }
     throw new Error(`Swipe: pairing failed: ${message}`);
   }
-  const body = (await response.json()) as { token?: unknown };
+  const body = (await response.json()) as { token?: unknown; device?: unknown; expiresAt?: unknown };
   if (typeof body.token !== 'string' || !body.token) {
     throw new Error('Swipe: pairing failed: server did not return a token');
   }
-  return { serverUrl, token: body.token };
+  return {
+    serverUrl,
+    token: body.token,
+    ...(typeof body.device === 'string' && body.device ? { device: body.device } : {}),
+    ...(typeof body.expiresAt === 'number' ? { expiresAt: body.expiresAt } : {}),
+  };
 }

@@ -1,4 +1,4 @@
-import { getPairing } from './pairing';
+import { getPairing, notifyPairingRejected } from './pairing';
 
 export type VersionPayload = {
   index: number;
@@ -122,7 +122,10 @@ export async function startRedesign(
     headers: { 'content-type': 'application/json', ...authHeaders(token) },
     body: JSON.stringify(payload),
   });
-  if (!response.ok) throw new Error(`Swipe: redesign failed: ${await readError(response)}`);
+  if (!response.ok) {
+    notifyPairingRejected(serverUrl, response);
+    throw new Error(`Swipe: redesign failed: ${await readError(response)}`);
+  }
   const body = (await response.json()) as { jobId?: string };
   if (!body.jobId) throw new Error('Swipe: server did not return a job id');
   return body.jobId;
@@ -138,7 +141,10 @@ export async function pollRedesign(
   const response = await fetchFn(`${serverUrl}/jobs/${encodeURIComponent(jobId)}?since=${since}`, {
     headers: authHeaders(token),
   });
-  if (!response.ok) throw new Error(`Swipe: polling failed: ${await readError(response)}`);
+  if (!response.ok) {
+    notifyPairingRejected(serverUrl, response);
+    throw new Error(`Swipe: polling failed: ${await readError(response)}`);
+  }
   return (await response.json()) as JobSnapshot;
 }
 
@@ -148,7 +154,10 @@ export async function fetchPoolStatus(
   token?: string,
 ): Promise<PoolStatus> {
   const response = await fetchFn(`${serverUrl}/health`, { headers: authHeaders(token) });
-  if (!response.ok) throw new Error(`Swipe: health failed: ${await readError(response)}`);
+  if (!response.ok) {
+    notifyPairingRejected(serverUrl, response);
+    throw new Error(`Swipe: health failed: ${await readError(response)}`);
+  }
   const body = (await response.json()) as { ready?: boolean; warm?: number; total?: number };
   return { ready: body.ready !== false, warm: body.warm ?? 0, total: body.total ?? 0 };
 }
@@ -165,7 +174,10 @@ export async function keepVersion(
     headers: { 'content-type': 'application/json', ...authHeaders(token) },
     body: JSON.stringify({ jobId, versionIndex }),
   });
-  if (!response.ok) throw new Error(`Swipe: keep failed: ${await readError(response)}`);
+  if (!response.ok) {
+    notifyPairingRejected(serverUrl, response);
+    throw new Error(`Swipe: keep failed: ${await readError(response)}`);
+  }
   return (await response.json()) as KeepResult;
 }
 
