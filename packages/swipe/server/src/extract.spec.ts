@@ -315,3 +315,277 @@ describe('validateVersion module contract', () => {
     expect(result).toEqual({ ok: false, reason: expect.stringMatching(/compile/i) });
   });
 });
+
+type ExportFormRow = {
+  form: string;
+  original: string;
+  keeps: string;
+  breaks: string;
+};
+
+const EXPORT_FORM_ROWS: ExportFormRow[] = [
+  {
+    form: 'default function declaration',
+    original: `import { View } from 'react-native';
+export default function Card() { return <View />; }`,
+    keeps: `import { View, Text } from 'react-native';
+export default function Card() { return <View><Text>hi</Text></View>; }`,
+    breaks: `import { View } from 'react-native';
+export function Card() { return <View />; }`,
+  },
+  {
+    form: 'default class declaration',
+    original: `import { View } from 'react-native';
+export default class Card { render() { return <View />; } }`,
+    keeps: `import { View, Text } from 'react-native';
+export default class Card { render() { return <View><Text>hi</Text></View>; } }`,
+    breaks: `import { View } from 'react-native';
+class Card { render() { return <View />; } }
+export { Card };`,
+  },
+  {
+    form: 'default identifier for a local component',
+    original: `import { View } from 'react-native';
+const Card = () => <View />;
+export default Card;`,
+    keeps: `import { View, Text } from 'react-native';
+const Card = () => <View><Text>hi</Text></View>;
+export default Card;`,
+    breaks: `import { View } from 'react-native';
+const Card = () => <View />;
+export { Card };`,
+  },
+  {
+    form: 'default identifier for a local non-component',
+    original: `import { View } from 'react-native';
+const Card = () => <View />;
+export default Card;`,
+    keeps: `import { View } from 'react-native';
+const Card = () => <View />;
+export default Card;`,
+    breaks: `const Card = 42;
+export default Card;`,
+  },
+  {
+    form: 'default arrow expression',
+    original: `import { View } from 'react-native';
+export default () => <View />;`,
+    keeps: `import { View, Text } from 'react-native';
+export default () => <View><Text>hi</Text></View>;`,
+    breaks: `import { View } from 'react-native';
+const Card = () => <View />;
+export { Card };`,
+  },
+  {
+    form: 'default export wrapped in memo',
+    original: `import { memo } from 'react';
+import { View } from 'react-native';
+export default memo(function Card() { return <View />; });`,
+    keeps: `import { memo } from 'react';
+import { View, Text } from 'react-native';
+export default memo(function Card() { return <View><Text>hi</Text></View>; });`,
+    breaks: `import { memo } from 'react';
+import { View } from 'react-native';
+export const Card = memo(function Card() { return <View />; });`,
+  },
+  {
+    form: 'default export wrapped in forwardRef',
+    original: `import { forwardRef } from 'react';
+import { View } from 'react-native';
+export default forwardRef(function Card(props, ref) { return <View ref={ref} />; });`,
+    keeps: `import { forwardRef } from 'react';
+import { View, Text } from 'react-native';
+export default forwardRef(function Card(props, ref) { return <View ref={ref}><Text>hi</Text></View>; });`,
+    breaks: `import { forwardRef } from 'react';
+import { View } from 'react-native';
+export const Card = forwardRef(function Card(props, ref) { return <View ref={ref} />; });`,
+  },
+  {
+    form: 'export { Card as default }',
+    original: `import { View } from 'react-native';
+function Card() { return <View />; }
+export { Card as default };`,
+    keeps: `import { View, Text } from 'react-native';
+function Card() { return <View><Text>hi</Text></View>; }
+export { Card as default };`,
+    breaks: `import { View } from 'react-native';
+function Card() { return <View />; }
+export { Card };`,
+  },
+  {
+    form: 'export { Card as default } where Card is not a component',
+    original: `import { View } from 'react-native';
+function Card() { return <View />; }
+export { Card as default };`,
+    keeps: `import { View, Text } from 'react-native';
+function Card() { return <View><Text>hi</Text></View>; }
+export { Card as default };`,
+    breaks: `const Card = 42;
+export { Card as default };`,
+  },
+  {
+    form: 'named re-export from another module',
+    original: `import { View } from 'react-native';
+export { Badge } from './Badge';
+export function Card() { return <View />; }`,
+    keeps: `import { View, Text } from 'react-native';
+export { Badge } from './Badge';
+export function Card() { return <View><Text>hi</Text></View>; }`,
+    breaks: `import { View } from 'react-native';
+export function Card() { return <View />; }`,
+  },
+  {
+    form: 'export * from another module',
+    original: `import { View } from 'react-native';
+export * from './Badge';
+export function Card() { return <View />; }`,
+    keeps: `import { View, Text } from 'react-native';
+export * from './Badge';
+export function Card() { return <View><Text>hi</Text></View>; }`,
+    breaks: `import { View } from 'react-native';
+export function Card() { return <View />; }`,
+  },
+  {
+    form: 'named const component',
+    original: `import { View } from 'react-native';
+export const Card = () => <View />;`,
+    keeps: `import { View, Text } from 'react-native';
+export const Card = () => <View><Text>hi</Text></View>;`,
+    breaks: `import { View } from 'react-native';
+export const Other = () => <View />;`,
+  },
+  {
+    form: 'named function component',
+    original: `import { View } from 'react-native';
+export function Card() { return <View />; }`,
+    keeps: `import { View, Text } from 'react-native';
+export function Card() { return <View><Text>hi</Text></View>; }`,
+    breaks: `import { View } from 'react-native';
+export default function Card() { return <View />; }`,
+  },
+  {
+    form: 'named class component',
+    original: `import { View } from 'react-native';
+export class Card { render() { return <View />; } }`,
+    keeps: `import { View, Text } from 'react-native';
+export class Card { render() { return <View><Text>hi</Text></View>; } }`,
+    breaks: `import { View } from 'react-native';
+export default class Card { render() { return <View />; } }`,
+  },
+  {
+    form: 'other named const export',
+    original: `import { View } from 'react-native';
+export const CARD_TAG = 'card';
+export function Card() { return <View />; }`,
+    keeps: `import { View, Text } from 'react-native';
+export const CARD_TAG = 'card';
+export function Card() { return <View><Text>hi</Text></View>; }`,
+    breaks: `import { View } from 'react-native';
+export function Card() { return <View />; }`,
+  },
+  {
+    form: 'other named function export',
+    original: `import { View } from 'react-native';
+export function helper() { return 1; }
+export function Card() { return <View />; }`,
+    keeps: `import { View, Text } from 'react-native';
+export function helper() { return 1; }
+export function Card() { return <View><Text>hi</Text></View>; }`,
+    breaks: `import { View } from 'react-native';
+export function Card() { return <View />; }`,
+  },
+  {
+    form: 'other named class export',
+    original: `import { View } from 'react-native';
+export class CardStyle {}
+export function Card() { return <View />; }`,
+    keeps: `import { View, Text } from 'react-native';
+export class CardStyle {}
+export function Card() { return <View><Text>hi</Text></View>; }`,
+    breaks: `import { View } from 'react-native';
+export function Card() { return <View />; }`,
+  },
+  {
+    form: 'type-only exports',
+    original: `import { View } from 'react-native';
+export type CardProps = { title: string };
+export interface CardState { open: boolean }
+export function Card(props: CardProps) { return <View />; }`,
+    keeps: `import { View, Text } from 'react-native';
+export type CardProps = { title: string };
+export interface CardState { open: boolean }
+export function Card(props: CardProps) { return <View><Text>{props.title}</Text></View>; }`,
+    breaks: `import { View } from 'react-native';
+export type CardProps = { title: string };
+export function Card(props: CardProps) { return <View />; }`,
+  },
+  {
+    form: 'export namespace',
+    original: `import { View } from 'react-native';
+export namespace CardMeta { export const version = 1; }
+export function Card() { return <View />; }`,
+    keeps: `import { View, Text } from 'react-native';
+export namespace CardMeta { export const version = 1; }
+export function Card() { return <View><Text>hi</Text></View>; }`,
+    breaks: `import { View } from 'react-native';
+export function Card() { return <View />; }`,
+  },
+  {
+    form: 'export declare function',
+    original: `import { View } from 'react-native';
+export declare function formatTitle(value: string): string;
+export function Card() { return <View />; }`,
+    keeps: `import { View, Text } from 'react-native';
+export declare function formatTitle(value: string): string;
+export function Card() { return <View><Text>hi</Text></View>; }`,
+    breaks: `import { View } from 'react-native';
+export function Card() { return <View />; }`,
+  },
+  {
+    form: 'export declare const',
+    original: `import { View } from 'react-native';
+export declare const VERSION: number;
+export function Card() { return <View />; }`,
+    keeps: `import { View, Text } from 'react-native';
+export declare const VERSION: number;
+export function Card() { return <View><Text>hi</Text></View>; }`,
+    breaks: `import { View } from 'react-native';
+export function Card() { return <View />; }`,
+  },
+];
+
+describe('validateVersion export-form table', () => {
+  for (const row of EXPORT_FORM_ROWS) {
+    it(`accepts a version that keeps ${row.form}`, () => {
+      const result = validateAgainst(row.original, row.keeps);
+      expect(result.ok).toBe(true);
+    });
+
+    it(`rejects a version that breaks ${row.form}`, () => {
+      const result = validateAgainst(row.original, row.breaks);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.reason).toMatch(/export|compile/i);
+    });
+  }
+
+  it('accepts an imported default identifier because it cannot tell whether it is a component', () => {
+    const result = validateAgainst(
+      DEFAULT_APP,
+      `import { View } from 'react-native';
+       import { Card } from './Badge';
+       export default Card;`,
+      { name: 'Card', allowedImports: ['react-native', './Badge'] },
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it('accepts a re-exported default identifier because it cannot tell whether it is a component', () => {
+    const result = validateAgainst(
+      DEFAULT_APP,
+      `export { default } from './Badge';`,
+      { name: 'App', allowedImports: ['react-native', './Badge'] },
+    );
+    expect(result.ok).toBe(true);
+  });
+});
