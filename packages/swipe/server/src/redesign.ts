@@ -173,6 +173,7 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
           allowedImports,
           expectedSignature: input.request.signature,
           filename: input.request.relativeFile,
+          originalSource: input.source,
           tokenContext: input.tokens,
         });
         if (!result.ok) {

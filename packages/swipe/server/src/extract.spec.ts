@@ -11,6 +11,7 @@ function validate(code: string, overrides: Partial<Parameters<typeof validateVer
     allowedImports: ALLOWED,
     expectedSignature: '',
     filename: FILENAME,
+    originalSource: `import { View } from 'react-native';\nexport function Card() { return <View />; }`,
     ...overrides,
   });
 }
@@ -135,7 +136,182 @@ describe('validateVersion', () => {
     const result = validate(
       `import { View } from 'react-native';
        export default function Card() { return <View />; }`,
+      { originalSource: `export default function Card() { return <View />; }` },
     );
     expect(result.ok).toBe(true);
+  });
+});
+
+const DEFAULT_APP = `import { View, Text } from 'react-native';
+
+export default function App() {
+  return <View><Text>hello</Text></View>;
+}
+`;
+
+const NAMED_CARD = `import { View, Text } from 'react-native';
+
+export function Card() {
+  return <View><Text>hello</Text></View>;
+}
+`;
+
+const CARD_WITH_EXPORTS = `import { View, Text } from 'react-native';
+
+export type CardProps = { title: string };
+export const CARD_TAG = 'card';
+export function PriceTag({ value }: { value: string }) {
+  return <Text>{value}</Text>;
+}
+
+export function Card({ title }: CardProps) {
+  return <View><Text>{title}</Text></View>;
+}
+`;
+
+function validateAgainst(originalSource: string, code: string, overrides: Partial<Parameters<typeof validateVersion>[0]> = {}) {
+  return validate(code, { originalSource, ...overrides });
+}
+
+describe('validateVersion module contract', () => {
+  it('rejects a default-exported component that becomes a named export', () => {
+    const result = validateAgainst(
+      DEFAULT_APP,
+      `import { View, Text } from 'react-native';
+       export function App() { return <View><Text>hello</Text></View>; }`,
+      { name: 'App', allowedImports: ['react-native'] },
+    );
+    expect(result).toEqual({ ok: false, reason: expect.stringMatching(/default export/i) });
+  });
+
+  it('accepts a version that keeps the default export', () => {
+    const result = validateAgainst(
+      DEFAULT_APP,
+      `import { View, Text } from 'react-native';
+       export default function App() { return <View><Text>hi</Text></View>; }`,
+      { name: 'App', allowedImports: ['react-native'] },
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it('rejects a named-exported component that becomes a default export', () => {
+    const result = validateAgainst(
+      NAMED_CARD,
+      `import { View, Text } from 'react-native';
+       export default function Card() { return <View><Text>hi</Text></View>; }`,
+    );
+    expect(result).toEqual({ ok: false, reason: expect.stringMatching(/named export/i) });
+  });
+
+  it('rejects a named-exported component that is renamed', () => {
+    const result = validateAgainst(
+      NAMED_CARD,
+      `import { View, Text } from 'react-native';
+       export default function Other() { return <View><Text>hi</Text></View>; }`,
+    );
+    expect(result.ok).toBe(false);
+  });
+
+  it('accepts a version that keeps the named export', () => {
+    const result = validateAgainst(
+      NAMED_CARD,
+      `import { View, Text } from 'react-native';
+       export function Card() { return <View><Text>hi</Text></View>; }`,
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it('rejects a default export that is not a component', () => {
+    const result = validateAgainst(DEFAULT_APP, 'export default 42;', {
+      name: 'App',
+      allowedImports: ['react-native'],
+    });
+    expect(result).toEqual({ ok: false, reason: expect.stringMatching(/default export/i) });
+  });
+
+  it('rejects dropping another exported type, constant or helper component', () => {
+    const droppedType = validateAgainst(
+      CARD_WITH_EXPORTS,
+      `import { View, Text } from 'react-native';
+       export const CARD_TAG = 'card';
+       export function PriceTag({ value }: { value: string }) { return <Text>{value}</Text>; }
+       export function Card({ title }: { title: string }) { return <View><Text>{title}</Text></View>; }`,
+    );
+    expect(droppedType).toEqual({ ok: false, reason: expect.stringMatching(/CardProps/) });
+
+    const droppedConst = validateAgainst(
+      CARD_WITH_EXPORTS,
+      `import { View, Text } from 'react-native';
+       export type CardProps = { title: string };
+       export function PriceTag({ value }: { value: string }) { return <Text>{value}</Text>; }
+       export function Card({ title }: CardProps) { return <View><Text>{title}</Text></View>; }`,
+    );
+    expect(droppedConst).toEqual({ ok: false, reason: expect.stringMatching(/CARD_TAG/) });
+
+    const droppedHelper = validateAgainst(
+      CARD_WITH_EXPORTS,
+      `import { View, Text } from 'react-native';
+       export type CardProps = { title: string };
+       export const CARD_TAG = 'card';
+       export function Card({ title }: CardProps) { return <View><Text>{title}</Text></View>; }`,
+    );
+    expect(droppedHelper).toEqual({ ok: false, reason: expect.stringMatching(/PriceTag/) });
+  });
+
+  it('accepts a version that keeps the other exports and adds a helper inside the file', () => {
+    const result = validateAgainst(
+      CARD_WITH_EXPORTS,
+      `import { View, Text } from 'react-native';
+
+       export type CardProps = { title: string };
+       export const CARD_TAG = 'card';
+       export function PriceTag({ value }: { value: string }) { return <Text>{value}</Text>; }
+       function Helper() { return <Text>helper</Text>; }
+
+       export function Card({ title }: CardProps) { return <View><Helper /><Text>{title}</Text></View>; }`,
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it('accepts a version that adds an import from an allowed module', () => {
+    const result = validateAgainst(
+      NAMED_CARD,
+      `import { View, Text, StyleSheet } from 'react-native';
+       export function Card() { return <View style={styles.box}><Text>hi</Text></View>; }
+       const styles = StyleSheet.create({ box: { padding: 8 } });`,
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it('rejects a version that renames another export', () => {
+    const result = validateAgainst(
+      CARD_WITH_EXPORTS,
+      `import { View, Text } from 'react-native';
+       export type CardProps = { title: string };
+       export const CARD_LABEL = 'card';
+       export function PriceTag({ value }: { value: string }) { return <Text>{value}</Text>; }
+       export function Card({ title }: CardProps) { return <View><Text>{title}</Text></View>; }`,
+    );
+    expect(result).toEqual({ ok: false, reason: expect.stringMatching(/CARD_TAG/) });
+  });
+
+  it('rejects a type export that becomes a value export', () => {
+    const result = validateAgainst(
+      `export type CardProps = { title: string };
+       export function Card() { return null; }`,
+      `export const CardProps = { title: '' };
+       export function Card() { return null; }`,
+    );
+    expect(result).toEqual({ ok: false, reason: expect.stringMatching(/CardProps/) });
+  });
+
+  it('rejects a version whose whole file does not parse even when the component is valid', () => {
+    const result = validateAgainst(
+      NAMED_CARD,
+      `import { View, Text } from 'react-native';
+       export function Card() { return <View><Text>hi</Text></View>; }
+       const styles = StyleSheet.create({`,
+    );
+    expect(result).toEqual({ ok: false, reason: expect.stringMatching(/compile/i) });
   });
 });

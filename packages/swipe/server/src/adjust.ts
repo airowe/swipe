@@ -741,6 +741,7 @@ export function buildAdjustPrompt(input: {
     ...input.changes.map((change) => `- ${describeChange(change, input.tokenExpressions)}`),
     '',
     'Rules:',
+    "- Keep the file's exports exactly as they are: same export kind, names and other exports.",
     '- Apply exactly these values; do not change anything else in the file, including formatting, comments and other styles.',
     '- Keep the StyleSheet.create object and the component structure; only edit what the changes require.',
     `- ${hookRule}`,

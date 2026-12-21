@@ -8,13 +8,16 @@ const jsxRuntime = {
   Fragment: 'Fragment',
 };
 
-function compile(code: string): string {
+const NAMED_CARD = `export function Card() { return null; }`;
+
+function compile(code: string, originalSource = NAMED_CARD): string {
   const result = validateVersion({
     code,
     name: 'Card',
     allowedImports: ['react', 'react-native', './Badge'],
     expectedSignature: '',
     filename: 'Card.tsx',
+    originalSource,
   });
   if (!result.ok) throw new Error(result.reason);
   return result.compiled;
@@ -47,10 +50,13 @@ describe('evaluateComponent', () => {
   });
 
   it('supports default exports', () => {
-    const compiled = compile(`
+    const compiled = compile(
+      `
       import { Text } from 'react-native';
       export default function Card() { return <Text>hi</Text>; }
-    `);
+    `,
+      `export default function Card() { return null; }`,
+    );
     const requireFn = buildRequireMap([], {
       react: {},
       'react/jsx-runtime': jsxRuntime,
@@ -86,6 +92,7 @@ describe('evaluateComponent', () => {
       allowedImports: [],
       expectedSignature: '',
       filename: 'theme.ts',
+      originalSource: `export const theme = { colors: { background: '#FFFFFF' } };`,
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;

@@ -90,6 +90,35 @@ export function ProductCard() { return <View><Text>current version</Text></View>
     expect(prompt).toContain('warm two');
   });
 
+  it('asks for a default export when the original default-exports the component', () => {
+    const prompt = buildPrompt({
+      ...baseInput,
+      name: 'App',
+      source: `import { View } from 'react-native';
+export default function App() { return <View />; }`,
+      direction: 'Minimal',
+    });
+    expect(prompt).toContain('export default function App');
+    expect(prompt).not.toContain('export function App(');
+  });
+
+  it('lists the other exports of the original file that must be kept', () => {
+    const prompt = buildPrompt({
+      ...baseInput,
+      name: 'Card',
+      source: `import { View } from 'react-native';
+export type CardProps = { title: string };
+export const CARD_TAG = 'card';
+export function PriceTag() { return null; }
+export function Card({ title }: CardProps) { return <View />; }`,
+      direction: 'Minimal',
+    });
+    expect(prompt).toMatch(/other exports/i);
+    expect(prompt).toContain('CardProps');
+    expect(prompt).toContain('CARD_TAG');
+    expect(prompt).toContain('PriceTag');
+  });
+
   it('asks for code only and names the four directions', () => {
     expect(DIRECTIONS).toHaveLength(4);
     const prompt = buildPrompt({ ...baseInput, direction: DIRECTIONS[0] });
@@ -161,5 +190,33 @@ describe('design token lines in prompts', () => {
     expect(prompt).toContain('<<<DESIGN_TOKENS\nimport { theme } from \'../theme\'\ntheme.colors.accent = #FF5A1F\nDESIGN_TOKENS>>>');
     const plan = buildPlanPrompt({ ...baseInput, direction: '', tokenLines });
     expect(plan).toContain('theme.colors.accent = #FF5A1F');
+  });
+});
+
+describe('adjust and navigation prompts keep the module contract', () => {
+  it('tells the adjust model to keep the file exports', async () => {
+    const { buildAdjustPrompt } = await import('./adjust');
+    const prompt = buildAdjustPrompt({
+      name: 'Card',
+      source: 'export function Card() { return null; }',
+      changes: [{ kind: 'style', styleName: 'card', property: 'padding', value: 8 }],
+      signature: '',
+      allowedImports: ['react-native'],
+    });
+    expect(prompt).toMatch(/exports/i);
+  });
+
+  it('asks for a default export in navigation when the layout default-exports its component', async () => {
+    const { buildNavigationPrompt } = await import('./appJobs');
+    const prompt = buildNavigationPrompt({
+      name: 'App',
+      source: `export default function App() { return null; }`,
+      direction: 'Bottom tabs',
+      filename: 'App.tsx',
+      allowedImports: ['react', 'react-native'],
+      installed: [],
+    });
+    expect(prompt).toContain('export default function App');
+    expect(prompt).not.toContain('export function App(');
   });
 });

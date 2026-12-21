@@ -397,6 +397,44 @@ describe('adjust keep', () => {
     expect(readFileSync(join(root, 'src/components/Pill.tsx'), 'utf8')).toBe(TOKENS);
   });
 
+  it('rejects a Nexus reply that drops the default export without writing', async () => {
+    const root = makeRepo();
+    const app = `import { StyleSheet, Text, View } from 'react-native';
+
+export default function App({ label }: { label: string }) {
+  return (
+    <View style={styles.box}>
+      <Text style={styles.text}>{label}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  box: { padding: 8 },
+  text: { color: colors.brand },
+});
+`;
+    writeFileSync(join(root, 'src/App.tsx'), app);
+    const { base } = await start(root, {
+      ask: () =>
+        Promise.resolve(
+          "import { StyleSheet, Text, View } from 'react-native';\nexport function App({ label }: { label: string }) { return <View><Text>{label}</Text></View>; }\n",
+        ),
+    });
+    const response = await post(base, '/adjust/keep', {
+      relativeFile: 'src/App.tsx',
+      name: 'App',
+      signature: '',
+      allowedImports: ['react-native'],
+      changes: [{ kind: 'style', styleName: 'text', property: 'color', value: '#111827' }],
+      baseSource: app,
+    });
+    expect(response.status).toBe(422);
+    const body = (await response.json()) as { error: string };
+    expect(body.error).toMatch(/default export/i);
+    expect(readFileSync(join(root, 'src/App.tsx'), 'utf8')).toBe(app);
+  });
+
   it('rejects a malformed keep body', async () => {
     const root = makeRepo();
     const { base } = await start(root);
