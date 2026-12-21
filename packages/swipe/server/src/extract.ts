@@ -101,7 +101,7 @@ function resolveLocalBinding(program: t.Program, name: string): t.Node | null {
   return binding?.kind === 'local' ? binding.node : null;
 }
 
-function findComponentNode(program: t.Program, name: string): t.Node | null {
+export function findComponentNode(program: t.Program, name: string): t.Node | null {
   for (const statement of program.body) {
     if (statement.type === 'ExportDefaultDeclaration') {
       const declaration = statement.declaration;
