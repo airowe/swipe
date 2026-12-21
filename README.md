@@ -35,7 +35,7 @@ More screenshots from each build stage are in [`docs/`](docs).
 - [SECURITY.md](SECURITY.md) — threat model, what is protected and what is not, and how to report a problem.
 - [GitHub releases](https://github.com/airowe/swipe/releases) and [npm](https://www.npmjs.com/package/expo-swipe).
 
-**Current releases:** `expo-swipe` 0.4.0 is on npm. Version 0.5.0 (one-link hand-off, Metro through the tunnel, persistent pairing, multiple devices) is on `main` and is not yet published to npm.
+**Current release:** `expo-swipe` 0.5.1. It adds two remote-mode security fixes to 0.5.0 (one-link hand-off, Metro through the tunnel, persistent pairing, multiple devices); if you use `--remote`, do not stay on 0.5.0.
 
 ## Install
 
@@ -49,7 +49,7 @@ Expo apps that want on-device request chips and transcript cleanup also run `npx
 
 Then add the Babel plugin, wrap your app in `SwipeProvider`, and start the server with `npx expo-swipe`. The step-by-step guide, including the CLI flags and the bare React Native setup, is [Using Swipe in your own Expo or React Native app](docs/USING-IN-YOUR-APP.md). `expo-swipe` contains the in-app client, the Babel plugin and the server; the example app in this repo imports it by name.
 
-Pull request mode and the one-link remote hand-off ship in `expo-swipe` 0.5.0 (on `main`, pending npm publish); the latest version on npm is 0.4.0.
+Pull request mode ships from `expo-swipe` 0.3.0 and the one-link remote hand-off from 0.5.0; use 0.5.1 or later for remote mode.
 
 ## Requirements
 

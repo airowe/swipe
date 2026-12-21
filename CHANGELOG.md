@@ -4,9 +4,16 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-21
+
+### Security
+
+- Remote mode: the Metro proxy's `/swipe-token` block compared the raw path, so an encoded form such as `/swipe%2Dtoken` (or a double-encoded one) could reach Metro's token route through the tunnel and return the Swipe server token to anyone holding a hand-off link. Path segments are now decoded repeatedly before the check. Affects 0.5.0 with `--remote` when the app's `metro.config.js` has the `/swipe-token` route; upgrade to 0.5.1.
+- Remote mode: revoking a device, revoking all devices, a link expiring, or replacing an unredeemed link now closes that credential's open Metro WebSocket connections. In 0.5.0 an already-open Fast Refresh connection stayed open after revocation.
+
 ## [0.5.0] - 2026-12-20
 
-> In `main`; not yet published to npm (latest on npm is 0.4.0).
+> Published on npm.
 
 ### Added
 
@@ -46,7 +53,7 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [0.3.0] - 2026-12-20
 
-> In `main`; not yet published to npm (latest on npm is 0.2.1).
+> Published on npm.
 
 ### Added
 
