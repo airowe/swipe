@@ -52,6 +52,11 @@ export function buildPairingLink(input: { scheme: string; serverUrl: string; cod
   return `${scheme}://pair?server=${encodeURIComponent(input.serverUrl)}#code=${encodeURIComponent(input.code)}`;
 }
 
+export function buildOneLink(input: { scheme: string; manifestUrl: string }): string {
+  const scheme = input.scheme.replace(/[^a-zA-Z0-9+.-]/g, '') || 'expo-swipe';
+  return `${scheme}://?__expo_url=${encodeURIComponent(input.manifestUrl)}`;
+}
+
 export async function readPairScheme(root: string, explicit?: string): Promise<string | null> {
   if (explicit && explicit.trim()) return explicit.trim();
   for (const name of ['app.json', 'app.config.json']) {

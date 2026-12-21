@@ -86,46 +86,53 @@ The designer taps **Swipe**, selects a component, describes a change in **Ask** 
 
 ## From anywhere (remote mode)
 
-`--lan` needs the designer's phone on the same Wi-Fi as your Mac. For a designer at home or in another office, add `--remote` (or `SWIPE_REMOTE=1`). Remote mode keeps the Swipe server on `127.0.0.1` and starts a Cloudflare quick tunnel with `cloudflared` on your Mac, so the server is reachable from the internet without a hosted service, account, or sign-in.
+`--lan` needs the designer's phone on the same Wi-Fi as your Mac. For a designer at home or in another office, add `--remote` (or `SWIPE_REMOTE=1`). Remote mode keeps both the Swipe server and Metro on `127.0.0.1`, puts a Swipe-owned proxy with a session credential in front of Metro, and starts two Cloudflare quick tunnels with `cloudflared` on your Mac. You run one command and send one link; the designer's development build loads the JavaScript bundle from the tunnelled Metro and pairs with the Swipe server in the same step.
 
-**What you need:** [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/) (`brew install cloudflared`). Swipe detects it on `PATH` and starts it through its tunnel runner; if it is not installed, Swipe prints one line saying so and keeps the local server running without a tunnel. The quick tunnel needs no Cloudflare account and no login; it is a development service with no uptime guarantee, a 200 in-flight request cap, no Server-Sent Events (Swipe uses long-polling) and a new hostname each start. Traffic is decrypted at Cloudflare's edge; see [SECURITY.md](../SECURITY.md).
+**What you need:** [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/) (`brew install cloudflared`) and Metro running for the app on port `8081` (or pass `--metro-port <n>`). The quick tunnels need no Cloudflare account and no login; they are a development service with no uptime guarantee, a 200 in-flight request cap, no Server-Sent Events (Swipe uses long-polling), and a new hostname each start. Traffic is decrypted at Cloudflare's edge; see [SECURITY.md](../SECURITY.md).
 
-**The app bundle still needs to reach Metro.** Swipe's remote mode only tunnels the Swipe server. For the designer's development build to load the JavaScript bundle from your Mac from outside your network, either:
+**Start it** in two terminals from the app folder:
 
-- run Metro through Expo's own tunnel: `npm install --global @expo/ngrok` once, then `npx expo start --tunnel` (Expo's docs: this uses ngrok and exposes a public `exp.direct` URL; see [Expo CLI tunneling](https://docs.expo.dev/more/expo-cli/)), or
-- put your Mac and the designer's iPhone on a private tailnet with [Tailscale](https://tailscale.com/) (both sign in; `tailscale up` on the Mac; the phone uses the Mac's Tailscale address), or
-- stay on the same Wi-Fi and use `--remote` only when the bundle is already on the device (for example after installing a build that embeds it).
-
-**Start it** from the app folder:
+```sh
+npx expo start --dev-client
+```
 
 ```sh
 npx expo-swipe --remote --pr
 ```
 
-`--remote` always requires a token (192 bits, generated at start and printed once), enables the hardening in [SECURITY.md](../SECURITY.md) (constant-time token check, per-address lockout after failed attempts, realpath checks on every request path, body and text caps), and prints:
+Add `--device-label <name>` (or `SWIPE_DEVICE_LABEL`) if you want the first device that pairs to be called something other than the generated `device-1`. `--remote` always requires a token (192 bits, generated at start and printed once), enables the hardening in [SECURITY.md](../SECURITY.md) (constant-time checks, per-address lockout after failed attempts, realpath checks on every request path, body and text caps), and prints:
 
 ```
-[swipe] remote mode: this server can change your app's source and run code workers. Anyone with the pairing link can reach it until you stop the server.
+[swipe] remote mode: this server can change your app's source and run code workers. Anyone with the link can reach it until you stop the server.
 [swipe] remote address: https://<random>.trycloudflare.com
-[swipe] pairing link: <app-scheme>://pair?server=https%3A%2F%2F<random>.trycloudflare.com#code=<one-time-code>
-[swipe] pairing code: single use, expires in 10 minutes. Scan to pair:
+[swipe] metro address: https://<random>.trycloudflare.com/m/<session-secret>/
+[swipe] hand-off link: <app-scheme>://?__expo_url=https%3A%2F%2F<random>.trycloudflare.com%2Fm%2F<session-secret>%2F
+[swipe] pairing code: single use, expires in 10 minutes. Scan to open the app and pair:
 <QR code>
+[swipe] terminal keys: p = new pairing link, 1-9 = revoke device, r = revoke all
 ```
 
-The pairing link uses your app's URL scheme from `app.json` (`expo.scheme`), or pass `--pair-scheme <scheme>` / set `SWIPE_PAIR_SCHEME` (for a bare React Native app, use the scheme registered in its `Info.plist`). The token is never in the link: the link carries a 128-bit, single-use pairing code in the URL fragment, which is not sent to the server or the tunnel provider.
+If Metro is not running on the Metro port, Swipe prints one line saying so and continues with the Swipe server only (it prints the older pairing link instead of the hand-off link). If the Metro tunnel cannot start, it does the same and keeps the Swipe tunnel.
 
-**Pair the designer's phone.** On a development build with your app's scheme, scan the QR code with the iPhone camera or open the pairing link on the phone. The app sends the one-time code to `/pair/exchange` in a POST body over HTTPS, receives the server token, and shows a small `Paired with Swipe at <host>` confirmation. The pairing code works once and expires after 10 minutes; restart the server (or the developer can regenerate the code by restarting) to pair another device. Pairing is remembered in the app's memory for the session; after a full app reload, scan again.
+**The one link.** The link uses your app's URL scheme from `app.json` (`expo.scheme`), or `--pair-scheme <scheme>` / `SWIPE_PAIR_SCHEME` (for a bare React Native app, use the scheme registered in its `Info.plist`). It is the SDK 58 development-build launch form `{scheme}://?__expo_url={encoded manifest URL}`. Opening it (scan the QR with the iPhone camera, or send the link) opens your development build at the tunnelled Metro address. The proxy injects a small bootstrap into the bundle carrying the Swipe server address and a single-use pairing code; the app exchanges the code at `POST /pair/exchange` in a JSON body over HTTPS for its own device credential, and shows `Paired with Swipe at <host>`. The Swipe token is never in the link, and the pairing code is not in the link either. The Metro session credential is in the URL path (never a query string); see [SECURITY.md](../SECURITY.md) for what it exposes.
 
-**Stop it.** Press Ctrl+C in the server terminal (or send `SIGINT`/`SIGTERM`). Swipe stops `cloudflared`, closes the server and pool, and exits; the tunnel URL stops working. If the server is killed abruptly, kill the leftover `cloudflared` process too.
+**Reloading and relaunching.** The device credential is saved on the device for that server address (`expo-file-system`, detected at runtime; without it Swipe prints one warning line and keeps the pairing in memory only). A reload or relaunch reuses it without a new scan. Credentials expire after 24 hours and are cleared when the server rejects them (for example after a server restart, which also changes both tunnel addresses, so scan a fresh link).
 
-**Limits of remote mode**
+**More than one device.** Press `p` in the server terminal to print a new one-link and QR for another device. Each pairing gets its own 24-hour credential and its own Metro session credential; the server prints a short line when each device pairs, for example `[swipe] paired a device: 1 (Ava)`. With `--pr`, every keep records the device label in the commit (`Swipe-Device: <label>`) and in the pull request body (`Device: <label>` and `· device: <label>` on each keep). The label is your `--device-label` or a generated short name (`device-1`, `device-2`, …); nothing is read from the device. Press `1`–`9` to revoke that device or `r` to revoke all devices and all outstanding links without restarting; revoked devices lose both the Swipe server and Metro access. The existing pairing link (`<scheme>://pair?server=…#code=…`) still works.
 
+**Stop it.** Press Ctrl+C in the server terminal (or send `SIGINT`/`SIGTERM`). Swipe stops both `cloudflared` tunnels, closes the Metro proxy, the server and the pool, and exits; both addresses stop working. If the server is killed abruptly, kill the leftover `cloudflared` processes too.
+
+**What is protected, and what is not**
+
+- Metro is not reachable without the session credential: the proxy checks the credential on every HTTP request and WebSocket upgrade, rejects anything else with `401` (rate limited and locked out per address), blocks `/swipe-token`, rejects path traversal and caps request bodies. Fast Refresh works through the proxy; the development build's own dev-menu/inspector sockets connect to the origin root without the credential and are rejected through the tunnel.
+- Anyone with the hand-off link has the Metro credential in the URL path: Cloudflare's edge sees it and can read the app's source, and anyone the link is forwarded to can load the bundle while the server runs. That credential grants Metro read and Fast Refresh only, never Swipe server access. It lives as long as its pairing link (10 minutes if unused) and then as long as that device's 24-hour credential, or until you revoke the device or stop the server. Rotate by stopping the server or revoking devices.
 - Your Mac must still be on and running both Metro and the Swipe server; if it sleeps or goes offline the designer cannot load the app or keep changes. There is no hosted service.
 - TestFlight and store release builds still cannot work: the Babel plugin strips selection code in production builds, and live versions need Metro.
-- One designer pairs per server session (a new code replaces the previous one); there are no separate identities, accounts, or per-user permissions.
-- `cloudflared` quick tunnels are for development only, have no uptime guarantee, and terminate TLS at Cloudflare's edge. Do not leave a tunnel running longer than you need it.
+- `cloudflared` quick tunnels are for development only, have no uptime guarantee, rate-limit rapid tunnel creation, and terminate TLS at Cloudflare's edge. Do not leave a tunnel running longer than you need it.
+- Devices in one server session share the same permissions (no separate accounts or per-device restrictions); revocation is in memory only, and a server restart clears all devices and requires a new scan.
+- The one-link approach is for Expo development builds. Expo Go cannot open a custom-scheme launch link with a path credential, and a bare React Native debug build chooses its bundle URL from `RCTBundleURLProvider` (localhost:8081 or the Dev Settings host/port) with no equivalent link; use `--lan` or Expo's tunnel for those.
 
-**What was verified with a real tunnel:** on the iPhone 18 Pro simulator with a scratch app outside this repository, real `cloudflared`, and a fake `gh`: `--remote --pr` printed the warning, tunnel address, pairing link and QR; unauthenticated requests through the tunnel to `/health` and `/adjust/inspect` got `401` and `/healthz` returned `{"ok":true}`; pairing through the tunnel showed `Paired with Swipe at …`; one kept version went through the tunnel, was written locally and recorded on the session branch via the fake `gh` (`Added to pull request #12`); stopping the server stopped `cloudflared` and the tunnel address returned Cloudflare's 530 error. Not verified: a real phone and development build, Expo's `--tunnel` for Metro, Tailscale, scanning the terminal QR with a phone camera, and real GitHub `gh`.
+**What was verified with a real tunnel:** on the iPhone 18 Pro simulator with a scratch Expo development build outside this repository, real `cloudflared` quick tunnels, a local bare git remote and a fake `gh`: the hand-off link opened the development build at the tunnelled Metro address, the bundle (including the `multipart/mixed` response the dev launcher requests) loaded through the proxy, the app paired (`[swipe] paired a device: 1 (device-1)`) and wrote `swipe-pairing.json`; a reload reused the stored pairing without a new scan; unauthenticated requests to the Metro address got `401` and `/swipe-token` with the credential got `404`; stopping the server stopped both tunnels and both addresses returned Cloudflare's `530`. Fast Refresh through the `/hot` WebSocket and one kept version with `Swipe-Device: Designer` in the commit and the pull request body were verified on the simulator through the same proxy over localhost, because Cloudflare rate-limited further quick tunnel creation (`429`) during the run. Not verified: a real phone, a real iPhone development build installed from EAS, scanning the terminal QR with a phone camera, real GitHub `gh`, Android, and more than one physical device at once.
 
 ## 4. Limits
 

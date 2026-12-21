@@ -1,0 +1,419 @@
+import {
+  createServer,
+  request as httpRequest,
+  type IncomingMessage,
+  type OutgoingHttpHeaders,
+  type Server,
+} from 'node:http';
+import { connect, type Socket } from 'node:net';
+import type { Duplex } from 'node:stream';
+import { RateLimiter, clientAddress } from './security';
+
+export const MAX_PROXY_REQUEST_BYTES = 1024 * 1024;
+export const MAX_BUNDLE_BYTES = 128 * 1024 * 1024;
+
+const SECRET_PATTERN = /^\/m\/([A-Za-z0-9_-]{16,128})(\/.*)?$/;
+const HOP_BY_HOP = new Set([
+  'connection',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+]);
+const BLOCKED_PATHS = new Set(['/swipe-token']);
+
+export type MetroBootstrap = { serverUrl: string; code?: string };
+
+export type MetroProxyOptions = {
+  metroPort: number;
+  metroHost?: string;
+  publicHost: () => string | null;
+  authorize: (secret: string) => boolean;
+  bootstrapFor: (secret: string) => MetroBootstrap | null;
+  authLimiter?: RateLimiter;
+  log?: (line: string) => void;
+  maxRequestBytes?: number;
+  maxBundleBytes?: number;
+};
+
+export type MetroProxy = {
+  server: Server;
+  listen: (port?: number, host?: string) => Promise<number>;
+  port: () => number;
+  close: () => Promise<void>;
+};
+
+const ASSET_REGEX_LITERAL = String.raw`/^https?:\/\/.*?\//`;
+const ASSET_REGEX_PATCHED = String.raw`/^https?:\/\/[^/]+\/(?:m\/[A-Za-z0-9_-]+\/)?/`;
+
+function websocketPatch(prefix: string): string {
+  const literal = JSON.stringify(prefix);
+  return `;(function(){try{var g=typeof global!=='undefined'?global:globalThis;var p=${literal};var W=g.WebSocket;if(typeof W==='function'&&!W.__swipePatched){function S(url,protocols){try{if(typeof url==='string'&&/^(?:https?|wss?):\\/\\//i.test(url)){var u=new URL(url);var q=u.pathname;if((q==='/hot'||q==='/message'||q.indexOf('/inspector')===0)&&q.indexOf(p)!==0){u.pathname=p+q;url=u.toString();}}}catch(e){}var ws=protocols===undefined?new W(url):new W(url,protocols);try{var send=ws.send.bind(ws);ws.send=function(data){try{if(typeof data==='string'&&data.indexOf(p)!==-1)data=data.split(p).join('');}catch(e){}return send(data);};}catch(e){}return ws;}S.prototype=W.prototype;S.CONNECTING=W.CONNECTING;S.OPEN=W.OPEN;S.CLOSING=W.CLOSING;S.CLOSED=W.CLOSED;S.__swipePatched=true;g.WebSocket=S;}}catch(e){}})();\n`;
+}
+
+export function transformMultipartBundle(
+  body: string,
+  boundary: string,
+  input: { prefix: string; bootstrap: MetroBootstrap },
+): string {
+  const separator = `\r\n--${boundary}`;
+  const pieces = body.split(separator);
+  return pieces
+    .map((piece, index) => {
+      if (index === 0) return piece;
+      if (piece.startsWith('--')) return piece;
+      const headerEnd = piece.indexOf('\r\n\r\n');
+      if (headerEnd === -1) return piece;
+      const headers = piece.slice(0, headerEnd);
+      if (!/content-type:\s*application\/javascript/i.test(headers)) return piece;
+      const content = piece.slice(headerEnd + 4);
+      const output = transformBundle(content, input);
+      const length = Buffer.byteLength(output, 'utf8');
+      const updatedHeaders = headers.replace(/content-length:\s*\d+/i, `Content-Length: ${length}`);
+      return `${updatedHeaders}\r\n\r\n${output}`;
+    })
+    .join(separator);
+}
+
+export function transformBundle(
+  source: string,
+  input: { prefix: string; bootstrap: MetroBootstrap },
+): string {
+  const preamble = `;(function(){try{var g=typeof global!=='undefined'?global:globalThis;g.__SWIPE_METRO_PREFIX__=${JSON.stringify(input.prefix)};g.__SWIPE_PAIRING__=${JSON.stringify(input.bootstrap)};}catch(e){}})();\n`;
+  const rewritten = source.split(ASSET_REGEX_LITERAL).join(ASSET_REGEX_PATCHED);
+  const suffix = rewritten.endsWith('\n') ? '' : '\n';
+  return `${preamble}${rewritten}${suffix}${websocketPatch(input.prefix)}`;
+}
+
+function parsePrefixPath(rawUrl: string): { secret: string; rest: string; search: string } | null {
+  const url = new URL(rawUrl, 'http://127.0.0.1');
+  const match = SECRET_PATTERN.exec(url.pathname);
+  if (!match) return null;
+  return {
+    secret: match[1],
+    rest: match[2] ?? '/',
+    search: url.search,
+  };
+}
+
+function safeRestPath(rest: string): string | null {
+  if (!rest.startsWith('/')) return null;
+  if (rest.includes('\0')) return null;
+  for (const segment of rest.split('/')) {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      return null;
+    }
+    if (decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\') || decoded.includes('\0')) {
+      return null;
+    }
+  }
+  const lower = rest.toLowerCase();
+  for (const blocked of BLOCKED_PATHS) {
+    if (lower === blocked || lower.startsWith(`${blocked}/`)) return null;
+  }
+  return rest;
+}
+
+function upstreamHeaders(
+  req: IncomingMessage,
+  publicHost: string | null,
+  metroHost: string,
+  metroPort: number,
+): OutgoingHttpHeaders {
+  const headers: OutgoingHttpHeaders = {};
+  for (const [key, value] of Object.entries(req.headers)) {
+    if (value === undefined) continue;
+    const lower = key.toLowerCase();
+    if (lower === 'host' || lower === 'accept-encoding' || lower === 'forwarded') continue;
+    if (lower.startsWith('x-forwarded-') || HOP_BY_HOP.has(lower)) continue;
+    headers[lower] = value;
+  }
+  headers.host = `${metroHost}:${metroPort}`;
+  headers['accept-encoding'] = 'identity';
+  if (publicHost) {
+    headers.forwarded = `host=${publicHost};proto=https`;
+    headers['x-forwarded-host'] = publicHost;
+    headers['x-forwarded-proto'] = 'https';
+  }
+  return headers;
+}
+
+function responseHeaders(upstream: IncomingMessage, contentLength?: number): OutgoingHttpHeaders {
+  const headers: OutgoingHttpHeaders = {};
+  for (const [key, value] of Object.entries(upstream.headers)) {
+    if (value === undefined) continue;
+    const lower = key.toLowerCase();
+    if (HOP_BY_HOP.has(lower)) continue;
+    headers[lower] = value;
+  }
+  if (contentLength !== undefined) headers['content-length'] = contentLength;
+  return headers;
+}
+
+function unauthorized(socket: Duplex, status: 400 | 401 | 404 | 429): void {
+  const text =
+    status === 400
+      ? 'Bad Request'
+      : status === 429
+        ? 'Too Many Requests'
+        : status === 404
+          ? 'Not Found'
+          : 'Unauthorized';
+  try {
+    socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  } catch {
+    socket.destroy();
+  }
+}
+
+export function createMetroProxy(options: MetroProxyOptions): MetroProxy {
+  const metroHost = options.metroHost ?? '127.0.0.1';
+  const authLimiter = options.authLimiter ?? new RateLimiter();
+  const rootLimiter = new RateLimiter();
+  const maxRequestBytes = options.maxRequestBytes ?? MAX_PROXY_REQUEST_BYTES;
+  const maxBundleBytes = options.maxBundleBytes ?? MAX_BUNDLE_BYTES;
+  const log = options.log ?? (() => {});
+  const sockets = new Set<Duplex>();
+  let listeningPort = 0;
+
+  const authenticate = (
+    rawUrl: string | undefined,
+    headers: Record<string, string | string[] | undefined>,
+    remoteAddress: string | undefined,
+  ):
+    | { ok: true; secret: string; rest: string; search: string }
+    | { ok: false; status: 400 | 401 | 404 }
+    | { ok: false; status: 429; retryAfterMs: number } => {
+    const address = clientAddress(headers, remoteAddress);
+    const parsed = parsePrefixPath(rawUrl ?? '/');
+    const limiter = parsed ? authLimiter : rootLimiter;
+    const limit = limiter.check(address);
+    if (!limit.allowed) return { ok: false, status: 429, retryAfterMs: limit.retryAfterMs };
+    if (!parsed || !options.authorize(parsed.secret)) {
+      limiter.fail(address);
+      return { ok: false, status: 401 };
+    }
+    limiter.reset(address);
+    const rest = safeRestPath(parsed.rest);
+    if (rest === null) return { ok: false, status: 404 };
+    return { ok: true, secret: parsed.secret, rest, search: parsed.search };
+  };
+
+  const server = createServer((req, res) => {
+    void (async () => {
+      try {
+        const auth = authenticate(req.url, req.headers, req.socket.remoteAddress);
+        if (!auth.ok) {
+          if (auth.status === 429) {
+            res.setHeader('retry-after', String(Math.ceil(auth.retryAfterMs / 1000)));
+            res.writeHead(429, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ error: 'too many failed attempts' }));
+            return;
+          }
+          if (auth.status === 404) {
+            res.writeHead(404, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ error: 'not found' }));
+            return;
+          }
+          res.writeHead(401, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: 'unauthorized' }));
+          return;
+        }
+
+        let body: Buffer | null = null;
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          const chunks: Buffer[] = [];
+          let size = 0;
+          try {
+            for await (const chunk of req) {
+              const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+              size += buffer.length;
+              if (size > maxRequestBytes) {
+                res.writeHead(413, { 'content-type': 'application/json' });
+                res.end(JSON.stringify({ error: 'request body too large' }));
+                req.resume();
+                return;
+              }
+              chunks.push(buffer);
+            }
+          } catch {
+            if (!res.headersSent) {
+              res.writeHead(400, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({ error: 'could not read request body' }));
+            }
+            return;
+          }
+          body = Buffer.concat(chunks);
+        }
+
+        const publicHost = options.publicHost();
+        const targetPath = `${auth.rest}${auth.search}`;
+        const headers = upstreamHeaders(req, publicHost, metroHost, options.metroPort);
+        if (body) headers['content-length'] = body.length;
+
+        const isBundlePath = req.method === 'GET' && auth.rest.endsWith('.bundle');
+        const upstream = httpRequest(
+          {
+            host: metroHost,
+            port: options.metroPort,
+            method: req.method,
+            path: targetPath,
+            headers,
+          },
+          (upRes) => {
+            const status = upRes.statusCode ?? 502;
+            const contentType = String(upRes.headers['content-type'] ?? '').toLowerCase();
+            const isMultipart = contentType.includes('multipart/mixed');
+            const shouldTransform =
+              isBundlePath && status === 200 && (contentType.includes('javascript') || isMultipart);
+            if (!shouldTransform) {
+              res.writeHead(status, responseHeaders(upRes));
+              upRes.pipe(res);
+              return;
+            }
+            const chunks: Buffer[] = [];
+            let size = 0;
+            let tooLarge = false;
+            upRes.on('data', (chunk: Buffer) => {
+              if (tooLarge) return;
+              size += chunk.length;
+              if (size > maxBundleBytes) {
+                tooLarge = true;
+                upRes.destroy();
+                if (!res.headersSent) {
+                  res.writeHead(502, { 'content-type': 'application/json' });
+                  res.end(JSON.stringify({ error: 'bundle too large' }));
+                }
+                return;
+              }
+              chunks.push(chunk);
+            });
+            upRes.on('end', () => {
+              if (tooLarge) return;
+              const bootstrap = options.bootstrapFor(auth.secret);
+              const source = Buffer.concat(chunks).toString('utf8');
+              const transformInput = {
+                prefix: `/m/${auth.secret}`,
+                bootstrap: bootstrap ?? { serverUrl: '' },
+              };
+              const boundaryMatch = /boundary="?([^";]+)"?/i.exec(
+                String(upRes.headers['content-type'] ?? ''),
+              );
+              const output =
+                isMultipart && boundaryMatch
+                  ? transformMultipartBundle(source, boundaryMatch[1], transformInput)
+                  : transformBundle(source, transformInput);
+              const payload = Buffer.from(output, 'utf8');
+              const outHeaders = responseHeaders(upRes, payload.length);
+              outHeaders['content-type'] = upRes.headers['content-type'] ?? 'application/javascript';
+              res.writeHead(status, outHeaders);
+              res.end(payload);
+            });
+            upRes.on('error', () => {
+              if (!res.headersSent) {
+                res.writeHead(502, { 'content-type': 'application/json' });
+                res.end(JSON.stringify({ error: 'bad gateway' }));
+              } else {
+                res.end();
+              }
+            });
+          },
+        );
+        upstream.on('error', () => {
+          if (!res.headersSent) {
+            res.writeHead(502, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ error: 'bad gateway' }));
+          } else {
+            res.end();
+          }
+        });
+        if (body) upstream.end(body);
+        else upstream.end();
+      } catch (error) {
+        log(`[swipe] metro proxy error: ${(error as Error).message}`);
+        if (!res.headersSent) {
+          res.writeHead(500, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: 'proxy error' }));
+        } else {
+          res.end();
+        }
+      }
+    })();
+  });
+
+  server.on('connection', (socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('error', () => socket.destroy());
+  });
+
+  server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => socket.destroy());
+    const auth = authenticate(req.url, req.headers, req.socket.remoteAddress);
+    if (!auth.ok) {
+      unauthorized(socket, auth.status);
+      return;
+    }
+    const publicHost = options.publicHost();
+    const headers = upstreamHeaders(req, publicHost, metroHost, options.metroPort);
+    headers.connection = 'Upgrade';
+    headers.upgrade = req.headers.upgrade ?? 'websocket';
+    const targetPath = `${auth.rest}${auth.search}`;
+    const lines = [`${req.method ?? 'GET'} ${targetPath} HTTP/1.1`];
+    for (const [key, value] of Object.entries(headers)) {
+      if (value === undefined) continue;
+      lines.push(`${key}: ${Array.isArray(value) ? value.join(', ') : String(value)}`);
+    }
+    const upstream = connect(options.metroPort, metroHost, () => {
+      upstream.write(`${lines.join('\r\n')}\r\n\r\n`);
+      if (head && head.length > 0) upstream.write(head);
+      upstream.pipe(socket);
+      socket.pipe(upstream);
+    });
+    sockets.add(upstream);
+    const teardown = () => {
+      sockets.delete(upstream);
+      upstream.destroy();
+      socket.destroy();
+    };
+    upstream.on('close', () => sockets.delete(upstream));
+    upstream.on('error', teardown);
+    socket.on('error', teardown);
+    socket.on('close', () => {
+      sockets.delete(upstream);
+      upstream.destroy();
+    });
+  });
+
+  return {
+    server,
+    listen(port = 0, host = '127.0.0.1') {
+      return new Promise<number>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(port, host, () => {
+          server.removeListener('error', reject);
+          const address = server.address();
+          listeningPort = typeof address === 'object' && address ? address.port : port;
+          resolve(listeningPort);
+        });
+      });
+    },
+    port() {
+      return listeningPort;
+    },
+    close() {
+      return new Promise<void>((resolve) => {
+        for (const socket of sockets) socket.destroy();
+        sockets.clear();
+        server.close(() => resolve());
+        server.closeAllConnections?.();
+      });
+    },
+  };
+}

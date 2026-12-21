@@ -69,6 +69,8 @@ describe('runCli', () => {
         pr: false,
         remote: false,
         pairScheme: undefined,
+        metroPort: 8081,
+        deviceLabel: undefined,
       },
     ]);
   });

@@ -36,6 +36,8 @@ describe('parseCliArgs defaults', () => {
       pr: false,
       remote: false,
       pairScheme: undefined,
+      metroPort: 8081,
+      deviceLabel: undefined,
     });
   });
 
@@ -61,6 +63,8 @@ describe('parseCliArgs defaults', () => {
       pr: false,
       remote: false,
       pairScheme: undefined,
+      metroPort: 8081,
+      deviceLabel: undefined,
     });
   });
 
@@ -103,7 +107,20 @@ describe('parseCliArgs flags', () => {
       pr: false,
       remote: false,
       pairScheme: undefined,
+      metroPort: 8081,
+      deviceLabel: undefined,
     });
+  });
+
+  it('accepts --metro-port and --device-label and their environment variables', () => {
+    const fromFlags = parse(['--metro-port', '8082', '--device-label', 'Ava']);
+    expect(fromFlags.metroPort).toBe(8082);
+    expect(fromFlags.deviceLabel).toBe('Ava');
+    const fromEnv = parse([], { SWIPE_METRO_PORT: '8083', SWIPE_DEVICE_LABEL: 'Sam' });
+    expect(fromEnv.metroPort).toBe(8083);
+    expect(fromEnv.deviceLabel).toBe('Sam');
+    expect(parse(['--metro-port=8084'], { SWIPE_METRO_PORT: '8083' }).metroPort).toBe(8084);
+    expect(parseError(['--metro-port', '0'])).toBe('Invalid --metro-port: 0');
   });
 
   it('accepts --flag=value', () => {

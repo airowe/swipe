@@ -1,15 +1,24 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import {
   clearPairing,
+  consumePairingBootstrap,
   exchangePairingCode,
   getPairing,
+  hydratePairing,
+  notifyPairingRejected,
+  parsePairingBootstrap,
   parsePairingUrl,
   setPairing,
+  setPairingStorage,
   subscribePairing,
 } from './pairing';
+import { createMemoryPairingStorage, type PairingStorage } from './pairingStorage';
 import { fetchSwipeToken } from './redesignClient';
 
-afterEach(() => clearPairing());
+afterEach(() => {
+  setPairingStorage(null);
+  clearPairing();
+});
 
 describe('parsePairingUrl', () => {
   it('reads a custom-scheme pairing link with the code in the fragment', () => {
@@ -72,5 +81,148 @@ describe('pairing store and token lookup', () => {
     unsubscribe();
     clearPairing();
     expect(getPairing()).toBeNull();
+  });
+});
+
+describe('persistent pairing', () => {
+  function recordingStorage(initial: unknown = null) {
+    let saved: unknown = initial;
+    let saves = 0;
+    const storage: PairingStorage = {
+      kind: 'memory',
+      load: async () => (saved ? JSON.parse(JSON.stringify(saved)) : null),
+      save: async (next) => {
+        saves += 1;
+        saved = next ? JSON.parse(JSON.stringify(next)) : null;
+      },
+    };
+    return {
+      storage,
+      saved: () => saved,
+      saves: () => saves,
+    };
+  }
+
+  it('saves the pairing on set and restores it for the same server address', async () => {
+    const store = recordingStorage();
+    setPairingStorage(store.storage);
+    setPairing({ serverUrl: 'https://abc.trycloudflare.com', token: 'tok', expiresAt: 9_000_000_000_000, device: 'Ava' });
+    await Promise.resolve();
+    expect(store.saved()).toEqual({
+      serverUrl: 'https://abc.trycloudflare.com',
+      token: 'tok',
+      expiresAt: 9_000_000_000_000,
+      device: 'Ava',
+    });
+    clearPairing();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(getPairing()).toBeNull();
+    expect(store.saved()).toBeNull();
+    await store.storage.save({
+      serverUrl: 'https://abc.trycloudflare.com',
+      token: 'tok',
+      expiresAt: 9_000_000_000_000,
+      device: 'Ava',
+    });
+    const restored = await hydratePairing('https://abc.trycloudflare.com', 1_000);
+    expect(restored).toEqual({
+      serverUrl: 'https://abc.trycloudflare.com',
+      token: 'tok',
+      expiresAt: 9_000_000_000_000,
+      device: 'Ava',
+    });
+    expect(getPairing()).toEqual(restored);
+  });
+
+  it('ignores stored pairings for a different server address and clears them', async () => {
+    const store = recordingStorage({
+      serverUrl: 'https://old.trycloudflare.com',
+      token: 'old',
+      expiresAt: 9_000_000_000_000,
+    });
+    setPairingStorage(store.storage);
+    expect(await hydratePairing('https://new.trycloudflare.com', 1_000)).toBeNull();
+    expect(getPairing()).toBeNull();
+    expect(store.saved()).toBeNull();
+  });
+
+  it('drops expired stored credentials', async () => {
+    const store = recordingStorage({
+      serverUrl: 'https://abc.trycloudflare.com',
+      token: 'tok',
+      expiresAt: 500,
+    });
+    setPairingStorage(store.storage);
+    expect(await hydratePairing('https://abc.trycloudflare.com', 500)).toBeNull();
+    expect(getPairing()).toBeNull();
+    expect(store.saved()).toBeNull();
+  });
+
+  it('clears the pairing and storage when the server rejects the credential', async () => {
+    const store = recordingStorage();
+    setPairingStorage(store.storage);
+    setPairing({ serverUrl: 'https://abc.trycloudflare.com', token: 'tok' });
+    await Promise.resolve();
+    expect(notifyPairingRejected('https://abc.trycloudflare.com', { status: 500 })).toBe(false);
+    expect(getPairing()).not.toBeNull();
+    expect(notifyPairingRejected('https://other.trycloudflare.com', { status: 401 })).toBe(false);
+    expect(getPairing()).not.toBeNull();
+    expect(notifyPairingRejected('https://abc.trycloudflare.com', { status: 401 })).toBe(true);
+    expect(getPairing()).toBeNull();
+    await Promise.resolve();
+    expect(store.saved()).toBeNull();
+  });
+
+  it('keeps working in memory when no storage module exists', async () => {
+    setPairingStorage(createMemoryPairingStorage());
+    setPairing({ serverUrl: 'https://abc.trycloudflare.com', token: 'tok' });
+    expect(getPairing()?.token).toBe('tok');
+    clearPairing();
+    expect(getPairing()).toBeNull();
+  });
+});
+
+describe('pairing bootstrap injected into the bundle', () => {
+  it('parses a valid bootstrap and ignores bad shapes', () => {
+    expect(parsePairingBootstrap({ serverUrl: 'https://abc.trycloudflare.com/', code: 'c' })).toEqual({
+      serverUrl: 'https://abc.trycloudflare.com',
+      code: 'c',
+    });
+    expect(parsePairingBootstrap({ serverUrl: 'https://abc.trycloudflare.com' })).toEqual({
+      serverUrl: 'https://abc.trycloudflare.com',
+    });
+    expect(parsePairingBootstrap({ serverUrl: 'ftp://a.test', code: 'c' })).toBeNull();
+    expect(parsePairingBootstrap({ serverUrl: 'https://a.test', code: 3 })).toBeNull();
+    expect(parsePairingBootstrap(null)).toBeNull();
+  });
+
+  it('reads the bootstrap once and removes it from the global object', () => {
+    const globalObject: Record<string, unknown> = {
+      __SWIPE_PAIRING__: { serverUrl: 'https://abc.trycloudflare.com', code: 'c' },
+    };
+    expect(consumePairingBootstrap(globalObject)).toEqual({
+      serverUrl: 'https://abc.trycloudflare.com',
+      code: 'c',
+    });
+    expect(globalObject.__SWIPE_PAIRING__).toBeUndefined();
+    expect(consumePairingBootstrap(globalObject)).toBeNull();
+  });
+});
+
+describe('exchangePairingCode with device metadata', () => {
+  it('keeps the device label and expiry returned by the server', async () => {
+    const fetchFn = (async () =>
+      new Response(
+        JSON.stringify({ token: 'paired-token', device: 'Ava', expiresAt: 42 }),
+        { status: 200 },
+      )) as unknown as typeof fetch;
+    const pairing = await exchangePairingCode('https://abc.trycloudflare.com', 'one-time', fetchFn);
+    expect(pairing).toEqual({
+      serverUrl: 'https://abc.trycloudflare.com',
+      token: 'paired-token',
+      device: 'Ava',
+      expiresAt: 42,
+    });
   });
 });

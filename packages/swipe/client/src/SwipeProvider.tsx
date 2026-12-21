@@ -50,7 +50,17 @@ import { frameMoved, outlineFrame, SELECTION_FRAME_POLL_MS } from './selectionFr
 import type { SwipeImpl, SwipeMeta } from './types';
 import type { AppAction, AppFilesInspection } from '../../shared/app';
 import { VersionProbe } from './VersionProbe';
-import { exchangePairingCode, getPairing, parsePairingUrl, setPairing, usePairing } from './pairing';
+import {
+  consumePairingBootstrap,
+  exchangePairingCode,
+  getPairing,
+  parsePairingUrl,
+  setPairing,
+  setPairingStorage,
+  usePairing,
+} from './pairing';
+import { createDefaultPairingStorage } from './pairingStorage';
+import { resolvePairingFlow } from './pairingFlow';
 
 export { DEFAULT_SERVER_URL };
 
@@ -97,11 +107,19 @@ export function SwipeProvider({
 }: SwipeProviderProps) {
   const [discovery] = useState(() => {
     const scriptUrl = currentScriptUrl();
+    const bootstrap = consumePairingBootstrap();
     return {
-      initialServerUrl: serverUrlProp ?? getPairing()?.serverUrl ?? serverUrlFromScriptUrl(scriptUrl),
+      scriptUrl,
+      bootstrap,
+      initialServerUrl:
+        serverUrlProp ??
+        getPairing()?.serverUrl ??
+        bootstrap?.serverUrl ??
+        serverUrlFromScriptUrl(scriptUrl),
       metroOrigin: metroOriginFromScriptUrl(scriptUrl),
     };
   });
+  const [storage] = useState(() => createDefaultPairingStorage());
   const [serverUrl, setServerUrl] = useState(discovery.initialServerUrl);
   const pairing = usePairing();
   const [pairNotice, setPairNotice] = useState<string | null>(null);
@@ -113,6 +131,24 @@ export function SwipeProvider({
     const timer = setTimeout(() => setPairNotice(null), 12000);
     return () => clearTimeout(timer);
   }, [pairNotice]);
+  useEffect(() => {
+    let active = true;
+    setPairingStorage(storage);
+    void resolvePairingFlow({
+      ...(serverUrlProp !== undefined ? { serverUrlProp } : {}),
+      bootstrap: discovery.bootstrap,
+      scriptUrl: discovery.scriptUrl,
+      storage,
+    }).then((result) => {
+      if (!active) return;
+      if (result.pairing) setServerUrl(result.pairing.serverUrl);
+      else if (result.source === 'error') setServerUrl(result.serverUrl);
+      if (result.notice) setPairNotice(result.notice);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
   useEffect(() => {
     let active = true;
     const handleUrl = async (raw: string | null | undefined) => {

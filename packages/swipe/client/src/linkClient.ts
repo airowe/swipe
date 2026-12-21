@@ -1,4 +1,5 @@
 import type { ReferenceImage } from './referenceImage';
+import { notifyPairingRejected } from './pairing';
 
 export type LinkMessage = {
   url: string;
@@ -48,6 +49,7 @@ export async function fetchLinkScreenshot(
     body: JSON.stringify({ url }),
   });
   if (!response.ok) {
+    notifyPairingRejected(serverUrl, response);
     throw new Error(`Swipe: link failed: ${await readError(response)}`);
   }
   const body = (await response.json()) as {

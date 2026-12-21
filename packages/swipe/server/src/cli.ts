@@ -68,6 +68,8 @@ export function runCli(argv: readonly string[], runtime: CliRuntime): number {
     pr: parsed.options.pr,
     remote: parsed.options.remote,
     pairScheme: parsed.options.pairScheme,
+    metroPort: parsed.options.metroPort,
+    deviceLabel: parsed.options.deviceLabel,
   });
   return 0;
 }

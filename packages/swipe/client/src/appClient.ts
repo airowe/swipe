@@ -1,5 +1,6 @@
 import type { AppFilesInspection } from '../../shared/app';
 import { pollRedesign, type StreamEvent, type StreamOptions } from './redesignClient';
+import { notifyPairingRejected } from './pairing';
 
 export type AppStartPayload =
   | { kind: 'theme'; relativeFile: string }
@@ -29,7 +30,10 @@ export async function inspectApp(
     headers: { 'content-type': 'application/json', ...authHeaders(token) },
     body: JSON.stringify({}),
   });
-  if (!response.ok) throw new Error(`Swipe: app inspect failed: ${await readError(response)}`);
+  if (!response.ok) {
+    notifyPairingRejected(serverUrl, response);
+    throw new Error(`Swipe: app inspect failed: ${await readError(response)}`);
+  }
   return (await response.json()) as AppFilesInspection;
 }
 
@@ -53,7 +57,10 @@ export async function startAppJob(
     headers: { 'content-type': 'application/json', ...authHeaders(token) },
     body: JSON.stringify(body),
   });
-  if (!response.ok) throw new Error(`Swipe: app job failed: ${await readError(response)}`);
+  if (!response.ok) {
+    notifyPairingRejected(serverUrl, response);
+    throw new Error(`Swipe: app job failed: ${await readError(response)}`);
+  }
   const parsed = (await response.json()) as { jobId?: string };
   if (!parsed.jobId) throw new Error('Swipe: server did not return a job id');
   return parsed.jobId;

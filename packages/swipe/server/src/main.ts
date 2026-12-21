@@ -2,18 +2,20 @@ import { writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { createNexusPool } from './nexus';
 import { createSwipeServer } from './server';
-import { parseCliArgs } from './cliArgs';
+import { DEFAULT_METRO_PORT, parseCliArgs } from './cliArgs';
 import { preflightPullRequest, type Runner } from './prMode';
-import { createPairingStore, readPairScheme } from './pairing';
+import { readPairScheme } from './pairing';
+import { createDeviceStore } from './devices';
 import { generateToken } from './security';
+import { createMetroProxy } from './metroProxy';
 import {
   createCloudflaredRunner,
-  formatRemoteStartup,
+  handleRemoteKey,
+  probeMetro,
   runShutdown,
-  startRemoteTunnel,
-  type TunnelProcess,
   type TunnelRunner,
 } from './remote';
+import { startRemoteHandoff, type RemoteHandoff } from './remoteHandoff';
 
 export type StartServerOptions = {
   root: string;
@@ -29,7 +31,38 @@ export type StartServerOptions = {
   pairScheme?: string;
   tunnelRunner?: TunnelRunner;
   tunnelTimeoutMs?: number;
+  metroPort?: number;
+  deviceLabel?: string;
+  metroProbe?: () => Promise<boolean>;
+  terminalKeys?: boolean;
 };
+
+function attachTerminalKeys(onKey: (key: string) => void): () => void {
+  const stdin = process.stdin;
+  if (!stdin.isTTY) return () => {};
+  const wasRaw = Boolean(stdin.isRaw);
+  stdin.setRawMode(true);
+  stdin.resume();
+  const listener = (chunk: Buffer | string) => {
+    for (const character of chunk.toString('utf8')) {
+      if (character === '\u0003') {
+        process.kill(process.pid, 'SIGINT');
+        return;
+      }
+      onKey(character);
+    }
+  };
+  stdin.on('data', listener);
+  return () => {
+    stdin.off('data', listener);
+    try {
+      stdin.setRawMode(wasRaw);
+    } catch {
+      // stdin may already be closed
+    }
+    stdin.pause();
+  };
+}
 
 function lanAddresses(): string[] {
   const addresses: string[] = [];
@@ -57,8 +90,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
   const needsToken = lan || options.remote === true;
   const token = needsToken ? generateToken() : undefined;
   if (token) writeFileSync(tokenFile, `${token}\n`, 'utf8');
-  const pairing = options.remote ? createPairingStore() : undefined;
-  const pairingCode = pairing ? pairing.createCode() : undefined;
+  const devices = options.remote ? createDeviceStore({ label: options.deviceLabel }) : undefined;
 
   const pool = createNexusPool({
     cwd: root,
@@ -73,10 +105,11 @@ export async function startServer(options: StartServerOptions): Promise<void> {
     figmaToken: options.figmaToken,
     tokensPath: options.tokens,
     ...(pullRequest?.ok ? { pullRequest: pullRequest.manager } : {}),
-    ...(pairing ? { pairing } : {}),
+    ...(devices ? { devices } : {}),
   });
 
-  let tunnel: TunnelProcess | null = null;
+  let remoteHandoff: RemoteHandoff | null = null;
+  let detachKeys: (() => void) | null = null;
   const host = lan ? '0.0.0.0' : '127.0.0.1';
   server.listen(port, host, () => {
     console.log(`Swipe server listening on http://${host}:${port} (root: ${root})`);
@@ -86,26 +119,35 @@ export async function startServer(options: StartServerOptions): Promise<void> {
     }
     if (token) console.log(`[swipe] token: ${token}`);
     void pool.ready().then(() => console.log(`Nexus pool ready (${poolSize} workers)`));
-    if (options.remote && token && pairingCode) {
+    if (options.remote && token && devices) {
       void (async () => {
-        const started = await startRemoteTunnel({
-          port,
+        const scheme = (await readPairScheme(root, options.pairScheme)) ?? 'expo-swipe';
+        const metroPort = options.metroPort ?? DEFAULT_METRO_PORT;
+        const handoff = await startRemoteHandoff({
+          devices,
           runner: options.tunnelRunner ?? createCloudflaredRunner(),
+          swipePort: port,
+          metroPort,
+          scheme,
+          probeMetro: options.metroProbe ?? (() => probeMetro(metroPort)),
+          createProxy: (proxyOptions) => createMetroProxy(proxyOptions),
+          log: (line) => console.log(line),
           ...(options.tunnelTimeoutMs !== undefined ? { timeoutMs: options.tunnelTimeoutMs } : {}),
         });
-        if (!started.ok) {
-          if (started.reason === 'missing-tool') {
-            console.log(
-              "[swipe] remote mode is off: cloudflared is not installed. Install it with 'brew install cloudflared' and start again.",
-            );
-          } else {
-            console.log(`[swipe] remote mode is off: could not start the cloudflared tunnel (${started.reason}).`);
-          }
-          return;
+        remoteHandoff = handoff;
+        if (handoff.mode === 'none') return;
+        console.log('[swipe] terminal keys: p = new pairing link, 1-9 = revoke device, r = revoke all');
+        const keyHandler = (key: string) =>
+          handleRemoteKey(key, {
+            createLink: () => devices.createLink(),
+            revoke: (id) => devices.revoke(id),
+            revokeAll: () => devices.revokeAll(),
+            printLink: (link) => handoff.printLink(link),
+            log: (line) => console.log(line),
+          });
+        if (options.terminalKeys ?? Boolean(process.stdin.isTTY)) {
+          detachKeys = attachTerminalKeys(keyHandler);
         }
-        tunnel = { stop: started.stop, exited: Promise.resolve(null) };
-        const scheme = (await readPairScheme(root, options.pairScheme)) ?? 'expo-swipe';
-        console.log(formatRemoteStartup({ url: started.url, scheme, code: pairingCode }));
       })();
     }
   });
@@ -114,8 +156,12 @@ export async function startServer(options: StartServerOptions): Promise<void> {
   const shutdown = () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    detachKeys?.();
+    detachKeys = null;
+    const handoff = remoteHandoff;
     void runShutdown({
-      tunnel,
+      tunnels: handoff?.tunnels ?? [],
+      closeProxy: () => handoff?.stop(),
       closePool: () => pool.close(),
       closeServer: (done) => server.close(done),
       exit: (code) => process.exit(code),

@@ -59,6 +59,7 @@ export type KeepRecordInput = {
   style: string;
   files: Array<{ relativeFile: string; content: string | Uint8Array }>;
   tokenUsage?: TokenUsage;
+  device?: string;
 };
 
 export type KeepSummary = {
@@ -67,6 +68,7 @@ export type KeepSummary = {
   style: string;
   files: string[];
   tokenUsage?: TokenUsage;
+  device?: string;
 };
 
 export type PullRequestOutcome =
@@ -106,20 +108,31 @@ export function branchName(date: Date, id: string): string {
   return `swipe/${day}-${safe}`;
 }
 
+export function sanitizeDeviceLabel(value: string | undefined): string {
+  if (!value) return '';
+  return sanitizeText(value, 40).replace(/[^A-Za-z0-9 _.-]/g, '');
+}
+
 export function buildCommitMessage(input: {
   kind: KeepKind;
   component: string;
   request: string;
   style: string;
+  device?: string;
 }): string {
   const component = sanitizeComponent(input.component);
-  if (input.kind === 'delete') return `refactor(ui): remove ${component} usages`;
+  const device = sanitizeDeviceLabel(input.device);
+  if (input.kind === 'delete') {
+    const subject = `refactor(ui): remove ${component} usages`;
+    return device ? `${subject}\n\nSwipe-Device: ${device}` : subject;
+  }
   const request = sanitizeText(input.request, 200);
   const style = sanitizeText(input.style, 80);
   const tail = request || style || 'update';
   const prefix = `feat(ui): ${component} — `;
   const room = Math.max(10, 100 - prefix.length);
-  return `${prefix}${tail.length > room ? `${tail.slice(0, room - 1).trimEnd()}…` : tail}`;
+  const subject = `${prefix}${tail.length > room ? `${tail.slice(0, room - 1).trimEnd()}…` : tail}`;
+  return device ? `${subject}\n\nSwipe-Device: ${device}` : subject;
 }
 
 export function buildPrTitle(input: { component: string; request: string }): string {
@@ -136,6 +149,7 @@ export function buildPrBody(input: {
   style: string;
   tokenUsage?: TokenUsage;
   keeps: KeepSummary[];
+  device?: string;
 }): string {
   const lines: string[] = [
     'Swipe changes from this session.',
@@ -144,6 +158,8 @@ export function buildPrBody(input: {
     `Request: ${sanitizeText(input.request, 300) || '(no request text)'}`,
     `Style: ${sanitizeText(input.style, 80)}`,
   ];
+  const device = sanitizeDeviceLabel(input.device);
+  if (device) lines.push(`Device: ${device}`);
   if (input.tokenUsage && input.tokenUsage.total > 0) {
     lines.push(`Tokens: ${input.tokenUsage.fromTheme} of ${input.tokenUsage.total} values from your theme`);
   }
@@ -154,8 +170,10 @@ export function buildPrBody(input: {
       keep.tokenUsage && keep.tokenUsage.total > 0
         ? ` · tokens: ${keep.tokenUsage.fromTheme} of ${keep.tokenUsage.total}`
         : '';
+    const keepDevice = sanitizeDeviceLabel(keep.device);
+    const by = keepDevice ? ` · device: ${keepDevice}` : '';
     lines.push(
-      `- ${sanitizeText(keep.component, 60)} · ${sanitizeText(keep.style, 60)} · ${sanitizeText(keep.request, 200)}${tokens} · files: ${files}`,
+      `- ${sanitizeText(keep.component, 60)} · ${sanitizeText(keep.style, 60)} · ${sanitizeText(keep.request, 200)}${tokens}${by} · files: ${files}`,
     );
   }
   return `${lines.join('\n')}\n`;
@@ -353,6 +371,7 @@ async function preflight(options: {
         style: input.style,
         files: input.files.map((file) => file.relativeFile),
         ...(input.tokenUsage ? { tokenUsage: input.tokenUsage } : {}),
+        ...(input.device ? { device: input.device } : {}),
       };
       keeps.push(summary);
       const first = keeps[0];
@@ -362,6 +381,7 @@ async function preflight(options: {
         request: first.request,
         style: first.style,
         ...(first.tokenUsage ? { tokenUsage: first.tokenUsage } : {}),
+        ...(first.device ? { device: first.device } : {}),
         keeps,
       });
 

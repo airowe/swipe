@@ -2,6 +2,7 @@ import { join, resolve } from 'node:path';
 
 export const DEFAULT_PORT = 4318;
 export const DEFAULT_POOL_SIZE = 8;
+export const DEFAULT_METRO_PORT = 8081;
 export const DEFAULT_TOKEN_FILE = '.swipe-token';
 
 export type CliOptions = {
@@ -15,6 +16,8 @@ export type CliOptions = {
   pr: boolean;
   remote: boolean;
   pairScheme: string | undefined;
+  metroPort: number;
+  deviceLabel: string | undefined;
   help: boolean;
   version: boolean;
 };
@@ -40,6 +43,8 @@ Options:
   --pr                 Record every Keep as a commit on a session branch and one pull request (env SWIPE_PR=1)
   --remote             Expose the server through a cloudflared tunnel with pairing (env SWIPE_REMOTE=1)
   --pair-scheme <name> App URL scheme used in the pairing link (default: expo.scheme in app.json; env SWIPE_PAIR_SCHEME)
+  --metro-port <n>     Local Metro port to tunnel in remote mode (default: ${DEFAULT_METRO_PORT}; env SWIPE_METRO_PORT)
+  --device-label <name> Label for the next device that pairs in remote mode (default: generated; env SWIPE_DEVICE_LABEL)
   --help               Show this help
   --version            Show the version
 `;
@@ -78,6 +83,8 @@ export function parseCliArgs(
   let pr = env.SWIPE_PR === '1';
   let remote = env.SWIPE_REMOTE === '1';
   let pairScheme = envValue(env, 'SWIPE_PAIR_SCHEME');
+  let metroPortText = envValue(env, 'SWIPE_METRO_PORT') ?? String(DEFAULT_METRO_PORT);
+  let deviceLabel = envValue(env, 'SWIPE_DEVICE_LABEL');
   let help = false;
   let version = false;
 
@@ -127,7 +134,9 @@ export function parseCliArgs(
       name === '--pool-size' ||
       name === '--figma-token-file' ||
       name === '--tokens' ||
-      name === '--pair-scheme'
+      name === '--pair-scheme' ||
+      name === '--metro-port' ||
+      name === '--device-label'
     ) {
       const taken = takeValue(name, i, flagValue(argv, i).inline);
       if ('error' in taken) return { ok: false, error: taken.error };
@@ -138,6 +147,8 @@ export function parseCliArgs(
       else if (name === '--figma-token-file') figmaTokenFile = taken.value;
       else if (name === '--tokens') tokens = taken.value;
       else if (name === '--pair-scheme') pairScheme = taken.value;
+      else if (name === '--metro-port') metroPortText = taken.value;
+      else if (name === '--device-label') deviceLabel = taken.value;
       else poolText = taken.value;
       continue;
     }
@@ -155,6 +166,11 @@ export function parseCliArgs(
     const source = flagValueFrom(argv, '--pool-size') ? '--pool-size' : 'SWIPE_POOL_SIZE';
     return { ok: false, error: `Invalid ${source}: ${poolText}` };
   }
+  const metroPort = parseInteger(metroPortText, 1, 65535);
+  if (metroPort === null) {
+    const source = flagValueFrom(argv, '--metro-port') ? '--metro-port' : 'SWIPE_METRO_PORT';
+    return { ok: false, error: `Invalid ${source}: ${metroPortText}` };
+  }
 
   return {
     ok: true,
@@ -169,6 +185,8 @@ export function parseCliArgs(
       pr,
       remote,
       pairScheme,
+      metroPort,
+      deviceLabel,
       help,
       version,
     },

@@ -170,6 +170,55 @@ describe('pull request message builders', () => {
     expect(lines.some((line) => line.startsWith('Request: '))).toBe(true);
   });
 
+  it('records the device in the commit message and PR body when present', () => {
+    const message = buildCommitMessage({
+      kind: 'component',
+      component: 'ProductCard',
+      request: 'Make it warmer',
+      style: 'Warm and editorial',
+      device: 'Designer\nAva',
+    });
+    expect(message).toBe(
+      'feat(ui): ProductCard — Make it warmer\n\nSwipe-Device: Designer Ava',
+    );
+    const body = buildPrBody({
+      component: 'ProductCard',
+      request: 'Make it warmer',
+      style: 'Warm and editorial',
+      device: 'designer-1',
+      keeps: [
+        {
+          component: 'ProductCard',
+          request: 'Make it warmer',
+          style: 'Warm and editorial',
+          files: ['src/components/ProductCard.tsx'],
+          device: 'designer-1',
+        },
+        {
+          component: 'Header',
+          request: 'Bigger title',
+          style: 'Style',
+          files: ['src/components/Header.tsx'],
+          device: 'device-2',
+        },
+      ],
+    });
+    expect(body).toContain('Device: designer-1');
+    expect(body).toContain('device: designer-1');
+    expect(body).toContain('device: device-2');
+  });
+
+  it('leaves the commit message and PR body unchanged without a device', () => {
+    const message = buildCommitMessage({
+      kind: 'component',
+      component: 'ProductCard',
+      request: 'Make it warmer',
+      style: 'Warm and editorial',
+    });
+    expect(message).not.toContain('\n');
+    expect(message).not.toContain('Swipe-Device');
+  });
+
   it('names the session branch swipe/<date>-<short id>', () => {
     expect(branchName(new Date('2026-12-20T15:04:05Z'), 'a1b2c3')).toBe('swipe/2026-12-20-a1b2c3');
   });
