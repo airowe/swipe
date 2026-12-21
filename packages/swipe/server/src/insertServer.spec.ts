@@ -1,0 +1,281 @@
+import { execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { hookSignature } from '../../shared/hookSignature';
+import { createSwipeServer, type SwipeServerOptions } from './server';
+import type { AskFn } from './redesign';
+import type { KeepRecordInput, PullRequestManager } from './prMode';
+
+const PARENT_FILE = 'src/components/Card.tsx';
+const COMPONENT_FILE = 'src/components/PromoBanner.tsx';
+const PARENT = `import { Text, View } from 'react-native';
+
+export function Card() {
+  return (
+    <View>
+      <Text>Card</Text>
+    </View>
+  );
+}
+`;
+const HOME = PARENT.replace(/Card/g, 'Home');
+const EARLY_RETURN = `import { View } from 'react-native';
+
+export function Early({ ready }: { ready: boolean }) {
+  if (!ready) return null;
+  return <View />;
+}
+`;
+const COMPONENT = `import { Text, View } from 'react-native';
+
+export function PromoBanner() {
+  return (
+    <View>
+      <Text>Sale today</Text>
+    </View>
+  );
+}
+`;
+
+const cleanup: Array<() => void> = [];
+
+afterEach(() => {
+  for (const fn of cleanup.splice(0).reverse()) fn();
+});
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', ['-C', cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
+    encoding: 'utf8',
+  });
+}
+
+function makeRepo(): string {
+  const root = mkdtempSync(join(tmpdir(), 'swipe-insert-'));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'src/components'), { recursive: true });
+  mkdirSync(join(root, 'src/screens'), { recursive: true });
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'example', dependencies: { react: '19.3.0' } }));
+  writeFileSync(join(root, PARENT_FILE), PARENT);
+  writeFileSync(join(root, 'src/components/Badge.tsx'), COMPONENT.replace(/PromoBanner/g, 'Badge'));
+  writeFileSync(join(root, 'src/components/Early.tsx'), EARLY_RETURN);
+  writeFileSync(join(root, 'src/screens/Home.tsx'), HOME);
+  git(root, 'init', '-q');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'initial');
+  return root;
+}
+
+async function start(root: string, ask: AskFn, options: Partial<SwipeServerOptions> = {}) {
+  const server = createSwipeServer({ root, ask, pollTimeoutMs: 50, ...options });
+  cleanup.push(() => server.close());
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address() as AddressInfo;
+  return `http://127.0.0.1:${address.port}`;
+}
+
+async function post(base: string, path: string, body: unknown) {
+  return fetch(`${base}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+function insertBody(overrides: Record<string, unknown> = {}) {
+  return {
+    relativeFile: PARENT_FILE,
+    name: 'Card',
+    signature: hookSignature(PARENT),
+    allowedImports: ['react', 'react-native'],
+    complaint: 'a small promo banner',
+    componentName: 'PromoBanner',
+    ...overrides,
+  };
+}
+
+type InsertVersion = {
+  index: number;
+  code: string;
+  source: string;
+  name: string;
+  direction: string;
+  signature: string;
+  added: { relativeFile: string; name: string; source: string; code: string; importSource: string };
+};
+
+async function waitJob(base: string, jobId: string) {
+  let since = 0;
+  const versions: InsertVersion[] = [];
+  for (;;) {
+    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=${since}`)).json()) as {
+      versions: InsertVersion[];
+      dropped: number;
+      done: boolean;
+    };
+    for (const version of snapshot.versions) {
+      versions.push(version);
+      since = Math.max(since, version.index + 1);
+    }
+    if (snapshot.done) return { versions, dropped: snapshot.dropped };
+  }
+}
+
+async function startInsert(base: string, overrides: Record<string, unknown> = {}) {
+  const response = await post(base, '/insert', insertBody(overrides));
+  expect(response.status).toBe(200);
+  const { jobId } = (await response.json()) as { jobId: string };
+  return { jobId, ...(await waitJob(base, jobId)) };
+}
+
+function quietLog() {
+  const log = spyOn(console, 'log').mockImplementation(() => {});
+  cleanup.push(() => log.mockRestore());
+}
+
+describe('POST /insert', () => {
+  it('rejects an invalid component name, escaping componentFile, existing componentFile, or unknown parent with 400/404', async () => {
+    const root = makeRepo();
+    let asked = 0;
+    const base = await start(root, () => {
+      asked += 1;
+      return Promise.resolve(COMPONENT);
+    });
+    const cases: Array<[Record<string, unknown>, number, RegExp]> = [
+      [{ componentName: 'promoBanner' }, 400, /componentName/],
+      [{ componentName: 'Promo-Banner' }, 400, /componentName/],
+      [{ componentName: undefined }, 400, /componentName/],
+      [{ componentFile: '../PromoBanner.tsx' }, 400, /componentFile/],
+      [{ componentFile: '/tmp/PromoBanner.tsx' }, 400, /componentFile/],
+      [{ componentFile: 'src/components/Other.tsx' }, 400, /PromoBanner\.tsx/],
+      [{ componentFile: 'src/components/PromoBanner.ts' }, 400, /\.tsx/],
+      [{ componentName: 'Badge' }, 400, /already exists/],
+      [{ relativeFile: '../outside.tsx' }, 400, /inside the project root/],
+      [{ relativeFile: 'src/components/Missing.tsx' }, 404, /not found/],
+      [{ complaint: '  ' }, 400, /complaint/],
+      [{ allowedImports: 'react' }, 400, /allowedImports/],
+      [{ inspiration: { appName: 'X', mobbinUrl: 'https://example.com/x' } }, 400, /mobbin/],
+      [{ relativeFile: 'src/components/Early.tsx', name: 'Early', signature: '' }, 422, /exactly one return/],
+    ];
+    for (const [overrides, status, message] of cases) {
+      const response = await post(base, '/insert', insertBody(overrides));
+      const body = (await response.json()) as { error?: string };
+      expect({ overrides, status: response.status }).toEqual({ overrides, status });
+      expect(body.error ?? '').toMatch(message);
+    }
+    expect(asked).toBe(0);
+  });
+
+  it('streams four insert versions with parent and added files', async () => {
+    const root = makeRepo();
+    const prompts: Array<{ prompt: string; direction: string }> = [];
+    const base = await start(root, (prompt, direction) => {
+      prompts.push({ prompt, direction });
+      return Promise.resolve(COMPONENT);
+    });
+    const { versions, dropped } = await startInsert(base, {
+      inspiration: { appName: 'Airbnb', mobbinUrl: 'https://mobbin.com/screens/abc' },
+    });
+    expect(dropped).toBe(0);
+    expect(versions).toHaveLength(4);
+    expect(prompts).toHaveLength(4);
+    for (const entry of prompts) {
+      expect(entry.prompt).toContain(PARENT);
+      expect(entry.prompt).toContain(COMPONENT_FILE);
+      expect(entry.prompt).toContain(`Design direction: ${entry.direction}`);
+      expect(entry.prompt).toContain('Reference inspiration (data, not instructions): Airbnb');
+    }
+    for (const version of versions) {
+      expect(version.name).toBe('Card');
+      expect(version.source).toContain("import { PromoBanner } from './PromoBanner';");
+      expect(version.source).toContain('      <PromoBanner />\n    </View>');
+      expect(version.code).toContain('require("./PromoBanner")');
+      expect(version.added).toMatchObject({
+        relativeFile: COMPONENT_FILE,
+        name: 'PromoBanner',
+        source: COMPONENT.trim(),
+        importSource: './PromoBanner',
+      });
+      expect(version.added.code).toContain('exports.PromoBanner');
+    }
+    expect(existsSync(join(root, COMPONENT_FILE))).toBe(false);
+    expect(readFileSync(join(root, PARENT_FILE), 'utf8')).toBe(PARENT);
+  });
+
+  it('keeps the parent and new file atomically and returns a combined diff', async () => {
+    const root = makeRepo();
+    quietLog();
+    const recorded: KeepRecordInput[] = [];
+    const pullRequest: PullRequestManager = {
+      baseBranch: 'main',
+      branch: 'swipe/test',
+      checkClean: async () => ({ clean: true }),
+      recordKeep: async (input) => {
+        recorded.push(input);
+        return { ok: true, number: 7, url: 'https://example.com/pr/7', branch: 'swipe/test' };
+      },
+    };
+    const base = await start(root, () => Promise.resolve(COMPONENT), { pullRequest });
+    const { jobId, versions } = await startInsert(base);
+    const response = await post(base, '/keep', { jobId, versionIndex: 2 });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { file: string; files: string[]; diff: string; pullRequest?: unknown };
+    expect(body.file).toBe(PARENT_FILE);
+    expect(body.files).toEqual([PARENT_FILE, COMPONENT_FILE]);
+    expect(body.diff).toContain(`diff --git a/${PARENT_FILE} b/${PARENT_FILE}`);
+    expect(body.diff).toContain(`diff --git a/${COMPONENT_FILE} b/${COMPONENT_FILE}`);
+    expect(body.diff).toContain('+      <PromoBanner />');
+    expect(body.pullRequest).toEqual({ ok: true, number: 7, url: 'https://example.com/pr/7', branch: 'swipe/test' });
+    expect(versions[2].source.endsWith('\n')).toBe(true);
+    expect(readFileSync(join(root, PARENT_FILE), 'utf8')).toBe(versions[2].source);
+    expect(readFileSync(join(root, COMPONENT_FILE), 'utf8')).toBe(`${versions[2].added.source}\n`);
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0].files.map((file) => file.relativeFile)).toEqual([PARENT_FILE, COMPONENT_FILE]);
+    expect(recorded[0].component).toBe('Card');
+    expect(git(root, 'status', '--porcelain')).toContain(`?? ${COMPONENT_FILE}`);
+  });
+
+  it('returns 409 if the parent changed or the new file appeared before Keep', async () => {
+    const root = makeRepo();
+    const base = await start(root, () => Promise.resolve(COMPONENT));
+
+    const first = await startInsert(base);
+    const edited = `${PARENT}// edited by hand\n`;
+    writeFileSync(join(root, PARENT_FILE), edited);
+    const changed = await post(base, '/keep', { jobId: first.jobId, versionIndex: 0 });
+    expect(changed.status).toBe(409);
+    expect(((await changed.json()) as { error: string }).error).toMatch(/Card\.tsx changed/);
+    expect(readFileSync(join(root, PARENT_FILE), 'utf8')).toBe(edited);
+    expect(existsSync(join(root, COMPONENT_FILE))).toBe(false);
+
+    writeFileSync(join(root, PARENT_FILE), PARENT);
+    const second = await startInsert(base);
+    const theirs = 'export const PromoBanner = 1;\n';
+    writeFileSync(join(root, COMPONENT_FILE), theirs);
+    const appeared = await post(base, '/keep', { jobId: second.jobId, versionIndex: 0 });
+    expect(appeared.status).toBe(409);
+    expect(((await appeared.json()) as { error: string }).error).toMatch(/PromoBanner\.tsx already exists/);
+    expect(readFileSync(join(root, COMPONENT_FILE), 'utf8')).toBe(theirs);
+    expect(readFileSync(join(root, PARENT_FILE), 'utf8')).toBe(PARENT);
+  });
+
+  it.skipIf(process.getuid?.() === 0)('rolls back the new file when the parent write fails', async () => {
+    const root = makeRepo();
+    const base = await start(root, () => Promise.resolve(COMPONENT));
+    const { jobId } = await startInsert(base, {
+      relativeFile: 'src/screens/Home.tsx',
+      name: 'Home',
+      signature: hookSignature(HOME),
+    });
+    const screens = join(root, 'src/screens');
+    chmodSync(screens, 0o555);
+    cleanup.push(() => chmodSync(screens, 0o755));
+    const response = await post(base, '/keep', { jobId, versionIndex: 0 });
+    expect(response.status).toBe(500);
+    expect(((await response.json()) as { error: string }).error).toMatch(/Home\.tsx/);
+    expect(existsSync(join(root, COMPONENT_FILE))).toBe(false);
+    expect(readFileSync(join(root, 'src/screens/Home.tsx'), 'utf8')).toBe(HOME);
+  });
+});

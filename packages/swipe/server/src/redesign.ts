@@ -39,6 +39,15 @@ export type VersionEvent = {
   direction: string;
   assetRequire?: string;
   tokenModule?: { source: string; module: Record<string, unknown> };
+  added?: AddedComponent;
+};
+
+export type AddedComponent = {
+  relativeFile: string;
+  name: string;
+  source: string;
+  code: string;
+  importSource: string;
 };
 
 export type JobSnapshot = {

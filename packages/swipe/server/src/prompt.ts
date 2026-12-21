@@ -222,3 +222,41 @@ export function buildPrompt(input: PromptInput): string {
     source,
   ].join('\n');
 }
+
+export type InsertPromptInput = {
+  parentName: string;
+  parentSource: string;
+  componentName: string;
+  componentFile: string;
+  complaint: string;
+  allowedImports: readonly string[];
+  tokenLines?: readonly string[];
+  referenceNotes?: string;
+  inspiration?: PromptInspiration;
+  direction: string;
+};
+
+export function buildInsertPrompt(input: InsertPromptInput): string {
+  return [
+    'Create one new React Native component. Return only the complete TSX source of the new component file, with no explanation and no markdown fences.',
+    '',
+    `New component: ${input.componentName} (file: ${input.componentFile})`,
+    `Design direction: ${input.direction}`,
+    `What the user wants: "${input.complaint}"`,
+    `Swipe renders it as <${input.componentName} /> with no props, as the last child of the root element of ${input.parentName}.`,
+    '',
+    ...referenceLines(input.referenceNotes),
+    ...inspirationLines(input.inspiration),
+    ...(input.tokenLines && input.tokenLines.length > 0 ? [...input.tokenLines, ''] : []),
+    'Rules:',
+    `- Export the component as \`export function ${input.componentName}()\` with no props. It must render on its own, without props, context or navigation params.`,
+    `- You may use React hooks such as useState inside ${input.componentName}.`,
+    `- Only import from these modules: ${input.allowedImports.join(', ')}. Do not import anything else.`,
+    '- Stay self-contained in this one file: React Native primitives, the allowed imports above and local constants only.',
+    `- Do not return ${input.parentName} or any other file; Swipe inserts the new component into it for you.`,
+    '- Keep the code compact, around 40-70 lines, and return only the TSX code.',
+    '',
+    `Parent component ${input.parentName} (for context only; do not return it):`,
+    input.parentSource,
+  ].join('\n');
+}

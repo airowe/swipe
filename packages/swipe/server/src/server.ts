@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
@@ -12,6 +12,16 @@ import {
   type RedesignJob,
   type RedesignRequest,
 } from './redesign';
+import { generatedPathProblem } from './generateValidation';
+import { componentNameForFile, insertComponentIntoParent, relativeImportPath } from './insertComponent';
+import {
+  defaultComponentFile,
+  keepInsertFiles,
+  startInsertJob,
+  type InsertJob,
+  type InsertJobRequest,
+  type InsertRequest,
+} from './insertJob';
 import { analyzeComponent, applyChanges, buildAdjustPrompt, describeChange } from './adjust';
 import { findUsageFile, removeComponentUsages } from './deleteUsage';
 import { extractCode, validateVersion } from './extract';
@@ -108,6 +118,7 @@ const MOBBIN_PLATFORMS: readonly MobbinPlatform[] = ['ios', 'web'];
 const MOBBIN_NOT_ENABLED = 'Mobbin is not enabled. Start the server with --mobbin.';
 const MOBBIN_NOT_CONNECTED = "Mobbin is not connected. Run 'npx expo-swipe mobbin login' on the Mac.";
 const MOBBIN_RATE_LIMITED = 'Mobbin rate limit reached. Try again later.';
+const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]*$/;
 const MAX_COMPLAINT_CHARS = 4000;
 const MAX_HISTORY_ENTRIES = 50;
 const MAX_HISTORY_TEXT_CHARS = 4000;
@@ -175,7 +186,29 @@ type AppJobEntry = {
   request: string;
 };
 
-type JobEntry = ComponentJobEntry | AppJobEntry;
+type InsertJobEntry = {
+  kind: 'insert';
+  job: InsertJob;
+  request: InsertJobRequest;
+  parentTarget: string;
+  parentSource: string;
+  componentTarget: string;
+};
+
+type JobEntry = ComponentJobEntry | AppJobEntry | InsertJobEntry;
+
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function withTrailingNewline(source: string): string {
+  return source.endsWith('\n') ? source : `${source}\n`;
+}
 
 async function gitDiff(root: string, relativeFiles: string | string[]): Promise<string> {
   const files = Array.isArray(relativeFiles) ? relativeFiles : [relativeFiles];
@@ -601,6 +634,78 @@ function parseImage(value: unknown): NexusImage | null | string {
   return { base64: record.base64, mimeType: record.mimeType };
 }
 
+function parseInsertRequest(body: unknown): InsertRequest | string {
+  if (typeof body !== 'object' || body === null) return 'body must be a JSON object';
+  const record = body as Record<string, unknown>;
+  const limits = {
+    relativeFile: MAX_RELATIVE_FILE_CHARS,
+    name: MAX_NAME_CHARS,
+    signature: MAX_SIGNATURE_CHARS,
+    complaint: MAX_COMPLAINT_CHARS,
+    componentName: MAX_NAME_CHARS,
+  } as const;
+  for (const [key, limit] of Object.entries(limits)) {
+    const value = record[key];
+    if (typeof value !== 'string') return `${key} must be a string`;
+    if (value.length > limit) return `${key} is too long (max ${limit} characters)`;
+  }
+  const complaint = (record.complaint as string).trim();
+  if (!complaint) return 'complaint is required';
+  const componentName = record.componentName as string;
+  if (!COMPONENT_NAME.test(componentName)) {
+    return 'componentName must start with a capital letter and use only letters and digits (for example PromoBanner)';
+  }
+  if (
+    !Array.isArray(record.allowedImports) ||
+    record.allowedImports.length > MAX_ALLOWED_IMPORTS ||
+    !record.allowedImports.every((item) => typeof item === 'string' && item.length <= MAX_RELATIVE_FILE_CHARS)
+  ) {
+    return 'allowedImports must contain strings';
+  }
+  if (record.componentFile !== undefined) {
+    if (typeof record.componentFile !== 'string' || !record.componentFile) return 'componentFile must be a string';
+    if (record.componentFile.length > MAX_RELATIVE_FILE_CHARS) return 'componentFile is too long';
+  }
+  const image = parseImage(record.image);
+  if (typeof image === 'string') return image;
+  if (record.referenceNotes !== undefined && typeof record.referenceNotes !== 'string') {
+    return 'referenceNotes must be a string';
+  }
+  const referenceNotes = typeof record.referenceNotes === 'string' ? record.referenceNotes.trim() : undefined;
+  if (referenceNotes && referenceNotes.length > MAX_REFERENCE_NOTES_CHARS) {
+    return `referenceNotes is too long (max ${MAX_REFERENCE_NOTES_CHARS} characters)`;
+  }
+  const inspiration = parseInspiration(record.inspiration);
+  if (typeof inspiration === 'string') return inspiration;
+  return {
+    relativeFile: record.relativeFile as string,
+    name: record.name as string,
+    signature: record.signature as string,
+    allowedImports: record.allowedImports as string[],
+    complaint,
+    componentName,
+    ...(typeof record.componentFile === 'string' ? { componentFile: record.componentFile } : {}),
+    ...(image ? { image } : {}),
+    ...(referenceNotes ? { referenceNotes } : {}),
+    ...(inspiration ? { inspiration } : {}),
+  };
+}
+
+function componentFileProblem(componentFile: string, componentName: string): string | null {
+  const pathIssue = generatedPathProblem(componentFile);
+  if (pathIssue) return `componentFile: ${pathIssue}`;
+  let fileComponent: string | null;
+  try {
+    fileComponent = componentNameForFile(componentFile);
+  } catch {
+    fileComponent = null;
+  }
+  if (!componentFile.endsWith('.tsx') || fileComponent !== componentName) {
+    return `componentFile must be named ${componentName}.tsx`;
+  }
+  return null;
+}
+
 export function createSwipeServer(options: SwipeServerOptions): Server {
   const { root } = options;
   const pollTimeoutMs = options.pollTimeoutMs ?? DEFAULT_POLL_TIMEOUT_MS;
@@ -723,6 +828,133 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     sendJson(res, 200, { jobId });
   };
 
+  const handleInsert = async (req: IncomingMessage, res: ServerResponse) => {
+    const read = await readJsonRequest(req, res);
+    if (!read.ok) return;
+    const parsed = parseInsertRequest(read.body);
+    if (typeof parsed === 'string') {
+      sendJson(res, 400, { error: parsed });
+      return;
+    }
+    const request: InsertJobRequest = {
+      ...parsed,
+      componentFile: parsed.componentFile ?? defaultComponentFile(parsed.componentName),
+    };
+    const fileProblem = componentFileProblem(request.componentFile, request.componentName);
+    if (fileProblem) {
+      sendJson(res, 400, { error: fileProblem });
+      return;
+    }
+    const parentTarget = await resolveInsideRoot(root, request.relativeFile);
+    if (!parentTarget) {
+      sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
+      return;
+    }
+    let parentSource: string;
+    try {
+      parentSource = await readFile(parentTarget, 'utf8');
+    } catch {
+      sendJson(res, 404, { error: `source file not found: ${request.relativeFile}` });
+      return;
+    }
+    const componentTarget = await resolveInsideRoot(root, request.componentFile);
+    if (!componentTarget) {
+      sendJson(res, 400, { error: 'componentFile must be inside the project root' });
+      return;
+    }
+    if (await pathExists(componentTarget)) {
+      sendJson(res, 400, { error: `${request.componentFile} already exists; choose another component name` });
+      return;
+    }
+    const shape = insertComponentIntoParent({
+      parentSource,
+      parentName: request.name,
+      childName: request.componentName,
+      importPath: relativeImportPath(request.relativeFile, request.componentFile),
+    });
+    if (!shape.ok) {
+      sendJson(res, 422, { error: `cannot add a component to ${request.name}: ${shape.reason}` });
+      return;
+    }
+    const tokenContext = await tokenContextFor(request.componentFile);
+    const jobId = randomUUID();
+    jobs.set(jobId, {
+      kind: 'insert',
+      job: startInsertJob({
+        parentSource,
+        request,
+        ask,
+        ...(tokenContext ? { tokens: tokenContext } : {}),
+        onDrop: (reason) => log(`[swipe] insert candidate dropped: ${reason}`),
+      }),
+      request,
+      parentTarget,
+      parentSource,
+      componentTarget,
+    });
+    sendJson(res, 200, { jobId });
+  };
+
+  const handleInsertKeep = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    entry: InsertJobEntry,
+    versionIndex: number,
+  ) => {
+    const version = entry.job.snapshot().versions[versionIndex];
+    const parentFile = entry.request.relativeFile;
+    const addedFile = entry.request.componentFile;
+    const safeParent = await resolveInsideRoot(root, parentFile);
+    const safeComponent = await resolveInsideRoot(root, addedFile);
+    if (safeParent !== entry.parentTarget || safeComponent !== entry.componentTarget) {
+      sendJson(res, 400, { error: 'files must be inside the project root' });
+      return;
+    }
+    let current: string | null;
+    try {
+      current = await readFile(entry.parentTarget, 'utf8');
+    } catch {
+      current = null;
+    }
+    if (current !== entry.parentSource) {
+      sendJson(res, 409, { error: `${parentFile} changed since the versions were made` });
+      return;
+    }
+    if (await pathExists(entry.componentTarget)) {
+      sendJson(res, 409, { error: `${addedFile} already exists` });
+      return;
+    }
+    const files = [parentFile, addedFile];
+    const prClean = await checkPrClean(files);
+    const parentContent = withTrailingNewline(version.source);
+    const componentContent = withTrailingNewline(version.added.source);
+    const written = await keepInsertFiles({
+      componentTarget: entry.componentTarget,
+      componentContent,
+      parentTarget: entry.parentTarget,
+      parentContent,
+    });
+    if (!written.ok) {
+      if (written.conflict) sendJson(res, 409, { error: `${addedFile} already exists` });
+      else sendJson(res, 500, { error: `writing ${parentFile} and ${addedFile} failed: ${written.error}` });
+      return;
+    }
+    const diff = await gitDiff(root, files);
+    if (diff) console.log(diff);
+    const pr = await recordPr(prClean, {
+      kind: 'component',
+      component: entry.request.name,
+      request: `Add ${entry.request.componentName}: ${entry.request.complaint}`,
+      style: version.direction,
+      files: [
+        { relativeFile: parentFile, content: parentContent },
+        { relativeFile: addedFile, content: componentContent },
+      ],
+      ...(deviceFor(req) ? { device: deviceFor(req) } : {}),
+    });
+    sendJson(res, 200, { file: parentFile, files, diff, ...(pr ? { pullRequest: pr } : {}) });
+  };
+
   const handleKeep = async (req: IncomingMessage, res: ServerResponse) => {
     const read = await readJsonRequest(req, res);
     if (!read.ok) return;
@@ -746,6 +978,10 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       | undefined;
     if (!version) {
       sendJson(res, 400, { error: `unknown version index: ${parsed.versionIndex}` });
+      return;
+    }
+    if (entry.kind === 'insert') {
+      await handleInsertKeep(req, res, entry, parsed.versionIndex);
       return;
     }
     if (entry.kind === 'component') {
@@ -1567,6 +1803,10 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         }
         if (req.method === 'POST' && url.pathname === '/redesign') {
           await handleRedesign(req, res);
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/insert') {
+          await handleInsert(req, res);
           return;
         }
         if (req.method === 'POST' && url.pathname === '/keep') {

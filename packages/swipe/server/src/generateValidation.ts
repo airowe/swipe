@@ -36,7 +36,7 @@ const CODE_FILE = /\.(tsx?|jsx?)$/;
 const RESOLVE_SUFFIXES = ['', '.ts', '.tsx', '.js', '.jsx', '/index.ts', '/index.tsx', '/index.js', '/index.jsx'];
 const ALWAYS_ALLOWED = new Set(['react', 'react-native']);
 
-function pathProblem(relativeFile: string): string | null {
+export function generatedPathProblem(relativeFile: string): string | null {
   if (!SAFE_PATH.test(relativeFile)) return `invalid path: ${relativeFile || '(empty)'}`;
   const segments = relativeFile.split('/');
   if (segments.some((segment) => segment === '.' || segment === '..')) return `invalid path: ${relativeFile}`;
@@ -232,7 +232,7 @@ export function validateGeneratedFiles(input: ValidateGeneratedInput): Generated
   const seen = new Set<string>();
   let totalBytes = 0;
   for (const file of input.files) {
-    const problem = pathProblem(file.relativeFile);
+    const problem = generatedPathProblem(file.relativeFile);
     if (problem) return fail(problem);
     if (seen.has(file.relativeFile)) return fail(`duplicate file: ${file.relativeFile}`);
     seen.add(file.relativeFile);
