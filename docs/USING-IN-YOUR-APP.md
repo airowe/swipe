@@ -114,6 +114,7 @@ Needed only for the features that use them:
 - `cloudflared` (`brew install cloudflared`) for remote mode (`--remote`)
 - `FIGMA_TOKEN` (or `--figma-token-file`) for Figma frame links
 - A [Mobbin](https://mobbin.com) account on a Pro, Team or Enterprise plan for [Mobbin inspiration](#mobbin-inspiration-optional) (no extra package to install; connect with `npx expo-swipe mobbin login`)
+- Network access from the Mac to `raw.githubusercontent.com` to [start from an Open UI snippet](#start-from-an-open-ui-snippet) (no account or token)
 - An iPhone on the same Wi-Fi as the Mac with Expo Go for SDK 58, for LAN mode on a real phone (see the main [README](../README.md#requirements))
 
 ## Expo apps
@@ -474,6 +475,31 @@ With a component selected, Swipe can generate a new component and place it insid
 
 **Keep and Discard.** **Discard** writes nothing. **Keep** writes the new component file and the edited parent file together, and returns one `git diff` for both. It answers `409` and writes neither file if the parent file changed since the versions were made or the new file appeared in the meantime. If writing the parent fails after the new file was written, the new file is removed and the parent is left as it was. In [pull request mode](#pull-request-mode-hand-off) both files go into the same commit.
 
+### Start from an Open UI snippet
+
+[Open UI](https://github.com/21ar/open-ui) is a public library of SwiftUI interaction snippets from real apps (169 snippets on 2026-12-22). Each has a guide, SwiftUI source and images. Swipe uses them as a starting point: the component you get is written fresh in React Native.
+
+1. Select the component, open **Scope** and tap **Add component**.
+2. Tap **Browse Open UI**. Search titles, apps, categories and tags, or leave the box empty to browse the first 24 snippets. Each row shows a thumbnail, the title, the app and its tags.
+3. Tap a result. The name is filled from the title in PascalCase unless you already typed one (`Drag Plus Into List Create Row` becomes `DragPlusIntoListCreateRow`; names are capped at 40 characters, with `OpenUiComponent` as the fallback). The description is filled when it is empty; text you typed is never replaced. A chip reads `Open UI: <title> — <app>`; remove it to go back to a plain Add component.
+4. Tap **Send**. Preview, **Keep** and **Discard** work as described above, with the same import rules.
+
+If the name matches a file that already exists, the server answers `400`; edit the name and send again.
+
+**What goes to the model.** The app sends only `openUi: { id }` with `POST /insert`. The server builds a block for the prompt with an attribution line, the snippet's short description (one line, up to 1,000 characters), the guide (up to 12,000 characters) and the Swift source (up to 24,000 characters), all marked as data, and a rule to adapt the idea to React Native and not copy Swift names or branding. The largest image becomes the reference image, and the prompt says it is a still from the source app to use for layout and motion only. If the guide, source or image is missing, the request still works.
+
+**Network and cache.** There is no account, token or flag, and it combines with `--lan`, `--remote` and `--pr`. The Mac must reach `raw.githubusercontent.com`. The first search downloads the catalog (about 4 MB) to `~/.swipe/openui/snippets.json`; it is refreshed after 24 hours and the older copy is used when GitHub cannot be reached. A snippet's guide and image are cached the first time you send it. `SWIPE_OPENUI_CACHE_DIR` overrides the folder, the cache is shared by every app of the same user, and it is safe to delete.
+
+**Routes.** `POST /openui/search` sits behind the same token check as every other route and returns 12 results by default, up to 24 with `limit`.
+
+**Limits.** The catalog download gives up after 30 seconds, a guide or image after 15 seconds each, and the whole lookup on **Send** after 30 seconds; the lookup runs before the versions start. Images must be PNG or JPEG and at most 4 MB. Only snippets are used, not shots, storyboards, motion, app sites or videos. It works in Add component only, not in Ask or New screen.
+
+**Licensing and attribution.** The Open UI repository has no license file. Swipe does not vendor or copy it into this repository, the package or your app; it is fetched at run time and cached in your home folder. The Swift is reference data only, the kept component is new React Native code, and each prompt credits Open UI and the source app.
+
+**Privacy.** Your search text is not sent to GitHub. The chosen snippet's short description, guide, Swift source and image go to the model with your description.
+
+Not yet verified on a simulator or phone. The steps above describe the implementation; it is covered by unit and route tests with stubbed GitHub responses. If a step fails for you, open an issue.
+
 ## New screen (Expo Router)
 
 In an Expo Router app, Swipe can generate a new route screen.
@@ -582,6 +608,9 @@ Keeping `expo-swipe` in `devDependencies` makes it harder to ship by accident.
 | `unknown Mobbin screen` when picking a result | The search is more than 10 minutes old or the server restarted. Search again |
 | `Mobbin did not answer in time` or `Could not reach Mobbin` | Mobbin took more than 30 seconds or could not be reached from the Mac. The saved login is kept; search again |
 | `Mobbin returned screens in an unexpected format` | Mobbin changed the shape of its search results. Update `expo-swipe`, or open an issue if you are on the latest version |
+| **Browse Open UI** shows an error and no results | The Mac could not reach `raw.githubusercontent.com` within 30 seconds and has no cached catalog. Check the connection and retry; Add component still works without a snippet. |
+| **Send** answers `unknown Open UI snippet` | The snippet is no longer in the refreshed catalog. Search again and pick another. |
+| **Send** fails with a network error or timeout after you picked a snippet | The Mac could not download the Open UI catalog and has no cached copy. A guide or image that does not arrive never fails **Send**; the versions are made without it. Check the connection to `raw.githubusercontent.com` and retry. |
 
 ## Updating Swipe
 

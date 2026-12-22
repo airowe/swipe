@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { insertDestination, isComponentName, streamInsert } from './insertClient';
+import { OpenUiSearch } from './OpenUiSearch';
+import { searchOpenUi, type OpenUiSearchEntry, type OpenUiSearchInput } from './openUiClient';
+import {
+  DEFAULT_COMPONENT_NAME,
+  initialInsertForm,
+  insertFormReducer,
+  openUiChipLabel,
+  openUiPayload,
+} from './openUiPanel';
 import { errorMessage } from './panelText';
 import {
   currentVersion,
@@ -24,7 +33,6 @@ type InsertPanelProps = {
   onVersionsShowingChange?: (showing: boolean) => void;
 };
 
-const DEFAULT_NAME = 'NewComponent';
 const ROW_HEIGHT = 44;
 
 export function InsertPanel({
@@ -36,8 +44,9 @@ export function InsertPanel({
   onKeptChange,
   onVersionsShowingChange,
 }: InsertPanelProps) {
-  const [componentName, setComponentName] = useState(DEFAULT_NAME);
-  const [description, setDescription] = useState('');
+  const [form, dispatchForm] = useReducer(insertFormReducer, initialInsertForm);
+  const { componentName, description, selection } = form;
+  const [browsingOpenUi, setBrowsingOpenUi] = useState(false);
   const [fileOverride, setFileOverride] = useState('');
   const [renderError, setRenderError] = useState<string | null>(null);
   const [preview, dispatch] = useReducer(previewReducer, initialState);
@@ -112,6 +121,7 @@ export function InsertPanel({
         allowedImports: target.imports.map((entry) => entry.source),
         complaint,
         componentName: name,
+        ...openUiPayload(selection),
         ...(override ? { componentFile: override } : {}),
       })) {
         if (runIdRef.current !== runId) return;
@@ -139,7 +149,24 @@ export function InsertPanel({
       if (runIdRef.current !== runId) return;
       commit({ type: 'streamError', error: errorMessage(error, serverUrl) });
     }
-  }, [applyVersion, canSend, commit, complaint, fileOverride, metroOrigin, name, prepareVersion, serverUrl]);
+  }, [applyVersion, canSend, commit, complaint, fileOverride, metroOrigin, name, prepareVersion, selection, serverUrl]);
+
+  const searchOpenUiEntries = useCallback(
+    async (input: OpenUiSearchInput): Promise<OpenUiSearchEntry[]> => {
+      try {
+        const token = await fetchSwipeToken(metroOrigin);
+        return await searchOpenUi(serverUrl, input, fetch, token ?? undefined);
+      } catch (error) {
+        throw new Error(errorMessage(error, serverUrl));
+      }
+    },
+    [metroOrigin, serverUrl],
+  );
+
+  const chooseOpenUiEntry = useCallback((entry: OpenUiSearchEntry) => {
+    dispatchForm({ type: 'chooseOpenUi', entry });
+    setBrowsingOpenUi(false);
+  }, []);
 
   const move = useCallback(
     (delta: number) => {
@@ -180,7 +207,7 @@ export function InsertPanel({
   const readyCount = preview.versions.length;
   const previewing = streaming || readyCount > 0;
   const destination =
-    chosen?.added?.relativeFile ?? insertDestination(nameValid ? name : DEFAULT_NAME, meta.relativeFile, fileOverride);
+    chosen?.added?.relativeFile ?? insertDestination(nameValid ? name : DEFAULT_COMPONENT_NAME, meta.relativeFile, fileOverride);
   const error =
     preview.error ??
     renderError ??
@@ -232,7 +259,7 @@ export function InsertPanel({
             testID="insert-name"
             style={styles.input}
             value={componentName}
-            onChangeText={setComponentName}
+            onChangeText={(value) => dispatchForm({ type: 'editName', value })}
             placeholder="Component name, like PromoBanner"
             placeholderTextColor="#9CA3AF"
             autoCapitalize="none"
@@ -242,17 +269,43 @@ export function InsertPanel({
             testID="insert-description"
             style={styles.input}
             value={description}
-            onChangeText={setDescription}
+            onChangeText={(value) => dispatchForm({ type: 'editDescription', value })}
             placeholder="Describe the new component…"
             placeholderTextColor="#9CA3AF"
             multiline
           />
+          {selection ? (
+            <View style={styles.chip} testID="insert-openui-chip">
+              <Text style={styles.chipText} numberOfLines={1}>
+                {openUiChipLabel(selection)}
+              </Text>
+              <Pressable
+                testID="insert-openui-remove"
+                accessibilityRole="button"
+                accessibilityLabel="Remove Open UI reference"
+                hitSlop={8}
+                onPress={() => dispatchForm({ type: 'clearOpenUi' })}
+              >
+                <Text style={styles.chipRemove}>×</Text>
+              </Pressable>
+            </View>
+          ) : null}
+          <Pressable
+            testID="insert-openui-toggle"
+            accessibilityRole="button"
+            accessibilityLabel={browsingOpenUi ? 'Hide Open UI' : 'Browse Open UI'}
+            style={[styles.button, styles.secondary]}
+            onPress={() => setBrowsingOpenUi((open) => !open)}
+          >
+            <Text style={styles.buttonText}>{browsingOpenUi ? 'Hide Open UI' : 'Browse Open UI'}</Text>
+          </Pressable>
+          {browsingOpenUi ? <OpenUiSearch onSearch={searchOpenUiEntries} onChoose={chooseOpenUiEntry} /> : null}
           <TextInput
             testID="insert-file"
             style={styles.input}
             value={fileOverride}
             onChangeText={setFileOverride}
-            placeholder={`File (optional): ${insertDestination(nameValid ? name : DEFAULT_NAME, meta.relativeFile)}`}
+            placeholder={`File (optional): ${insertDestination(nameValid ? name : DEFAULT_COMPONENT_NAME, meta.relativeFile)}`}
             placeholderTextColor="#9CA3AF"
             autoCapitalize="none"
             autoCorrect={false}
@@ -431,6 +484,26 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     textAlign: 'center',
+  },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: 18,
+    backgroundColor: '#1F2937',
+  },
+  chipText: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  chipRemove: {
+    color: '#D1D5DB',
+    fontSize: 18,
+    fontWeight: '700',
   },
   keptTitle: {
     color: '#A7F3D0',
