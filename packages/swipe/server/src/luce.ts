@@ -13,7 +13,8 @@ const LUCE_BASE = 'https://luceui.dev/';
 export const LUCE_CATALOG_URL = `${LUCE_BASE}llms.txt`;
 const LUCE_MOTION_URL = `${LUCE_BASE}motion.md`;
 
-const TEXT_CONTENT_TYPE = 'text/plain';
+// llms.txt is served as text/plain; motion.md and the prompts as text/markdown.
+const TEXT_CONTENT_TYPES = ['text/plain', 'text/markdown'] as const;
 const DEFAULT_LIMIT = 12;
 const MAX_LIMIT = 24;
 const DEFAULT_CATALOG_TTL_MS = 24 * 60 * 60_000;
@@ -204,7 +205,7 @@ function fetchText(
     parent,
     makeError: luceError,
     messages: LUCE_MESSAGES,
-    contentType: TEXT_CONTENT_TYPE,
+    contentTypes: TEXT_CONTENT_TYPES,
   });
 }
 

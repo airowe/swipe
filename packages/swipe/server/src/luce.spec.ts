@@ -33,6 +33,7 @@ const SLOW_TIMEOUT_MS = 5_000;
 const WITHIN_MS = 1_000;
 const TEXT_PLAIN = 'text/plain; charset=utf-8';
 const TEXT_HTML = 'text/html; charset=utf-8';
+const TEXT_MARKDOWN = 'text/markdown; charset=utf-8';
 
 const CATALOG_FORMAT = 'Luce returned a catalog in an unexpected format';
 const NO_COMPONENTS = 'Luce returned a catalog with no readable components';
@@ -697,6 +698,32 @@ describe('createLuceService reference', () => {
       const reference = await service.reference('stream-text');
       expect(reference).toStrictEqual(STREAM_RECORD);
       expect(JSON.stringify(reference)).not.toContain('<html');
+    });
+  });
+
+  // The live site sends llms.txt as text/plain and every other .md file as text/markdown.
+  describe('the live content types', () => {
+    const markdown = (body: string) => textResponse(body, { headers: { 'content-type': TEXT_MARKDOWN } });
+    const liveRoutes = (overrides: Record<string, Route> = {}) =>
+      assetRoutes({ [PROMPT_URL]: markdown(PROMPT), [MOTION_URL]: markdown(MOTION), ...overrides });
+
+    it('accepts a text/plain catalog with text/markdown assets and caches both assets', async () => {
+      const { service, cacheDir } = setup(liveRoutes());
+      expect(await service.reference('stream-text')).toStrictEqual(FULL_REFERENCE);
+      expect(cachedText(cacheDir, PROMPT_PATH)).toBe(PROMPT);
+      expect(cachedText(cacheDir, MOTION_PATH)).toBe(MOTION);
+    });
+
+    it.each<[string, string]>([
+      ['the prompt', PROMPT_URL],
+      ['motion.md', MOTION_URL],
+    ])('omits %s when it comes back as text/html', async (_label, url) => {
+      const { service } = setup(liveRoutes({ [url]: htmlPage }));
+      const reference = await service.reference('stream-text');
+      expect(JSON.stringify(reference)).not.toContain('<html');
+      expect(reference).toStrictEqual(
+        url === PROMPT_URL ? { ...STREAM_RECORD, motion: MOTION } : { ...STREAM_RECORD, prompt: PROMPT },
+      );
     });
   });
 
