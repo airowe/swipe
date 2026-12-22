@@ -43,67 +43,211 @@ const PNG_SIGNATURE_ONLY = PNG_BYTES.slice(0, 8);
 const PNG_PREVIEW = { base64: Buffer.from(PNG_BYTES).toString('base64'), mimeType: 'image/png' };
 const JPEG_PREVIEW = { base64: Buffer.from(JPEG_BYTES).toString('base64'), mimeType: 'image/jpeg' };
 
-// Records keep the live catalog's shape; descriptions and Code are our own placeholders.
-const THINGS_DIR = 'by-app/Things 3/snippets/119-drag-plus-into-list-create-row';
+// Metadata (ids, titles, apps, categories, tags, media, Built With, Requires, Slug) is copied
+// from the live catalog. Short Description, Long Description and Code are our own placeholders.
+const GUMLET = 'https://video.gumlet.io/66b49d08225b7b88f78b7b44/';
+const THINGS_DIR = 'by-app/Things 3/snippets/119-drag-plus-into-list-create-row-interaction';
 const SNIPPET_119 = {
   id: '119',
   title: 'Drag Plus Into List Create Row',
   app: 'Things 3',
-  Category: 'Lists',
-  Interaction: ['Drag', 'Create'],
+  Category: 'Productivity',
+  Interaction: ['Drag', 'Grow', 'Shrink', 'Morph', 'Typing', 'Input', 'Tap', 'Button', 'Card', 'New', 'Spring Physics', 'Text', 'Slide', 'Reveal'],
   fields: {
     'Short Description': 'Placeholder: a plus button dragged into a list to add a row.',
     'Long Description': 'Placeholder long description.',
     Code: '// Placeholder Swift written for Swipe tests\nstruct DemoRow: View {}\n',
-    'Built With': 'SwiftUI',
-    Requires: 'iOS 17',
-    Slug: 'drag-plus-into-list-create-row',
+    'Built With': 'TimelineView, DragGesture, springs',
+    Requires: 'iOS 17+',
+    Slug: 'drag-plus-into-list-create-row-interaction',
   },
   media: [
-    { file: `${THINGS_DIR}/demo.mp4`, bytes: 900_000 },
-    { file: `${THINGS_DIR}/image-2.png`, bytes: 400_000, quality: { width: 1179 } },
-    { file: `${THINGS_DIR}/image-1.png`, bytes: 20_000, quality: 'thumb' },
+    {
+      url: `${GUMLET}6b1e2fa88ec7ec0faf83c511/thumbnail-1-0.png?time=2&width=160`,
+      file: `${THINGS_DIR}/image-0.png`,
+      bytes: 1058,
+      sha256: '890e6b7da98feb5b6087cb273095bfcfa86de1f5e60bd1bf88eab158607560b7',
+      quality: 'JPEG 160x179',
+    },
+    {
+      url: `${GUMLET}6b1e2fa88ec7ec0faf83c511/thumbnail-1-0.png?width=800`,
+      file: `${THINGS_DIR}/image-1.png`,
+      bytes: 17048,
+      sha256: '6ae596635777ad6d0cbd06d1185048b3d4a6ae25a3686fa6b3aee71536bc62e8',
+      quality: 'PNG 800x896',
+    },
+    {
+      url: `${GUMLET}6b1e2fa88ec7ec0faf83c511/main.mp4`,
+      file: `${THINGS_DIR}/video.mp4`,
+      bytes: 95082,
+      sha256: '89f8604baceee2dafb65a0058f36794126dd8fe0b2015d0dae220e50c106704f',
+      quality: { codec_name: 'h264', width: 1180, height: 1322, avg_frame_rate: '25/1', duration: '8.160000', bit_rate: '90615', nb_read_packets: '204' },
+    },
   ],
-  views: 42,
+  section: 'snippets',
+  app_id: 'ouF8Vacho',
+  app_inferred: false,
+  cms_id: 'NIfCEhmlX',
+  code_file: `${THINGS_DIR}/source.swift`,
+  source_path: '/snippets/drag-plus-into-list-create-row-interaction',
+  motion_tags: [],
+  Impacts: null,
+  Psychology: null,
 };
+const ALMA_DIR = 'by-app/Alma/snippets/056-score-ring-fill-count-animation';
 const SNIPPET_056 = {
   id: '056',
-  title: 'Swipe To Archive Card',
-  app: 'Mail',
-  Category: 'Gestures',
-  Interaction: ['Swipe', 'Archive'],
-  fields: { 'Short Description': 'Placeholder: a card swiped away to archive it.', Code: '// Placeholder 056\n' },
+  title: 'Score Ring Fill Count Animation',
+  app: 'Alma',
+  Category: 'Health & Fitness',
+  Interaction: ['Progress', 'Card', 'Onboarding', 'Fade', 'Slide', 'Sequence', 'Stats', 'Stagger', 'Draw'],
+  fields: {
+    'Short Description': 'Placeholder: a ring that fills while a score counts up.',
+    Code: '// Placeholder Swift for 056\n',
+    'Built With': 'TimelineView',
+    Requires: 'iOS 17+',
+    Slug: 'score-ring-fill-count-animation',
+  },
   media: [
-    { file: 'by-app/Mail/snippets/056-swipe/image-1.png', bytes: 30_000 },
-    { file: 'by-app/Mail/snippets/056-swipe/image-2.png' },
+    {
+      url: `${GUMLET}6b12ce1ef7d67ad455031a87/thumbnail-1-0.png?width=160`,
+      file: `${ALMA_DIR}/image-0.png`,
+      bytes: 5878,
+      sha256: 'ea2a47013963c002490c043ea33845aca8df79a5b718c023d71a0b17f63f9594',
+      quality: 'PNG 160x161',
+      original_url: `${GUMLET}6b12ce1ef7d67ad455031a87/thumbnail-1-0.png?time=2&width=160`,
+      note: 'Source returned empty AVIF data at two seconds. Used the default timestamp.',
+    },
+    {
+      url: `${GUMLET}6b12ce1ef7d67ad455031a87/thumbnail-1-0.png?width=800`,
+      file: `${ALMA_DIR}/image-1.png`,
+      bytes: 18488,
+      sha256: 'c2a4c13bdd31c657c5fab762c9debaffa2fb55d1bf1ccacd9ddca1b12471a5a0',
+      quality: 'PNG 472x476',
+    },
+    {
+      url: `${GUMLET}6b12ce1ef7d67ad455031a87/main.mp4`,
+      file: `${ALMA_DIR}/video.mp4`,
+      bytes: 18028,
+      sha256: '1aadcc1a55475e752dc278fdb4d70c8038f4216f0dfcee56e2f06dde93a1f086',
+      quality: { codec_name: 'h264', width: 472, height: 476, avg_frame_rate: '60/1', duration: '1.850000', bit_rate: '70257', nb_read_packets: '111' },
+    },
   ],
 };
+const APPLE_DIR = 'by-app/Apple/snippets/109-widget-size-carousel-swipe-interaction';
 const SNIPPET_109 = {
   id: '109',
-  title: 'Bouncy Tab Bar',
-  app: 'Arc Search',
+  title: 'Widget Size Carousel Swipe Interaction',
+  app: 'Apple',
   Category: null,
-  Interaction: ['Tap'],
-  fields: { 'Short Description': 'Placeholder: a tab bar that bounces on tap.', Code: '// Placeholder 109\n' },
-  media: [{ file: 'by-app/Arc Search/snippets/109-tab/image-1.JPG' }],
+  Interaction: ['Widget', 'Apple', 'Bottom Sheet', 'Swipe', 'Card', 'Slide', 'Carousel', 'Spring Physics', 'Graph'],
+  fields: {
+    'Short Description': 'Placeholder: a carousel of widget sizes moved by swiping.',
+    Code: '// Placeholder Swift for 109\n',
+    'Built With': 'DragGesture, springs',
+    Requires: 'iOS 17+',
+    Slug: 'widget-size-carousel-swipe-interaction',
+  },
+  media: [
+    {
+      url: `${GUMLET}6b1cdd443b70eba9568e7404/thumbnail-1-0.png?time=2&width=160`,
+      file: `${APPLE_DIR}/image-0.png`,
+      bytes: 3937,
+      sha256: 'a9ec0d524d093475d34043573f1e052abe7a3fe149091cd9c7dc1446bdf411e0',
+      quality: 'JPEG 160x126',
+    },
+    {
+      url: `${GUMLET}6b1cdd443b70eba9568e7404/thumbnail-1-0.png?width=800`,
+      file: `${APPLE_DIR}/image-1.png`,
+      bytes: 55736,
+      sha256: '6332526e04ad68c13d4ee8b37ba3c544d3a103f2a909b02af45dbe054400c3bd',
+      quality: 'PNG 800x631',
+    },
+    {
+      url: `${GUMLET}6b1cdd443b70eba9568e7404/main.mp4`,
+      file: `${APPLE_DIR}/video.mp4`,
+      bytes: 293647,
+      sha256: '6a526632a6c46fb1cc1779e47d052030f4d2ee8ef10db0f3ecf6b221e6cc88f9',
+      quality: { codec_name: 'h264', width: 1180, height: 930, avg_frame_rate: '25/1', duration: '8.760000', bit_rate: '265621', nb_read_packets: '219' },
+    },
+  ],
 };
+const APPLE_TV_DIR = 'by-app/Apple TV/snippets/025-plus-to-tick-button-animation';
 const SNIPPET_025 = {
   id: '025',
-  title: 'Pull Down Search',
-  app: 'Things 3',
-  Category: 'Navigation',
-  Interaction: ['Pull', 'Search'],
-  fields: { 'Short Description': 'Placeholder: pull the list down to reveal search.', Code: '// Placeholder 025\n' },
-  media: [{ file: 'by-app/Things 3/snippets/025-pull/image-1.png', bytes: 10_000 }],
+  title: 'Plus to Tick Button Animation',
+  app: 'Apple TV',
+  Category: 'Entertainment',
+  Interaction: ['Apple', 'Tap', 'Button', 'Icon', 'Morph', 'Spring Physics', 'Success State', 'Quick Actions', 'Checkmark'],
+  fields: {
+    'Short Description': 'Placeholder: a plus icon that morphs into a tick.',
+    Code: '// Placeholder Swift for 025\n',
+    'Built With': 'custom Shape, haptics',
+    Requires: 'iOS 17+',
+    Slug: 'plus-to-tick-button-animation',
+  },
+  media: [
+    {
+      url: `${GUMLET}6ad642e0e3f3cd8d1a457b94/thumbnail-1-0.png?time=2&width=160`,
+      file: `${APPLE_TV_DIR}/image-0.png`,
+      bytes: 1174,
+      sha256: 'a7a1ace0dc90b0cb51412599e713179548921999db0576c67c103ca4fb48c665',
+      quality: 'JPEG 160x30',
+    },
+    {
+      url: `${GUMLET}6ad642e0e3f3cd8d1a457b94/thumbnail-1-0.png?width=800`,
+      file: `${APPLE_TV_DIR}/image-1.png`,
+      bytes: 12033,
+      sha256: '6f4c38625a4154f0e5e281816bfebc2172a55dc643b3303108d375a9cae1bf7d',
+      quality: 'PNG 800x151',
+    },
+    {
+      url: `${GUMLET}6ad642e0e3f3cd8d1a457b94/main.mp4`,
+      file: `${APPLE_TV_DIR}/video.mp4`,
+      bytes: 19615,
+      sha256: '0b436b175c633964186f3705242e9185bf5d0dd1ca24c72a1df93a870d13423a',
+      quality: { codec_name: 'h264', width: 1102, height: 208, avg_frame_rate: '60/1', duration: '3.483333', bit_rate: '38967', nb_read_packets: '209' },
+    },
+  ],
 };
+const DUOLINGO_DIR = 'by-app/Duolingo/snippets/027-tactile-button-interaction';
+// Our Code for 027 is deliberately empty, to cover a snippet without Swift source.
 const SNIPPET_027 = {
   id: '027',
-  title: 'Haptic Toggle',
-  app: 'Settings',
-  Category: 'Controls',
-  Interaction: ['Toggle'],
-  fields: { 'Short Description': 'Placeholder: a toggle with haptic feedback.', Code: '' },
-  media: [{ file: 'by-app/Settings/snippets/027-toggle/demo.mp4', bytes: 5_000 }],
+  title: 'Tactile Button Interaction',
+  app: 'Duolingo',
+  Category: 'Education',
+  Interaction: ['Button', 'Mascot', 'Illustration', 'Tap', 'Get Started', 'Bottom Sheet', 'Spring Physics', 'Skeuomorphic', 'Gamification'],
+  fields: {
+    'Short Description': 'Placeholder: a chunky button that presses down when tapped.',
+    Code: '',
+    'Built With': 'haptics',
+    Requires: 'iOS 17+',
+    Slug: 'tactile-button-interaction',
+  },
+  media: [
+    {
+      url: `${GUMLET}6ad642e0aa4040a9352b9a38/thumbnail-1-0.png?time=2&width=160`,
+      file: `${DUOLINGO_DIR}/image-0.png`,
+      bytes: 1684,
+      sha256: '0c43cce73be67478681836592a42604ec175f610cb2ec5b3d0e7e138336a3aea',
+      quality: 'JPEG 160x65',
+    },
+    {
+      url: `${GUMLET}6ad642e0aa4040a9352b9a38/thumbnail-1-0.png?width=800`,
+      file: `${DUOLINGO_DIR}/image-1.png`,
+      bytes: 12114,
+      sha256: '95c070fa58f96aaa2c740a420b91b110dd2f2d4fdadcb3ad05ff7937b2e7ea2d',
+      quality: 'PNG 800x324',
+    },
+    {
+      url: `${GUMLET}6ad642e0aa4040a9352b9a38/main.mp4`,
+      file: `${DUOLINGO_DIR}/video.mp4`,
+      bytes: 30310,
+      sha256: '3ef0809e170706249210aefad3298f6bffbe43280cbad5b4495b3eccc98e1574',
+      quality: { codec_name: 'h264', width: 1180, height: 478, avg_frame_rate: '60/1', duration: '3.566667', bit_rate: '62106', nb_read_packets: '214' },
+    },
+  ],
 };
 const MALFORMED_ID = { id: '12a', title: 'Malformed Id', app: 'Nowhere', Category: 'Lists', Interaction: [] };
 const BLANK_TITLE = { id: '030', title: '   ', app: 'Nowhere', Category: 'Lists', Interaction: [] };
@@ -111,10 +255,25 @@ const CATALOG = [SNIPPET_119, SNIPPET_056, SNIPPET_109, SNIPPET_025, SNIPPET_027
 const CATALOG_JSON = JSON.stringify(CATALOG);
 const CATALOG_IDS = ['025', '027', '056', '109', '119'];
 
-const THUMB_119_URL = `${RAW_BASE}library/by-app/Things%203/snippets/119-drag-plus-into-list-create-row/image-1.png`;
-const PREVIEW_056_URL = `${RAW_BASE}library/by-app/Mail/snippets/056-swipe/image-1.png`;
-const PREVIEW_109_URL = `${RAW_BASE}library/by-app/Arc%20Search/snippets/109-tab/image-1.JPG`;
-const PREVIEW_025_URL = `${RAW_BASE}library/by-app/Things%203/snippets/025-pull/image-1.png`;
+// Variants of real records, for shapes the live data does not happen to contain.
+const SNIPPET_027_VIDEO_ONLY = { ...SNIPPET_027, media: SNIPPET_027.media.filter((entry) => entry.file.endsWith('.mp4')) };
+const SNIPPET_119_POSTER_FIRST = { ...SNIPPET_119, media: [...SNIPPET_119.media].reverse() };
+const { bytes: _unknownSize, ...ALMA_THUMB_UNSIZED } = SNIPPET_056.media[0]!;
+const SNIPPET_056_PARTLY_SIZED = { ...SNIPPET_056, media: [SNIPPET_056.media[1]!, ALMA_THUMB_UNSIZED] };
+const SNIPPET_109_ONE_UPPERCASE_IMAGE = {
+  ...SNIPPET_109,
+  media: [{ ...SNIPPET_109.media[0]!, file: `${APPLE_DIR}/image-0.PNG` }],
+};
+
+function catalogWith(variant: { id: string }): string {
+  return JSON.stringify(CATALOG.map((entry) => (entry.id === variant.id ? variant : entry)));
+}
+
+const THUMB_119_URL = `${RAW_BASE}library/by-app/Things%203/snippets/119-drag-plus-into-list-create-row-interaction/image-0.png`;
+const PREVIEW_056_URL = `${RAW_BASE}library/${ALMA_DIR}/image-0.png`;
+const PREVIEW_109_URL = `${RAW_BASE}library/${APPLE_DIR}/image-0.png`;
+const PREVIEW_025_URL = `${RAW_BASE}library/by-app/Apple%20TV/snippets/025-plus-to-tick-button-animation/image-0.png`;
+const PREVIEW_027_URL = `${RAW_BASE}library/${DUOLINGO_DIR}/image-0.png`;
 
 type Route = (() => Response | Promise<Response>) | Error;
 type Call = { url: string; init?: RequestInit };
@@ -127,9 +286,10 @@ function defaultRoutes(): Record<string, Route> {
   return {
     [OPEN_UI_CATALOG_URL]: bytesResponse(CATALOG_JSON),
     [THUMB_119_URL]: bytesResponse(JPEG_BYTES, { headers: { 'content-type': 'image/png' } }),
-    [PREVIEW_056_URL]: bytesResponse(PNG_BYTES),
+    [PREVIEW_056_URL]: bytesResponse(PNG_BYTES, { headers: { 'content-type': 'application/octet-stream' } }),
     [PREVIEW_109_URL]: bytesResponse(JPEG_BYTES),
-    [PREVIEW_025_URL]: bytesResponse(PNG_BYTES, { headers: { 'content-type': 'application/octet-stream' } }),
+    [PREVIEW_025_URL]: bytesResponse(JPEG_BYTES),
+    [PREVIEW_027_URL]: bytesResponse(JPEG_BYTES),
   };
 }
 
@@ -255,14 +415,20 @@ describe('parseOpenUiCatalog', () => {
         id: '119',
         title: 'Drag Plus Into List Create Row',
         app: 'Things 3',
-        category: 'Lists',
-        tags: ['Drag', 'Create'],
+        category: 'Productivity',
+        tags: SNIPPET_119.Interaction,
         description: SNIPPET_119.fields['Short Description'],
         swift: SNIPPET_119.fields.Code,
-        previewFile: `${THINGS_DIR}/image-1.png`,
-        posterFile: `${THINGS_DIR}/image-2.png`,
+        previewFile: `${THINGS_DIR}/image-0.png`,
+        posterFile: `${THINGS_DIR}/image-1.png`,
       },
     ]);
+  });
+
+  it('ranks images by size rather than list order when every size is known', () => {
+    const [parsed] = parseOpenUiCatalog([SNIPPET_119_POSTER_FIRST]);
+    expect(parsed!.previewFile).toBe(`${THINGS_DIR}/image-0.png`);
+    expect(parsed!.posterFile).toBe(`${THINGS_DIR}/image-1.png`);
   });
 
   it('keeps a null category', () => {
@@ -270,13 +436,13 @@ describe('parseOpenUiCatalog', () => {
   });
 
   it('keeps an empty Code and a record without images', () => {
-    expect(parseOpenUiCatalog([SNIPPET_027])).toStrictEqual([
+    expect(parseOpenUiCatalog([SNIPPET_027_VIDEO_ONLY])).toStrictEqual([
       {
         id: '027',
-        title: 'Haptic Toggle',
-        app: 'Settings',
-        category: 'Controls',
-        tags: ['Toggle'],
+        title: 'Tactile Button Interaction',
+        app: 'Duolingo',
+        category: 'Education',
+        tags: SNIPPET_027.Interaction,
         description: SNIPPET_027.fields['Short Description'],
         swift: '',
       },
@@ -284,15 +450,15 @@ describe('parseOpenUiCatalog', () => {
   });
 
   it('picks images in list order when some sizes are missing', () => {
-    const [parsed] = parseOpenUiCatalog([SNIPPET_056]);
-    expect(parsed!.previewFile).toBe('by-app/Mail/snippets/056-swipe/image-1.png');
-    expect(parsed!.posterFile).toBe('by-app/Mail/snippets/056-swipe/image-2.png');
+    const [parsed] = parseOpenUiCatalog([SNIPPET_056_PARTLY_SIZED]);
+    expect(parsed!.previewFile).toBe(`${ALMA_DIR}/image-1.png`);
+    expect(parsed!.posterFile).toBe(`${ALMA_DIR}/image-0.png`);
   });
 
   it('uses one image as both preview and poster, matching the extension case-insensitively', () => {
-    const [parsed] = parseOpenUiCatalog([SNIPPET_109]);
-    expect(parsed!.previewFile).toBe('by-app/Arc Search/snippets/109-tab/image-1.JPG');
-    expect(parsed!.posterFile).toBe('by-app/Arc Search/snippets/109-tab/image-1.JPG');
+    const [parsed] = parseOpenUiCatalog([SNIPPET_109_ONE_UPPERCASE_IMAGE]);
+    expect(parsed!.previewFile).toBe(`${APPLE_DIR}/image-0.PNG`);
+    expect(parsed!.posterFile).toBe(`${APPLE_DIR}/image-0.PNG`);
   });
 
   it.each([
@@ -452,24 +618,26 @@ describe('createOpenUiService search', () => {
       id: '119',
       title: 'Drag Plus Into List Create Row',
       app: 'Things 3',
-      category: 'Lists',
-      tags: ['Drag', 'Create'],
+      category: 'Productivity',
+      tags: SNIPPET_119.Interaction,
       description: SNIPPET_119.fields['Short Description'],
       preview: JPEG_PREVIEW,
     });
     expect(fake.count(OPEN_UI_CATALOG_URL)).toBe(1);
     expect(fake.count(THUMB_119_URL)).toBe(1);
-    expect(fake.urls().some((url) => url.includes('image-2.png'))).toBe(false);
+    expect(fake.urls().some((url) => url.endsWith('/image-1.png'))).toBe(false);
     expect(fake.calls.every((call) => call.init?.redirect === 'error')).toBe(true);
   });
 
   it('accepts a PNG preview and leaves entries without images unpreviewed', async () => {
-    const { service, fake } = setup();
+    const routes = defaultRoutes();
+    routes[OPEN_UI_CATALOG_URL] = bytesResponse(catalogWith(SNIPPET_027_VIDEO_ONLY));
+    const { service, fake } = setup(routes);
     const entries = await service.search({});
-    expect(entries.find((entry) => entry.id === '025')!.preview).toEqual(PNG_PREVIEW);
+    expect(entries.find((entry) => entry.id === '056')!.preview).toEqual(PNG_PREVIEW);
     expect(entries.find((entry) => entry.id === '109')!.preview).toEqual(JPEG_PREVIEW);
     expect('preview' in entries.find((entry) => entry.id === '027')!).toBe(false);
-    expect(fake.urls().some((url) => url.includes('027'))).toBe(false);
+    expect(fake.urls().some((url) => url.includes('/027-'))).toBe(false);
   });
 
   const oversized = new Uint8Array(MAX_PREVIEW_BYTES + 1);
@@ -489,7 +657,7 @@ describe('createOpenUiService search', () => {
     const entries = await service.search({});
     expect(entries.map((entry) => entry.id)).toEqual(CATALOG_IDS);
     expect('preview' in entries.find((entry) => entry.id === '119')!).toBe(false);
-    expect(entries.find((entry) => entry.id === '025')!.preview).toEqual(PNG_PREVIEW);
+    expect(entries.find((entry) => entry.id === '056')!.preview).toEqual(PNG_PREVIEW);
   });
 
   it('keeps the catalog in memory until the TTL passes', async () => {
@@ -631,7 +799,7 @@ describe('createOpenUiService search', () => {
     const next = createOpenUiService({ fetchFn: offline.fetchFn, now: clock().now, cacheDir });
     const entries = await next.search({});
     expect(entries.find((entry) => entry.id === '119')!.preview).toEqual(JPEG_PREVIEW);
-    expect(entries.find((entry) => entry.id === '025')!.preview).toEqual(PNG_PREVIEW);
+    expect(entries.find((entry) => entry.id === '056')!.preview).toEqual(PNG_PREVIEW);
     expect(offline.calls).toHaveLength(0);
   });
 });
@@ -653,8 +821,8 @@ describe('createOpenUiService reference', () => {
     const { service } = setup();
     expect(await service.reference('027')).toStrictEqual({
       id: '027',
-      title: 'Haptic Toggle',
-      app: 'Settings',
+      title: 'Tactile Button Interaction',
+      app: 'Duolingo',
       url: 'https://github.com/21ar/open-ui/blob/main/guides/snippets/027/DESIGN.md',
       description: SNIPPET_027.fields['Short Description'],
     });
