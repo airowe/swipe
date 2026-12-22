@@ -1001,11 +1001,46 @@ describe('createOpenUiService reference', () => {
   it('keeps settled assets and aborts the rest when the budget runs out during downloads', async () => {
     const routes = referenceRoutes();
     routes[GUIDE_119_URL] = stalled;
-    const { service, fake } = setup(routes, { resolveBudgetMs: BUDGET_MS });
+    const { service, fake } = setup(routes, { resolveBudgetMs: BUDGET_MS, assetTimeoutMs: BUDGET_MS * 3 });
     const started = Date.now();
     expect(await service.reference('119')).toStrictEqual({ ...REFERENCE_119, poster: JPEG_PREVIEW });
     expect(Date.now() - started).toBeLessThan(ONE_SECOND_MS);
     expect(signalOf(fake, GUIDE_119_URL)?.aborted).toBe(true);
+  });
+
+  it('answers from a stale catalog copy when the refresh stalls past the budget', async () => {
+    const cacheDir = tempDir();
+    writeDiskCatalog(cacheDir, CATALOG_JSON, START_MS - CATALOG_TTL_MS - MINUTE_MS);
+    const routes = referenceRoutes();
+    routes[OPEN_UI_CATALOG_URL] = stalled;
+    const refreshTimeoutMs = BUDGET_MS * 3;
+    const { service, fake } = setup(routes, {
+      cacheDir,
+      resolveBudgetMs: STALL_TIMEOUT_MS,
+      catalogTimeoutMs: refreshTimeoutMs,
+    });
+    const started = Date.now();
+    expect(await service.reference('119')).toStrictEqual(REFERENCE_119);
+    expect(Date.now() - started).toBeLessThan(ONE_SECOND_MS);
+    expect(signalOf(fake, OPEN_UI_CATALOG_URL)?.aborted).toBe(false);
+
+    expect(await service.reference('119')).toStrictEqual(REFERENCE_119);
+    expect(fake.count(OPEN_UI_CATALOG_URL)).toBe(1);
+
+    await Bun.sleep(refreshTimeoutMs + BUDGET_MS);
+    expect(await service.reference('119')).toStrictEqual({ ...REFERENCE_119, guide: GUIDE_119, poster: JPEG_PREVIEW });
+    expect(fake.count(OPEN_UI_CATALOG_URL)).toBe(1);
+  });
+
+  it('rejects with a timeout when a stale catalog copy does not hold the id', async () => {
+    const cacheDir = tempDir();
+    writeDiskCatalog(cacheDir, CATALOG_JSON, START_MS - CATALOG_TTL_MS - MINUTE_MS);
+    const routes = referenceRoutes();
+    routes[OPEN_UI_CATALOG_URL] = stalled;
+    const { service } = setup(routes, { cacheDir, resolveBudgetMs: STALL_TIMEOUT_MS, catalogTimeoutMs: BUDGET_MS * 3 });
+    const error = await rejection(service.reference('999'));
+    expect(error.code).toBe('timeout');
+    expect(error.message).toBe('Open UI did not answer in time');
   });
 
   it('rejects with a timeout when the budget runs out before the catalog is read', async () => {

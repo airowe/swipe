@@ -533,6 +533,12 @@ export function createOpenUiService(options: OpenUiServiceOptions = {}): OpenUiS
     return base;
   }
 
+  // While a refresh is still pending, the copy already held answers without assets.
+  function staleReference(id: string): OpenUiReference | undefined {
+    const record = catalog?.byId.get(id);
+    return record ? toReference(record) : undefined;
+  }
+
   return {
     async search(input) {
       const { records } = await loadCatalog();
@@ -540,7 +546,7 @@ export function createOpenUiService(options: OpenUiServiceOptions = {}): OpenUiS
       return Promise.all(matches.map(async (record) => toEntry(record, await loadPreview(record))));
     },
 
-    // Only a missing catalog, an unknown id or a budget spent before the record is found fail the call.
+    // Only a missing catalog, an unknown id or a budget spent with no catalog copy holding the id fail the call.
     async reference(id) {
       if (typeof id !== 'string' || !ID_PATTERN.test(id)) throw unknownSnippet();
       let partial: OpenUiReference | undefined;
@@ -552,7 +558,8 @@ export function createOpenUiService(options: OpenUiServiceOptions = {}): OpenUiS
         );
       } catch (error) {
         const timedOut = error instanceof OpenUiError && error.code === 'timeout';
-        if (timedOut && partial) return partial;
+        const fallback = timedOut ? (partial ?? staleReference(id)) : undefined;
+        if (fallback) return fallback;
         throw error;
       }
     },
