@@ -137,6 +137,16 @@ describe('startInsert', () => {
     expect(sent).toEqual({ ...request, reusables: { name: 'button' } });
   });
 
+  it('sends the Luce reference with the request', async () => {
+    let sent: unknown;
+    const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body));
+      return jsonResponse({ jobId: 'job-insert' });
+    }) as unknown as typeof fetch;
+    await startInsert(SERVER, { ...request, luce: { slug: 'stream-text' } }, fetchFn);
+    expect(sent).toEqual({ ...request, luce: { slug: 'stream-text' } });
+  });
+
   it('omits the token header when no token is given', async () => {
     let headers: unknown;
     const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
