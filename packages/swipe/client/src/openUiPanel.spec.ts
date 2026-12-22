@@ -1,23 +1,33 @@
 import { describe, expect, it } from 'bun:test';
+import { isComponentName } from './insertClient';
 import { MAX_COMPONENT_NAME_CHARS } from './openUiClient';
 import type { OpenUiSearchEntry } from './openUiClient';
 import {
   DEFAULT_COMPONENT_NAME,
   MAX_AUTO_DESCRIPTION_CHARS,
   MAX_OPENUI_RESULTS,
+  MAX_REUSABLES_RESULTS,
   MAX_TAGS_SHOWN,
+  REUSABLES_RESERVED_NAMES,
   initialInsertForm,
   insertFormReducer,
+  insertPayload,
   openUiChipLabel,
   openUiDescription,
   openUiMoreHint,
-  openUiPayload,
   openUiSearchInput,
   openUiTagsText,
+  reusablesChipLabel,
+  reusablesNameFromTitle,
+  reusablesSearchInput,
+  selectionChipLabel,
   shouldAutofillDescription,
   shouldAutofillName,
   type InsertFormState,
+  type OpenUiSelection,
+  type ReusablesSelection,
 } from './openUiPanel';
+import type { ReusablesSearchEntry } from './reusablesClient';
 
 const ENTRY: OpenUiSearchEntry = {
   id: '119',
@@ -40,6 +50,43 @@ const OTHER: OpenUiSearchEntry = {
 };
 const OTHER_NAME = 'SwipeToArchive';
 const OTHER_DESCRIPTION = 'Swipe To Archive: Swiping a message archives it.';
+
+const OPEN_UI_SELECTION: OpenUiSelection = { source: 'openUi', id: ENTRY.id, title: ENTRY.title, app: ENTRY.app };
+const OTHER_SELECTION: OpenUiSelection = { source: 'openUi', id: OTHER.id, title: OTHER.title, app: OTHER.app };
+
+const RNU_ENTRY: ReusablesSearchEntry = {
+  name: 'sign-in-form',
+  title: 'Sign In Form',
+  kind: 'block',
+  description: 'An email and password form.',
+  dependencies: [],
+  docsUrl: 'https://reactnativereusables.com/docs/blocks/sign-in-form',
+};
+const RNU_NAME = 'SignInForm';
+const RNU_DESCRIPTION = 'Sign In Form: An email and password form.';
+const RNU_SELECTION: ReusablesSelection = {
+  source: 'reusables',
+  name: RNU_ENTRY.name,
+  title: RNU_ENTRY.title,
+  kind: RNU_ENTRY.kind,
+};
+
+const RNU_OTHER: ReusablesSearchEntry = {
+  name: 'card',
+  title: 'Card',
+  kind: 'component',
+  description: 'A card container.',
+  dependencies: [],
+  docsUrl: '',
+};
+const RNU_OTHER_SELECTION: ReusablesSelection = {
+  source: 'reusables',
+  name: RNU_OTHER.name,
+  title: RNU_OTHER.title,
+  kind: RNU_OTHER.kind,
+};
+
+const NO_TAKEN_NAMES: readonly string[] = [];
 
 const TYPED_NAME = 'PromoBanner';
 const TYPED_DESCRIPTION = 'a small promo banner';
@@ -108,7 +155,7 @@ describe('openUiDescription', () => {
 
 describe('openUiChipLabel', () => {
   it('shows the title and app', () => {
-    expect(openUiChipLabel({ id: '119', title: ENTRY.title, app: ENTRY.app })).toBe(
+    expect(openUiChipLabel(OPEN_UI_SELECTION)).toBe(
       'Open UI: Drag Plus Into List Create Row — Things 3',
     );
   });
@@ -156,13 +203,126 @@ describe('openUiMoreHint', () => {
   }
 });
 
-describe('openUiPayload', () => {
-  it('sends only the id', () => {
-    expect(openUiPayload({ id: '119', title: ENTRY.title, app: ENTRY.app })).toEqual({ openUi: { id: '119' } });
+describe('insertPayload', () => {
+  it('sends only the Open UI id', () => {
+    expect(insertPayload(OPEN_UI_SELECTION)).toEqual({ openUi: { id: '119' } });
+  });
+
+  it('sends only the Reusables name', () => {
+    expect(insertPayload(RNU_SELECTION)).toEqual({ reusables: { name: 'sign-in-form' } });
   });
 
   it('is empty without a selection', () => {
-    expect(openUiPayload(null)).toEqual({});
+    expect(insertPayload(null)).toEqual({});
+  });
+});
+
+describe('reusablesChipLabel and selectionChipLabel', () => {
+  it('shows the Reusables title and kind', () => {
+    expect(reusablesChipLabel(RNU_SELECTION)).toBe('Reusables: Sign In Form — block');
+  });
+
+  it('dispatches on the selection source', () => {
+    expect(selectionChipLabel(RNU_SELECTION)).toBe('Reusables: Sign In Form — block');
+    expect(selectionChipLabel(OPEN_UI_SELECTION)).toBe('Open UI: Drag Plus Into List Create Row — Things 3');
+  });
+});
+
+describe('reusablesSearchInput', () => {
+  it('trims the query and pins the limit', () => {
+    expect(reusablesSearchInput('  button ', null)).toEqual({ query: 'button', limit: MAX_REUSABLES_RESULTS });
+  });
+
+  it.each(['', '   '])('omits a blank query %p', (query) => {
+    expect(reusablesSearchInput(query, null)).toEqual({ limit: MAX_REUSABLES_RESULTS });
+  });
+
+  it.each(['component', 'block'] as const)('includes the %s kind filter', (kind) => {
+    expect(reusablesSearchInput('form', kind)).toEqual({ query: 'form', kind, limit: MAX_REUSABLES_RESULTS });
+  });
+
+  it('pins the result cap to the server maximum', () => {
+    expect(MAX_REUSABLES_RESULTS).toBe(48);
+  });
+});
+
+describe('REUSABLES_RESERVED_NAMES', () => {
+  it('lists the React Native names a generated component must not shadow', () => {
+    expect([...REUSABLES_RESERVED_NAMES].sort()).toEqual(
+      [
+        'Text',
+        'View',
+        'Image',
+        'Switch',
+        'TextInput',
+        'Pressable',
+        'Modal',
+        'ScrollView',
+        'FlatList',
+        'SectionList',
+        'ActivityIndicator',
+        'TouchableOpacity',
+        'KeyboardAvoidingView',
+        'SafeAreaView',
+        'StatusBar',
+        'RefreshControl',
+      ].sort(),
+    );
+  });
+});
+
+describe('reusablesNameFromTitle', () => {
+  const longBase = `A${'a'.repeat(MAX_COMPONENT_NAME_CHARS - 1)}`;
+  const longExample = `${longBase.slice(0, MAX_COMPONENT_NAME_CHARS - 'Example'.length)}Example`;
+  const cases: Array<{ label: string; title: string; taken: string[]; expected: string }> = [
+    { label: 'a free name is kept', title: 'Button', taken: [], expected: 'Button' },
+    { label: 'an unrelated taken name is ignored', title: 'Button', taken: ['Card'], expected: 'Button' },
+    { label: 'a taken name gets Example', title: 'Button', taken: ['Button'], expected: 'ButtonExample' },
+    { label: 'a reserved name gets Example', title: 'Text', taken: [], expected: 'TextExample' },
+    { label: 'a reserved multi-word name gets Example', title: 'scroll view', taken: [], expected: 'ScrollViewExample' },
+    {
+      label: 'a taken Example name gets 2',
+      title: 'Button',
+      taken: ['Button', 'ButtonExample'],
+      expected: 'ButtonExample2',
+    },
+    {
+      label: 'a taken numbered name gets the next number',
+      title: 'Button',
+      taken: ['Button', 'ButtonExample', 'ButtonExample2'],
+      expected: 'ButtonExample3',
+    },
+    { label: 'a reserved name with Example taken gets 2', title: 'View', taken: ['ViewExample'], expected: 'ViewExample2' },
+    { label: 'a title at the cap is kept', title: longBase, taken: [], expected: longBase },
+    { label: 'a title at the cap is trimmed to fit Example', title: longBase, taken: [longBase], expected: longExample },
+    {
+      label: 'a trimmed Example name is numbered within the cap',
+      title: longBase,
+      taken: [longBase, longExample],
+      expected: `${longExample.slice(0, MAX_COMPONENT_NAME_CHARS - 1)}2`,
+    },
+    { label: 'a digit prefix is kept valid', title: '3D Card', taken: [], expected: 'Ui3DCard' },
+    { label: 'an untitled entry falls back', title: '', taken: ['OpenUiComponent'], expected: 'OpenUiComponentExample' },
+  ];
+  for (const { label, title, taken, expected } of cases) {
+    it(`${label}: ${JSON.stringify(title.slice(0, 12))} -> ${expected}`, () => {
+      expect(reusablesNameFromTitle(title, taken)).toBe(expected);
+    });
+  }
+
+  it.each([
+    ['Button', []],
+    ['Text', []],
+    ['Text', ['TextExample', 'TextExample2']],
+    ['3D Card', ['Ui3DCard']],
+    ['x'.repeat(100), ['X'.repeat(1), `X${'x'.repeat(MAX_COMPONENT_NAME_CHARS - 1)}`]],
+    ['', ['OpenUiComponent', 'OpenUiComponentExample', 'OpenUiComponentExample2']],
+  ] as Array<[string, string[]]>)('always yields a valid, free, unreserved name for %p', (title, taken) => {
+    const name = reusablesNameFromTitle(title, taken);
+    expect(isComponentName(name)).toBe(true);
+    expect(name.length).toBeLessThanOrEqual(MAX_COMPONENT_NAME_CHARS);
+    expect(taken).not.toContain(name);
+    expect(REUSABLES_RESERVED_NAMES.has(name)).toBe(false);
   });
 });
 
@@ -183,7 +343,7 @@ describe('insertFormReducer', () => {
       description: ENTRY_DESCRIPTION,
       autoName: ENTRY_NAME,
       autoDescription: ENTRY_DESCRIPTION,
-      selection: { id: ENTRY.id, title: ENTRY.title, app: ENTRY.app },
+      selection: OPEN_UI_SELECTION,
     });
   });
 
@@ -198,7 +358,7 @@ describe('insertFormReducer', () => {
       description: TYPED_DESCRIPTION,
       autoName: null,
       autoDescription: null,
-      selection: { id: ENTRY.id, title: ENTRY.title, app: ENTRY.app },
+      selection: OPEN_UI_SELECTION,
     });
   });
 
@@ -234,7 +394,7 @@ describe('insertFormReducer', () => {
       description: OTHER_DESCRIPTION,
       autoName: OTHER_NAME,
       autoDescription: OTHER_DESCRIPTION,
-      selection: { id: OTHER.id, title: OTHER.title, app: OTHER.app },
+      selection: OTHER_SELECTION,
     });
   });
 
@@ -250,7 +410,7 @@ describe('insertFormReducer', () => {
     expect(state.description).toBe(TYPED_DESCRIPTION);
     expect(state.autoName).toBeNull();
     expect(state.autoDescription).toBeNull();
-    expect(state.selection?.id).toBe(OTHER.id);
+    expect(state.selection).toEqual(OTHER_SELECTION);
   });
 
   it('keeps only the edited field after an auto-fill when another entry is picked', () => {
@@ -272,7 +432,7 @@ describe('insertFormReducer', () => {
   });
 
   it('clears the selection and resets untouched auto-filled fields', () => {
-    const state = apply(initialInsertForm, { type: 'chooseOpenUi', entry: ENTRY }, { type: 'clearOpenUi' });
+    const state = apply(initialInsertForm, { type: 'chooseOpenUi', entry: ENTRY }, { type: 'clearSelection' });
     expect(state).toEqual(initialInsertForm);
   });
 
@@ -281,7 +441,7 @@ describe('insertFormReducer', () => {
       initialInsertForm,
       { type: 'editName', value: TYPED_NAME },
       { type: 'chooseOpenUi', entry: ENTRY },
-      { type: 'clearOpenUi' },
+      { type: 'clearSelection' },
     );
     expect(state).toEqual({
       componentName: TYPED_NAME,
@@ -297,7 +457,7 @@ describe('insertFormReducer', () => {
       initialInsertForm,
       { type: 'chooseOpenUi', entry: ENTRY },
       { type: 'editDescription', value: TYPED_DESCRIPTION },
-      { type: 'clearOpenUi' },
+      { type: 'clearSelection' },
     );
     expect(state.componentName).toBe(DEFAULT_COMPONENT_NAME);
     expect(state.description).toBe(TYPED_DESCRIPTION);
@@ -313,6 +473,159 @@ describe('insertFormReducer', () => {
     expect(insertFormReducer(filled, { type: 'editDescription', value: TYPED_DESCRIPTION })).toEqual({
       ...filled,
       description: TYPED_DESCRIPTION,
+    });
+  });
+
+  it('fills an untouched form from a Reusables entry', () => {
+    expect(
+      apply(initialInsertForm, { type: 'chooseReusables', entry: RNU_ENTRY, takenNames: NO_TAKEN_NAMES }),
+    ).toEqual({
+      componentName: RNU_NAME,
+      description: RNU_DESCRIPTION,
+      autoName: RNU_NAME,
+      autoDescription: RNU_DESCRIPTION,
+      selection: RNU_SELECTION,
+    });
+  });
+
+  it('names a Reusables pick away from taken and reserved names', () => {
+    const taken = apply(initialInsertForm, {
+      type: 'chooseReusables',
+      entry: RNU_ENTRY,
+      takenNames: [RNU_NAME],
+    });
+    expect(taken.componentName).toBe('SignInFormExample');
+    expect(taken.autoName).toBe('SignInFormExample');
+    const reserved = apply(initialInsertForm, {
+      type: 'chooseReusables',
+      entry: { ...RNU_OTHER, title: 'Text' },
+      takenNames: NO_TAKEN_NAMES,
+    });
+    expect(reserved.componentName).toBe('TextExample');
+  });
+
+  it('never overwrites a typed name and description with a Reusables entry', () => {
+    const typed = apply(
+      initialInsertForm,
+      { type: 'editName', value: TYPED_NAME },
+      { type: 'editDescription', value: TYPED_DESCRIPTION },
+    );
+    expect(apply(typed, { type: 'chooseReusables', entry: RNU_ENTRY, takenNames: NO_TAKEN_NAMES })).toEqual({
+      componentName: TYPED_NAME,
+      description: TYPED_DESCRIPTION,
+      autoName: null,
+      autoDescription: null,
+      selection: RNU_SELECTION,
+    });
+  });
+
+  it('fills only the untouched field from a Reusables entry', () => {
+    const nameTyped = apply(
+      initialInsertForm,
+      { type: 'editName', value: TYPED_NAME },
+      { type: 'chooseReusables', entry: RNU_ENTRY, takenNames: NO_TAKEN_NAMES },
+    );
+    expect(nameTyped.componentName).toBe(TYPED_NAME);
+    expect(nameTyped.autoName).toBeNull();
+    expect(nameTyped.description).toBe(RNU_DESCRIPTION);
+    const descriptionTyped = apply(
+      initialInsertForm,
+      { type: 'editDescription', value: TYPED_DESCRIPTION },
+      { type: 'chooseReusables', entry: RNU_ENTRY, takenNames: NO_TAKEN_NAMES },
+    );
+    expect(descriptionTyped.componentName).toBe(RNU_NAME);
+    expect(descriptionTyped.description).toBe(TYPED_DESCRIPTION);
+    expect(descriptionTyped.autoDescription).toBeNull();
+  });
+
+  it('replaces auto-filled fields when another Reusables entry is picked', () => {
+    const state = apply(
+      initialInsertForm,
+      { type: 'chooseReusables', entry: RNU_ENTRY, takenNames: NO_TAKEN_NAMES },
+      { type: 'chooseReusables', entry: RNU_OTHER, takenNames: NO_TAKEN_NAMES },
+    );
+    expect(state).toEqual({
+      componentName: 'Card',
+      description: 'Card: A card container.',
+      autoName: 'Card',
+      autoDescription: 'Card: A card container.',
+      selection: RNU_OTHER_SELECTION,
+    });
+  });
+
+  it('keeps edits made after a Reusables auto-fill when another entry is picked', () => {
+    const state = apply(
+      initialInsertForm,
+      { type: 'chooseReusables', entry: RNU_ENTRY, takenNames: NO_TAKEN_NAMES },
+      { type: 'editName', value: TYPED_NAME },
+      { type: 'editDescription', value: TYPED_DESCRIPTION },
+      { type: 'chooseReusables', entry: RNU_OTHER, takenNames: NO_TAKEN_NAMES },
+    );
+    expect(state.componentName).toBe(TYPED_NAME);
+    expect(state.description).toBe(TYPED_DESCRIPTION);
+    expect(state.autoName).toBeNull();
+    expect(state.autoDescription).toBeNull();
+    expect(state.selection).toEqual(RNU_OTHER_SELECTION);
+  });
+
+  it('replaces an Open UI selection when a Reusables entry is picked', () => {
+    const state = apply(
+      initialInsertForm,
+      { type: 'chooseOpenUi', entry: ENTRY },
+      { type: 'chooseReusables', entry: RNU_ENTRY, takenNames: NO_TAKEN_NAMES },
+    );
+    expect(state.selection).toEqual(RNU_SELECTION);
+    expect(state.componentName).toBe(RNU_NAME);
+    expect(state.description).toBe(RNU_DESCRIPTION);
+    expect(insertPayload(state.selection)).toEqual({ reusables: { name: RNU_ENTRY.name } });
+  });
+
+  it('replaces a Reusables selection when an Open UI entry is picked', () => {
+    const state = apply(
+      initialInsertForm,
+      { type: 'chooseReusables', entry: RNU_ENTRY, takenNames: NO_TAKEN_NAMES },
+      { type: 'chooseOpenUi', entry: ENTRY },
+    );
+    expect(state.selection).toEqual(OPEN_UI_SELECTION);
+    expect(state.componentName).toBe(ENTRY_NAME);
+    expect(state.description).toBe(ENTRY_DESCRIPTION);
+    expect(insertPayload(state.selection)).toEqual({ openUi: { id: ENTRY.id } });
+  });
+
+  it('keeps a typed name when switching between sources', () => {
+    const state = apply(
+      initialInsertForm,
+      { type: 'editName', value: TYPED_NAME },
+      { type: 'chooseOpenUi', entry: ENTRY },
+      { type: 'chooseReusables', entry: RNU_ENTRY, takenNames: NO_TAKEN_NAMES },
+    );
+    expect(state.componentName).toBe(TYPED_NAME);
+    expect(state.autoName).toBeNull();
+  });
+
+  it('clears a Reusables selection and resets untouched auto-filled fields', () => {
+    const state = apply(
+      initialInsertForm,
+      { type: 'chooseReusables', entry: RNU_ENTRY, takenNames: NO_TAKEN_NAMES },
+      { type: 'clearSelection' },
+    );
+    expect(state).toEqual(initialInsertForm);
+  });
+
+  it('clears a Reusables selection but keeps typed fields', () => {
+    const state = apply(
+      initialInsertForm,
+      { type: 'editName', value: TYPED_NAME },
+      { type: 'editDescription', value: TYPED_DESCRIPTION },
+      { type: 'chooseReusables', entry: RNU_ENTRY, takenNames: NO_TAKEN_NAMES },
+      { type: 'clearSelection' },
+    );
+    expect(state).toEqual({
+      componentName: TYPED_NAME,
+      description: TYPED_DESCRIPTION,
+      autoName: null,
+      autoDescription: null,
+      selection: null,
     });
   });
 });

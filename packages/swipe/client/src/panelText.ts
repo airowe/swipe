@@ -1,7 +1,7 @@
 import type { PreviewState } from './previewState';
 
 const UNREACHABLE = /network request failed|fetch failed|unable to connect|econnrefused/i;
-const PREFIX = /^Swipe: (?:redesign|polling|keep|transcription|link|Mobbin search|Mobbin image|Open UI search) failed: /;
+const PREFIX = /^Swipe: (?:redesign|polling|keep|transcription|link|Mobbin search|Mobbin image|Open UI search|Reusables search) failed: /;
 
 export function errorMessage(error: unknown, serverUrl: string): string {
   const raw = error instanceof Error ? error.message : String(error);

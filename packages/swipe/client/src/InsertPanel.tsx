@@ -7,8 +7,8 @@ import {
   DEFAULT_COMPONENT_NAME,
   initialInsertForm,
   insertFormReducer,
-  openUiChipLabel,
-  openUiPayload,
+  insertPayload,
+  selectionChipLabel,
 } from './openUiPanel';
 import { errorMessage } from './panelText';
 import {
@@ -121,7 +121,7 @@ export function InsertPanel({
         allowedImports: target.imports.map((entry) => entry.source),
         complaint,
         componentName: name,
-        ...openUiPayload(selection),
+        ...insertPayload(selection),
         ...(override ? { componentFile: override } : {}),
       })) {
         if (runIdRef.current !== runId) return;
@@ -277,14 +277,14 @@ export function InsertPanel({
           {selection ? (
             <View style={styles.chip} testID="insert-openui-chip">
               <Text style={styles.chipText} numberOfLines={1}>
-                {openUiChipLabel(selection)}
+                {selectionChipLabel(selection)}
               </Text>
               <Pressable
                 testID="insert-openui-remove"
                 accessibilityRole="button"
                 accessibilityLabel="Remove Open UI reference"
                 hitSlop={8}
-                onPress={() => dispatchForm({ type: 'clearOpenUi' })}
+                onPress={() => dispatchForm({ type: 'clearSelection' })}
               >
                 <Text style={styles.chipRemove}>×</Text>
               </Pressable>

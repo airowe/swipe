@@ -28,6 +28,7 @@ export type InsertStartInput = {
   referenceNotes?: string;
   inspiration?: MobbinInspiration;
   openUi?: { id: string };
+  reusables?: { name: string };
 };
 
 export type InsertStreamInput = InsertStartInput & { serverUrl: string; token?: string };

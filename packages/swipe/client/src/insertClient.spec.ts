@@ -127,6 +127,16 @@ describe('startInsert', () => {
     expect(sent).toEqual({ ...request, openUi: { id: '119' } });
   });
 
+  it('sends the Reusables reference with the request', async () => {
+    let sent: unknown;
+    const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body));
+      return jsonResponse({ jobId: 'job-insert' });
+    }) as unknown as typeof fetch;
+    await startInsert(SERVER, { ...request, reusables: { name: 'button' } }, fetchFn);
+    expect(sent).toEqual({ ...request, reusables: { name: 'button' } });
+  });
+
   it('omits the token header when no token is given', async () => {
     let headers: unknown;
     const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
