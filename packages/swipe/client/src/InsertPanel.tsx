@@ -11,6 +11,7 @@ import {
   selectionChipLabel,
 } from './openUiPanel';
 import { errorMessage } from './panelText';
+import { ReusablesSearch } from './ReusablesSearch';
 import {
   currentVersion,
   initialState,
@@ -20,6 +21,7 @@ import {
   type PreviewState,
 } from './previewState';
 import { fetchSwipeToken, keepVersion, type VersionPayload } from './redesignClient';
+import { searchReusables, type ReusablesSearchEntry, type ReusablesSearchInput } from './reusablesClient';
 import { resetComponent, swapComponent } from './registry';
 import type { SwipeImpl, SwipeMeta } from './types';
 
@@ -47,6 +49,7 @@ export function InsertPanel({
   const [form, dispatchForm] = useReducer(insertFormReducer, initialInsertForm);
   const { componentName, description, selection } = form;
   const [browsingOpenUi, setBrowsingOpenUi] = useState(false);
+  const [browsingReusables, setBrowsingReusables] = useState(false);
   const [fileOverride, setFileOverride] = useState('');
   const [renderError, setRenderError] = useState<string | null>(null);
   const [preview, dispatch] = useReducer(previewReducer, initialState);
@@ -166,6 +169,38 @@ export function InsertPanel({
   const chooseOpenUiEntry = useCallback((entry: OpenUiSearchEntry) => {
     dispatchForm({ type: 'chooseOpenUi', entry });
     setBrowsingOpenUi(false);
+    setBrowsingReusables(false);
+  }, []);
+
+  const searchReusablesEntries = useCallback(
+    async (input: ReusablesSearchInput): Promise<ReusablesSearchEntry[]> => {
+      try {
+        const token = await fetchSwipeToken(metroOrigin);
+        return await searchReusables(serverUrl, input, fetch, token ?? undefined);
+      } catch (error) {
+        throw new Error(errorMessage(error, serverUrl));
+      }
+    },
+    [metroOrigin, serverUrl],
+  );
+
+  const chooseReusablesEntry = useCallback(
+    (entry: ReusablesSearchEntry) => {
+      const takenNames = [metaRef.current.name, ...metaRef.current.imports.flatMap((item) => Object.keys(item.module))];
+      dispatchForm({ type: 'chooseReusables', entry, takenNames });
+      setBrowsingReusables(false);
+    },
+    [],
+  );
+
+  const toggleOpenUi = useCallback(() => {
+    setBrowsingOpenUi((open) => !open);
+    setBrowsingReusables(false);
+  }, []);
+
+  const toggleReusables = useCallback(() => {
+    setBrowsingReusables((open) => !open);
+    setBrowsingOpenUi(false);
   }, []);
 
   const move = useCallback(
@@ -275,14 +310,14 @@ export function InsertPanel({
             multiline
           />
           {selection ? (
-            <View style={styles.chip} testID="insert-openui-chip">
+            <View style={styles.chip} testID="insert-selection-chip">
               <Text style={styles.chipText} numberOfLines={1}>
                 {selectionChipLabel(selection)}
               </Text>
               <Pressable
-                testID="insert-openui-remove"
+                testID="insert-selection-remove"
                 accessibilityRole="button"
-                accessibilityLabel="Remove Open UI reference"
+                accessibilityLabel="Remove reference"
                 hitSlop={8}
                 onPress={() => dispatchForm({ type: 'clearSelection' })}
               >
@@ -295,11 +330,23 @@ export function InsertPanel({
             accessibilityRole="button"
             accessibilityLabel={browsingOpenUi ? 'Hide Open UI' : 'Browse Open UI'}
             style={[styles.button, styles.secondary]}
-            onPress={() => setBrowsingOpenUi((open) => !open)}
+            onPress={toggleOpenUi}
           >
             <Text style={styles.buttonText}>{browsingOpenUi ? 'Hide Open UI' : 'Browse Open UI'}</Text>
           </Pressable>
           {browsingOpenUi ? <OpenUiSearch onSearch={searchOpenUiEntries} onChoose={chooseOpenUiEntry} /> : null}
+          <Pressable
+            testID="insert-reusables-toggle"
+            accessibilityRole="button"
+            accessibilityLabel={browsingReusables ? 'Hide Reusables' : 'Browse Reusables'}
+            style={[styles.button, styles.secondary]}
+            onPress={toggleReusables}
+          >
+            <Text style={styles.buttonText}>{browsingReusables ? 'Hide Reusables' : 'Browse Reusables'}</Text>
+          </Pressable>
+          {browsingReusables ? (
+            <ReusablesSearch onSearch={searchReusablesEntries} onChoose={chooseReusablesEntry} />
+          ) : null}
           <TextInput
             testID="insert-file"
             style={styles.input}
