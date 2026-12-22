@@ -1036,4 +1036,33 @@ describe('createReusablesService reference budget', () => {
     expect(performance.now() - started).toBeLessThan(ELAPSED_LIMIT_MS);
     expect(fake.count(reusablesItemUrl('button'))).toBe(0);
   });
+
+  it('answers from the stale disk catalog and cached item when the network stalls instead of failing', async () => {
+    const cacheDir = tempDir();
+    const stale = START_MS - CATALOG_TTL_MS - MINUTE_MS;
+    writeDiskCatalog(cacheDir, catalogOf(...CATALOG.items, LOGIN_FORM), stale);
+    writeDiskItem(cacheDir, 'sign-in-form', itemJson('sign-in-form', OLD_SOURCE), stale);
+    const catalogRequests: (AbortSignal | null | undefined)[] = [];
+    const itemRequests: (AbortSignal | null | undefined)[] = [];
+    const routes: Record<string, Route> = { [REUSABLES_CATALOG_URL]: stalledUntilAbort(catalogRequests) };
+    for (const name of ITEM_NAMES) routes[reusablesItemUrl(name)] = stalledUntilAbort(itemRequests);
+    const { service, fake } = setup(routes, {
+      cacheDir,
+      catalogTimeoutMs: STALL_TIMEOUT_MS,
+      itemTimeoutMs: STALL_TIMEOUT_MS,
+      resolveBudgetMs: BUDGET_MS / 2,
+    });
+    const started = performance.now();
+    const reference = await service.reference('sign-in-form');
+    expect(performance.now() - started).toBeLessThan(ELAPSED_LIMIT_MS);
+    expect(reference.source).toBe(OLD_SOURCE);
+    expect(reference.title).toBe('Sign In Form');
+    expect(reference.dependencySources).toStrictEqual([]);
+    expect(fake.count(REUSABLES_CATALOG_URL)).toBe(1);
+    expect(catalogRequests).toHaveLength(1);
+    expect(catalogRequests[0]?.aborted).toBe(true);
+    expect(fake.count(reusablesItemUrl('sign-in-form'))).toBe(1);
+    expect(itemRequests.length).toBeGreaterThan(0);
+    expect(itemRequests.every((signal) => signal?.aborted === true)).toBe(true);
+  });
 });
