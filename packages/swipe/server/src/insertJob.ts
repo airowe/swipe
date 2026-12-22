@@ -10,7 +10,8 @@ import { validateGeneratedFiles } from './generateValidation';
 import { insertComponentIntoParent, relativeImportPath } from './insertComponent';
 import { createJobRunner, runDirections, type Candidate, type JobSnapshot, type VersionJob } from './jobRunner';
 import type { NexusImage } from './nexus';
-import { buildInsertPrompt, DIRECTIONS, type PromptInspiration } from './prompt';
+import type { OpenUiReference } from './openUi';
+import { buildInsertPrompt, DIRECTIONS, type PromptInspiration, type PromptOpenUi } from './prompt';
 import type { AddedComponent, AskFn, VersionEvent } from './redesign';
 import { tokenPromptLines, unknownTokenReference, type TokenContext } from './tokens';
 
@@ -25,9 +26,29 @@ export type InsertRequest = {
   image?: NexusImage;
   referenceNotes?: string;
   inspiration?: PromptInspiration;
+  openUi?: PromptOpenUi;
 };
 
 export type InsertJobRequest = InsertRequest & { componentFile: string };
+
+// The poster only stands in for an image the user did not send.
+export function applyOpenUiReference(request: InsertJobRequest, reference: OpenUiReference): InsertJobRequest {
+  const image = request.image ?? reference.poster;
+  const posterImage = image !== undefined && image === reference.poster;
+  return {
+    ...request,
+    openUi: {
+      title: reference.title,
+      app: reference.app,
+      url: reference.url,
+      ...(reference.description ? { description: reference.description } : {}),
+      ...(reference.guide ? { guide: reference.guide } : {}),
+      ...(reference.swift ? { swift: reference.swift } : {}),
+      ...(posterImage ? { posterImage: true } : {}),
+    },
+    ...(image ? { image } : {}),
+  };
+}
 
 export type InsertVersionEvent = VersionEvent & { added: AddedComponent };
 
@@ -186,6 +207,7 @@ export function startInsertJob(input: {
           ...(tokenLines ? { tokenLines } : {}),
           ...(request.referenceNotes ? { referenceNotes: request.referenceNotes } : {}),
           ...(request.inspiration ? { inspiration: request.inspiration } : {}),
+          ...(request.openUi ? { openUi: request.openUi } : {}),
         }),
         direction,
         request.image,

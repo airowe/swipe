@@ -117,6 +117,16 @@ describe('startInsert', () => {
     expect(JSON.parse(String(calls[0].init?.body))).toEqual(body);
   });
 
+  it('sends the Open UI selection id with the request', async () => {
+    let sent: unknown;
+    const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body));
+      return jsonResponse({ jobId: 'job-insert' });
+    }) as unknown as typeof fetch;
+    await startInsert(SERVER, { ...request, openUi: { id: '119' } }, fetchFn);
+    expect(sent).toEqual({ ...request, openUi: { id: '119' } });
+  });
+
   it('omits the token header when no token is given', async () => {
     let headers: unknown;
     const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {

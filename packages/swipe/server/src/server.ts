@@ -16,6 +16,7 @@ import {
 import { generatedPathProblem } from './generateValidation';
 import { componentNameForFile, insertComponentIntoParent, relativeImportPath } from './insertComponent';
 import {
+  applyOpenUiReference,
   createNewFile,
   defaultComponentFile,
   keepInsertFiles,
@@ -90,6 +91,13 @@ import {
 import { toInspiration } from './inspiration';
 import type { MobbinPlatform, MobbinSearchInput, MobbinService } from './mobbin';
 import { MobbinError } from './mobbinMcp';
+import {
+  createOpenUiService,
+  OpenUiError,
+  type OpenUiErrorCode,
+  type OpenUiSearchInput,
+  type OpenUiService,
+} from './openUi';
 
 export type PoolStatus = {
   warm: number;
@@ -115,6 +123,7 @@ export type SwipeServerOptions = {
   authLimiter?: RateLimiter;
   pairLimiter?: RateLimiter;
   mobbin?: MobbinService;
+  openUi?: OpenUiService;
 };
 
 const DEFAULT_POLL_TIMEOUT_MS = 15_000;
@@ -130,6 +139,11 @@ const MOBBIN_PLATFORMS: readonly MobbinPlatform[] = ['ios', 'web'];
 const MOBBIN_NOT_ENABLED = 'Mobbin is not enabled. Start the server with --mobbin.';
 const MOBBIN_NOT_CONNECTED = "Mobbin is not connected. Run 'npx expo-swipe mobbin login' on the Mac.";
 const MOBBIN_RATE_LIMITED = 'Mobbin rate limit reached. Try again later.';
+const MAX_OPENUI_QUERY_CHARS = 200;
+const MAX_OPENUI_CATEGORY_CHARS = 120;
+const DEFAULT_OPENUI_LIMIT = 12;
+const MAX_OPENUI_LIMIT = 24;
+const OPENUI_SNIPPET_ID = /^\d{3}$/;
 const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]*$/;
 const MAX_COMPLAINT_CHARS = 4000;
 const MAX_HISTORY_ENTRIES = 50;
@@ -556,6 +570,16 @@ function parseInspiration(value: unknown): PromptInspiration | null | string {
   return toInspiration(record.appName, record.mobbinUrl);
 }
 
+function parseOpenUiSelection(value: unknown): { id: string } | { error: string } | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) return { error: 'openUi must be an object' };
+  const { id } = value as Record<string, unknown>;
+  if (typeof id !== 'string' || !OPENUI_SNIPPET_ID.test(id)) {
+    return { error: 'openUi.id must be a three-digit Open UI snippet id (for example 119)' };
+  }
+  return { id };
+}
+
 function parseMobbinSearch(body: unknown): MobbinSearchInput | string {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'body must be a JSON object';
   const record = body as Record<string, unknown>;
@@ -582,6 +606,29 @@ function parseMobbinImage(body: unknown): { screenId: string } | string {
   return { screenId };
 }
 
+function optionalText(record: Record<string, unknown>, key: string, max: number): string | undefined | { error: string } {
+  const value = record[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') return { error: `${key} must be a string` };
+  const text = value.trim();
+  if (text.length > max) return { error: `${key} is too long (max ${max} characters)` };
+  return text || undefined;
+}
+
+function parseOpenUiSearch(body: unknown): OpenUiSearchInput | string {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'body must be a JSON object';
+  const record = body as Record<string, unknown>;
+  const query = optionalText(record, 'query', MAX_OPENUI_QUERY_CHARS);
+  if (typeof query === 'object') return query.error;
+  const category = optionalText(record, 'category', MAX_OPENUI_CATEGORY_CHARS);
+  if (typeof category === 'object') return category.error;
+  const limit = record.limit ?? DEFAULT_OPENUI_LIMIT;
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > MAX_OPENUI_LIMIT) {
+    return `limit must be an integer from 1 to ${MAX_OPENUI_LIMIT}`;
+  }
+  return { ...(query ? { query } : {}), ...(category ? { category } : {}), limit };
+}
+
 // Messages come from MobbinError, which never carries tokens or signed image URLs.
 function sendMobbinError(res: ServerResponse, error: MobbinError): void {
   switch (error.code) {
@@ -604,6 +651,28 @@ function sendMobbinError(res: ServerResponse, error: MobbinError): void {
       error.code satisfies never;
       sendJson(res, 502, { error: error.message });
   }
+}
+
+function openUiErrorStatus(code: OpenUiErrorCode): number {
+  switch (code) {
+    case 'network':
+    case 'invalid':
+      return 502;
+    case 'timeout':
+      return 504;
+    case 'not-found':
+      return 404;
+    default:
+      // A code added without a mapping fails to compile here, and still gets an answer at runtime.
+      code satisfies never;
+      return 502;
+  }
+}
+
+// An unknown snippet id is a bad request to /insert, not a missing route.
+function openUiInsertFailure(error: OpenUiError): { status: number; error: string } {
+  if (error.code === 'not-found') return { status: 400, error: 'unknown Open UI snippet' };
+  return { status: openUiErrorStatus(error.code), error: error.message };
 }
 
 function parseHistory(value: unknown): NonNullable<RedesignRequest['history']> | string {
@@ -661,7 +730,9 @@ function parseImage(value: unknown): NexusImage | null | string {
   return { base64: record.base64, mimeType: record.mimeType };
 }
 
-function parseInsertRequest(body: unknown): InsertRequest | string {
+type ParsedInsertRequest = Omit<InsertRequest, 'openUi'> & { openUiId?: string };
+
+function parseInsertRequest(body: unknown): ParsedInsertRequest | string {
   if (typeof body !== 'object' || body === null) return 'body must be a JSON object';
   const record = body as Record<string, unknown>;
   const limits = {
@@ -704,6 +775,8 @@ function parseInsertRequest(body: unknown): InsertRequest | string {
   }
   const inspiration = parseInspiration(record.inspiration);
   if (typeof inspiration === 'string') return inspiration;
+  const openUi = parseOpenUiSelection(record.openUi);
+  if (openUi && 'error' in openUi) return openUi.error;
   return {
     relativeFile: record.relativeFile as string,
     name: record.name as string,
@@ -715,6 +788,7 @@ function parseInsertRequest(body: unknown): InsertRequest | string {
     ...(image ? { image } : {}),
     ...(referenceNotes ? { referenceNotes } : {}),
     ...(inspiration ? { inspiration } : {}),
+    ...(openUi ? { openUiId: openUi.id } : {}),
   };
 }
 
@@ -817,6 +891,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   };
   const jobs = new Map<string, JobEntry>();
   const pullRequest = options.pullRequest;
+  const openUi = options.openUi ?? createOpenUiService();
   const deviceByRequest = new WeakMap<IncomingMessage, string>();
   const deviceFor = (req: IncomingMessage): string | undefined => deviceByRequest.get(req);
   type PrCheck = { ok: true } | { ok: false; error: string };
@@ -912,12 +987,13 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       sendJson(res, 400, { error: parsed });
       return;
     }
+    const { openUiId, ...insertRequest } = parsed;
     const request: InsertJobRequest = {
-      ...parsed,
+      ...insertRequest,
       componentFile:
-        parsed.componentFile ??
-        defaultComponentFile(parsed.componentName, {
-          parentFile: parsed.relativeFile,
+        insertRequest.componentFile ??
+        defaultComponentFile(insertRequest.componentName, {
+          parentFile: insertRequest.relativeFile,
           hasSrcDir: await isDirectory(resolve(root, 'src')),
         }),
     };
@@ -957,18 +1033,29 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       sendJson(res, 422, { error: `cannot add a component to ${request.name}: ${shape.reason}` });
       return;
     }
+    let jobRequest = request;
+    if (openUiId) {
+      try {
+        jobRequest = applyOpenUiReference(request, await openUi.reference(openUiId));
+      } catch (error) {
+        if (!(error instanceof OpenUiError)) throw error;
+        const failure = openUiInsertFailure(error);
+        sendJson(res, failure.status, { error: failure.error });
+        return;
+      }
+    }
     const tokenContext = await tokenContextFor(request.componentFile);
     const jobId = randomUUID();
     jobs.set(jobId, {
       kind: 'insert',
       job: startInsertJob({
         parentSource,
-        request,
+        request: jobRequest,
         ask,
         ...(tokenContext ? { tokens: tokenContext } : {}),
         onDrop: (reason) => log(`[swipe] insert candidate dropped: ${reason}`),
       }),
-      request,
+      request: jobRequest,
       parentTarget,
       parentSource,
       componentTarget,
@@ -1887,6 +1974,23 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       });
     });
 
+  const handleOpenUiSearch = async (req: IncomingMessage, res: ServerResponse) => {
+    const read = await readJsonRequest(req, res);
+    if (!read.ok) return;
+    const input = parseOpenUiSearch(read.body);
+    if (typeof input === 'string') {
+      sendJson(res, 400, { error: input });
+      return;
+    }
+    try {
+      const entries = await openUi.search(input);
+      sendJson(res, 200, { entries });
+    } catch (error) {
+      if (!(error instanceof OpenUiError)) throw error;
+      sendJson(res, openUiErrorStatus(error.code), { error: error.message });
+    }
+  };
+
   const handleJob = async (jobId: string, since: number, res: ServerResponse) => {
     const entry = jobs.get(jobId);
     if (!entry) {
@@ -2035,6 +2139,10 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         }
         if (req.method === 'POST' && url.pathname === '/mobbin/image') {
           await handleMobbinImage(req, res);
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/openui/search') {
+          await handleOpenUiSearch(req, res);
           return;
         }
         const jobMatch = /^\/jobs\/([^/]+)$/.exec(url.pathname);
