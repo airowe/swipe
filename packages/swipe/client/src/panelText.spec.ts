@@ -35,6 +35,7 @@ describe('errorMessage', () => {
   it.each([
     ['Swipe: Mobbin search failed: Mobbin rate limit reached. Try again later.', 'Mobbin rate limit reached. Try again later.'],
     ['Swipe: Mobbin image failed: unknown Mobbin screen', 'unknown Mobbin screen'],
+    ['Swipe: Open UI search failed: Open UI catalog request timed out', 'Open UI catalog request timed out'],
   ])('strips the Mobbin prefix from %p', (raw, expected) => {
     expect(errorMessage(new Error(raw), SERVER)).toBe(expected);
   });
