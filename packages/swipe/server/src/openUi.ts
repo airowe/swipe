@@ -1,9 +1,14 @@
-import { mkdir, readFile, stat, utimes } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { writeFileAtomic } from './atomicWrite';
+import { join } from 'node:path';
 import { withDeadline } from './deadline';
 import { readImageDimensions } from './mobbin';
+import {
+  fetchCappedBytes,
+  readCached,
+  writeCached,
+  type RemoteFileErrorFactory,
+  type RemoteFileMessages,
+} from './remoteFile';
 
 const RAW_BASE = 'https://raw.githubusercontent.com/21ar/open-ui/main/';
 const SOURCE_BASE = 'https://github.com/21ar/open-ui/blob/main/';
@@ -258,107 +263,18 @@ export function searchOpenUiRecords(records: readonly OpenUiRecord[], input: Ope
   return ranked.slice(0, searchLimit(input.limit)).map(({ record }) => record);
 }
 
-async function discardBody(response: Response): Promise<void> {
-  try {
-    await response.body?.cancel();
-  } catch {}
-}
+const OPENUI_MESSAGES: RemoteFileMessages = {
+  unreachable: UNREACHABLE,
+  http: (status) => `Open UI request failed (HTTP ${status})`,
+  broken: BROKEN_DOWNLOAD,
+  timeout: NO_ANSWER,
+  tooLarge: TOO_LARGE,
+};
 
-// The abort listener also stops a body whose stream is not tied to the fetch signal.
-async function readCappedBody(response: Response, maxBytes: number, signal: AbortSignal): Promise<Buffer> {
-  const body = response.body;
-  if (!body) {
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.byteLength > maxBytes) throw new OpenUiError('invalid', TOO_LARGE);
-    return bytes;
-  }
-  const reader = body.getReader();
-  const cancel = () => {
-    reader.cancel().catch(() => {});
-  };
-  signal.addEventListener('abort', cancel, { once: true });
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (signal.aborted) throw new OpenUiError('timeout', NO_ANSWER);
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => {});
-        throw new OpenUiError('invalid', TOO_LARGE);
-      }
-      chunks.push(value);
-    }
-  } finally {
-    signal.removeEventListener('abort', cancel);
-  }
-  return Buffer.concat(chunks);
-}
+const openUiError: RemoteFileErrorFactory = (code, message) => new OpenUiError(code, message);
 
-async function requestBytes({ fetchFn, url, maxBytes }: FetchBytesInput, signal: AbortSignal): Promise<Buffer> {
-  if (signal.aborted) throw new OpenUiError('timeout', NO_ANSWER);
-  let response: Response;
-  try {
-    response = await fetchFn(url, { signal: signal as unknown as RequestInit['signal'], redirect: 'error' });
-  } catch {
-    throw new OpenUiError('network', UNREACHABLE);
-  }
-  if (response.status !== 200) {
-    await discardBody(response);
-    throw new OpenUiError('network', `Open UI request failed (HTTP ${response.status})`);
-  }
-  const declaredLength = Number(response.headers.get('content-length') ?? Number.NaN);
-  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
-    await discardBody(response);
-    throw new OpenUiError('invalid', TOO_LARGE);
-  }
-  try {
-    return await readCappedBody(response, maxBytes, signal);
-  } catch (error) {
-    if (error instanceof OpenUiError) throw error;
-    throw new OpenUiError('network', BROKEN_DOWNLOAD);
-  }
-}
-
-// Aborts when either signal does. AbortSignal.any is avoided: the package supports Node 20.
-function linkedSignal(signal: AbortSignal, parent: AbortSignal | undefined): AbortSignal {
-  if (!parent) return signal;
-  const controller = new AbortController();
-  const abort = () => controller.abort();
-  if (signal.aborted || parent.aborted) {
-    abort();
-  } else {
-    signal.addEventListener('abort', abort, { once: true });
-    parent.addEventListener('abort', abort, { once: true });
-  }
-  return controller.signal;
-}
-
-// One deadline covers both the request and the body read; a parent signal can end it sooner.
 function fetchBytes(input: FetchBytesInput): Promise<Buffer> {
-  return withDeadline(input.timeoutMs, (signal) => requestBytes(input, linkedSignal(signal, input.parent)), () =>
-    new OpenUiError('timeout', NO_ANSWER),
-  );
-}
-
-async function readCached(path: string): Promise<{ bytes: Buffer; mtimeMs: number } | null> {
-  try {
-    const [bytes, info] = await Promise.all([readFile(path), stat(path)]);
-    return { bytes, mtimeMs: info.mtimeMs };
-  } catch {
-    return null;
-  }
-}
-
-// The cache is an optimisation: a folder that cannot be written never fails a request.
-async function writeCached(path: string, bytes: Uint8Array, timeMs: number): Promise<void> {
-  try {
-    await mkdir(dirname(path), { recursive: true });
-    await writeFileAtomic(path, bytes);
-    await utimes(path, timeMs / 1000, timeMs / 1000);
-  } catch {}
+  return fetchCappedBytes({ ...input, makeError: openUiError, messages: OPENUI_MESSAGES });
 }
 
 function parseCatalogBytes(bytes: Uint8Array): OpenUiRecord[] {
