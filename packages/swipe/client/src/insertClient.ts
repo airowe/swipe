@@ -27,6 +27,7 @@ export type InsertStartInput = {
   image?: AttachedImage;
   referenceNotes?: string;
   inspiration?: MobbinInspiration;
+  openUi?: { id: string };
 };
 
 export type InsertStreamInput = InsertStartInput & { serverUrl: string; token?: string };
