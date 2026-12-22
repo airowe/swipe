@@ -29,7 +29,7 @@ export function ReusablesSearch({ onSearch, onChoose }: ReusablesSearchProps) {
   const [error, setError] = useState<string | null>(null);
   const busyRef = useRef(false);
 
-  const search = async () => {
+  const search = async (searchKind: ReusablesKind | null = kind) => {
     if (busyRef.current) return;
     busyRef.current = true;
     setLoading(true);
@@ -37,13 +37,20 @@ export function ReusablesSearch({ onSearch, onChoose }: ReusablesSearchProps) {
     // Results from the last search must not stay pickable once a new one starts or fails.
     setResults(null);
     try {
-      setResults(await onSearch(reusablesSearchInput(query, kind)));
+      setResults(await onSearch(reusablesSearchInput(query, searchKind)));
     } catch (caught) {
       setError(messageOf(caught));
     } finally {
       busyRef.current = false;
       setLoading(false);
     }
+  };
+
+  // Results on screen always match the selected filter, so a new filter searches again.
+  const chooseKind = (next: ReusablesKind | null) => {
+    if (busyRef.current || next === kind) return;
+    setKind(next);
+    if (results !== null) void search(next);
   };
 
   return (
@@ -81,9 +88,10 @@ export function ReusablesSearch({ onSearch, onChoose }: ReusablesSearchProps) {
               testID={filter.testID}
               accessibilityRole="button"
               accessibilityLabel={`Show ${filter.label}`}
-              accessibilityState={{ selected }}
-              style={[styles.kind, selected && styles.kindSelected]}
-              onPress={() => setKind(filter.kind)}
+              accessibilityState={{ selected, disabled: loading }}
+              style={[styles.kind, selected && styles.kindSelected, loading && styles.disabled]}
+              disabled={loading}
+              onPress={() => chooseKind(filter.kind)}
             >
               <Text style={styles.kindText}>{filter.label}</Text>
             </Pressable>
