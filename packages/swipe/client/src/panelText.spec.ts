@@ -36,6 +36,10 @@ describe('errorMessage', () => {
     ['Swipe: Mobbin search failed: Mobbin rate limit reached. Try again later.', 'Mobbin rate limit reached. Try again later.'],
     ['Swipe: Mobbin image failed: unknown Mobbin screen', 'unknown Mobbin screen'],
     ['Swipe: Open UI search failed: Open UI catalog request timed out', 'Open UI catalog request timed out'],
+    [
+      'Swipe: Reusables search failed: React Native Reusables did not answer in time',
+      'React Native Reusables did not answer in time',
+    ],
   ])('strips the Mobbin prefix from %p', (raw, expected) => {
     expect(errorMessage(new Error(raw), SERVER)).toBe(expected);
   });

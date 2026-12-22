@@ -17,6 +17,7 @@ import { generatedPathProblem } from './generateValidation';
 import { componentNameForFile, insertComponentIntoParent, relativeImportPath } from './insertComponent';
 import {
   applyOpenUiReference,
+  applyReusablesReference,
   createNewFile,
   defaultComponentFile,
   keepInsertFiles,
@@ -98,6 +99,14 @@ import {
   type OpenUiSearchInput,
   type OpenUiService,
 } from './openUi';
+import {
+  createReusablesService,
+  ReusablesError,
+  type ReusablesErrorCode,
+  type ReusablesKind,
+  type ReusablesSearchInput,
+  type ReusablesService,
+} from './reusables';
 
 export type PoolStatus = {
   warm: number;
@@ -124,6 +133,7 @@ export type SwipeServerOptions = {
   pairLimiter?: RateLimiter;
   mobbin?: MobbinService;
   openUi?: OpenUiService;
+  reusables?: ReusablesService;
 };
 
 const DEFAULT_POLL_TIMEOUT_MS = 15_000;
@@ -144,6 +154,12 @@ const MAX_OPENUI_CATEGORY_CHARS = 120;
 const DEFAULT_OPENUI_LIMIT = 12;
 const MAX_OPENUI_LIMIT = 24;
 const OPENUI_SNIPPET_ID = /^\d{3}$/;
+const MAX_REUSABLES_QUERY_CHARS = 200;
+const DEFAULT_REUSABLES_LIMIT = 12;
+const MAX_REUSABLES_LIMIT = 48;
+const REUSABLES_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const MAX_REUSABLES_NAME_CHARS = 40;
+const REUSABLES_KINDS: readonly ReusablesKind[] = ['component', 'block'];
 const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]*$/;
 const MAX_COMPLAINT_CHARS = 4000;
 const MAX_HISTORY_ENTRIES = 50;
@@ -580,6 +596,16 @@ function parseOpenUiSelection(value: unknown): { id: string } | { error: string 
   return { id };
 }
 
+function parseReusablesSelection(value: unknown): { name: string } | { error: string } | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) return { error: 'reusables must be an object' };
+  const { name } = value as Record<string, unknown>;
+  if (typeof name !== 'string' || name.length > MAX_REUSABLES_NAME_CHARS || !REUSABLES_NAME.test(name)) {
+    return { error: 'reusables.name must be a lowercase component name (for example button)' };
+  }
+  return { name };
+}
+
 function parseMobbinSearch(body: unknown): MobbinSearchInput | string {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'body must be a JSON object';
   const record = body as Record<string, unknown>;
@@ -629,6 +655,20 @@ function parseOpenUiSearch(body: unknown): OpenUiSearchInput | string {
   return { ...(query ? { query } : {}), ...(category ? { category } : {}), limit };
 }
 
+function parseReusablesSearch(body: unknown): ReusablesSearchInput | string {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'body must be a JSON object';
+  const record = body as Record<string, unknown>;
+  const query = optionalText(record, 'query', MAX_REUSABLES_QUERY_CHARS);
+  if (typeof query === 'object') return query.error;
+  const kind = REUSABLES_KINDS.find((candidate) => candidate === record.kind);
+  if (record.kind !== undefined && !kind) return 'kind must be component or block';
+  const limit = record.limit ?? DEFAULT_REUSABLES_LIMIT;
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > MAX_REUSABLES_LIMIT) {
+    return `limit must be an integer from 1 to ${MAX_REUSABLES_LIMIT}`;
+  }
+  return { ...(query ? { query } : {}), ...(kind ? { kind } : {}), limit };
+}
+
 // Messages come from MobbinError, which never carries tokens or signed image URLs.
 function sendMobbinError(res: ServerResponse, error: MobbinError): void {
   switch (error.code) {
@@ -673,6 +713,28 @@ function openUiErrorStatus(code: OpenUiErrorCode): number {
 function openUiInsertFailure(error: OpenUiError): { status: number; error: string } {
   if (error.code === 'not-found') return { status: 400, error: 'unknown Open UI snippet' };
   return { status: openUiErrorStatus(error.code), error: error.message };
+}
+
+function reusablesErrorStatus(code: ReusablesErrorCode): number {
+  switch (code) {
+    case 'network':
+    case 'invalid':
+      return 502;
+    case 'timeout':
+      return 504;
+    case 'not-found':
+      return 404;
+    default:
+      // A code added without a mapping fails to compile here, and still gets an answer at runtime.
+      code satisfies never;
+      return 502;
+  }
+}
+
+// An unknown component name is a bad request to /insert, not a missing route.
+function reusablesInsertFailure(error: ReusablesError): { status: number; error: string } {
+  if (error.code === 'not-found') return { status: 400, error: 'unknown React Native Reusables component' };
+  return { status: reusablesErrorStatus(error.code), error: error.message };
 }
 
 function parseHistory(value: unknown): NonNullable<RedesignRequest['history']> | string {
@@ -730,7 +792,7 @@ function parseImage(value: unknown): NexusImage | null | string {
   return { base64: record.base64, mimeType: record.mimeType };
 }
 
-type ParsedInsertRequest = Omit<InsertRequest, 'openUi'> & { openUiId?: string };
+type ParsedInsertRequest = Omit<InsertRequest, 'openUi' | 'reusables'> & { openUiId?: string; reusablesName?: string };
 
 function parseInsertRequest(body: unknown): ParsedInsertRequest | string {
   if (typeof body !== 'object' || body === null) return 'body must be a JSON object';
@@ -777,6 +839,9 @@ function parseInsertRequest(body: unknown): ParsedInsertRequest | string {
   if (typeof inspiration === 'string') return inspiration;
   const openUi = parseOpenUiSelection(record.openUi);
   if (openUi && 'error' in openUi) return openUi.error;
+  const reusables = parseReusablesSelection(record.reusables);
+  if (reusables && 'error' in reusables) return reusables.error;
+  if (openUi && reusables) return 'choose one reference: openUi or reusables';
   return {
     relativeFile: record.relativeFile as string,
     name: record.name as string,
@@ -789,6 +854,7 @@ function parseInsertRequest(body: unknown): ParsedInsertRequest | string {
     ...(referenceNotes ? { referenceNotes } : {}),
     ...(inspiration ? { inspiration } : {}),
     ...(openUi ? { openUiId: openUi.id } : {}),
+    ...(reusables ? { reusablesName: reusables.name } : {}),
   };
 }
 
@@ -892,6 +958,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   const jobs = new Map<string, JobEntry>();
   const pullRequest = options.pullRequest;
   const openUi = options.openUi ?? createOpenUiService();
+  const reusables = options.reusables ?? createReusablesService();
   const deviceByRequest = new WeakMap<IncomingMessage, string>();
   const deviceFor = (req: IncomingMessage): string | undefined => deviceByRequest.get(req);
   type PrCheck = { ok: true } | { ok: false; error: string };
@@ -987,7 +1054,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       sendJson(res, 400, { error: parsed });
       return;
     }
-    const { openUiId, ...insertRequest } = parsed;
+    const { openUiId, reusablesName, ...insertRequest } = parsed;
     const request: InsertJobRequest = {
       ...insertRequest,
       componentFile:
@@ -1040,6 +1107,16 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       } catch (error) {
         if (!(error instanceof OpenUiError)) throw error;
         const failure = openUiInsertFailure(error);
+        sendJson(res, failure.status, { error: failure.error });
+        return;
+      }
+    }
+    if (reusablesName) {
+      try {
+        jobRequest = applyReusablesReference(request, await reusables.reference(reusablesName));
+      } catch (error) {
+        if (!(error instanceof ReusablesError)) throw error;
+        const failure = reusablesInsertFailure(error);
         sendJson(res, failure.status, { error: failure.error });
         return;
       }
@@ -1991,6 +2068,23 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     }
   };
 
+  const handleReusablesSearch = async (req: IncomingMessage, res: ServerResponse) => {
+    const read = await readJsonRequest(req, res);
+    if (!read.ok) return;
+    const input = parseReusablesSearch(read.body);
+    if (typeof input === 'string') {
+      sendJson(res, 400, { error: input });
+      return;
+    }
+    try {
+      const entries = await reusables.search(input);
+      sendJson(res, 200, { entries });
+    } catch (error) {
+      if (!(error instanceof ReusablesError)) throw error;
+      sendJson(res, reusablesErrorStatus(error.code), { error: error.message });
+    }
+  };
+
   const handleJob = async (jobId: string, since: number, res: ServerResponse) => {
     const entry = jobs.get(jobId);
     if (!entry) {
@@ -2143,6 +2237,10 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         }
         if (req.method === 'POST' && url.pathname === '/openui/search') {
           await handleOpenUiSearch(req, res);
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/reusables/search') {
+          await handleReusablesSearch(req, res);
           return;
         }
         const jobMatch = /^\/jobs\/([^/]+)$/.exec(url.pathname);

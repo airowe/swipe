@@ -1,33 +1,60 @@
 import {
+  MAX_COMPONENT_NAME_CHARS,
   componentNameFromTitle,
   type OpenUiSearchEntry,
   type OpenUiSearchInput,
 } from './openUiClient';
+import type { ReusablesKind, ReusablesSearchEntry, ReusablesSearchInput } from './reusablesClient';
 
 export const DEFAULT_COMPONENT_NAME = 'NewComponent';
 export const MAX_AUTO_DESCRIPTION_CHARS = 1000;
 export const MAX_TAGS_SHOWN = 3;
 export const MAX_OPENUI_RESULTS = 24;
+export const MAX_REUSABLES_RESULTS = 48;
+
+export const REUSABLES_RESERVED_NAMES: ReadonlySet<string> = new Set([
+  'Text',
+  'View',
+  'Image',
+  'Switch',
+  'TextInput',
+  'Pressable',
+  'Modal',
+  'ScrollView',
+  'FlatList',
+  'SectionList',
+  'ActivityIndicator',
+  'TouchableOpacity',
+  'KeyboardAvoidingView',
+  'SafeAreaView',
+  'StatusBar',
+  'RefreshControl',
+]);
+
+const EXAMPLE_SUFFIX = 'Example';
 
 const TAG_SEPARATOR = ' · ';
 
-export type OpenUiSelection = { id: string; title: string; app: string };
+export type OpenUiSelection = { source: 'openUi'; id: string; title: string; app: string };
+export type ReusablesSelection = { source: 'reusables'; name: string; title: string; kind: ReusablesKind };
+export type InsertSelection = OpenUiSelection | ReusablesSelection;
 
 export type InsertFormState = {
   componentName: string;
   description: string;
   autoName: string | null;
   autoDescription: string | null;
-  selection: OpenUiSelection | null;
+  selection: InsertSelection | null;
 };
 
 export type InsertFormAction =
   | { type: 'editName'; value: string }
   | { type: 'editDescription'; value: string }
   | { type: 'chooseOpenUi'; entry: OpenUiSearchEntry }
-  | { type: 'clearOpenUi' };
+  | { type: 'chooseReusables'; entry: ReusablesSearchEntry; takenNames: readonly string[] }
+  | { type: 'clearSelection' };
 
-export type OpenUiPayload = { openUi?: { id: string } };
+export type InsertPayload = { openUi?: { id: string }; reusables?: { name: string } };
 
 export const initialInsertForm: InsertFormState = {
   componentName: DEFAULT_COMPONENT_NAME,
@@ -57,6 +84,14 @@ export function openUiChipLabel(selection: OpenUiSelection): string {
   return `Open UI: ${selection.title} — ${selection.app}`;
 }
 
+export function reusablesChipLabel(selection: ReusablesSelection): string {
+  return `Reusables: ${selection.title} — ${selection.kind}`;
+}
+
+export function selectionChipLabel(selection: InsertSelection): string {
+  return selection.source === 'openUi' ? openUiChipLabel(selection) : reusablesChipLabel(selection);
+}
+
 export function openUiTagsText(tags: string[]): string {
   return tags.slice(0, MAX_TAGS_SHOWN).join(TAG_SEPARATOR);
 }
@@ -72,22 +107,80 @@ export function openUiMoreHint(count: number): string | null {
     : null;
 }
 
-export function openUiPayload(selection: OpenUiSelection | null): OpenUiPayload {
-  return selection ? { openUi: { id: selection.id } } : {};
+export function reusablesSearchInput(query: string, kind: ReusablesKind | null): ReusablesSearchInput {
+  const trimmed = query.trim();
+  return {
+    ...(trimmed ? { query: trimmed } : {}),
+    ...(kind ? { kind } : {}),
+    limit: MAX_REUSABLES_RESULTS,
+  };
 }
 
-function chooseEntry(state: InsertFormState, entry: OpenUiSearchEntry): InsertFormState {
+export function insertPayload(selection: InsertSelection | null): InsertPayload {
+  if (!selection) return {};
+  return selection.source === 'openUi'
+    ? { openUi: { id: selection.id } }
+    : { reusables: { name: selection.name } };
+}
+
+function isUnavailable(name: string, takenNames: readonly string[]): boolean {
+  return REUSABLES_RESERVED_NAMES.has(name) || takenNames.includes(name);
+}
+
+function withSuffix(stem: string, suffix: string): string {
+  return stem.length + suffix.length <= MAX_COMPONENT_NAME_CHARS
+    ? stem + suffix
+    : stem.slice(0, MAX_COMPONENT_NAME_CHARS - suffix.length) + suffix;
+}
+
+export function reusablesNameFromTitle(title: string, takenNames: readonly string[]): string {
+  const base = componentNameFromTitle(title);
+  if (!isUnavailable(base, takenNames)) return base;
+  const example = withSuffix(base, EXAMPLE_SUFFIX);
+  let candidate = example;
+  for (let attempt = 2; isUnavailable(candidate, takenNames); attempt += 1) {
+    candidate = withSuffix(example, String(attempt));
+  }
+  return candidate;
+}
+
+function autofill(
+  state: InsertFormState,
+  name: string,
+  description: string,
+  selection: InsertSelection,
+): InsertFormState {
   const fillName = shouldAutofillName(state.componentName, state.autoName);
   const fillDescription = shouldAutofillDescription(state.description, state.autoDescription);
-  const name = componentNameFromTitle(entry.title);
-  const description = openUiDescription(entry);
   return {
     componentName: fillName ? name : state.componentName,
     description: fillDescription ? description : state.description,
     autoName: fillName ? name : null,
     autoDescription: fillDescription ? description : null,
-    selection: { id: entry.id, title: entry.title, app: entry.app },
+    selection,
   };
+}
+
+function chooseOpenUiEntry(state: InsertFormState, entry: OpenUiSearchEntry): InsertFormState {
+  return autofill(state, componentNameFromTitle(entry.title), openUiDescription(entry), {
+    source: 'openUi',
+    id: entry.id,
+    title: entry.title,
+    app: entry.app,
+  });
+}
+
+function chooseReusablesEntry(
+  state: InsertFormState,
+  entry: ReusablesSearchEntry,
+  takenNames: readonly string[],
+): InsertFormState {
+  return autofill(state, reusablesNameFromTitle(entry.title, takenNames), openUiDescription(entry), {
+    source: 'reusables',
+    name: entry.name,
+    title: entry.title,
+    kind: entry.kind,
+  });
 }
 
 function clearSelection(state: InsertFormState): InsertFormState {
@@ -109,8 +202,10 @@ export function insertFormReducer(state: InsertFormState, action: InsertFormActi
     case 'editDescription':
       return { ...state, description: action.value };
     case 'chooseOpenUi':
-      return chooseEntry(state, action.entry);
-    case 'clearOpenUi':
+      return chooseOpenUiEntry(state, action.entry);
+    case 'chooseReusables':
+      return chooseReusablesEntry(state, action.entry, action.takenNames);
+    case 'clearSelection':
       return clearSelection(state);
   }
 }

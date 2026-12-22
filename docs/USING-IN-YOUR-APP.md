@@ -115,6 +115,7 @@ Needed only for the features that use them:
 - `FIGMA_TOKEN` (or `--figma-token-file`) for Figma frame links
 - A [Mobbin](https://mobbin.com) account on a Pro, Team or Enterprise plan for [Mobbin inspiration](#mobbin-inspiration-optional) (no extra package to install; connect with `npx expo-swipe mobbin login`)
 - Network access from the Mac to `raw.githubusercontent.com` to [start from an Open UI snippet](#start-from-an-open-ui-snippet) (no account or token)
+- Network access from the Mac to `raw.githubusercontent.com` to [start from a React Native Reusables component](#start-from-a-react-native-reusables-component) (no account or token)
 - An iPhone on the same Wi-Fi as the Mac with Expo Go for SDK 58, for LAN mode on a real phone (see the main [README](../README.md#requirements))
 
 ## Expo apps
@@ -500,6 +501,29 @@ If the name matches a file that already exists, the server answers `400`; edit t
 
 Not yet verified on a simulator or phone. The steps above describe the implementation; it is covered by unit and route tests with stubbed GitHub responses. If a step fails for you, open an issue.
 
+### Start from a React Native Reusables component
+
+[React Native Reusables](https://github.com/founded-labs/react-native-reusables) (RNU) is an MIT-licensed registry of copy-paste React Native components (37 pickable items on 2026-12-22). Swipe uses an item as a starting point: the component you get is adapted fresh, not a copy of the upstream file.
+
+1. Select the component, open **Scope** and tap **Add component**.
+2. Tap **Browse Reusables**. Search by name, title or description, or leave the box empty to browse, and use the Components/Blocks filter to narrow the list. Each row shows the title, the kind and the description.
+3. Tap a result. The name is filled from the title in PascalCase unless you already typed one (`Sign In Form` becomes `SignInForm`). An `Example` suffix is added when the name would collide with a parent import or a React Native primitive, names are capped at 40 characters, and `OpenUiComponent` is the fallback. The description is filled when it is empty; text you typed is never replaced. A chip reads `Reusables: <title> — <component|block>`; remove it to go back to a plain Add component.
+4. Tap **Send**. Preview, **Keep** and **Discard** work as described above, with the same import rules.
+
+**What goes to the model.** The app sends only `reusables: { name }` with `POST /insert`. The server builds a block for the prompt with an attribution line, the item's summary, its original packages, its source (up to 16,000 characters) and up to 3 dependencies (up to 6,000 characters each, 12,000 combined), all marked as data, and a rule to recreate the component in React Native and not copy names or branding. No image is attached. If a dependency is missing, the request still works. A one-line MIT comment crediting the item and its docs page is prepended to the kept file.
+
+**Network and cache.** There is no account, token or flag. The Mac must reach `raw.githubusercontent.com`. The first search downloads the catalog (about 29 KB) to `~/.swipe/reusables/nativewind.json`; it is refreshed after 24 hours and the older copy is used when GitHub cannot be reached. An item is cached under `~/.swipe/reusables/items/` the first time you send it. `SWIPE_REUSABLES_CACHE_DIR` overrides the folder, and it is safe to delete.
+
+**Routes.** `POST /reusables/search` sits behind the same token check as every other route and returns 12 results by default, up to 48 with `limit`.
+
+**Limits.** The catalog download gives up after 15 seconds, an item after 10 seconds, and the whole reference lookup on **Send** after 20 seconds; the lookup runs before the versions start. It works in Add component only, not in Ask or New screen.
+
+**Licensing and attribution.** RNU is MIT licensed. Swipe does not vendor it into this repository, the package or your app; it is fetched at run time and cached in your home folder. The kept file starts with a one-line comment crediting the item and its docs page with `MIT License, Copyright (c) 2025 Founded Labs`. Attribution: `React Native Reusables, MIT License, Copyright (c) 2025 Founded Labs — https://github.com/founded-labs/react-native-reusables/blob/main/LICENSE`. To install the original component instead, run `npx @react-native-reusables/cli@latest add <name>`.
+
+**Privacy.** Your search text is not sent to GitHub. The chosen item's source and dependencies go to the model with your description.
+
+Not yet verified on a simulator or phone. The steps above describe the implementation; it is covered by unit and route tests with stubbed GitHub responses. If a step fails for you, open an issue.
+
 ## New screen (Expo Router)
 
 In an Expo Router app, Swipe can generate a new route screen.
@@ -611,6 +635,10 @@ Keeping `expo-swipe` in `devDependencies` makes it harder to ship by accident.
 | **Browse Open UI** shows an error and no results | The Mac could not reach `raw.githubusercontent.com` within 30 seconds and has no cached catalog. Check the connection and retry; Add component still works without a snippet. |
 | **Send** answers `unknown Open UI snippet` | The snippet is no longer in the refreshed catalog. Search again and pick another. |
 | **Send** fails with a network error or timeout after you picked a snippet | The Mac could not download the Open UI catalog and has no cached copy. A guide or image that does not arrive never fails **Send**; the versions are made without it. Check the connection to `raw.githubusercontent.com` and retry. |
+| **Browse Reusables** shows an error and no results | The Mac could not reach `raw.githubusercontent.com` within 15 seconds and has no cached catalog. Check the connection and retry; Add component still works without an item. |
+| **Send** answers `unknown React Native Reusables component` | The item is no longer in the refreshed catalog. Search again and pick another. |
+| **Send** answers `choose one reference: openUi or reusables` | Both an Open UI snippet and a Reusables item are selected. Remove one of the two chips. |
+| **Send** fails with a network error or timeout after you picked a Reusables item | The item could not be downloaded and there is no cached copy. Check the connection to `raw.githubusercontent.com` and retry. |
 
 ## Updating Swipe
 
