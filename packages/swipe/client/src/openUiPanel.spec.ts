@@ -4,11 +4,13 @@ import type { OpenUiSearchEntry } from './openUiClient';
 import {
   DEFAULT_COMPONENT_NAME,
   MAX_AUTO_DESCRIPTION_CHARS,
+  MAX_OPENUI_RESULTS,
   MAX_TAGS_SHOWN,
   initialInsertForm,
   insertFormReducer,
   openUiChipLabel,
   openUiDescription,
+  openUiMoreHint,
   openUiPayload,
   openUiSearchInput,
   openUiTagsText,
@@ -131,9 +133,27 @@ describe('openUiSearchInput', () => {
     expect(openUiSearchInput('  drag ')).toEqual({ query: 'drag' });
   });
 
-  it('omits a blank query so the server lists snippets', () => {
-    expect(openUiSearchInput('   ')).toEqual({});
+  it.each(['', '   '])('asks for the most snippets the server returns for the blank query %p', (query) => {
+    expect(openUiSearchInput(query)).toEqual({ limit: MAX_OPENUI_RESULTS });
   });
+
+  it('pins the result cap to the server maximum', () => {
+    expect(MAX_OPENUI_RESULTS).toBe(24);
+  });
+});
+
+describe('openUiMoreHint', () => {
+  const HINT = 'Showing the first 24 snippets — refine your search to see more';
+  const cases: Array<{ count: number; expected: string | null }> = [
+    { count: 0, expected: null },
+    { count: MAX_OPENUI_RESULTS - 1, expected: null },
+    { count: MAX_OPENUI_RESULTS, expected: HINT },
+  ];
+  for (const { count, expected } of cases) {
+    it(`${count} results -> ${expected === null ? 'no hint' : 'the hint'}`, () => {
+      expect(openUiMoreHint(count)).toBe(expected);
+    });
+  }
 });
 
 describe('openUiPayload', () => {

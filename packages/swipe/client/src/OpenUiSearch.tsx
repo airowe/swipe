@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { Icon } from './Icon';
 import type { OpenUiSearchEntry, OpenUiSearchInput } from './openUiClient';
-import { openUiSearchInput, openUiTagsText } from './openUiPanel';
+import { openUiMoreHint, openUiSearchInput, openUiTagsText } from './openUiPanel';
 
 type OpenUiSearchProps = {
   onSearch: (input: OpenUiSearchInput) => Promise<OpenUiSearchEntry[]>;
@@ -28,6 +28,7 @@ export function OpenUiSearch({ onSearch, onChoose }: OpenUiSearchProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busyRef = useRef(false);
+  const moreHint = results ? openUiMoreHint(results.length) : null;
 
   const search = async () => {
     if (busyRef.current) return;
@@ -120,6 +121,11 @@ export function OpenUiSearch({ onSearch, onChoose }: OpenUiSearchProps) {
             );
           })}
         </ScrollView>
+      ) : null}
+      {moreHint ? (
+        <Text testID="openui-more-hint" style={styles.hint}>
+          {moreHint}
+        </Text>
       ) : null}
     </View>
   );

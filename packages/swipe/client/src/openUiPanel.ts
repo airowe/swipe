@@ -7,6 +7,7 @@ import {
 export const DEFAULT_COMPONENT_NAME = 'NewComponent';
 export const MAX_AUTO_DESCRIPTION_CHARS = 1000;
 export const MAX_TAGS_SHOWN = 3;
+export const MAX_OPENUI_RESULTS = 24;
 
 const TAG_SEPARATOR = ' · ';
 
@@ -62,7 +63,13 @@ export function openUiTagsText(tags: string[]): string {
 
 export function openUiSearchInput(query: string): OpenUiSearchInput {
   const trimmed = query.trim();
-  return trimmed ? { query: trimmed } : {};
+  return trimmed ? { query: trimmed } : { limit: MAX_OPENUI_RESULTS };
+}
+
+export function openUiMoreHint(count: number): string | null {
+  return count >= MAX_OPENUI_RESULTS
+    ? `Showing the first ${MAX_OPENUI_RESULTS} snippets — refine your search to see more`
+    : null;
 }
 
 export function openUiPayload(selection: OpenUiSelection | null): OpenUiPayload {
