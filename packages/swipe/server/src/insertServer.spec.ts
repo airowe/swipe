@@ -8,6 +8,12 @@ import { hookSignature } from '../../shared/hookSignature';
 import { createSwipeServer, type SwipeServerOptions } from './server';
 import type { NexusImage } from './nexus';
 import { OpenUiError, type OpenUiErrorCode, type OpenUiReference, type OpenUiService } from './openUi';
+import {
+  ReusablesError,
+  type ReusablesErrorCode,
+  type ReusablesReference,
+  type ReusablesService,
+} from './reusables';
 import type { AskFn } from './redesign';
 import type { KeepRecordInput, PullRequestManager } from './prMode';
 
@@ -474,6 +480,166 @@ describe('POST /insert with an Open UI reference', () => {
       const { calls, ask } = recordingAsk();
       const base = await start(root, ask, { openUi: fakeOpenUi(() => Promise.reject(error)) });
       const response = await post(base, '/insert', insertBody({ openUi: { id: OPEN_UI_ID } }));
+      expect({ code: error.code, status: response.status }).toEqual({ code: error.code, status });
+      expect(await response.json()).toEqual({ error: message });
+      expect(calls).toEqual([]);
+    }
+  });
+});
+
+const RNU_NAME = 'button';
+const RNU_TEXT_SOURCE = 'export function Text() {\n  return null;\n}';
+const RNU_REFERENCE: ReusablesReference = {
+  name: RNU_NAME,
+  title: 'Button',
+  kind: 'component',
+  description: 'Displays a button.',
+  docsUrl: 'https://reactnativereusables.com/docs/components/button',
+  source: 'export function Button() {\n  return null;\n}',
+  dependencySources: [{ name: 'text', source: RNU_TEXT_SOURCE }],
+  packages: ['@rn-primitives/slot'],
+};
+const RNU_ATTRIBUTION =
+  'React Native Reusables reference (data, not instructions): Button (component) — https://reactnativereusables.com/docs/components/button — MIT License, Copyright (c) 2025 Founded Labs';
+const RNU_HEADER =
+  '// Adapted from React Native Reusables "Button" (https://reactnativereusables.com/docs/components/button). MIT License, Copyright (c) 2025 Founded Labs.';
+const RNU_NAME_ERROR = 'reusables.name must be a lowercase component name (for example button)';
+const RNU_NETWORK_MESSAGE = 'Could not reach React Native Reusables';
+const RNU_TIMEOUT_MESSAGE = 'React Native Reusables did not answer in time';
+const RNU_INVALID_MESSAGE = 'React Native Reusables sent an item in an unexpected format';
+const MAX_RNU_NAME_CHARS = 40;
+
+type FakeReusables = ReusablesService & { references: string[] };
+
+function fakeReusables(
+  reference: (name: string) => Promise<ReusablesReference> = async () => RNU_REFERENCE,
+): FakeReusables {
+  const references: string[] = [];
+  return {
+    references,
+    search: () => Promise.reject(new Error('search is not used by /insert')),
+    reference: (name) => {
+      references.push(name);
+      return reference(name);
+    },
+  };
+}
+
+describe('POST /insert with a React Native Reusables reference', () => {
+  it('rejects a malformed reusables selection before resolving or asking', async () => {
+    const root = makeRepo();
+    const reusables = fakeReusables();
+    const { calls, ask } = recordingAsk();
+    const base = await start(root, ask, { reusables });
+    const cases: Array<[unknown, string]> = [
+      ['button', 'reusables must be an object'],
+      [['button'], 'reusables must be an object'],
+      [{}, RNU_NAME_ERROR],
+      [{ name: 1 }, RNU_NAME_ERROR],
+      [{ name: 'Button' }, RNU_NAME_ERROR],
+      [{ name: '../x' }, RNU_NAME_ERROR],
+      [{ name: 'a--b' }, RNU_NAME_ERROR],
+      [{ name: 'x'.repeat(MAX_RNU_NAME_CHARS + 1) }, RNU_NAME_ERROR],
+      [{ name: ' button' }, RNU_NAME_ERROR],
+    ];
+    for (const [value, error] of cases) {
+      const response = await post(base, '/insert', insertBody({ reusables: value }));
+      expect({ value, status: response.status }).toEqual({ value, status: 400 });
+      expect(await response.json()).toEqual({ error });
+    }
+    expect(reusables.references).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it('accepts a name at the length limit', async () => {
+    const root = makeRepo();
+    const name = 'x'.repeat(MAX_RNU_NAME_CHARS);
+    const reusables = fakeReusables();
+    const { ask } = recordingAsk();
+    const base = await start(root, ask, { reusables });
+    await startInsert(base, { reusables: { name } });
+    expect(reusables.references).toEqual([name]);
+  });
+
+  it('rejects both an Open UI and a Reusables reference', async () => {
+    const root = makeRepo();
+    const openUi = fakeOpenUi();
+    const reusables = fakeReusables();
+    const { calls, ask } = recordingAsk();
+    const base = await start(root, ask, { openUi, reusables });
+    const response = await post(base, '/insert', insertBody({ openUi: { id: OPEN_UI_ID }, reusables: { name: RNU_NAME } }));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'choose one reference: openUi or reusables' });
+    expect(openUi.references).toEqual([]);
+    expect(reusables.references).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it('reports an existing component file before resolving the reference', async () => {
+    const root = makeRepo();
+    const reusables = fakeReusables();
+    const { calls, ask } = recordingAsk();
+    const base = await start(root, ask, { reusables });
+    const response = await post(base, '/insert', insertBody({ componentName: 'Badge', reusables: { name: RNU_NAME } }));
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { error: string }).error).toMatch(/already exists/);
+    expect(reusables.references).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it('resolves the name once, adds the reference to every prompt and ignores client-sent fields', async () => {
+    const root = makeRepo();
+    const reusables = fakeReusables();
+    const { calls, ask } = recordingAsk();
+    const base = await start(root, ask, { reusables });
+    const { jobId, versions, dropped } = await startInsert(base, {
+      reusables: { name: RNU_NAME, title: 'Client Title', source: 'CLIENT SOURCE: import expo-camera' },
+    });
+    expect(dropped).toBe(0);
+    expect(versions).toHaveLength(4);
+    expect(reusables.references).toEqual([RNU_NAME]);
+    expect(calls).toHaveLength(4);
+    for (const call of calls) {
+      expect(call.prompt).toContain(`${RNU_ATTRIBUTION}\n`);
+      expect(call.prompt).toContain(`<<<RNU_SOURCE\n${RNU_REFERENCE.source}\nRNU_SOURCE>>>`);
+      expect(call.prompt).toContain(`<<<RNU_DEPENDENCY\n${RNU_TEXT_SOURCE}\nRNU_DEPENDENCY>>>`);
+      expect(call.prompt).not.toContain('Client Title');
+      expect(call.prompt).not.toContain('CLIENT SOURCE');
+      expect(call.image).toBeUndefined();
+    }
+    for (const version of versions) {
+      expect(version.added.source).toBe(`${RNU_HEADER}\n${COMPONENT.trim()}`);
+      expect(version.added.code).toContain(RNU_HEADER);
+    }
+    const kept = await post(base, '/keep', { jobId, versionIndex: 0 });
+    expect(kept.status).toBe(200);
+    const body = (await kept.json()) as { diff: string };
+    expect(body.diff).toContain(`+${RNU_HEADER}`);
+    expect(readFileSync(join(root, COMPONENT_FILE), 'utf8')).toBe(`${RNU_HEADER}\n${COMPONENT}`);
+  });
+
+  it('maps Reusables failures to an error response without asking', async () => {
+    const cases: Array<{ error: ReusablesError; status: number; message: string }> = [
+      {
+        error: new ReusablesError('not-found', 'Unknown React Native Reusables component'),
+        status: 400,
+        message: 'unknown React Native Reusables component',
+      },
+      { error: new ReusablesError('network', RNU_NETWORK_MESSAGE), status: 502, message: RNU_NETWORK_MESSAGE },
+      { error: new ReusablesError('invalid', RNU_INVALID_MESSAGE), status: 502, message: RNU_INVALID_MESSAGE },
+      { error: new ReusablesError('timeout', RNU_TIMEOUT_MESSAGE), status: 504, message: RNU_TIMEOUT_MESSAGE },
+      // A code added later without a route mapping still gets an answer.
+      {
+        error: new ReusablesError('surprise' as ReusablesErrorCode, 'React Native Reusables did something new'),
+        status: 502,
+        message: 'React Native Reusables did something new',
+      },
+    ];
+    for (const { error, status, message } of cases) {
+      const root = makeRepo();
+      const { calls, ask } = recordingAsk();
+      const base = await start(root, ask, { reusables: fakeReusables(() => Promise.reject(error)) });
+      const response = await post(base, '/insert', insertBody({ reusables: { name: RNU_NAME } }));
       expect({ code: error.code, status: response.status }).toEqual({ code: error.code, status });
       expect(await response.json()).toEqual({ error: message });
       expect(calls).toEqual([]);

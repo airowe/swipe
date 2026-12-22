@@ -11,8 +11,16 @@ import { insertComponentIntoParent, relativeImportPath } from './insertComponent
 import { createJobRunner, runDirections, type Candidate, type JobSnapshot, type VersionJob } from './jobRunner';
 import type { NexusImage } from './nexus';
 import type { OpenUiReference } from './openUi';
-import { buildInsertPrompt, DIRECTIONS, type PromptInspiration, type PromptOpenUi } from './prompt';
+import {
+  buildInsertPrompt,
+  DIRECTIONS,
+  withReusablesHeader,
+  type PromptInspiration,
+  type PromptOpenUi,
+  type PromptReusables,
+} from './prompt';
 import type { AddedComponent, AskFn, VersionEvent } from './redesign';
+import type { ReusablesReference } from './reusables';
 import { tokenPromptLines, unknownTokenReference, type TokenContext } from './tokens';
 
 export type InsertRequest = {
@@ -27,6 +35,7 @@ export type InsertRequest = {
   referenceNotes?: string;
   inspiration?: PromptInspiration;
   openUi?: PromptOpenUi;
+  reusables?: PromptReusables;
 };
 
 export type InsertJobRequest = InsertRequest & { componentFile: string };
@@ -47,6 +56,21 @@ export function applyOpenUiReference(request: InsertJobRequest, reference: OpenU
       ...(posterImage ? { posterImage: true } : {}),
     },
     ...(image ? { image } : {}),
+  };
+}
+
+export function applyReusablesReference(request: InsertJobRequest, reference: ReusablesReference): InsertJobRequest {
+  return {
+    ...request,
+    reusables: {
+      title: reference.title,
+      kind: reference.kind,
+      docsUrl: reference.docsUrl,
+      ...(reference.description ? { description: reference.description } : {}),
+      source: reference.source,
+      ...(reference.dependencySources.length > 0 ? { dependencySources: reference.dependencySources } : {}),
+      ...(reference.packages.length > 0 ? { packages: reference.packages } : {}),
+    },
   };
 }
 
@@ -119,7 +143,9 @@ function buildInsertCandidate(input: {
   if (files.length !== 1 || files[0].relativeFile !== request.componentFile) {
     return fail(`reply must contain only ${request.componentFile}`);
   }
-  const component = files[0];
+  const component = request.reusables
+    ? { ...files[0], source: withReusablesHeader(files[0].source, request.reusables) }
+    : files[0];
   const componentCheck = validateGeneratedFiles({
     files: [component],
     mainFile: request.componentFile,
@@ -208,6 +234,7 @@ export function startInsertJob(input: {
           ...(request.referenceNotes ? { referenceNotes: request.referenceNotes } : {}),
           ...(request.inspiration ? { inspiration: request.inspiration } : {}),
           ...(request.openUi ? { openUi: request.openUi } : {}),
+          ...(request.reusables ? { reusables: request.reusables } : {}),
         }),
         direction,
         request.image,
