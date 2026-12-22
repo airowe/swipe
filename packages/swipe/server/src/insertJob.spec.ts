@@ -550,6 +550,65 @@ describe('startInsertJob with a Luce reference', () => {
     expect(drops).toEqual([]);
     expect(snapshot.versions).toHaveLength(DIRECTIONS.length);
   });
+
+  describe('the allowed imports', () => {
+    const LOOKALIKE = 'react-native-reanimated-carousel';
+    const FORBIDDEN_IMPORTS = [
+      'react-native-reanimated',
+      'react-native-reanimated/mock',
+      'react-native-worklets',
+      '@shopify/react-native-skia',
+      '@shopify/react-native-skia/lib/module/web',
+      'lucide-react-native',
+      'lucide-react-native/icons/heart',
+      '@luce-ui/stream-text',
+    ];
+    const PARENT_WITH_FORBIDDEN: InsertJobRequest = {
+      ...REQUEST,
+      allowedImports: [...PARENT_IMPORTS, ...FORBIDDEN_IMPORTS, LOOKALIKE],
+    };
+
+    function allowedImportsLine(prompt: string): string[] {
+      const match = /- Only import from these modules: (.*)\. Do not import anything else\./.exec(prompt);
+      expect(match).not.toBeNull();
+      return match![1].split(', ');
+    }
+
+    it('leaves the packages Luce forbids out of every Luce prompt', async () => {
+      const { prompts } = await runJob(() => COMPONENT, {
+        request: applyLuceReference(PARENT_WITH_FORBIDDEN, LUCE_REFERENCE),
+      });
+      expect(prompts).toHaveLength(DIRECTIONS.length);
+      for (const entry of prompts) {
+        expect(allowedImportsLine(entry.prompt)).toEqual([...PARENT_IMPORTS, LOOKALIKE]);
+      }
+    });
+
+    it('keeps Reanimated and Skia in the allowed imports of a request without Luce', async () => {
+      const { prompts } = await runJob(() => COMPONENT, { request: PARENT_WITH_FORBIDDEN });
+      expect(prompts).toHaveLength(DIRECTIONS.length);
+      for (const entry of prompts) {
+        expect(allowedImportsLine(entry.prompt)).toEqual([...PARENT_IMPORTS, ...FORBIDDEN_IMPORTS, LOOKALIKE]);
+      }
+    });
+
+    it('still drops a Luce reply that imports Reanimated with the worklet reason', async () => {
+      const { snapshot, drops } = await runJob(() => REANIMATED_COMPONENT, {
+        request: applyLuceReference(PARENT_WITH_FORBIDDEN, LUCE_REFERENCE),
+      });
+      expect(snapshot.versions).toHaveLength(0);
+      expect(drops).toEqual(DIRECTIONS.map(() => LUCE_WORKLET_REASON));
+    });
+
+    it('drops a Luce reply that imports Skia even when the parent allows it', async () => {
+      const skia = `import { Canvas } from '@shopify/react-native-skia';\n${COMPONENT}`;
+      const { snapshot, drops } = await runJob(() => skia, {
+        request: applyLuceReference(PARENT_WITH_FORBIDDEN, LUCE_REFERENCE),
+      });
+      expect(snapshot.versions).toHaveLength(0);
+      expect(drops).toEqual(DIRECTIONS.map(() => `${COMPONENT_FILE}: import not allowed: @shopify/react-native-skia`));
+    });
+  });
 });
 
 type Call = [string, ...unknown[]];

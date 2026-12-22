@@ -141,10 +141,24 @@ function moduleSourcesOf(source: string): string[] {
 // Swipe's preview cannot run worklets, so a Luce adaptation may not use them even when the parent does.
 const WORKLET_PACKAGES = ['react-native-reanimated', 'react-native-worklets'];
 
+// The Luce prompt tells the model not to import these, so a Luce request never offers them even when the parent does.
+const LUCE_FORBIDDEN_PACKAGES = ['@shopify/react-native-skia', 'lucide-react-native', ...WORKLET_PACKAGES];
+const LUCE_PACKAGE_SCOPE = '@luce-ui/';
+
+function isPackageOrSubpath(module: string, name: string): boolean {
+  return module === name || module.startsWith(`${name}/`);
+}
+
 function importsWorklets(source: string): boolean {
-  return loadedModules(source).some((module) =>
-    WORKLET_PACKAGES.some((name) => module === name || module.startsWith(`${name}/`)),
-  );
+  return loadedModules(source).some((module) => WORKLET_PACKAGES.some((name) => isPackageOrSubpath(module, name)));
+}
+
+function isLuceForbidden(module: string): boolean {
+  return module.startsWith(LUCE_PACKAGE_SCOPE) || LUCE_FORBIDDEN_PACKAGES.some((name) => isPackageOrSubpath(module, name));
+}
+
+function withoutLuceForbiddenImports(imports: readonly string[]): string[] {
+  return imports.filter((module) => !isLuceForbidden(module));
 }
 
 function withAttribution(source: string, request: InsertJobRequest): string {
@@ -245,12 +259,13 @@ export function startInsertJob(input: {
 }): InsertJob {
   const directions = input.directions ?? DIRECTIONS;
   const { request } = input;
-  const componentImports = componentAllowedImports({
+  const allowedImports = componentAllowedImports({
     parentFile: request.relativeFile,
     componentFile: request.componentFile,
     parentImports: request.allowedImports,
     tokenImportPath: input.tokens?.importPath,
   });
+  const componentImports = request.luce ? withoutLuceForbiddenImports(allowedImports) : allowedImports;
   const tokenLines = input.tokens ? tokenPromptLines(input.tokens) : undefined;
   const runner = createJobRunner<InsertVersionEvent>(directions.length);
   runDirections(runner, {
