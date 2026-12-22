@@ -116,6 +116,7 @@ Needed only for the features that use them:
 - A [Mobbin](https://mobbin.com) account on a Pro, Team or Enterprise plan for [Mobbin inspiration](#mobbin-inspiration-optional) (no extra package to install; connect with `npx expo-swipe mobbin login`)
 - Network access from the Mac to `raw.githubusercontent.com` to [start from an Open UI snippet](#start-from-an-open-ui-snippet) (no account or token)
 - Network access from the Mac to `raw.githubusercontent.com` to [start from a React Native Reusables component](#start-from-a-react-native-reusables-component) (no account or token)
+- Network access from the Mac to `luceui.dev` to [start from a Luce component](#start-from-a-luce-component) (no account or token)
 - An iPhone on the same Wi-Fi as the Mac with Expo Go for SDK 58, for LAN mode on a real phone (see the main [README](../README.md#requirements))
 
 ## Expo apps
@@ -524,6 +525,29 @@ Not yet verified on a simulator or phone. The steps above describe the implement
 
 Not yet verified on a simulator or phone. The steps above describe the implementation; it is covered by unit and route tests with stubbed GitHub responses. If a step fails for you, open an issue.
 
+### Start from a Luce component
+
+[Luce](https://luceui.dev) is a set of MIT-licensed animated components for AI-app states (8 components on 2026-12-22). Swipe uses one as a starting point: the component you get is adapted fresh with React Native's built-in `Animated`, not the Skia original.
+
+1. Select the component, open **Scope** and tap **Add component**.
+2. Tap **Browse Luce**. Search by name or description, or leave the box empty to browse. Each row shows the name, the package and the description.
+3. Tap a result. The name is filled from the title in PascalCase unless you already typed one. An `Example` suffix is added when the name would collide with a parent import or a React Native primitive, and names are capped at 40 characters. The description is filled when it is empty; text you typed is never replaced. A chip reads `Luce: <name> — @luce-ui/<slug>`; remove it to go back to a plain Add component.
+4. Tap **Send**. Preview, **Keep** and **Discard** work as described above, with the same import rules.
+
+**What goes to the model.** The app sends only `luce: { slug }` with `POST /insert`. The server builds a block for the prompt with an attribution line, the component's summary, its prompt (up to 8,000 characters) and its motion guidance (up to 4,000 characters), all marked as data, and a rule to recreate the component in React Native with the allowed imports and the built-in `Animated` API. A reply that imports Reanimated or worklets is dropped. No image is attached. If the prompt or motion guidance is missing, the request still works. A one-line MIT header comment is prepended to the kept file.
+
+**Network and cache.** There is no account, token or flag. The Mac must reach `luceui.dev`. The catalog (`llms.txt`) is downloaded to `~/.swipe/luce/llms.txt`; it is refreshed after 24 hours and the older copy is used when luceui.dev cannot be reached. A component's prompt and motion guidance are cached under `~/.swipe/luce/` (`prompts/<slug>.md` and `motion.md`) the first time you send it. `SWIPE_LUCE_CACHE_DIR` overrides the folder, and it is safe to delete.
+
+**Routes.** `POST /luce/search` sits behind the same token check as every other route and returns 12 results by default, up to 24 with `limit`.
+
+**Limits.** The catalog download gives up after 10 seconds, a prompt or motion file after 10 seconds, and the whole reference lookup on **Send** after 20 seconds; the lookup runs before the versions start. A non-text response is treated as missing. It works in Add component only, not in Ask or New screen.
+
+**Licensing and attribution.** Luce is MIT licensed. Swipe does not vendor it into this repository, the package or your app; it is fetched at run time and cached in your home folder. The kept file starts with a one-line comment crediting the component. Attribution: `Luce, MIT License, Copyright (c) 2026 Arcangelo Fiore — https://github.com/arkaf/luce/blob/main/LICENSE`. To install the real component instead, run `npx expo install @luce-ui/<slug>`.
+
+**Privacy.** Your search text is not sent to luceui.dev. The chosen component's prompt and motion guidance go to the model with your description.
+
+Not yet verified on a simulator or phone. The steps above describe the implementation; it is covered by unit and route tests with stubbed responses. If a step fails for you, open an issue.
+
 ## New screen (Expo Router)
 
 In an Expo Router app, Swipe can generate a new route screen.
@@ -637,8 +661,11 @@ Keeping `expo-swipe` in `devDependencies` makes it harder to ship by accident.
 | **Send** fails with a network error or timeout after you picked a snippet | The Mac could not download the Open UI catalog and has no cached copy. A guide or image that does not arrive never fails **Send**; the versions are made without it. Check the connection to `raw.githubusercontent.com` and retry. |
 | **Browse Reusables** shows an error and no results | The Mac could not reach `raw.githubusercontent.com` within 15 seconds and has no cached catalog. Check the connection and retry; Add component still works without an item. |
 | **Send** answers `unknown React Native Reusables component` | The item is no longer in the refreshed catalog. Search again and pick another. |
-| **Send** answers `choose one reference: openUi or reusables` | Both an Open UI snippet and a Reusables item are selected. Remove one of the two chips. |
+| **Send** answers `choose one reference: openUi, reusables or luce` | More than one reference is selected (Open UI, Reusables or Luce). Remove the extra chips. |
 | **Send** fails with a network error or timeout after you picked a Reusables item | The item could not be downloaded and there is no cached copy. Check the connection to `raw.githubusercontent.com` and retry. |
+| **Browse Luce** shows an error and no results | The Mac could not reach `luceui.dev` within 10 seconds and has no cached catalog. Check the connection and retry; Add component still works without a component. |
+| **Send** answers `unknown Luce component` | The component is no longer in the refreshed catalog. Search again and pick another. |
+| **Send** fails with a network error or timeout after you picked a Luce component | The catalog could not be downloaded and there is no cached copy. Check the connection to `luceui.dev` and retry. |
 
 ## Updating Swipe
 
