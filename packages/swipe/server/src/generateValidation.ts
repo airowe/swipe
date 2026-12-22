@@ -102,6 +102,15 @@ function moduleSources(program: t.Program): { sources: string[]; problem: string
   return { sources, problem };
 }
 
+// The modules a source file loads at run time, as the validator sees them; an unparsable file loads none.
+export function loadedModules(source: string): string[] {
+  try {
+    return moduleSources(parseProgram(source)).sources;
+  } catch {
+    return [];
+  }
+}
+
 function resolveRelative(fromFile: string, source: string): string | null {
   const base = posix.normalize(posix.join(posix.dirname(fromFile), source));
   if (base === '.' || base.startsWith('..') || base.startsWith('/')) return null;

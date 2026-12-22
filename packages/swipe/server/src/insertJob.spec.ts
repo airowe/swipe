@@ -519,11 +519,30 @@ describe('startInsertJob with a Luce reference', () => {
       REANIMATED_REQUEST,
       `export { FadeIn } from 'react-native-reanimated';\n${COMPONENT}`,
     ],
+    [
+      'react-native-reanimated through require()',
+      REANIMATED_REQUEST,
+      COMPONENT.replace("export function", "const Animated = require('react-native-reanimated');\n\nexport function"),
+    ],
+    [
+      'react-native-worklets through a dynamic import()',
+      WORKLETS_REQUEST,
+      COMPONENT.replace("useState(true);", "useState(true);\n  void import('react-native-worklets');"),
+    ],
   ])('drops a Luce reply that imports %s even when the parent allows it', async (_label, request, reply) => {
     const { snapshot, drops } = await runJob(() => reply, { request: applyLuceReference(request, LUCE_REFERENCE) });
     expect(snapshot.versions).toHaveLength(0);
     expect(snapshot.dropped).toBe(DIRECTIONS.length);
     expect(drops).toEqual(DIRECTIONS.map(() => LUCE_WORKLET_REASON));
+  });
+
+  it('lets a type-only Reanimated import past the worklet guard', async () => {
+    const typeOnly = `import type { SharedValue } from 'react-native-reanimated';\n${COMPONENT}`;
+    const { snapshot, drops } = await runJob(() => typeOnly, {
+      request: applyLuceReference(REANIMATED_REQUEST, LUCE_REFERENCE),
+    });
+    expect(drops).toEqual([]);
+    expect(snapshot.versions).toHaveLength(DIRECTIONS.length);
   });
 
   it('still accepts a Reanimated import without a Luce reference when the parent allows it', async () => {

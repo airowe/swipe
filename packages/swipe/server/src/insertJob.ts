@@ -6,7 +6,7 @@ import { defaultComponentFile } from '../../shared/componentFile';
 import { writeFileAtomic, type AtomicWriteFs } from './atomicWrite';
 import { parseCandidateFiles } from './candidateFiles';
 import { describeModuleExports, findComponentNode, parseProgram } from './extract';
-import { validateGeneratedFiles } from './generateValidation';
+import { loadedModules, validateGeneratedFiles } from './generateValidation';
 import { insertComponentIntoParent, relativeImportPath } from './insertComponent';
 import { createJobRunner, runDirections, type Candidate, type JobSnapshot, type VersionJob } from './jobRunner';
 import type { LuceReference } from './luce';
@@ -142,7 +142,7 @@ function moduleSourcesOf(source: string): string[] {
 const WORKLET_PACKAGES = ['react-native-reanimated', 'react-native-worklets'];
 
 function importsWorklets(source: string): boolean {
-  return moduleSourcesOf(source).some((module) =>
+  return loadedModules(source).some((module) =>
     WORKLET_PACKAGES.some((name) => module === name || module.startsWith(`${name}/`)),
   );
 }

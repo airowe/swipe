@@ -785,6 +785,26 @@ describe('POST /insert with a Luce reference', () => {
     expect(readFileSync(join(root, PARENT_FILE), 'utf8')).not.toContain(LUCE_HEADER);
   });
 
+  it('drops a Luce reply that requires Reanimated with the exact reason', async () => {
+    const root = makeRepo();
+    const lines: string[] = [];
+    const log = spyOn(console, 'log').mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    cleanup.push(() => log.mockRestore());
+    const reply = COMPONENT.replace('export function', "const Animated = require('react-native-reanimated');\n\nexport function");
+    const base = await start(root, () => Promise.resolve(reply), { luce: fakeLuce() });
+    const { versions, dropped } = await startInsert(base, {
+      allowedImports: ['react', 'react-native', 'react-native-reanimated'],
+      luce: { slug: LUCE_SLUG },
+    });
+    expect(versions).toEqual([]);
+    expect(dropped).toBe(4);
+    const drops = lines.filter((line) => line.includes('insert candidate dropped'));
+    expect(drops).toHaveLength(4);
+    for (const line of drops) expect(line.endsWith(`[swipe] insert candidate dropped: ${LUCE_WORKLET_REASON}`)).toBe(true);
+  });
+
   it('drops a Luce reply that imports Reanimated with the exact reason', async () => {
     const root = makeRepo();
     const lines: string[] = [];
