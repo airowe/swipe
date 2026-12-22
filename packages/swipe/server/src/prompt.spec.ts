@@ -721,6 +721,40 @@ describe('reusablesLines', () => {
     expect(over.slice(-2)).toEqual([RULE, '']);
   });
 
+  it('fits two capped dependencies in the combined cap without counting their truncation markers', () => {
+    const oversize = MAX_REUSABLES_DEPENDENCY_CHARS + 1;
+    const lines = reusablesLines({
+      ...REUSABLES,
+      dependencySources: [
+        { name: 'a', source: 'a'.repeat(oversize) },
+        { name: 'b', source: 'b'.repeat(oversize) },
+        { name: 'c', source: 'c'.repeat(oversize) },
+      ],
+    });
+    expect(dependencyBodies(lines)).toEqual([
+      `${'a'.repeat(MAX_REUSABLES_DEPENDENCY_CHARS)}${TRUNCATED}`,
+      `${'b'.repeat(MAX_REUSABLES_DEPENDENCY_CHARS)}${TRUNCATED}`,
+    ]);
+    expect(lines).not.toContain('Dependency c:');
+  });
+
+  it('stops at the first dependency over the remaining budget, dropping smaller ones after it', () => {
+    const remainingAfterB = 1000;
+    const bLength = MAX_REUSABLES_DEPENDENCIES_CHARS - MAX_REUSABLES_DEPENDENCY_CHARS - remainingAfterB;
+    const lines = reusablesLines({
+      ...REUSABLES,
+      dependencySources: [
+        { name: 'a', source: 'a'.repeat(MAX_REUSABLES_DEPENDENCY_CHARS + 1) },
+        { name: 'b', source: 'b'.repeat(bLength) },
+        { name: 'c', source: 'c'.repeat(remainingAfterB + 1) },
+        { name: 'd', source: 'd' },
+      ],
+    });
+    expect(dependencyBodies(lines)).toEqual([`${'a'.repeat(MAX_REUSABLES_DEPENDENCY_CHARS)}${TRUNCATED}`, 'b'.repeat(bLength)]);
+    expect(lines).not.toContain('Dependency c:');
+    expect(lines).not.toContain('Dependency d:');
+  });
+
   it('flattens the summary and caps it on the same line', () => {
     const over = reusablesLines({ ...REUSABLES, description: 'x'.repeat(MAX_REUSABLES_DESCRIPTION_CHARS + 1) });
     expect(over[1]).toBe(`${SUMMARY_PREFIX}${'x'.repeat(MAX_REUSABLES_DESCRIPTION_CHARS)} [truncated]`);

@@ -211,6 +211,7 @@ function reusablesPackageLines(packages: readonly string[] | undefined): string[
 }
 
 // Dependencies come in dependency order, so the budget keeps the closest ones and stops at the first that does not fit.
+// The budget counts capped content only: a body longer than the cap is the cap plus its truncation marker.
 function reusablesDependencyLines(dependencies: PromptReusables['dependencySources']): string[] {
   const lines: string[] = [];
   let used = 0;
@@ -218,7 +219,7 @@ function reusablesDependencyLines(dependencies: PromptReusables['dependencySourc
     const name = openUiLabel(dependency.name);
     const block = openUiBlock(`Dependency ${name}:`, 'RNU_DEPENDENCY', dependency.source, MAX_REUSABLES_DEPENDENCY_CHARS);
     if (!name || block.length === 0) continue;
-    const bodyLength = block[2].length;
+    const bodyLength = Math.min(block[2].length, MAX_REUSABLES_DEPENDENCY_CHARS);
     if (used + bodyLength > MAX_REUSABLES_DEPENDENCIES_CHARS) break;
     used += bodyLength;
     lines.push(...block);
