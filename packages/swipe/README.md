@@ -218,7 +218,7 @@ Covered by unit and route tests with stubbed GitHub responses; not yet checked o
 In **Add component**, **Browse Reusables** searches [React Native Reusables](https://github.com/founded-labs/react-native-reusables), an MIT-licensed registry of copy-paste components (37 pickable items on 2026-12-22). Picking one asks Nexus for four fresh React Native components adapted from its source and up to 3 dependencies. You preview and keep them like any added component. The result is an adaptation, not the upstream file.
 
 - Picking an item fills the name and, when it is empty, the description. Text you typed is never replaced. A removable chip shows the choice, and the app sends only the name.
-- A kept file starts with the MIT header line `React Native Reusables, MIT License, Copyright (c) 2025 Founded Labs — https://github.com/founded-labs/react-native-reusables/blob/main/LICENSE`.
+- A kept file starts with a one-line comment crediting the item and its docs page with `MIT License, Copyright (c) 2025 Founded Labs`. The full license is at https://github.com/founded-labs/react-native-reusables/blob/main/LICENSE.
 - No flag, account or token. The Mac fetches from `raw.githubusercontent.com` at run time and caches under `~/.swipe/reusables/` (`SWIPE_REUSABLES_CACHE_DIR` overrides the folder). The cache refreshes after 24 hours, and the older copy is used when GitHub cannot be reached.
 
 Covered by unit and route tests with stubbed GitHub responses; not yet checked on a simulator or phone. Steps and limits: [Start from a React Native Reusables component](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md#start-from-a-react-native-reusables-component).
