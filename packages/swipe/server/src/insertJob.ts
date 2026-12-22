@@ -34,14 +34,17 @@ export type InsertJobRequest = InsertRequest & { componentFile: string };
 // The poster only stands in for an image the user did not send.
 export function applyOpenUiReference(request: InsertJobRequest, reference: OpenUiReference): InsertJobRequest {
   const image = request.image ?? reference.poster;
+  const posterImage = image !== undefined && image === reference.poster;
   return {
     ...request,
     openUi: {
       title: reference.title,
       app: reference.app,
       url: reference.url,
+      ...(reference.description ? { description: reference.description } : {}),
       ...(reference.guide ? { guide: reference.guide } : {}),
       ...(reference.swift ? { swift: reference.swift } : {}),
+      ...(posterImage ? { posterImage: true } : {}),
     },
     ...(image ? { image } : {}),
   };
