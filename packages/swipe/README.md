@@ -208,7 +208,7 @@ In **Add component**, **Browse Open UI** searches [Open UI](https://github.com/2
 - Picking a snippet fills the name and, when it is empty, the description. Text you typed is never replaced. A removable chip shows the choice, and the app sends only the snippet id.
 - No flag, account or token. The Mac fetches from `raw.githubusercontent.com` at run time and caches under `~/.swipe/openui/` (`SWIPE_OPENUI_CACHE_DIR` overrides the folder). The catalog refreshes after 24 hours, and the older copy is used when GitHub cannot be reached.
 - The Open UI repository has no license file, so nothing from it is included in the package or written to your app. The Swift is reference data only, the prompt credits the snippet, its source app and the guide link, and the kept component is new React Native code.
-- Your search text is not sent to GitHub. The chosen snippet's guide, Swift source and image go to the model with your description.
+- Your search text is not sent to GitHub. The chosen snippet's short description, guide, Swift source and image go to the model with your description.
 
 Covered by unit and route tests with stubbed GitHub responses; not yet checked on a simulator or phone. Steps and limits: [Start from an Open UI snippet](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md#start-from-an-open-ui-snippet).
 
