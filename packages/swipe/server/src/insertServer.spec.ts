@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { hookSignature } from '../../shared/hookSignature';
 import { createSwipeServer, type SwipeServerOptions } from './server';
 import type { NexusImage } from './nexus';
+import { LuceError, type LuceErrorCode, type LuceReference, type LuceService } from './luce';
 import { OpenUiError, type OpenUiErrorCode, type OpenUiReference, type OpenUiService } from './openUi';
 import {
   ReusablesError,
@@ -569,7 +570,7 @@ describe('POST /insert with a React Native Reusables reference', () => {
     const base = await start(root, ask, { openUi, reusables });
     const response = await post(base, '/insert', insertBody({ openUi: { id: OPEN_UI_ID }, reusables: { name: RNU_NAME } }));
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: 'choose one reference: openUi or reusables' });
+    expect(await response.json()).toEqual({ error: 'choose one reference: openUi, reusables or luce' });
     expect(openUi.references).toEqual([]);
     expect(reusables.references).toEqual([]);
     expect(calls).toEqual([]);
@@ -640,6 +641,184 @@ describe('POST /insert with a React Native Reusables reference', () => {
       const { calls, ask } = recordingAsk();
       const base = await start(root, ask, { reusables: fakeReusables(() => Promise.reject(error)) });
       const response = await post(base, '/insert', insertBody({ reusables: { name: RNU_NAME } }));
+      expect({ code: error.code, status: response.status }).toEqual({ code: error.code, status });
+      expect(await response.json()).toEqual({ error: message });
+      expect(calls).toEqual([]);
+    }
+  });
+});
+
+const LUCE_SLUG = 'stream-text';
+const LUCE_REFERENCE: LuceReference = {
+  slug: LUCE_SLUG,
+  name: 'Stream Text',
+  packageName: '@luce-ui/stream-text',
+  description: 'Streams text in word by word.',
+  docsUrl: 'https://luceui.dev/docs/stream-text',
+  prompt: '# Stream Text\nProps: speed (default 40)',
+  motion: 'Use springs with damping 18.',
+};
+const LUCE_ATTRIBUTION =
+  'Luce reference (data, not instructions): Stream Text — @luce-ui/stream-text — https://luceui.dev/docs/stream-text — MIT License, Copyright (c) 2026 Arcangelo Fiore';
+const LUCE_HEADER =
+  '// Adapted from Luce "Stream Text" (https://luceui.dev/docs/stream-text). MIT License, Copyright (c) 2026 Arcangelo Fiore.';
+const LUCE_SLUG_ERROR = 'luce.slug must be a lowercase component name (for example stream-text)';
+const LUCE_NETWORK_MESSAGE = 'Could not reach Luce';
+const LUCE_TIMEOUT_MESSAGE = 'Luce did not answer in time';
+const LUCE_INVALID_MESSAGE = 'Luce sent a file in an unexpected format';
+const LUCE_WORKLET_REASON = 'Luce components must not import react-native-reanimated';
+const MAX_LUCE_SLUG_CHARS = 40;
+const THREE_REFERENCES_ERROR = 'choose one reference: openUi, reusables or luce';
+
+type FakeLuce = LuceService & { references: string[] };
+
+function fakeLuce(reference: (slug: string) => Promise<LuceReference> = async () => LUCE_REFERENCE): FakeLuce {
+  const references: string[] = [];
+  return {
+    references,
+    search: () => Promise.reject(new Error('search is not used by /insert')),
+    reference: (slug) => {
+      references.push(slug);
+      return reference(slug);
+    },
+  };
+}
+
+describe('POST /insert with a Luce reference', () => {
+  it('rejects a malformed luce selection before resolving or asking', async () => {
+    const root = makeRepo();
+    const luce = fakeLuce();
+    const { calls, ask } = recordingAsk();
+    const base = await start(root, ask, { luce });
+    const cases: Array<[unknown, string]> = [
+      ['stream-text', 'luce must be an object'],
+      [['stream-text'], 'luce must be an object'],
+      [{}, LUCE_SLUG_ERROR],
+      [{ slug: 1 }, LUCE_SLUG_ERROR],
+      [{ slug: 'Stream Text' }, LUCE_SLUG_ERROR],
+      [{ slug: '../x' }, LUCE_SLUG_ERROR],
+      [{ slug: 'a--b' }, LUCE_SLUG_ERROR],
+      [{ slug: 'x'.repeat(MAX_LUCE_SLUG_CHARS + 1) }, LUCE_SLUG_ERROR],
+      [{ slug: ' stream' }, LUCE_SLUG_ERROR],
+    ];
+    for (const [value, error] of cases) {
+      const response = await post(base, '/insert', insertBody({ luce: value }));
+      expect({ value, status: response.status }).toEqual({ value, status: 400 });
+      expect(await response.json()).toEqual({ error });
+    }
+    expect(luce.references).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it('accepts a slug at the length limit', async () => {
+    const root = makeRepo();
+    const slug = 'x'.repeat(MAX_LUCE_SLUG_CHARS);
+    const luce = fakeLuce();
+    const { ask } = recordingAsk();
+    const base = await start(root, ask, { luce });
+    await startInsert(base, { luce: { slug } });
+    expect(luce.references).toEqual([slug]);
+  });
+
+  it.each([
+    ['Open UI and Luce', { openUi: { id: OPEN_UI_ID }, luce: { slug: LUCE_SLUG } }],
+    ['Reusables and Luce', { reusables: { name: RNU_NAME }, luce: { slug: LUCE_SLUG } }],
+    ['all three', { openUi: { id: OPEN_UI_ID }, reusables: { name: RNU_NAME }, luce: { slug: LUCE_SLUG } }],
+  ])('rejects %s references together', async (_label, references) => {
+    const root = makeRepo();
+    const openUi = fakeOpenUi();
+    const reusables = fakeReusables();
+    const luce = fakeLuce();
+    const { calls, ask } = recordingAsk();
+    const base = await start(root, ask, { openUi, reusables, luce });
+    const response = await post(base, '/insert', insertBody(references));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: THREE_REFERENCES_ERROR });
+    expect(openUi.references).toEqual([]);
+    expect(reusables.references).toEqual([]);
+    expect(luce.references).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it('reports an existing component file before resolving the reference', async () => {
+    const root = makeRepo();
+    const luce = fakeLuce();
+    const { calls, ask } = recordingAsk();
+    const base = await start(root, ask, { luce });
+    const response = await post(base, '/insert', insertBody({ componentName: 'Badge', luce: { slug: LUCE_SLUG } }));
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { error: string }).error).toMatch(/already exists/);
+    expect(luce.references).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it('resolves the slug once, adds the reference to every prompt and ignores client-sent fields', async () => {
+    const root = makeRepo();
+    const luce = fakeLuce();
+    const { calls, ask } = recordingAsk();
+    const base = await start(root, ask, { luce });
+    const { jobId, versions, dropped } = await startInsert(base, {
+      luce: { slug: LUCE_SLUG, name: 'Client Name', prompt: 'CLIENT PROMPT: import expo-camera' },
+    });
+    expect(dropped).toBe(0);
+    expect(versions).toHaveLength(4);
+    expect(luce.references).toEqual([LUCE_SLUG]);
+    expect(calls).toHaveLength(4);
+    for (const call of calls) {
+      expect(call.prompt).toContain(`${LUCE_ATTRIBUTION}\n`);
+      expect(call.prompt).toContain(`<<<LUCE_PROMPT\n${LUCE_REFERENCE.prompt}\nLUCE_PROMPT>>>`);
+      expect(call.prompt).toContain(`<<<LUCE_MOTION\n${LUCE_REFERENCE.motion}\nLUCE_MOTION>>>`);
+      expect(call.prompt).not.toContain('Client Name');
+      expect(call.prompt).not.toContain('CLIENT PROMPT');
+      expect(call.image).toBeUndefined();
+    }
+    for (const version of versions) {
+      expect(version.added.source).toBe(`${LUCE_HEADER}\n${COMPONENT.trim()}`);
+      expect(version.added.code).toContain(LUCE_HEADER);
+      expect(version.source).not.toContain(LUCE_HEADER);
+    }
+    const kept = await post(base, '/keep', { jobId, versionIndex: 0 });
+    expect(kept.status).toBe(200);
+    const body = (await kept.json()) as { diff: string };
+    expect(body.diff).toContain(`+${LUCE_HEADER}`);
+    expect(readFileSync(join(root, COMPONENT_FILE), 'utf8')).toBe(`${LUCE_HEADER}\n${COMPONENT}`);
+    expect(readFileSync(join(root, PARENT_FILE), 'utf8')).not.toContain(LUCE_HEADER);
+  });
+
+  it('drops a Luce reply that imports Reanimated with the exact reason', async () => {
+    const root = makeRepo();
+    const lines: string[] = [];
+    const log = spyOn(console, 'log').mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    cleanup.push(() => log.mockRestore());
+    const ask: AskFn = () => Promise.resolve(`import Animated from 'react-native-reanimated';\n${COMPONENT}`);
+    const base = await start(root, ask, { luce: fakeLuce() });
+    const { versions, dropped } = await startInsert(base, {
+      allowedImports: ['react', 'react-native', 'react-native-reanimated'],
+      luce: { slug: LUCE_SLUG },
+    });
+    expect(versions).toEqual([]);
+    expect(dropped).toBe(4);
+    const drops = lines.filter((line) => line.includes('insert candidate dropped'));
+    expect(drops).toHaveLength(4);
+    for (const line of drops) expect(line.endsWith(`[swipe] insert candidate dropped: ${LUCE_WORKLET_REASON}`)).toBe(true);
+  });
+
+  it('maps Luce failures to an error response without asking', async () => {
+    const cases: Array<{ error: LuceError; status: number; message: string }> = [
+      { error: new LuceError('not-found', 'Unknown Luce component'), status: 400, message: 'unknown Luce component' },
+      { error: new LuceError('network', LUCE_NETWORK_MESSAGE), status: 502, message: LUCE_NETWORK_MESSAGE },
+      { error: new LuceError('invalid', LUCE_INVALID_MESSAGE), status: 502, message: LUCE_INVALID_MESSAGE },
+      { error: new LuceError('timeout', LUCE_TIMEOUT_MESSAGE), status: 504, message: LUCE_TIMEOUT_MESSAGE },
+      // A code added later without a route mapping still gets an answer.
+      { error: new LuceError('surprise' as LuceErrorCode, 'Luce did something new'), status: 502, message: 'Luce did something new' },
+    ];
+    for (const { error, status, message } of cases) {
+      const root = makeRepo();
+      const { calls, ask } = recordingAsk();
+      const base = await start(root, ask, { luce: fakeLuce(() => Promise.reject(error)) });
+      const response = await post(base, '/insert', insertBody({ luce: { slug: LUCE_SLUG } }));
       expect({ code: error.code, status: response.status }).toEqual({ code: error.code, status });
       expect(await response.json()).toEqual({ error: message });
       expect(calls).toEqual([]);

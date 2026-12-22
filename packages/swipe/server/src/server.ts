@@ -16,6 +16,7 @@ import {
 import { generatedPathProblem } from './generateValidation';
 import { componentNameForFile, insertComponentIntoParent, relativeImportPath } from './insertComponent';
 import {
+  applyLuceReference,
   applyOpenUiReference,
   applyReusablesReference,
   createNewFile,
@@ -93,6 +94,13 @@ import { toInspiration } from './inspiration';
 import type { MobbinPlatform, MobbinSearchInput, MobbinService } from './mobbin';
 import { MobbinError } from './mobbinMcp';
 import {
+  createLuceService,
+  LuceError,
+  type LuceErrorCode,
+  type LuceSearchInput,
+  type LuceService,
+} from './luce';
+import {
   createOpenUiService,
   OpenUiError,
   type OpenUiErrorCode,
@@ -134,6 +142,7 @@ export type SwipeServerOptions = {
   mobbin?: MobbinService;
   openUi?: OpenUiService;
   reusables?: ReusablesService;
+  luce?: LuceService;
 };
 
 const DEFAULT_POLL_TIMEOUT_MS = 15_000;
@@ -160,6 +169,11 @@ const MAX_REUSABLES_LIMIT = 48;
 const REUSABLES_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_REUSABLES_NAME_CHARS = 40;
 const REUSABLES_KINDS: readonly ReusablesKind[] = ['component', 'block'];
+const MAX_LUCE_QUERY_CHARS = 200;
+const DEFAULT_LUCE_LIMIT = 12;
+const MAX_LUCE_LIMIT = 24;
+const LUCE_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const MAX_LUCE_SLUG_CHARS = 40;
 const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]*$/;
 const MAX_COMPLAINT_CHARS = 4000;
 const MAX_HISTORY_ENTRIES = 50;
@@ -606,6 +620,16 @@ function parseReusablesSelection(value: unknown): { name: string } | { error: st
   return { name };
 }
 
+function parseLuceSelection(value: unknown): { slug: string } | { error: string } | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) return { error: 'luce must be an object' };
+  const { slug } = value as Record<string, unknown>;
+  if (typeof slug !== 'string' || slug.length > MAX_LUCE_SLUG_CHARS || !LUCE_SLUG.test(slug)) {
+    return { error: 'luce.slug must be a lowercase component name (for example stream-text)' };
+  }
+  return { slug };
+}
+
 function parseMobbinSearch(body: unknown): MobbinSearchInput | string {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'body must be a JSON object';
   const record = body as Record<string, unknown>;
@@ -667,6 +691,18 @@ function parseReusablesSearch(body: unknown): ReusablesSearchInput | string {
     return `limit must be an integer from 1 to ${MAX_REUSABLES_LIMIT}`;
   }
   return { ...(query ? { query } : {}), ...(kind ? { kind } : {}), limit };
+}
+
+function parseLuceSearch(body: unknown): LuceSearchInput | string {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'body must be a JSON object';
+  const record = body as Record<string, unknown>;
+  const query = optionalText(record, 'query', MAX_LUCE_QUERY_CHARS);
+  if (typeof query === 'object') return query.error;
+  const limit = record.limit ?? DEFAULT_LUCE_LIMIT;
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > MAX_LUCE_LIMIT) {
+    return `limit must be an integer from 1 to ${MAX_LUCE_LIMIT}`;
+  }
+  return { ...(query ? { query } : {}), limit };
 }
 
 // Messages come from MobbinError, which never carries tokens or signed image URLs.
@@ -737,6 +773,28 @@ function reusablesInsertFailure(error: ReusablesError): { status: number; error:
   return { status: reusablesErrorStatus(error.code), error: error.message };
 }
 
+function luceErrorStatus(code: LuceErrorCode): number {
+  switch (code) {
+    case 'network':
+    case 'invalid':
+      return 502;
+    case 'timeout':
+      return 504;
+    case 'not-found':
+      return 404;
+    default:
+      // A code added without a mapping fails to compile here, and still gets an answer at runtime.
+      code satisfies never;
+      return 502;
+  }
+}
+
+// An unknown slug is a bad request to /insert, not a missing route.
+function luceInsertFailure(error: LuceError): { status: number; error: string } {
+  if (error.code === 'not-found') return { status: 400, error: 'unknown Luce component' };
+  return { status: luceErrorStatus(error.code), error: error.message };
+}
+
 function parseHistory(value: unknown): NonNullable<RedesignRequest['history']> | string {
   if (value === undefined) return [];
   if (!Array.isArray(value)) return 'history must be an array';
@@ -792,7 +850,11 @@ function parseImage(value: unknown): NexusImage | null | string {
   return { base64: record.base64, mimeType: record.mimeType };
 }
 
-type ParsedInsertRequest = Omit<InsertRequest, 'openUi' | 'reusables'> & { openUiId?: string; reusablesName?: string };
+type ParsedInsertRequest = Omit<InsertRequest, 'openUi' | 'reusables' | 'luce'> & {
+  openUiId?: string;
+  reusablesName?: string;
+  luceSlug?: string;
+};
 
 function parseInsertRequest(body: unknown): ParsedInsertRequest | string {
   if (typeof body !== 'object' || body === null) return 'body must be a JSON object';
@@ -841,7 +903,9 @@ function parseInsertRequest(body: unknown): ParsedInsertRequest | string {
   if (openUi && 'error' in openUi) return openUi.error;
   const reusables = parseReusablesSelection(record.reusables);
   if (reusables && 'error' in reusables) return reusables.error;
-  if (openUi && reusables) return 'choose one reference: openUi or reusables';
+  const luce = parseLuceSelection(record.luce);
+  if (luce && 'error' in luce) return luce.error;
+  if ([openUi, reusables, luce].filter(Boolean).length > 1) return 'choose one reference: openUi, reusables or luce';
   return {
     relativeFile: record.relativeFile as string,
     name: record.name as string,
@@ -855,6 +919,7 @@ function parseInsertRequest(body: unknown): ParsedInsertRequest | string {
     ...(inspiration ? { inspiration } : {}),
     ...(openUi ? { openUiId: openUi.id } : {}),
     ...(reusables ? { reusablesName: reusables.name } : {}),
+    ...(luce ? { luceSlug: luce.slug } : {}),
   };
 }
 
@@ -959,6 +1024,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   const pullRequest = options.pullRequest;
   const openUi = options.openUi ?? createOpenUiService();
   const reusables = options.reusables ?? createReusablesService();
+  const luce = options.luce ?? createLuceService();
   const deviceByRequest = new WeakMap<IncomingMessage, string>();
   const deviceFor = (req: IncomingMessage): string | undefined => deviceByRequest.get(req);
   type PrCheck = { ok: true } | { ok: false; error: string };
@@ -1054,7 +1120,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       sendJson(res, 400, { error: parsed });
       return;
     }
-    const { openUiId, reusablesName, ...insertRequest } = parsed;
+    const { openUiId, reusablesName, luceSlug, ...insertRequest } = parsed;
     const request: InsertJobRequest = {
       ...insertRequest,
       componentFile:
@@ -1117,6 +1183,16 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       } catch (error) {
         if (!(error instanceof ReusablesError)) throw error;
         const failure = reusablesInsertFailure(error);
+        sendJson(res, failure.status, { error: failure.error });
+        return;
+      }
+    }
+    if (luceSlug) {
+      try {
+        jobRequest = applyLuceReference(request, await luce.reference(luceSlug));
+      } catch (error) {
+        if (!(error instanceof LuceError)) throw error;
+        const failure = luceInsertFailure(error);
         sendJson(res, failure.status, { error: failure.error });
         return;
       }
@@ -2085,6 +2161,23 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     }
   };
 
+  const handleLuceSearch = async (req: IncomingMessage, res: ServerResponse) => {
+    const read = await readJsonRequest(req, res);
+    if (!read.ok) return;
+    const input = parseLuceSearch(read.body);
+    if (typeof input === 'string') {
+      sendJson(res, 400, { error: input });
+      return;
+    }
+    try {
+      const entries = await luce.search(input);
+      sendJson(res, 200, { entries });
+    } catch (error) {
+      if (!(error instanceof LuceError)) throw error;
+      sendJson(res, luceErrorStatus(error.code), { error: error.message });
+    }
+  };
+
   const handleJob = async (jobId: string, since: number, res: ServerResponse) => {
     const entry = jobs.get(jobId);
     if (!entry) {
@@ -2241,6 +2334,10 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         }
         if (req.method === 'POST' && url.pathname === '/reusables/search') {
           await handleReusablesSearch(req, res);
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/luce/search') {
+          await handleLuceSearch(req, res);
           return;
         }
         const jobMatch = /^\/jobs\/([^/]+)$/.exec(url.pathname);
