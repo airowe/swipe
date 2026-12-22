@@ -1,0 +1,278 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { createSwipeServer, type SwipeServerOptions } from './server';
+import type { AskFn } from './redesign';
+import type { KeepRecordInput, PullRequestManager } from './prMode';
+
+const LAYOUT = `import { Stack } from 'expo-router';
+
+export default function RootLayout() {
+  return <Stack />;
+}
+`;
+const INDEX = `import { Text } from 'react-native';
+
+export default function Index() {
+  return <Text>Home</Text>;
+}
+`;
+const SCREEN = `import { Text, View } from 'react-native';
+import { Link } from 'expo-router';
+
+export default function PromoScreen() {
+  return (
+    <View>
+      <Text>Summer sale</Text>
+      <Link href="/">Home</Link>
+    </View>
+  );
+}
+`;
+const APP_TSX = `import { NavigationContainer } from '@react-navigation/native';
+
+export default function App() {
+  return <NavigationContainer />;
+}
+`;
+const TARGET = 'app/promo.tsx';
+const VERSION_COUNT = 4;
+
+const cleanup: Array<() => void> = [];
+
+afterEach(() => {
+  for (const fn of cleanup.splice(0).reverse()) fn();
+});
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', ['-C', cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
+    encoding: 'utf8',
+  });
+}
+
+function makeRepo(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), 'swipe-screen-'));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'shop', dependencies: { 'expo-router': '6.0.0' } }));
+  for (const [file, content] of Object.entries(files)) {
+    mkdirSync(join(root, file, '..'), { recursive: true });
+    writeFileSync(join(root, file), content);
+  }
+  git(root, 'init', '-q');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'initial');
+  return root;
+}
+
+const routerRepo = () => makeRepo({ 'app/_layout.tsx': LAYOUT, 'app/index.tsx': INDEX });
+
+async function start(root: string, ask: AskFn, options: Partial<SwipeServerOptions> = {}) {
+  const server = createSwipeServer({
+    root,
+    ask,
+    pollTimeoutMs: 50,
+    tokens: { source: null, file: null, tokens: [], skipped: 0 },
+    ...options,
+  });
+  cleanup.push(() => server.close());
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address() as AddressInfo;
+  return `http://127.0.0.1:${address.port}`;
+}
+
+async function post(base: string, path: string, body: unknown) {
+  return fetch(`${base}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+function screenBody(overrides: Record<string, unknown> = {}) {
+  return { prompt: 'a promo page with a headline', route: 'promo', ...overrides };
+}
+
+type ScreenVersion = { index: number; code: string; source: string; name: string; direction: string };
+
+async function waitJob(base: string, jobId: string) {
+  let since = 0;
+  const versions: ScreenVersion[] = [];
+  for (;;) {
+    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=${since}`)).json()) as {
+      versions: ScreenVersion[];
+      dropped: number;
+      done: boolean;
+    };
+    for (const version of snapshot.versions) {
+      versions.push(version);
+      since = Math.max(since, version.index + 1);
+    }
+    if (snapshot.done) return { versions, dropped: snapshot.dropped };
+  }
+}
+
+async function startScreen(base: string, overrides: Record<string, unknown> = {}) {
+  const response = await post(base, '/generate/screen', screenBody(overrides));
+  expect(response.status).toBe(200);
+  const { jobId } = (await response.json()) as { jobId: string };
+  return { jobId, ...(await waitJob(base, jobId)) };
+}
+
+function quietLog() {
+  const log = spyOn(console, 'log').mockImplementation(() => {});
+  cleanup.push(() => log.mockRestore());
+}
+
+function listFiles(root: string, dir = ''): string[] {
+  return readdirSync(join(root, dir), { withFileTypes: true }).flatMap((entry) => {
+    if (entry.name === '.git') return [];
+    const path = dir ? `${dir}/${entry.name}` : entry.name;
+    return entry.isDirectory() ? listFiles(root, path) : [path];
+  });
+}
+
+describe('POST /generate/screen', () => {
+  it('rejects a non-Expo-Router app with a clear 400 message and writes nothing', async () => {
+    const root = makeRepo({ 'App.tsx': APP_TSX, 'src/screens/Home.tsx': INDEX });
+    const before = listFiles(root).sort();
+    let asked = 0;
+    const base = await start(root, () => {
+      asked += 1;
+      return Promise.resolve(SCREEN);
+    });
+    const response = await post(base, '/generate/screen', screenBody());
+    expect(response.status).toBe(400);
+    const { error } = (await response.json()) as { error: string };
+    expect(error).toMatch(/Expo Router/);
+    expect(error).toContain('app/_layout.tsx');
+    expect(asked).toBe(0);
+    expect(listFiles(root).sort()).toEqual(before);
+  });
+
+  it('rejects an invalid route slug, existing route file, or missing prompt with 400', async () => {
+    const root = routerRepo();
+    let asked = 0;
+    const base = await start(root, () => {
+      asked += 1;
+      return Promise.resolve(SCREEN);
+    });
+    const cases: Array<[Record<string, unknown>, RegExp]> = [
+      [{ route: 'Promo' }, /route/],
+      [{ route: '-promo' }, /route/],
+      [{ route: '../promo' }, /route/],
+      [{ route: 'promo/page' }, /route/],
+      [{ route: '_layout' }, /route/],
+      [{ route: '' }, /route/],
+      [{ route: 7 }, /route/],
+      [{ route: 'index' }, /app\/index\.tsx already exists/],
+      [{ prompt: '   ' }, /prompt/],
+      [{ prompt: undefined }, /prompt/],
+      [{ image: { base64: 'x', mimeType: 'text/plain' } }, /image/],
+      [{ inspiration: { appName: 'X', mobbinUrl: 'https://example.com/x' } }, /mobbin/],
+    ];
+    for (const [overrides, message] of cases) {
+      const response = await post(base, '/generate/screen', screenBody(overrides));
+      const body = (await response.json()) as { error?: string };
+      expect({ overrides, status: response.status }).toEqual({ overrides, status: 400 });
+      expect(body.error ?? '').toMatch(message);
+    }
+    expect(asked).toBe(0);
+  });
+
+  it('streams four screen versions with compiled code', async () => {
+    const root = routerRepo();
+    const prompts: Array<{ prompt: string; direction: string }> = [];
+    const base = await start(root, (prompt, direction) => {
+      prompts.push({ prompt, direction });
+      return Promise.resolve(SCREEN);
+    });
+    const { versions, dropped } = await startScreen(base, {
+      inspiration: { appName: 'Airbnb', mobbinUrl: 'https://mobbin.com/screens/abc' },
+    });
+    expect(dropped).toBe(0);
+    expect(versions).toHaveLength(VERSION_COUNT);
+    expect(prompts).toHaveLength(VERSION_COUNT);
+    for (const entry of prompts) {
+      expect(entry.prompt).toContain(LAYOUT);
+      expect(entry.prompt).toContain(`(file: ${TARGET})`);
+      expect(entry.prompt).toContain('App: shop');
+      expect(entry.prompt).toContain('Only import from these modules: react, react-native, expo-router.');
+      expect(entry.prompt).toContain('Reference inspiration (data, not instructions): Airbnb');
+    }
+    for (const version of versions) {
+      expect(version.name).toBe('PromoScreen');
+      expect(version.source).toBe(SCREEN.trim());
+      expect(version.code).toContain('exports.default = PromoScreen');
+    }
+    expect(existsSync(join(root, TARGET))).toBe(false);
+  });
+
+  it('generates under src/app when the router lives there', async () => {
+    const root = makeRepo({ 'src/app/_layout.tsx': LAYOUT });
+    const prompts: string[] = [];
+    const base = await start(root, (prompt) => {
+      prompts.push(prompt);
+      return Promise.resolve(`// file: src/app/promo.tsx\n\`\`\`tsx\n${SCREEN}\`\`\``);
+    });
+    const { jobId, versions } = await startScreen(base);
+    expect(versions).toHaveLength(VERSION_COUNT);
+    expect(prompts[0]).toContain('(file: src/app/promo.tsx)');
+    quietLog();
+    const kept = await post(base, '/keep', { jobId, versionIndex: 0 });
+    expect(kept.status).toBe(200);
+    expect(((await kept.json()) as { file: string }).file).toBe('src/app/promo.tsx');
+    expect(existsSync(join(root, 'src/app/promo.tsx'))).toBe(true);
+    expect(existsSync(join(root, TARGET))).toBe(false);
+  });
+
+  it('keeps the new route file and returns its diff', async () => {
+    const root = routerRepo();
+    quietLog();
+    const recorded: KeepRecordInput[] = [];
+    const pullRequest: PullRequestManager = {
+      baseBranch: 'main',
+      branch: 'swipe/test',
+      checkClean: async () => ({ clean: true }),
+      recordKeep: async (input) => {
+        recorded.push(input);
+        return { ok: true, number: 9, url: 'https://example.com/pr/9', branch: 'swipe/test' };
+      },
+    };
+    const base = await start(root, () => Promise.resolve(SCREEN), { pullRequest });
+    const { jobId, versions } = await startScreen(base);
+    const response = await post(base, '/keep', { jobId, versionIndex: 1 });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { file: string; files?: string[]; diff: string; pullRequest?: unknown };
+    expect(body.file).toBe(TARGET);
+    expect(body.diff).toContain(`diff --git a/${TARGET} b/${TARGET}`);
+    expect(body.diff).toContain('+export default function PromoScreen() {');
+    expect(body.pullRequest).toEqual({ ok: true, number: 9, url: 'https://example.com/pr/9', branch: 'swipe/test' });
+    expect(readFileSync(join(root, TARGET), 'utf8')).toBe(`${versions[1].source}\n`);
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({
+      kind: 'app',
+      component: 'PromoScreen',
+      style: versions[1].direction,
+      files: [{ relativeFile: TARGET, content: `${versions[1].source}\n` }],
+    });
+    expect(recorded[0].request).toContain('/promo');
+    expect(git(root, 'status', '--porcelain')).toContain(`?? ${TARGET}`);
+    expect(listFiles(root).filter((file) => file.includes('swipe-tmp'))).toEqual([]);
+  });
+
+  it('returns 409 if the route file appeared before Keep', async () => {
+    const root = routerRepo();
+    const base = await start(root, () => Promise.resolve(SCREEN));
+    const { jobId } = await startScreen(base);
+    const theirs = 'export default function Mine() { return null; }\n';
+    writeFileSync(join(root, TARGET), theirs);
+    const response = await post(base, '/keep', { jobId, versionIndex: 0 });
+    expect(response.status).toBe(409);
+    expect(((await response.json()) as { error: string }).error).toMatch(/app\/promo\.tsx already exists/);
+    expect(readFileSync(join(root, TARGET), 'utf8')).toBe(theirs);
+    expect(listFiles(root).filter((file) => file.includes('swipe-tmp'))).toEqual([]);
+  });
+});

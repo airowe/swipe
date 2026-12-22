@@ -30,6 +30,7 @@ Needed only for the features that use them:
 - `cloudflared` (`brew install cloudflared`) for remote mode (`--remote`), which tunnels the server and a credential-protected Metro proxy
 - `FIGMA_TOKEN` (or `--figma-token-file`) for Figma frame links
 - A [Mobbin](https://mobbin.com) account on a Pro, Team or Enterprise plan for Mobbin inspiration (no extra package to install; connect with `npx expo-swipe mobbin login`)
+- Network access from the Mac to `raw.githubusercontent.com` for Open UI in Add component (no account or token; downloads are cached under `~/.swipe/openui/`)
 - An iPhone on the same Wi-Fi as the Mac with Expo Go, for LAN mode on a real phone
 
 ## Install
@@ -195,6 +196,21 @@ Search Mobbin's library of real app screens from the Ask composer and attach one
 3. In **Ask**, tap the sparkles icon (**Inspiration**, shown only when the server runs with `--mobbin`), choose iOS or Web, search, and tap one screen. It attaches as the reference image labelled `Inspiration: <App> (Mobbin)` and cannot be switched to **Add to component**.
 
 The prompts tell the model to use the screen only for layout, hierarchy and interaction patterns, not to copy its branding, copy, logos or exact visuals. Swipe uses Mobbin's Standard Search only (0 AI credits). Mobbin allows 60 requests per 60 seconds per user (a 429 comes back with Mobbin's `Retry-After`), and its high-resolution image URLs expire after 30 days. Search text goes to Mobbin and its AI query-interpretation providers; see [Mobbin's privacy and data page](https://docs.mobbin.com/mcp/privacy-and-data). Not yet verified with a live Mobbin account on a simulator or phone.
+
+## Add a component and New screen
+
+**Add component** (Scope → **Add component**, with a component selected) asks for a name and a description, generates four self-contained components (one named export, no props, imports limited to `react`, `react-native`, the parent file's imports and the design-token module) and previews each one live as the last child of the selected component's root JSX element. Swipe makes the parent edit itself. **Keep** writes the new file (by default `src/components/<Name>.tsx` or `components/<Name>.tsx`, never under `app/`) and the parent together, with rollback, and answers `409` without writing if either changed. **New screen** (Scope → **Whole app** → **New screen**) works in Expo Router apps only (`app/_layout.tsx` or `src/app/_layout.tsx`): it asks for a route slug and a description, previews four self-contained screens full-screen inside Swipe, and **Keep** writes one new route file, `app/<route>.tsx` or `src/app/<route>.tsx`. Other apps get a clear message and no file is written. **Discard** writes nothing in either flow. Both flows are covered by unit and route tests and have not yet been checked on a simulator or phone. See the [full guide](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md#add-a-component).
+
+## Open UI in Add component
+
+In **Add component**, **Browse Open UI** searches [Open UI](https://github.com/21ar/open-ui), a library of SwiftUI interaction snippets from real apps (169 snippets on 2026-12-22). Picking one asks Nexus for four fresh React Native components built from the snippet's `DESIGN.md` guide, its Swift source and its largest image. You preview and keep them like any added component.
+
+- Picking a snippet fills the name and, when it is empty, the description. Text you typed is never replaced. A removable chip shows the choice, and the app sends only the snippet id.
+- No flag, account or token. The Mac fetches from `raw.githubusercontent.com` at run time and caches under `~/.swipe/openui/` (`SWIPE_OPENUI_CACHE_DIR` overrides the folder). The catalog refreshes after 24 hours, and the older copy is used when GitHub cannot be reached.
+- The Open UI repository has no license file, so nothing from it is included in the package or written to your app. The Swift is reference data only, the prompt credits the snippet, its source app and the guide link, and the kept component is new React Native code.
+- Your search text is not sent to GitHub. The chosen snippet's short description, guide, Swift source and image go to the model with your description.
+
+Covered by unit and route tests with stubbed GitHub responses; not yet checked on a simulator or phone. Steps and limits: [Start from an Open UI snippet](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md#start-from-an-open-ui-snippet).
 
 ## Optional props
 

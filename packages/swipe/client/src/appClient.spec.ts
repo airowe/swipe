@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'bun:test';
+import { APP_ACTION_LABELS, APP_ACTIONS } from '../../shared/app';
 import { inspectApp, startAppJob, streamAppJob } from './appClient';
 import type { VersionPayload } from './redesignClient';
+
+describe('app actions', () => {
+  it('offers Theme, Navigation and the new-screen action in that order', () => {
+    expect(APP_ACTIONS).toEqual(['Theme', 'Navigation', 'Screen']);
+  });
+
+  it('labels every action, with Screen shown as New screen', () => {
+    expect(APP_ACTION_LABELS).toEqual({ Theme: 'Theme', Navigation: 'Navigation', Screen: 'New screen' });
+  });
+});
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {

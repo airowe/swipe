@@ -1,0 +1,513 @@
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { insertDestination, isComponentName, streamInsert } from './insertClient';
+import { OpenUiSearch } from './OpenUiSearch';
+import { searchOpenUi, type OpenUiSearchEntry, type OpenUiSearchInput } from './openUiClient';
+import {
+  DEFAULT_COMPONENT_NAME,
+  initialInsertForm,
+  insertFormReducer,
+  openUiChipLabel,
+  openUiPayload,
+} from './openUiPanel';
+import { errorMessage } from './panelText';
+import {
+  currentVersion,
+  initialState,
+  previewReducer,
+  stripLabel,
+  type PreviewAction,
+  type PreviewState,
+} from './previewState';
+import { fetchSwipeToken, keepVersion, type VersionPayload } from './redesignClient';
+import { resetComponent, swapComponent } from './registry';
+import type { SwipeImpl, SwipeMeta } from './types';
+
+type InsertPanelProps = {
+  meta: SwipeMeta;
+  serverUrl: string;
+  metroOrigin: string | null;
+  prepareVersion: (meta: SwipeMeta, version: VersionPayload) => Promise<SwipeImpl | null>;
+  onDismiss: () => void;
+  onKeptChange?: (kept: boolean) => void;
+  onVersionsShowingChange?: (showing: boolean) => void;
+};
+
+const ROW_HEIGHT = 44;
+
+export function InsertPanel({
+  meta,
+  serverUrl,
+  metroOrigin,
+  prepareVersion,
+  onDismiss,
+  onKeptChange,
+  onVersionsShowingChange,
+}: InsertPanelProps) {
+  const [form, dispatchForm] = useReducer(insertFormReducer, initialInsertForm);
+  const { componentName, description, selection } = form;
+  const [browsingOpenUi, setBrowsingOpenUi] = useState(false);
+  const [fileOverride, setFileOverride] = useState('');
+  const [renderError, setRenderError] = useState<string | null>(null);
+  const [preview, dispatch] = useReducer(previewReducer, initialState);
+  const stateRef = useRef<PreviewState>(preview);
+  stateRef.current = preview;
+  const runIdRef = useRef(0);
+  const implsRef = useRef<Map<number, SwipeImpl>>(new Map());
+  const metaRef = useRef(meta);
+  metaRef.current = meta;
+  const keptRef = useRef(false);
+  keptRef.current = preview.status === 'kept';
+  const onKeptChangeRef = useRef(onKeptChange);
+  onKeptChangeRef.current = onKeptChange;
+  const onShowingChangeRef = useRef(onVersionsShowingChange);
+  onShowingChangeRef.current = onVersionsShowingChange;
+
+  const kept = preview.status === 'kept';
+  const showing = preview.versions.length > 0 && !kept;
+  useEffect(() => {
+    onKeptChangeRef.current?.(kept);
+  }, [kept]);
+  useEffect(() => {
+    onShowingChangeRef.current?.(showing);
+  }, [showing]);
+  useEffect(
+    () => () => {
+      runIdRef.current += 1;
+      onKeptChangeRef.current?.(false);
+      onShowingChangeRef.current?.(false);
+      if (!keptRef.current) resetComponent(metaRef.current.id);
+    },
+    [],
+  );
+
+  const commit = useCallback((action: PreviewAction): PreviewState => {
+    const next = previewReducer(stateRef.current, action);
+    stateRef.current = next;
+    dispatch(action);
+    return next;
+  }, []);
+
+  const applyVersion = useCallback((version: VersionPayload | null) => {
+    if (!version) return;
+    const impl = implsRef.current.get(version.index);
+    if (impl) swapComponent(metaRef.current.id, impl, `insert:${version.index}`);
+  }, []);
+
+  const name = componentName.trim();
+  const complaint = description.trim();
+  const nameValid = isComponentName(name);
+  const streaming = preview.status === 'streaming';
+  const keeping = preview.status === 'keeping';
+  const canSend = nameValid && complaint.length > 0 && !streaming && !keeping;
+
+  const send = useCallback(async () => {
+    if (!canSend) return;
+    const runId = ++runIdRef.current;
+    const target = metaRef.current;
+    implsRef.current = new Map();
+    resetComponent(target.id);
+    setRenderError(null);
+    commit({ type: 'start' });
+    const override = fileOverride.trim();
+    try {
+      const token = await fetchSwipeToken(metroOrigin);
+      for await (const event of streamInsert({
+        serverUrl,
+        ...(token ? { token } : {}),
+        relativeFile: target.relativeFile,
+        name: target.name,
+        signature: target.signature,
+        allowedImports: target.imports.map((entry) => entry.source),
+        complaint,
+        componentName: name,
+        ...openUiPayload(selection),
+        ...(override ? { componentFile: override } : {}),
+      })) {
+        if (runIdRef.current !== runId) return;
+        if (event.type === 'version') {
+          const impl = await prepareVersion(target, event.version);
+          if (runIdRef.current !== runId) return;
+          if (!impl) {
+            setRenderError('One version failed to render and was skipped.');
+            commit({ type: 'drop' });
+            continue;
+          }
+          implsRef.current.set(event.version.index, impl);
+          const next = commit({
+            type: 'version',
+            jobId: event.jobId,
+            version: event.version,
+            dropped: event.dropped,
+          });
+          applyVersion(currentVersion(next));
+        } else if (event.type === 'done') {
+          commit({ type: 'done', jobId: event.jobId, dropped: event.dropped });
+        }
+      }
+    } catch (error) {
+      if (runIdRef.current !== runId) return;
+      commit({ type: 'streamError', error: errorMessage(error, serverUrl) });
+    }
+  }, [applyVersion, canSend, commit, complaint, fileOverride, metroOrigin, name, prepareVersion, selection, serverUrl]);
+
+  const searchOpenUiEntries = useCallback(
+    async (input: OpenUiSearchInput): Promise<OpenUiSearchEntry[]> => {
+      try {
+        const token = await fetchSwipeToken(metroOrigin);
+        return await searchOpenUi(serverUrl, input, fetch, token ?? undefined);
+      } catch (error) {
+        throw new Error(errorMessage(error, serverUrl));
+      }
+    },
+    [metroOrigin, serverUrl],
+  );
+
+  const chooseOpenUiEntry = useCallback((entry: OpenUiSearchEntry) => {
+    dispatchForm({ type: 'chooseOpenUi', entry });
+    setBrowsingOpenUi(false);
+  }, []);
+
+  const move = useCallback(
+    (delta: number) => {
+      applyVersion(currentVersion(commit({ type: 'move', delta })));
+    },
+    [applyVersion, commit],
+  );
+
+  const discard = useCallback(() => {
+    runIdRef.current += 1;
+    implsRef.current = new Map();
+    resetComponent(metaRef.current.id);
+    setRenderError(null);
+    commit({ type: 'discard' });
+  }, [commit]);
+
+  const keep = useCallback(async () => {
+    const state = stateRef.current;
+    const version = currentVersion(state);
+    if (!state.jobId || !version || state.status === 'keeping' || state.status === 'kept') return;
+    commit({ type: 'keepStart' });
+    try {
+      const token = await fetchSwipeToken(metroOrigin);
+      const result = await keepVersion(serverUrl, state.jobId, version.index, fetch, token ?? undefined);
+      commit({
+        type: 'keepDone',
+        file: result.file,
+        diff: result.diff,
+        ...(result.files ? { files: result.files } : {}),
+        ...(result.pullRequest ? { pullRequest: result.pullRequest } : {}),
+      });
+    } catch (error) {
+      commit({ type: 'keepError', error: errorMessage(error, serverUrl) });
+    }
+  }, [commit, metroOrigin, serverUrl]);
+
+  const chosen = currentVersion(preview);
+  const readyCount = preview.versions.length;
+  const previewing = streaming || readyCount > 0;
+  const destination =
+    chosen?.added?.relativeFile ?? insertDestination(nameValid ? name : DEFAULT_COMPONENT_NAME, meta.relativeFile, fileOverride);
+  const error =
+    preview.error ??
+    renderError ??
+    (name.length > 0 && !nameValid ? 'Use a capitalized name with letters and digits, like PromoBanner.' : null);
+  const statusText = keeping
+    ? `Writing ${destination} and ${meta.relativeFile}…`
+    : streaming
+      ? readyCount > 0
+        ? `${readyCount} ready · waiting for more…`
+        : `Asking Nexus for four ${name} components…`
+      : preview.status === 'ready' && readyCount === 0
+        ? 'No usable versions came back. Try again or change the description.'
+        : '';
+
+  if (kept && preview.kept) {
+    const files = preview.kept.files ?? [preview.kept.file];
+    return (
+      <View style={styles.container} testID="insert-panel">
+        <Text style={styles.keptTitle} testID="insert-kept">
+          Kept {files.length} file{files.length === 1 ? '' : 's'}
+        </Text>
+        {files.map((file) => (
+          <Text key={file} style={styles.path} numberOfLines={1}>
+            {file}
+          </Text>
+        ))}
+        {preview.kept.pullRequest && !preview.kept.pullRequest.ok ? (
+          <Text style={styles.error}>{preview.kept.pullRequest.error}</Text>
+        ) : null}
+        <Pressable
+          testID="insert-done"
+          accessibilityRole="button"
+          accessibilityLabel="Done"
+          style={[styles.button, styles.primary]}
+          onPress={onDismiss}
+        >
+          <Text style={styles.buttonText}>Done</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container} testID="insert-panel">
+      <Text style={styles.title}>Add a component inside {meta.name}</Text>
+      {!previewing ? (
+        <>
+          <TextInput
+            testID="insert-name"
+            style={styles.input}
+            value={componentName}
+            onChangeText={(value) => dispatchForm({ type: 'editName', value })}
+            placeholder="Component name, like PromoBanner"
+            placeholderTextColor="#9CA3AF"
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+          <TextInput
+            testID="insert-description"
+            style={styles.input}
+            value={description}
+            onChangeText={(value) => dispatchForm({ type: 'editDescription', value })}
+            placeholder="Describe the new component…"
+            placeholderTextColor="#9CA3AF"
+            multiline
+          />
+          {selection ? (
+            <View style={styles.chip} testID="insert-openui-chip">
+              <Text style={styles.chipText} numberOfLines={1}>
+                {openUiChipLabel(selection)}
+              </Text>
+              <Pressable
+                testID="insert-openui-remove"
+                accessibilityRole="button"
+                accessibilityLabel="Remove Open UI reference"
+                hitSlop={8}
+                onPress={() => dispatchForm({ type: 'clearOpenUi' })}
+              >
+                <Text style={styles.chipRemove}>×</Text>
+              </Pressable>
+            </View>
+          ) : null}
+          <Pressable
+            testID="insert-openui-toggle"
+            accessibilityRole="button"
+            accessibilityLabel={browsingOpenUi ? 'Hide Open UI' : 'Browse Open UI'}
+            style={[styles.button, styles.secondary]}
+            onPress={() => setBrowsingOpenUi((open) => !open)}
+          >
+            <Text style={styles.buttonText}>{browsingOpenUi ? 'Hide Open UI' : 'Browse Open UI'}</Text>
+          </Pressable>
+          {browsingOpenUi ? <OpenUiSearch onSearch={searchOpenUiEntries} onChoose={chooseOpenUiEntry} /> : null}
+          <TextInput
+            testID="insert-file"
+            style={styles.input}
+            value={fileOverride}
+            onChangeText={setFileOverride}
+            placeholder={`File (optional): ${insertDestination(nameValid ? name : DEFAULT_COMPONENT_NAME, meta.relativeFile)}`}
+            placeholderTextColor="#9CA3AF"
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+        </>
+      ) : null}
+      <Text style={styles.path} testID="insert-destination" numberOfLines={1}>
+        Writes {destination}
+      </Text>
+      {statusText ? (
+        <Text style={styles.status} testID="insert-status">
+          {statusText}
+        </Text>
+      ) : null}
+      {error ? (
+        <Text style={styles.error} testID="insert-error">
+          {error}
+        </Text>
+      ) : null}
+      {!previewing ? (
+        <View style={styles.row}>
+          <Pressable
+            testID="insert-cancel"
+            accessibilityRole="button"
+            accessibilityLabel="Cancel"
+            style={[styles.button, styles.secondary]}
+            onPress={onDismiss}
+          >
+            <Text style={styles.buttonText}>Cancel</Text>
+          </Pressable>
+          <Pressable
+            testID="insert-send"
+            accessibilityRole="button"
+            accessibilityLabel="Send"
+            accessibilityState={{ disabled: !canSend }}
+            style={[styles.button, styles.primary, !canSend && styles.disabled]}
+            disabled={!canSend}
+            onPress={() => {
+              void send();
+            }}
+          >
+            <Text style={styles.buttonText}>Send</Text>
+          </Pressable>
+        </View>
+      ) : (
+        <>
+          <View style={styles.row}>
+            <Pressable
+              testID="insert-prev"
+              accessibilityRole="button"
+              accessibilityLabel="Previous version"
+              style={[styles.arrow, readyCount < 2 && styles.disabled]}
+              disabled={readyCount < 2 || keeping}
+              onPress={() => move(-1)}
+            >
+              <Text style={styles.arrowText}>‹</Text>
+            </Pressable>
+            <Text testID="insert-label" style={styles.label} numberOfLines={1}>
+              {readyCount > 0 ? stripLabel(preview) : 'Waiting for Nexus…'}
+            </Text>
+            <Pressable
+              testID="insert-next"
+              accessibilityRole="button"
+              accessibilityLabel="Next version"
+              style={[styles.arrow, readyCount < 2 && styles.disabled]}
+              disabled={readyCount < 2 || keeping}
+              onPress={() => move(1)}
+            >
+              <Text style={styles.arrowText}>›</Text>
+            </Pressable>
+          </View>
+          <View style={styles.row}>
+            <Pressable
+              testID="insert-discard"
+              accessibilityRole="button"
+              accessibilityLabel="Discard"
+              style={[styles.button, styles.secondary, keeping && styles.disabled]}
+              disabled={keeping}
+              onPress={discard}
+            >
+              <Text style={styles.buttonText}>Discard</Text>
+            </Pressable>
+            <Pressable
+              testID="insert-keep"
+              accessibilityRole="button"
+              accessibilityLabel="Keep"
+              style={[styles.button, styles.primary, (keeping || readyCount === 0) && styles.disabled]}
+              disabled={keeping || readyCount === 0}
+              onPress={() => {
+                void keep();
+              }}
+            >
+              {keeping ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.buttonText}>Keep</Text>}
+            </Pressable>
+          </View>
+        </>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    gap: 6,
+  },
+  title: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  input: {
+    minHeight: ROW_HEIGHT,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    fontSize: 14,
+    color: '#111827',
+  },
+  path: {
+    color: '#A7F3D0',
+    fontSize: 12,
+    fontFamily: 'Menlo',
+  },
+  status: {
+    color: '#D1D5DB',
+    fontSize: 12,
+  },
+  error: {
+    color: '#FCA5A5',
+    fontSize: 12,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  button: {
+    flex: 1,
+    height: ROW_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+  },
+  primary: {
+    backgroundColor: '#FF5A1F',
+  },
+  secondary: {
+    backgroundColor: '#374151',
+  },
+  disabled: {
+    opacity: 0.5,
+  },
+  buttonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  arrow: {
+    width: 56,
+    height: ROW_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    backgroundColor: '#1F2937',
+  },
+  arrowText: {
+    color: '#FFFFFF',
+    fontSize: 28,
+    fontWeight: '700',
+    lineHeight: 32,
+  },
+  label: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: 18,
+    backgroundColor: '#1F2937',
+  },
+  chipText: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  chipRemove: {
+    color: '#D1D5DB',
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  keptTitle: {
+    color: '#A7F3D0',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+});

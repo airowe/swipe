@@ -12,6 +12,7 @@ import {
 import { ActivityIndicator, Dimensions, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { silenceRenderErrorDialog } from './errorDialog';
 import { buildRequireMap, evaluateComponent } from './evaluate';
+import { evaluateInsertVersion } from './insertClient';
 import { inspectAtPoint, type InspectResult } from './inspector';
 import type { OnDeviceAssistant } from './onDevice';
 import {
@@ -26,6 +27,7 @@ import { BrandIcon } from './BrandIcon';
 import { MenuBubble } from './MenuBubble';
 import { SwipeOverlay, type InstanceRect } from './Overlay';
 import { AppPanel } from './AppPanel';
+import { ScreenPanel } from './ScreenPanel';
 import { inspectApp } from './appClient';
 import { RedesignPanel, type VoiceRecorder } from './RedesignPanel';
 import type { OverlayFrame } from './designOverlay';
@@ -391,18 +393,22 @@ export function SwipeProvider({
     async (meta: SwipeMeta, version: VersionPayload): Promise<SwipeImpl | null> => {
       let impl: SwipeImpl;
       try {
-        const base = baseModules();
-        if (version.tokenModule) {
-          base[version.tokenModule.source] = version.tokenModule.module;
+        if (version.added) {
+          impl = evaluateInsertVersion(meta, version, baseModules);
+        } else {
+          const base = baseModules();
+          if (version.tokenModule) {
+            base[version.tokenModule.source] = version.tokenModule.module;
+          }
+          const baseRequire = buildRequireMap(meta.imports, base);
+          const requireFn = version.assetRequire
+            ? (source: string) =>
+                source === version.assetRequire
+                  ? ({ uri: version.assetUri ?? '' } as unknown as Record<string, unknown>)
+                  : baseRequire(source)
+            : baseRequire;
+          impl = evaluateComponent(version.code, meta.name, requireFn);
         }
-        const baseRequire = buildRequireMap(meta.imports, base);
-        const requireFn = version.assetRequire
-          ? (source: string) =>
-              source === version.assetRequire
-                ? ({ uri: version.assetUri ?? '' } as unknown as Record<string, unknown>)
-                : baseRequire(source)
-          : baseRequire;
-        impl = evaluateComponent(version.code, meta.name, requireFn);
       } catch (error) {
         console.warn('[swipe] version failed to evaluate:', (error as Error).message);
         return null;
@@ -514,7 +520,7 @@ export function SwipeProvider({
         setVersionsShowing(false);
         setAppFiles(files);
         setAppAction(kind);
-          } catch (error) {
+      } catch (error) {
         setAppError(error instanceof Error ? error.message : String(error));
       } finally {
         setAppLoading(false);
@@ -524,7 +530,7 @@ export function SwipeProvider({
   );
 
   const layoutMeta = useMemo(() => {
-    if (appAction !== 'Navigation' || !appFiles?.layout) return null;
+    if ((appAction !== 'Navigation' && appAction !== 'Screen') || !appFiles?.layout) return null;
     const layout = appFiles.layout;
     return (
       getComponentList().find(
@@ -591,7 +597,16 @@ export function SwipeProvider({
             onDevice={onDeviceAssistant}
           />
         ) : null}
-        {enabled && appAction && appFiles ? (
+        {enabled && appAction === 'Screen' && appFiles ? (
+          <ScreenPanel
+            layoutMeta={layoutMeta}
+            serverUrl={serverUrl}
+            metroOrigin={metroOrigin}
+            onDismiss={closeAppAction}
+            onKeptChange={setPanelKept}
+          />
+        ) : null}
+        {enabled && appAction && appAction !== 'Screen' && appFiles ? (
           <AppPanel
             key={appAction}
             kind={appAction}

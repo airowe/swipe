@@ -1,6 +1,12 @@
-export const APP_ACTIONS = ['Theme', 'Navigation'] as const;
+export const APP_ACTIONS = ['Theme', 'Navigation', 'Screen'] as const;
 
 export type AppAction = (typeof APP_ACTIONS)[number];
+
+export const APP_ACTION_LABELS: Readonly<Record<AppAction, string>> = {
+  Theme: 'Theme',
+  Navigation: 'Navigation',
+  Screen: 'New screen',
+};
 
 export const THEME_DIRECTIONS = [
   'Light and warm',

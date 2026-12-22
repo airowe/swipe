@@ -5,11 +5,13 @@ import {
   compileSource,
   describeModuleExports,
   exportsComponent,
-  extractCode,
   parseProgram,
 } from './extract';
+import { createJobRunner, runDirections, type Candidate, type JobSnapshot, type VersionJob } from './jobRunner';
 import type { AskFn } from './redesign';
-import type { CandidateFile, CandidateFileBase } from '../../shared/app';
+import type { CandidateFileBase } from '../../shared/app';
+
+export { parseCandidateFiles } from './candidateFiles';
 
 export type AppValidateResult =
   | { ok: true; compiled: string; source: string }
@@ -29,90 +31,9 @@ export type AppVersionEvent = {
   files: CandidateFileBase[];
 };
 
-export type AppJobSnapshot = {
-  versions: AppVersionEvent[];
-  dropped: number;
-  done: boolean;
-  plan: null;
-  question: null;
-};
+export type AppJobSnapshot = JobSnapshot<AppVersionEvent>;
 
-export type AppJob = {
-  snapshot: () => AppJobSnapshot;
-  waitForVersions: (since: number, timeoutMs: number) => Promise<AppJobSnapshot>;
-  finished: Promise<void>;
-};
-
-type Waiter = {
-  since: number;
-  resolve: (snapshot: AppJobSnapshot) => void;
-  timer: ReturnType<typeof setTimeout>;
-};
-
-const FENCE = /```[a-zA-Z0-9_-]*[ \t]*\r?\n([\s\S]*?)(?:```|$)/g;
-const FILE_MARKER = /^\s*\/\/\s*file:\s*(\S+)\s*$/;
-
-function normalizeRelative(path: string): string | null {
-  let trimmed = path.trim().replace(/\\/g, '/');
-  if (trimmed.startsWith('./')) trimmed = trimmed.slice(2);
-  if (!trimmed || trimmed.startsWith('/') || /^[a-zA-Z]:/.test(trimmed)) return null;
-  const normalized = posix.normalize(trimmed);
-  if (normalized.startsWith('..') || normalized === '.' || normalized.startsWith('/')) return null;
-  return normalized;
-}
-
-function markerIn(text: string): string | null {
-  let found: string | null = null;
-  for (const line of text.split('\n')) {
-    const match = FILE_MARKER.exec(line);
-    if (match) found = match[1];
-  }
-  return found;
-}
-
-export function parseCandidateFiles(reply: string, defaultRelativeFile: string): CandidateFile[] | string {
-  const blocks: Array<{ path: string | null; source: string }> = [];
-  let previousEnd = 0;
-  for (const match of reply.matchAll(FENCE)) {
-    const index = match.index ?? 0;
-    const before = markerIn(reply.slice(previousEnd, index));
-    previousEnd = index + match[0].length;
-    let source = match[1].trim();
-    let path = before;
-    const firstNewline = source.indexOf('\n');
-    const firstLine = firstNewline === -1 ? source : source.slice(0, firstNewline);
-    const inside = FILE_MARKER.exec(firstLine);
-    if (inside) {
-      if (!path) path = inside[1];
-      source = firstNewline === -1 ? '' : source.slice(firstNewline + 1).trim();
-    }
-    blocks.push({ path, source });
-  }
-  const defaultPath = normalizeRelative(defaultRelativeFile);
-  if (!defaultPath) return `invalid file path: ${defaultRelativeFile}`;
-  if (blocks.length === 0) {
-    const source = reply.trim();
-    if (!source) return 'reply was empty';
-    return [{ relativeFile: defaultPath, source }];
-  }
-  const anyMarked = blocks.some((block) => block.path !== null);
-  if (!anyMarked) {
-    const source = extractCode(reply);
-    if (!source) return 'reply was empty';
-    return [{ relativeFile: defaultPath, source }];
-  }
-  const files: CandidateFile[] = [];
-  const seen = new Set<string>();
-  for (const block of blocks) {
-    const path = normalizeRelative(block.path ?? defaultPath);
-    if (!path) return `invalid file path: ${block.path ?? defaultRelativeFile}`;
-    if (seen.has(path)) return `duplicate file in reply: ${path}`;
-    seen.add(path);
-    if (!block.source) return `empty file in reply: ${path}`;
-    files.push({ relativeFile: path, source: block.source });
-  }
-  return files;
-}
+export type AppJob = VersionJob<AppVersionEvent>;
 
 function unwrapExpression(node: t.Node | null | undefined): t.Node | null {
   if (!node) return null;
@@ -488,84 +409,25 @@ export function startAppJob(input: {
   buildPrompt: (direction: string) => string;
   validate: (reply: string) => Promise<CandidateValidation>;
 }): AppJob {
-  const versions: AppVersionEvent[] = [];
-  const waiters = new Set<Waiter>();
-  let dropped = 0;
-  let done = false;
-  let remaining = input.directions.length;
-  let resolveFinished!: () => void;
-  const finished = new Promise<void>((resolve) => {
-    resolveFinished = resolve;
-  });
-
-  const snapshot = (): AppJobSnapshot => ({
-    versions: [...versions],
-    dropped,
-    done,
-    plan: null,
-    question: null,
-  });
-
-  const notify = () => {
-    for (const waiter of waiters) {
-      if (versions.length > waiter.since || done) {
-        waiters.delete(waiter);
-        clearTimeout(waiter.timer);
-        waiter.resolve(snapshot());
-      }
-    }
-  };
-
-  const settleOne = () => {
-    remaining -= 1;
-    if (remaining === 0) {
-      done = true;
-      resolveFinished();
-    }
-    notify();
-  };
-
-  for (const direction of input.directions) {
-    input
-      .ask(input.buildPrompt(direction), direction)
-      .then(async (reply) => {
-        const result = await input.validate(reply);
-        if (!result.ok) {
-          dropped += 1;
-          return;
-        }
-        versions.push({
-          index: versions.length,
+  const runner = createJobRunner<AppVersionEvent>(input.directions.length);
+  runDirections(runner, {
+    directions: input.directions,
+    ask: (direction) => input.ask(input.buildPrompt(direction), direction),
+    accept: async (reply, direction): Promise<Candidate<AppVersionEvent>> => {
+      const result = await input.validate(reply);
+      if (!result.ok) return result;
+      return {
+        ok: true,
+        version: {
           code: result.code,
           source: result.source,
           signature: '',
           name: input.name,
           direction,
           files: result.files,
-        });
-      })
-      .catch(() => {
-        dropped += 1;
-      })
-      .finally(settleOne);
-  }
-
-  return {
-    snapshot,
-    finished,
-    waitForVersions(since, timeoutMs) {
-      if (versions.length > since || done) return Promise.resolve(snapshot());
-      return new Promise<AppJobSnapshot>((resolve) => {
-        const waiter: Waiter = {
-          since,
-          resolve,
-          timer: setTimeout(() => {
-            waiters.delete(waiter);
-            resolve(snapshot());
-          }, timeoutMs),
-        };
-        waiters.add(waiter);
-      });
+        },
+      };
     },
-  };
+  });
+  return runner.job;
 }

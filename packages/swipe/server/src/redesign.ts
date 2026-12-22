@@ -1,5 +1,6 @@
 import { extractCode, validateVersion } from './extract';
 import { tokenPromptLines, type TokenContext } from './tokens';
+import { createJobRunner, runDirections, type Candidate, type JobSnapshot as RunnerSnapshot, type VersionJob } from './jobRunner';
 import type { NexusImage } from './nexus';
 import {
   buildPlanPrompt,
@@ -39,16 +40,18 @@ export type VersionEvent = {
   direction: string;
   assetRequire?: string;
   tokenModule?: { source: string; module: Record<string, unknown> };
+  added?: AddedComponent;
 };
 
-export type JobSnapshot = {
-  versions: VersionEvent[];
-  dropped: number;
-  done: boolean;
-  plan: string | null;
-  question: string | null;
-  error?: string;
+export type AddedComponent = {
+  relativeFile: string;
+  name: string;
+  source: string;
+  code: string;
+  importSource: string;
 };
+
+export type JobSnapshot = RunnerSnapshot<VersionEvent>;
 
 export type AskFn = (prompt: string, direction: string, image?: NexusImage) => Promise<string>;
 
@@ -60,17 +63,7 @@ export type StartJobInput = {
   tokens?: TokenContext;
 };
 
-export type RedesignJob = {
-  snapshot: () => JobSnapshot;
-  waitForVersions: (since: number, timeoutMs: number) => Promise<JobSnapshot>;
-  finished: Promise<void>;
-};
-
-type Waiter = {
-  since: number;
-  resolve: (snapshot: JobSnapshot) => void;
-  timer: ReturnType<typeof setTimeout>;
-};
+export type RedesignJob = VersionJob<VersionEvent>;
 
 export function startRedesignJob(input: StartJobInput): RedesignJob {
   const directions = input.directions ?? DIRECTIONS;
@@ -83,43 +76,7 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
       ...(input.tokens ? [input.tokens.importPath] : []),
     ]),
   );
-  const versions: VersionEvent[] = [];
-  const waiters = new Set<Waiter>();
-  let dropped = 0;
-  let done = false;
-  let plan: string | null = null;
-  let question: string | null = null;
-  let planDelivered = false;
-  let ignoreVersions = false;
-  let resolveFinished!: () => void;
-  const finished = new Promise<void>((resolve) => {
-    resolveFinished = resolve;
-  });
-
-  const snapshot = (): JobSnapshot => ({ versions: [...versions], dropped, done, plan, question });
-
-  const hasUnseenPlan = () => (plan !== null || question !== null) && !planDelivered;
-
-  const notify = () => {
-    for (const waiter of waiters) {
-      if (versions.length > waiter.since || hasUnseenPlan() || done) {
-        waiters.delete(waiter);
-        clearTimeout(waiter.timer);
-        if (hasUnseenPlan()) planDelivered = true;
-        waiter.resolve(snapshot());
-      }
-    }
-  };
-
-  let remaining = directions.length + 1;
-  const settleOne = () => {
-    remaining -= 1;
-    if (remaining === 0) {
-      done = true;
-      resolveFinished();
-    }
-    notify();
-  };
+  const runner = createJobRunner<VersionEvent>(directions.length + 1);
 
   const planPrompt = buildPlanPrompt({
     name: input.request.name,
@@ -138,56 +95,51 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
     .ask(planPrompt, 'plan', input.request.image)
     .then((reply) => {
       const parsed = parsePlanResponse(reply);
-      if (parsed.type === 'question') {
-        question = parsed.text;
-        plan = null;
-        ignoreVersions = true;
-        versions.length = 0;
-      } else {
-        plan = parsed.text;
-      }
+      if (parsed.type === 'question') runner.setQuestion(parsed.text);
+      else runner.setPlan(parsed.text);
     })
     .catch(() => {
       // versions can still arrive without a plan
     })
-    .finally(settleOne);
+    .finally(runner.settle);
 
-  for (const direction of directions) {
-    const prompt = buildPrompt({
-      name: input.request.name,
-      source: input.source,
-      complaint: input.request.complaint,
-      allowedImports,
-      signature: input.request.signature,
-      direction,
-      baseSource: input.request.baseSource,
-      history: input.request.history,
-      versions: input.request.versions,
-      assetRequire: input.request.asset?.requirePath,
-      referenceNotes: input.request.referenceNotes,
-      inspiration: input.request.inspiration,
-      tokenLines: input.tokens ? tokenPromptLines(input.tokens) : undefined,
-    });
-    input
-      .ask(prompt, direction, input.request.image)
-      .then((reply) => {
-        if (ignoreVersions) return;
-        const code = extractCode(reply);
-        const result = validateVersion({
-          code,
+  const tokenLines = input.tokens ? tokenPromptLines(input.tokens) : undefined;
+  runDirections(runner, {
+    directions,
+    ask: (direction) =>
+      input.ask(
+        buildPrompt({
           name: input.request.name,
+          source: input.source,
+          complaint: input.request.complaint,
           allowedImports,
-          expectedSignature: input.request.signature,
-          filename: input.request.relativeFile,
-          originalSource: input.source,
-          tokenContext: input.tokens,
-        });
-        if (!result.ok) {
-          dropped += 1;
-          return;
-        }
-        versions.push({
-          index: versions.length,
+          signature: input.request.signature,
+          direction,
+          baseSource: input.request.baseSource,
+          history: input.request.history,
+          versions: input.request.versions,
+          assetRequire: input.request.asset?.requirePath,
+          referenceNotes: input.request.referenceNotes,
+          inspiration: input.request.inspiration,
+          tokenLines,
+        }),
+        direction,
+        input.request.image,
+      ),
+    accept: (reply, direction): Candidate<VersionEvent> => {
+      const result = validateVersion({
+        code: extractCode(reply),
+        name: input.request.name,
+        allowedImports,
+        expectedSignature: input.request.signature,
+        filename: input.request.relativeFile,
+        originalSource: input.source,
+        tokenContext: input.tokens,
+      });
+      if (!result.ok) return { ok: false, reason: result.reason };
+      return {
+        ok: true,
+        version: {
           code: result.compiled,
           source: result.source,
           signature: input.request.signature,
@@ -197,36 +149,10 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
           ...(input.tokens
             ? { tokenModule: { source: input.tokens.importPath, module: input.tokens.module } }
             : {}),
-        });
-      })
-      .catch(() => {
-        if (!ignoreVersions) dropped += 1;
-      })
-      .finally(settleOne);
-  }
-
-  return {
-    snapshot,
-    finished,
-    waitForVersions(since, timeoutMs) {
-      if (versions.length > since || hasUnseenPlan() || done) {
-        if (hasUnseenPlan()) planDelivered = true;
-        return Promise.resolve(snapshot());
-      }
-      return new Promise<JobSnapshot>((resolve) => {
-        const waiter: Waiter = {
-          since,
-          resolve: (value) => {
-            if (hasUnseenPlan()) planDelivered = true;
-            resolve(value);
-          },
-          timer: setTimeout(() => {
-            waiters.delete(waiter);
-            resolve(snapshot());
-          }, timeoutMs),
-        };
-        waiters.add(waiter);
-      });
+        },
+      };
     },
-  };
+  });
+
+  return runner.job;
 }

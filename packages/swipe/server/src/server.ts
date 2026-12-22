@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { askNexus, type NexusImage } from './nexus';
 import {
   startRedesignJob,
@@ -12,6 +13,28 @@ import {
   type RedesignJob,
   type RedesignRequest,
 } from './redesign';
+import { generatedPathProblem } from './generateValidation';
+import { componentNameForFile, insertComponentIntoParent, relativeImportPath } from './insertComponent';
+import {
+  applyOpenUiReference,
+  createNewFile,
+  defaultComponentFile,
+  keepInsertFiles,
+  startInsertJob,
+  type InsertJob,
+  type InsertJobRequest,
+  type InsertRequest,
+} from './insertJob';
+import {
+  findRouterRoot,
+  ROUTE_SLUG,
+  screenAllowedImports,
+  screenComponentName,
+  startScreenJob,
+  type ScreenJob,
+  type ScreenJobRequest,
+  type ScreenRequest,
+} from './screenJob';
 import { analyzeComponent, applyChanges, buildAdjustPrompt, describeChange } from './adjust';
 import { findUsageFile, removeComponentUsages } from './deleteUsage';
 import { extractCode, validateVersion } from './extract';
@@ -68,6 +91,13 @@ import {
 import { toInspiration } from './inspiration';
 import type { MobbinPlatform, MobbinSearchInput, MobbinService } from './mobbin';
 import { MobbinError } from './mobbinMcp';
+import {
+  createOpenUiService,
+  OpenUiError,
+  type OpenUiErrorCode,
+  type OpenUiSearchInput,
+  type OpenUiService,
+} from './openUi';
 
 export type PoolStatus = {
   warm: number;
@@ -93,6 +123,7 @@ export type SwipeServerOptions = {
   authLimiter?: RateLimiter;
   pairLimiter?: RateLimiter;
   mobbin?: MobbinService;
+  openUi?: OpenUiService;
 };
 
 const DEFAULT_POLL_TIMEOUT_MS = 15_000;
@@ -108,6 +139,12 @@ const MOBBIN_PLATFORMS: readonly MobbinPlatform[] = ['ios', 'web'];
 const MOBBIN_NOT_ENABLED = 'Mobbin is not enabled. Start the server with --mobbin.';
 const MOBBIN_NOT_CONNECTED = "Mobbin is not connected. Run 'npx expo-swipe mobbin login' on the Mac.";
 const MOBBIN_RATE_LIMITED = 'Mobbin rate limit reached. Try again later.';
+const MAX_OPENUI_QUERY_CHARS = 200;
+const MAX_OPENUI_CATEGORY_CHARS = 120;
+const DEFAULT_OPENUI_LIMIT = 12;
+const MAX_OPENUI_LIMIT = 24;
+const OPENUI_SNIPPET_ID = /^\d{3}$/;
+const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]*$/;
 const MAX_COMPLAINT_CHARS = 4000;
 const MAX_HISTORY_ENTRIES = 50;
 const MAX_HISTORY_TEXT_CHARS = 4000;
@@ -175,7 +212,44 @@ type AppJobEntry = {
   request: string;
 };
 
-type JobEntry = ComponentJobEntry | AppJobEntry;
+type InsertJobEntry = {
+  kind: 'insert';
+  job: InsertJob;
+  request: InsertJobRequest;
+  parentTarget: string;
+  parentSource: string;
+  componentTarget: string;
+};
+
+type ScreenJobEntry = {
+  kind: 'screen';
+  job: ScreenJob;
+  request: ScreenJobRequest;
+  target: string;
+};
+
+type JobEntry = ComponentJobEntry | AppJobEntry | InsertJobEntry | ScreenJobEntry;
+
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function withTrailingNewline(source: string): string {
+  return source.endsWith('\n') ? source : `${source}\n`;
+}
 
 async function gitDiff(root: string, relativeFiles: string | string[]): Promise<string> {
   const files = Array.isArray(relativeFiles) ? relativeFiles : [relativeFiles];
@@ -496,6 +570,16 @@ function parseInspiration(value: unknown): PromptInspiration | null | string {
   return toInspiration(record.appName, record.mobbinUrl);
 }
 
+function parseOpenUiSelection(value: unknown): { id: string } | { error: string } | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) return { error: 'openUi must be an object' };
+  const { id } = value as Record<string, unknown>;
+  if (typeof id !== 'string' || !OPENUI_SNIPPET_ID.test(id)) {
+    return { error: 'openUi.id must be a three-digit Open UI snippet id (for example 119)' };
+  }
+  return { id };
+}
+
 function parseMobbinSearch(body: unknown): MobbinSearchInput | string {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'body must be a JSON object';
   const record = body as Record<string, unknown>;
@@ -522,6 +606,29 @@ function parseMobbinImage(body: unknown): { screenId: string } | string {
   return { screenId };
 }
 
+function optionalText(record: Record<string, unknown>, key: string, max: number): string | undefined | { error: string } {
+  const value = record[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') return { error: `${key} must be a string` };
+  const text = value.trim();
+  if (text.length > max) return { error: `${key} is too long (max ${max} characters)` };
+  return text || undefined;
+}
+
+function parseOpenUiSearch(body: unknown): OpenUiSearchInput | string {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'body must be a JSON object';
+  const record = body as Record<string, unknown>;
+  const query = optionalText(record, 'query', MAX_OPENUI_QUERY_CHARS);
+  if (typeof query === 'object') return query.error;
+  const category = optionalText(record, 'category', MAX_OPENUI_CATEGORY_CHARS);
+  if (typeof category === 'object') return category.error;
+  const limit = record.limit ?? DEFAULT_OPENUI_LIMIT;
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > MAX_OPENUI_LIMIT) {
+    return `limit must be an integer from 1 to ${MAX_OPENUI_LIMIT}`;
+  }
+  return { ...(query ? { query } : {}), ...(category ? { category } : {}), limit };
+}
+
 // Messages come from MobbinError, which never carries tokens or signed image URLs.
 function sendMobbinError(res: ServerResponse, error: MobbinError): void {
   switch (error.code) {
@@ -544,6 +651,28 @@ function sendMobbinError(res: ServerResponse, error: MobbinError): void {
       error.code satisfies never;
       sendJson(res, 502, { error: error.message });
   }
+}
+
+function openUiErrorStatus(code: OpenUiErrorCode): number {
+  switch (code) {
+    case 'network':
+    case 'invalid':
+      return 502;
+    case 'timeout':
+      return 504;
+    case 'not-found':
+      return 404;
+    default:
+      // A code added without a mapping fails to compile here, and still gets an answer at runtime.
+      code satisfies never;
+      return 502;
+  }
+}
+
+// An unknown snippet id is a bad request to /insert, not a missing route.
+function openUiInsertFailure(error: OpenUiError): { status: number; error: string } {
+  if (error.code === 'not-found') return { status: 400, error: 'unknown Open UI snippet' };
+  return { status: openUiErrorStatus(error.code), error: error.message };
 }
 
 function parseHistory(value: unknown): NonNullable<RedesignRequest['history']> | string {
@@ -601,6 +730,132 @@ function parseImage(value: unknown): NexusImage | null | string {
   return { base64: record.base64, mimeType: record.mimeType };
 }
 
+type ParsedInsertRequest = Omit<InsertRequest, 'openUi'> & { openUiId?: string };
+
+function parseInsertRequest(body: unknown): ParsedInsertRequest | string {
+  if (typeof body !== 'object' || body === null) return 'body must be a JSON object';
+  const record = body as Record<string, unknown>;
+  const limits = {
+    relativeFile: MAX_RELATIVE_FILE_CHARS,
+    name: MAX_NAME_CHARS,
+    signature: MAX_SIGNATURE_CHARS,
+    complaint: MAX_COMPLAINT_CHARS,
+    componentName: MAX_NAME_CHARS,
+  } as const;
+  for (const [key, limit] of Object.entries(limits)) {
+    const value = record[key];
+    if (typeof value !== 'string') return `${key} must be a string`;
+    if (value.length > limit) return `${key} is too long (max ${limit} characters)`;
+  }
+  const complaint = (record.complaint as string).trim();
+  if (!complaint) return 'complaint is required';
+  const componentName = record.componentName as string;
+  if (!COMPONENT_NAME.test(componentName)) {
+    return 'componentName must start with a capital letter and use only letters and digits (for example PromoBanner)';
+  }
+  if (
+    !Array.isArray(record.allowedImports) ||
+    record.allowedImports.length > MAX_ALLOWED_IMPORTS ||
+    !record.allowedImports.every((item) => typeof item === 'string' && item.length <= MAX_RELATIVE_FILE_CHARS)
+  ) {
+    return 'allowedImports must contain strings';
+  }
+  if (record.componentFile !== undefined) {
+    if (typeof record.componentFile !== 'string' || !record.componentFile) return 'componentFile must be a string';
+    if (record.componentFile.length > MAX_RELATIVE_FILE_CHARS) return 'componentFile is too long';
+  }
+  const image = parseImage(record.image);
+  if (typeof image === 'string') return image;
+  if (record.referenceNotes !== undefined && typeof record.referenceNotes !== 'string') {
+    return 'referenceNotes must be a string';
+  }
+  const referenceNotes = typeof record.referenceNotes === 'string' ? record.referenceNotes.trim() : undefined;
+  if (referenceNotes && referenceNotes.length > MAX_REFERENCE_NOTES_CHARS) {
+    return `referenceNotes is too long (max ${MAX_REFERENCE_NOTES_CHARS} characters)`;
+  }
+  const inspiration = parseInspiration(record.inspiration);
+  if (typeof inspiration === 'string') return inspiration;
+  const openUi = parseOpenUiSelection(record.openUi);
+  if (openUi && 'error' in openUi) return openUi.error;
+  return {
+    relativeFile: record.relativeFile as string,
+    name: record.name as string,
+    signature: record.signature as string,
+    allowedImports: record.allowedImports as string[],
+    complaint,
+    componentName,
+    ...(typeof record.componentFile === 'string' ? { componentFile: record.componentFile } : {}),
+    ...(image ? { image } : {}),
+    ...(referenceNotes ? { referenceNotes } : {}),
+    ...(inspiration ? { inspiration } : {}),
+    ...(openUi ? { openUiId: openUi.id } : {}),
+  };
+}
+
+function componentFileProblem(componentFile: string, componentName: string): string | null {
+  const pathIssue = generatedPathProblem(componentFile);
+  if (pathIssue) return `componentFile: ${pathIssue}`;
+  let fileComponent: string | null;
+  try {
+    fileComponent = componentNameForFile(componentFile);
+  } catch {
+    fileComponent = null;
+  }
+  if (!componentFile.endsWith('.tsx') || fileComponent !== componentName) {
+    return `componentFile must be named ${componentName}.tsx`;
+  }
+  return null;
+}
+
+function parseScreenRequest(body: unknown): ScreenRequest | string {
+  if (typeof body !== 'object' || body === null) return 'body must be a JSON object';
+  const record = body as Record<string, unknown>;
+  if (typeof record.prompt !== 'string') return 'prompt must be a string';
+  if (record.prompt.length > MAX_COMPLAINT_CHARS) return `prompt is too long (max ${MAX_COMPLAINT_CHARS} characters)`;
+  const prompt = record.prompt.trim();
+  if (!prompt) return 'prompt is required';
+  if (typeof record.route !== 'string' || record.route.length > MAX_NAME_CHARS || !ROUTE_SLUG.test(record.route)) {
+    return 'route must be lowercase letters, digits and dashes, starting with a letter or digit (for example promo)';
+  }
+  const image = parseImage(record.image);
+  if (typeof image === 'string') return image;
+  if (record.referenceNotes !== undefined && typeof record.referenceNotes !== 'string') {
+    return 'referenceNotes must be a string';
+  }
+  const referenceNotes = typeof record.referenceNotes === 'string' ? record.referenceNotes.trim() : undefined;
+  if (referenceNotes && referenceNotes.length > MAX_REFERENCE_NOTES_CHARS) {
+    return `referenceNotes is too long (max ${MAX_REFERENCE_NOTES_CHARS} characters)`;
+  }
+  const inspiration = parseInspiration(record.inspiration);
+  if (typeof inspiration === 'string') return inspiration;
+  return {
+    prompt,
+    route: record.route,
+    ...(image ? { image } : {}),
+    ...(referenceNotes ? { referenceNotes } : {}),
+    ...(inspiration ? { inspiration } : {}),
+  };
+}
+
+async function readAppName(root: string): Promise<string> {
+  const readJson = async (file: string): Promise<Record<string, unknown> | null> => {
+    try {
+      const parsed: unknown = JSON.parse(await readFile(resolve(root, file), 'utf8'));
+      return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  };
+  const expo = (await readJson('app.json'))?.expo as Record<string, unknown> | undefined;
+  if (typeof expo?.name === 'string' && expo.name.trim()) return expo.name.trim().slice(0, MAX_NAME_CHARS);
+  const name = (await readJson('package.json'))?.name;
+  if (typeof name === 'string' && name.trim()) return name.trim().slice(0, MAX_NAME_CHARS);
+  return basename(root);
+}
+
+const NOT_EXPO_ROUTER =
+  'New screen needs an Expo Router app (app/_layout.tsx or src/app/_layout.tsx). This project has neither, so no screen was generated; React Navigation apps are not supported yet.';
+
 export function createSwipeServer(options: SwipeServerOptions): Server {
   const { root } = options;
   const pollTimeoutMs = options.pollTimeoutMs ?? DEFAULT_POLL_TIMEOUT_MS;
@@ -636,6 +891,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   };
   const jobs = new Map<string, JobEntry>();
   const pullRequest = options.pullRequest;
+  const openUi = options.openUi ?? createOpenUiService();
   const deviceByRequest = new WeakMap<IncomingMessage, string>();
   const deviceFor = (req: IncomingMessage): string | undefined => deviceByRequest.get(req);
   type PrCheck = { ok: true } | { ok: false; error: string };
@@ -723,6 +979,241 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     sendJson(res, 200, { jobId });
   };
 
+  const handleInsert = async (req: IncomingMessage, res: ServerResponse) => {
+    const read = await readJsonRequest(req, res);
+    if (!read.ok) return;
+    const parsed = parseInsertRequest(read.body);
+    if (typeof parsed === 'string') {
+      sendJson(res, 400, { error: parsed });
+      return;
+    }
+    const { openUiId, ...insertRequest } = parsed;
+    const request: InsertJobRequest = {
+      ...insertRequest,
+      componentFile:
+        insertRequest.componentFile ??
+        defaultComponentFile(insertRequest.componentName, {
+          parentFile: insertRequest.relativeFile,
+          hasSrcDir: await isDirectory(resolve(root, 'src')),
+        }),
+    };
+    const fileProblem = componentFileProblem(request.componentFile, request.componentName);
+    if (fileProblem) {
+      sendJson(res, 400, { error: fileProblem });
+      return;
+    }
+    const parentTarget = await resolveInsideRoot(root, request.relativeFile);
+    if (!parentTarget) {
+      sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
+      return;
+    }
+    let parentSource: string;
+    try {
+      parentSource = await readFile(parentTarget, 'utf8');
+    } catch {
+      sendJson(res, 404, { error: `source file not found: ${request.relativeFile}` });
+      return;
+    }
+    const componentTarget = await resolveInsideRoot(root, request.componentFile);
+    if (!componentTarget) {
+      sendJson(res, 400, { error: 'componentFile must be inside the project root' });
+      return;
+    }
+    if (await pathExists(componentTarget)) {
+      sendJson(res, 400, { error: `${request.componentFile} already exists; choose another component name` });
+      return;
+    }
+    const shape = insertComponentIntoParent({
+      parentSource,
+      parentName: request.name,
+      childName: request.componentName,
+      importPath: relativeImportPath(request.relativeFile, request.componentFile),
+    });
+    if (!shape.ok) {
+      sendJson(res, 422, { error: `cannot add a component to ${request.name}: ${shape.reason}` });
+      return;
+    }
+    let jobRequest = request;
+    if (openUiId) {
+      try {
+        jobRequest = applyOpenUiReference(request, await openUi.reference(openUiId));
+      } catch (error) {
+        if (!(error instanceof OpenUiError)) throw error;
+        const failure = openUiInsertFailure(error);
+        sendJson(res, failure.status, { error: failure.error });
+        return;
+      }
+    }
+    const tokenContext = await tokenContextFor(request.componentFile);
+    const jobId = randomUUID();
+    jobs.set(jobId, {
+      kind: 'insert',
+      job: startInsertJob({
+        parentSource,
+        request: jobRequest,
+        ask,
+        ...(tokenContext ? { tokens: tokenContext } : {}),
+        onDrop: (reason) => log(`[swipe] insert candidate dropped: ${reason}`),
+      }),
+      request: jobRequest,
+      parentTarget,
+      parentSource,
+      componentTarget,
+    });
+    sendJson(res, 200, { jobId });
+  };
+
+  const handleInsertKeep = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    entry: InsertJobEntry,
+    versionIndex: number,
+  ) => {
+    const version = entry.job.snapshot().versions[versionIndex];
+    const parentFile = entry.request.relativeFile;
+    const addedFile = entry.request.componentFile;
+    const safeParent = await resolveInsideRoot(root, parentFile);
+    const safeComponent = await resolveInsideRoot(root, addedFile);
+    if (safeParent !== entry.parentTarget || safeComponent !== entry.componentTarget) {
+      sendJson(res, 400, { error: 'files must be inside the project root' });
+      return;
+    }
+    let current: string | null;
+    try {
+      current = await readFile(entry.parentTarget, 'utf8');
+    } catch {
+      current = null;
+    }
+    if (current !== entry.parentSource) {
+      sendJson(res, 409, { error: `${parentFile} changed since the versions were made` });
+      return;
+    }
+    if (await pathExists(entry.componentTarget)) {
+      sendJson(res, 409, { error: `${addedFile} already exists` });
+      return;
+    }
+    const files = [parentFile, addedFile];
+    const prClean = await checkPrClean(files);
+    const parentContent = withTrailingNewline(version.source);
+    const componentContent = withTrailingNewline(version.added.source);
+    const written = await keepInsertFiles({
+      componentTarget: entry.componentTarget,
+      componentContent,
+      parentTarget: entry.parentTarget,
+      parentContent,
+    });
+    if (!written.ok) {
+      if (written.conflict) sendJson(res, 409, { error: `${addedFile} already exists` });
+      else sendJson(res, 500, { error: `writing ${parentFile} and ${addedFile} failed: ${written.error}` });
+      return;
+    }
+    const diff = await gitDiff(root, files);
+    if (diff) console.log(diff);
+    const pr = await recordPr(prClean, {
+      kind: 'component',
+      component: entry.request.name,
+      request: `Add ${entry.request.componentName}: ${entry.request.complaint}`,
+      style: version.direction,
+      files: [
+        { relativeFile: parentFile, content: parentContent },
+        { relativeFile: addedFile, content: componentContent },
+      ],
+      ...(deviceFor(req) ? { device: deviceFor(req) } : {}),
+    });
+    sendJson(res, 200, { file: parentFile, files, diff, ...(pr ? { pullRequest: pr } : {}) });
+  };
+
+  const handleScreen = async (req: IncomingMessage, res: ServerResponse) => {
+    const read = await readJsonRequest(req, res);
+    if (!read.ok) return;
+    const parsed = parseScreenRequest(read.body);
+    if (typeof parsed === 'string') {
+      sendJson(res, 400, { error: parsed });
+      return;
+    }
+    const router = findRouterRoot(root, existsSync);
+    if (!router) {
+      sendJson(res, 400, { error: NOT_EXPO_ROUTER });
+      return;
+    }
+    const relativeFile = `${router.dir}/${parsed.route}.tsx`;
+    const pathIssue = generatedPathProblem(relativeFile);
+    const target = pathIssue ? null : await resolveInsideRoot(root, relativeFile);
+    const layoutTarget = await resolveInsideRoot(root, router.layoutFile);
+    if (!target || !layoutTarget) {
+      sendJson(res, 400, { error: `${relativeFile} must be inside the project root` });
+      return;
+    }
+    if (await pathExists(target)) {
+      sendJson(res, 400, { error: `${relativeFile} already exists; choose another route` });
+      return;
+    }
+    let layoutSource: string;
+    try {
+      layoutSource = await readFile(layoutTarget, 'utf8');
+    } catch {
+      sendJson(res, 404, { error: `source file not found: ${router.layoutFile}` });
+      return;
+    }
+    const request: ScreenJobRequest = {
+      ...parsed,
+      relativeFile,
+      componentName: screenComponentName(parsed.route),
+      allowedImports: screenAllowedImports(layoutSource),
+    };
+    const jobId = randomUUID();
+    jobs.set(jobId, {
+      kind: 'screen',
+      job: startScreenJob({
+        appName: await readAppName(root),
+        layoutSource,
+        request,
+        ask,
+        onDrop: (reason) => log(`[swipe] screen candidate dropped: ${reason}`),
+      }),
+      request,
+      target,
+    });
+    sendJson(res, 200, { jobId });
+  };
+
+  const handleScreenKeep = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    entry: ScreenJobEntry,
+    versionIndex: number,
+  ) => {
+    const version = entry.job.snapshot().versions[versionIndex];
+    const { relativeFile } = entry.request;
+    if ((await resolveInsideRoot(root, relativeFile)) !== entry.target) {
+      sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
+      return;
+    }
+    if (await pathExists(entry.target)) {
+      sendJson(res, 409, { error: `${relativeFile} already exists` });
+      return;
+    }
+    const prClean = await checkPrClean([relativeFile]);
+    const content = withTrailingNewline(version.source);
+    const created = await createNewFile(entry.target, content);
+    if (!created.ok) {
+      if (created.conflict) sendJson(res, 409, { error: `${relativeFile} already exists` });
+      else sendJson(res, 500, { error: `writing ${relativeFile} failed: ${created.error}` });
+      return;
+    }
+    const diff = await gitDiff(root, relativeFile);
+    if (diff) console.log(diff);
+    const pr = await recordPr(prClean, {
+      kind: 'app',
+      component: entry.request.componentName,
+      request: `New screen /${entry.request.route}: ${entry.request.prompt}`,
+      style: version.direction,
+      files: [{ relativeFile, content }],
+      ...(deviceFor(req) ? { device: deviceFor(req) } : {}),
+    });
+    sendJson(res, 200, { file: relativeFile, diff, ...(pr ? { pullRequest: pr } : {}) });
+  };
+
   const handleKeep = async (req: IncomingMessage, res: ServerResponse) => {
     const read = await readJsonRequest(req, res);
     if (!read.ok) return;
@@ -746,6 +1237,14 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       | undefined;
     if (!version) {
       sendJson(res, 400, { error: `unknown version index: ${parsed.versionIndex}` });
+      return;
+    }
+    if (entry.kind === 'insert') {
+      await handleInsertKeep(req, res, entry, parsed.versionIndex);
+      return;
+    }
+    if (entry.kind === 'screen') {
+      await handleScreenKeep(req, res, entry, parsed.versionIndex);
       return;
     }
     if (entry.kind === 'component') {
@@ -1475,6 +1974,23 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       });
     });
 
+  const handleOpenUiSearch = async (req: IncomingMessage, res: ServerResponse) => {
+    const read = await readJsonRequest(req, res);
+    if (!read.ok) return;
+    const input = parseOpenUiSearch(read.body);
+    if (typeof input === 'string') {
+      sendJson(res, 400, { error: input });
+      return;
+    }
+    try {
+      const entries = await openUi.search(input);
+      sendJson(res, 200, { entries });
+    } catch (error) {
+      if (!(error instanceof OpenUiError)) throw error;
+      sendJson(res, openUiErrorStatus(error.code), { error: error.message });
+    }
+  };
+
   const handleJob = async (jobId: string, since: number, res: ServerResponse) => {
     const entry = jobs.get(jobId);
     if (!entry) {
@@ -1569,6 +2085,14 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
           await handleRedesign(req, res);
           return;
         }
+        if (req.method === 'POST' && url.pathname === '/insert') {
+          await handleInsert(req, res);
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/generate/screen') {
+          await handleScreen(req, res);
+          return;
+        }
         if (req.method === 'POST' && url.pathname === '/keep') {
           await handleKeep(req, res);
           return;
@@ -1615,6 +2139,10 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         }
         if (req.method === 'POST' && url.pathname === '/mobbin/image') {
           await handleMobbinImage(req, res);
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/openui/search') {
+          await handleOpenUiSearch(req, res);
           return;
         }
         const jobMatch = /^\/jobs\/([^/]+)$/.exec(url.pathname);

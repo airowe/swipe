@@ -1,0 +1,169 @@
+import { describe, expect, it } from 'bun:test';
+import { hookSignature } from '../../shared/hookSignature';
+import { checkModuleContract, parseProgram } from './extract';
+import { componentNameForFile, insertComponentIntoParent, relativeImportPath } from './insertComponent';
+
+const CHILD = 'PromoBanner';
+const IMPORT_PATH = './PromoBanner';
+const IMPORT_LINE = `import { ${CHILD} } from '${IMPORT_PATH}';`;
+
+function insert(parentSource: string, parentName = 'Card') {
+  return insertComponentIntoParent({ parentSource, parentName, childName: CHILD, importPath: IMPORT_PATH });
+}
+
+function inserted(parentSource: string, parentName = 'Card'): string {
+  const result = insert(parentSource, parentName);
+  if (!result.ok) throw new Error(`expected insert to succeed: ${result.reason}`);
+  return result.source;
+}
+
+function reasonOf(parentSource: string, parentName = 'Card'): string {
+  const result = insert(parentSource, parentName);
+  if (result.ok) throw new Error('expected insert to fail');
+  return result.reason;
+}
+
+describe('insertComponentIntoParent', () => {
+  it('appends <Child /> as the last child of the parent root JSX element', () => {
+    const source = `import { Text, View } from 'react-native';\n\nexport function Card() { return <View><Text>hi</Text></View>; }\n`;
+    expect(inserted(source)).toBe(
+      `import { Text, View } from 'react-native';\n${IMPORT_LINE}\n\nexport function Card() { return <View><Text>hi</Text><PromoBanner /></View>; }\n`,
+    );
+  });
+
+  it('indents the child like the last child in a multi-line root', () => {
+    const source = `import { Text, View } from 'react-native';
+
+export default function Card() {
+  return (
+    <View style={{ padding: 8 }}>
+      <Text>hi</Text>
+    </View>
+  );
+}
+`;
+    expect(inserted(source)).toBe(`import { Text, View } from 'react-native';
+${IMPORT_LINE}
+
+export default function Card() {
+  return (
+    <View style={{ padding: 8 }}>
+      <Text>hi</Text>
+      <PromoBanner />
+    </View>
+  );
+}
+`);
+  });
+
+  it('expands a self-closing root JSX element and supports fragments', () => {
+    const selfClosing = `import { View } from 'react-native';\nexport const Card = () => <View style={{ flex: 1 }} />;\n`;
+    expect(inserted(selfClosing)).toContain('<View style={{ flex: 1 }}><PromoBanner /></View>');
+
+    const fragment = `import { Text } from 'react-native';\nexport function Card() {\n  return (\n    <>\n      <Text>a</Text>\n    </>\n  );\n}\n`;
+    expect(inserted(fragment)).toContain('      <Text>a</Text>\n      <PromoBanner />\n    </>');
+  });
+
+  it('adds the import at the top when the parent has no imports', () => {
+    const source = `export function Card() {\n  return <section />;\n}\n`;
+    expect(inserted(source).startsWith(`${IMPORT_LINE}\n`)).toBe(true);
+  });
+
+  it('does not duplicate an existing import of the child', () => {
+    const source = `import { View } from 'react-native';\n${IMPORT_LINE}\nexport function Card() { return <View />; }\n`;
+    const result = inserted(source);
+    expect(result.split(IMPORT_LINE)).toHaveLength(2);
+    expect(result).toContain('<View><PromoBanner /></View>');
+  });
+
+  it('rejects a child name that is already bound to something else', () => {
+    const fromElsewhere = `import { PromoBanner } from './Other';\nexport function Card() { return <PromoBanner />; }\n`;
+    expect(reasonOf(fromElsewhere)).toMatch(/PromoBanner is already imported from \.\/Other/);
+    const local = `function PromoBanner() { return null; }\nexport function Card() { return <PromoBanner />; }\n`;
+    expect(reasonOf(local)).toMatch(/PromoBanner is already declared/);
+  });
+
+  it.each([
+    [
+      'multiple returns',
+      `export function Card({ ready }: { ready: boolean }) {\n  if (!ready) return null;\n  return <div />;\n}\n`,
+      /exactly one return/,
+    ],
+    ['a conditional root JSX', `export function Card({ a }: { a: boolean }) {\n  return a ? <div /> : <span />;\n}\n`, /conditional/],
+    ['no JSX root', `export function Card() {\n  return null;\n}\n`, /does not return a JSX element/],
+    ['a return nested in a block', `export function Card() {\n  {\n    return <div />;\n  }\n}\n`, /top level/],
+    ['a missing component', `export function Other() {\n  return <div />;\n}\n`, /Card/],
+    ['a class component', `import { Component } from 'react';\nexport class Card extends Component { render() { return <div />; } }\n`, /class/],
+    ['unparseable source', `export function Card( {`, /parse/],
+  ])('rejects a parent with %s', (_label, source, expected) => {
+    expect(reasonOf(source)).toMatch(expected);
+  });
+
+  it('ignores returns inside nested functions and finds components behind memo or a default identifier', () => {
+    const nested = `import { View, Text } from 'react-native';
+export function Card() {
+  const label = () => {
+    return 'x';
+  };
+  return <View><Text>{label()}</Text></View>;
+}
+`;
+    expect(inserted(nested)).toContain('</Text><PromoBanner /></View>');
+
+    const memo = `import { memo } from 'react';\nimport { View } from 'react-native';\nfunction CardImpl() { return <View />; }\nexport const Card = memo(CardImpl);\n`;
+    expect(inserted(memo)).toContain('function CardImpl() { return <View><PromoBanner /></View>; }');
+
+    const defaultIdentifier = `import { View } from 'react-native';\nfunction Card() { return <View />; }\nexport default Card;\n`;
+    expect(inserted(defaultIdentifier)).toContain('function Card() { return <View><PromoBanner /></View>; }');
+  });
+
+  it('keeps the parent module contract and hook signature', () => {
+    const source = `import { useState } from 'react';
+import { Text, View } from 'react-native';
+
+export const CARD_HEIGHT = 120;
+export type CardProps = { title: string };
+
+export default function Card({ title }: CardProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <View>
+      <Text onPress={() => setOpen(!open)}>{title}</Text>
+    </View>
+  );
+}
+`;
+    const result = inserted(source);
+    expect(checkModuleContract(parseProgram(result), parseProgram(source), 'Card')).toBeNull();
+    expect(hookSignature(result)).toBe(hookSignature(source));
+    expect(result).toContain('export const CARD_HEIGHT = 120;');
+  });
+});
+
+describe('relativeImportPath', () => {
+  it.each([
+    ['src/components/Card.tsx', 'src/components/PromoBanner.tsx', './PromoBanner'],
+    ['src/screens/Home.tsx', 'src/components/PromoBanner.tsx', '../components/PromoBanner'],
+    ['App.tsx', 'src/components/PromoBanner.tsx', './src/components/PromoBanner'],
+    ['src/a/b/Deep.tsx', 'Top.ts', '../../../Top'],
+    ['src/Card.tsx', 'src/data/copy.json', './data/copy.json'],
+  ])('from %s to %s is %s', (fromFile, toFile, expected) => {
+    expect(relativeImportPath(fromFile, toFile)).toBe(expected);
+  });
+});
+
+describe('componentNameForFile', () => {
+  it.each([
+    ['src/components/PromoBanner.tsx', 'PromoBanner'],
+    ['Hero2.tsx', 'Hero2'],
+  ])('reads %s as %s', (relativeFile, expected) => {
+    expect(componentNameForFile(relativeFile)).toBe(expected);
+  });
+
+  it.each(['src/components/promoBanner.tsx', 'src/components/Promo-Banner.tsx', 'src/components/2Fast.tsx', 'src/components/.tsx'])(
+    'rejects %s',
+    (relativeFile) => {
+      expect(() => componentNameForFile(relativeFile)).toThrow(/component file name/);
+    },
+  );
+});
