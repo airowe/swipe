@@ -32,6 +32,13 @@ describe('errorMessage', () => {
     ).toBe('Local and private addresses are not allowed.');
   });
 
+  it.each([
+    ['Swipe: Mobbin search failed: Mobbin rate limit reached. Try again later.', 'Mobbin rate limit reached. Try again later.'],
+    ['Swipe: Mobbin image failed: unknown Mobbin screen', 'unknown Mobbin screen'],
+  ])('strips the Mobbin prefix from %p', (raw, expected) => {
+    expect(errorMessage(new Error(raw), SERVER)).toBe(expected);
+  });
+
   it('explains a rejected token', () => {
     expect(
       errorMessage(new Error('Swipe: redesign failed: unauthorized: missing or invalid token'), SERVER),

@@ -36,6 +36,8 @@ import { Icon, type IconName } from './Icon';
 import { IMAGE_FOCUS_OPTIONS, withImageFocus, type ImageFocus } from './imageFocus';
 import { INPUT_MODES, modeAfterTranscription, type InputMode } from './inputModes';
 import { fetchLinkScreenshot, linkHost, parseLinkMessage } from './linkClient';
+import { fetchMobbinImage, searchMobbin, type MobbinPlatform, type MobbinSearchScreen } from './mobbinClient';
+import { MobbinSearch } from './MobbinSearch';
 import type { OnDeviceAssistant } from './onDevice';
 import { OpacitySlider } from './OpacitySlider';
 import {
@@ -78,11 +80,18 @@ import {
   fetchPoolStatus,
   fetchSwipeToken,
   keepVersion,
+  referencePayload,
   streamRedesign,
   type PoolStatus,
   type VersionPayload,
 } from './redesignClient';
-import type { ReferenceImage } from './referenceImage';
+import {
+  canAddToComponent,
+  effectiveImageMode,
+  inspirationLabel,
+  type ImageMode,
+  type ReferenceImage,
+} from './referenceImage';
 import { getLastProps, resetComponent, swapComponent } from './registry';
 import { DEFAULT_SERVER_URL } from './serverUrl';
 import type { SwipeImpl, SwipeMeta } from './types';
@@ -173,7 +182,7 @@ export function RedesignPanel({
   const [suggestions, setSuggestions] = useState<string[] | null>(null);
   const [linkInput, setLinkInput] = useState('');
   const [inputMode, setInputMode] = useState<InputMode>('Keyboard');
-  const [imageMode, setImageMode] = useState<'reference' | 'add'>('reference');
+  const [imageMode, setImageMode] = useState<ImageMode>('reference');
   const [diffOpen, setDiffOpen] = useState(false);
   const [imageFocus, setImageFocus] = useState<ImageFocus | null>(null);
   const [pool, setPool] = useState<PoolStatus | null>(null);
@@ -270,8 +279,9 @@ export function RedesignPanel({
   const kept = preview.status === 'kept';
   const versionsActive = readyCount > 0 && chosen !== null && !kept;
   const adjustMode = inAdjust;
-  const focusNeeded = attached !== null && imageMode === 'reference' && !aspectMatches(frame, attached);
-  const overlayEligible = attached !== null && imageMode === 'reference' && !focusNeeded;
+  const activeImageMode = effectiveImageMode(imageMode, attached);
+  const focusNeeded = attached !== null && activeImageMode === 'reference' && !aspectMatches(frame, attached);
+  const overlayEligible = attached !== null && activeImageMode === 'reference' && !focusNeeded;
   const showingOverlay =
     !adjustMode && overlayShowing(overlayEligible, overlayVisible, preview.status);
   const adjustChanges = useMemo(
@@ -479,9 +489,8 @@ export function RedesignPanel({
         ...(baseSource !== undefined ? { baseSource } : {}),
         ...(history.length > 0 ? { history } : {}),
         ...(versions.length > 0 ? { versions } : {}),
-        ...(image ? { image: { base64: image.base64, mimeType: image.mimeType } } : {}),
+        ...referencePayload(image),
         ...(addImage ? { addImage: true } : {}),
-        ...(image?.notes ? { referenceNotes: image.notes } : {}),
       })) {
         if (runIdRef.current !== runId) return;
         if (event.type === 'plan') {
@@ -544,7 +553,7 @@ export function RedesignPanel({
     fresh = false,
   ): Promise<boolean> => {
     const imageForSend = imageOverride !== undefined ? imageOverride : attachedRef.current;
-    const addImage = imageMode === 'add' && imageForSend !== null;
+    const addImage = effectiveImageMode(imageMode, imageForSend) === 'add';
     const rawText = (textOverride ?? complaint).trim();
     const text = rawText || (addImage ? 'Add this photo to the component' : '');
     if (
@@ -562,7 +571,7 @@ export function RedesignPanel({
       const image = imageForSend;
       if (
         image &&
-        imageMode !== 'add' &&
+        !addImage &&
         !aspectMatches(frameRef.current, image) &&
         !imageFocusRef.current
       ) {
@@ -633,6 +642,40 @@ export function RedesignPanel({
     setImageFocus(null);
     setImageMode('reference');
   }, []);
+
+  const searchInspiration = useCallback(
+    async (query: string, platform: MobbinPlatform): Promise<MobbinSearchScreen[]> => {
+      try {
+        const token = await fetchSwipeToken(metroOrigin);
+        return await searchMobbin(serverUrl, { query, platform }, token ?? undefined);
+      } catch (error) {
+        throw new Error(errorMessage(error, serverUrl));
+      }
+    },
+    [metroOrigin, serverUrl],
+  );
+
+  const chooseInspiration = useCallback(
+    async (screen: MobbinSearchScreen) => {
+      let image: ReferenceImage;
+      try {
+        const token = await fetchSwipeToken(metroOrigin);
+        image = await fetchMobbinImage(serverUrl, screen.id, token ?? undefined);
+      } catch (error) {
+        throw new Error(errorMessage(error, serverUrl));
+      }
+      setAttached(image);
+      setImageMode('reference');
+      setImageFocus(null);
+      setOverlayVisible(true);
+      setOverlayOpacity(0.5);
+      onVersionShownRef.current();
+      setInputMode('Keyboard');
+      setStatusNotice(null);
+      addMessage('assistant', `Attached ${screen.appName} from Mobbin as the reference image.`);
+    },
+    [addMessage, metroOrigin, serverUrl],
+  );
 
   const matchThis = useCallback(() => {
     const image = attachedRef.current;
@@ -1277,11 +1320,15 @@ export function RedesignPanel({
   );
 
   const warming = pool !== null && !pool.ready;
+  const mobbinEnabled = pool?.mobbin === true;
+  useEffect(() => {
+    if (!mobbinEnabled && inputMode === 'Inspiration') setInputMode('Keyboard');
+  }, [inputMode, mobbinEnabled]);
   const busy = preview.status === 'streaming';
   const keeping = preview.status === 'keeping';
   const inputLocked = busy || keeping || kept || warming || linking || recording || transcribing;
   const focusChosen = !focusNeeded || imageFocus !== null;
-  const addImageReady = imageMode === 'add' && attached !== null;
+  const addImageReady = activeImageMode === 'add';
   const sendDisabled = inputLocked || (!complaint.trim() && !addImageReady) || (!addImageReady && !focusChosen);
   const showSuggestions =
     suggestions !== null &&
@@ -1407,8 +1454,15 @@ export function RedesignPanel({
     </>
   );
 
-  const attachedPreview = attached && imageMode === 'reference' ? (
+  const attribution = attached ? inspirationLabel(attached) : null;
+
+  const attachedPreview = attached && activeImageMode === 'reference' ? (
     <View style={styles.attachedBlock} testID="attached-preview">
+      {attribution ? (
+        <Text testID="inspiration-attribution" style={styles.modeHint}>
+          {attribution}
+        </Text>
+      ) : null}
       {focusNeeded ? (
         <View style={styles.focusBlock} testID="image-focus">
           <View style={styles.row}>
@@ -1571,13 +1625,15 @@ export function RedesignPanel({
     </View>
   );
 
-  const inputMeta: Array<{ mode: InputMode; icon: IconName; label: string; testID: string }> = [
+  const allInputs: Array<{ mode: InputMode; icon: IconName; label: string; testID: string }> = [
     { mode: 'Keyboard', icon: 'keyboard', label: 'Keyboard input', testID: 'mode-keyboard' },
     { mode: 'Microphone', icon: 'mic', label: 'Microphone input', testID: 'mode-microphone' },
     { mode: 'Photo', icon: 'photo', label: 'Photo input', testID: 'mode-photo' },
     { mode: 'Camera', icon: 'camera', label: 'Camera input', testID: 'mode-camera' },
     { mode: 'Link', icon: 'link', label: 'Link input', testID: 'mode-link' },
+    { mode: 'Inspiration', icon: 'sparkles', label: 'Mobbin inspiration', testID: 'mode-inspiration' },
   ];
+  const inputMeta = allInputs.filter(({ mode }) => mode !== 'Inspiration' || mobbinEnabled);
 
   const pickInput = (mode: InputMode) => {
     setInputMode(mode);
@@ -1643,16 +1699,18 @@ export function RedesignPanel({
           </Text>
         ) : null}
       </View>
+    ) : inputMode === 'Inspiration' && mobbinEnabled ? (
+      <MobbinSearch onSearch={searchInspiration} onChoose={chooseInspiration} />
     ) : null;
 
-  const imageModeSwitch = attached ? (
+  const imageModeSwitch = canAddToComponent(attached) ? (
     <View style={styles.imageSwitch} testID="image-mode-switch">
       <Pressable
         testID="image-mode-reference"
         accessibilityRole="button"
         accessibilityLabel="Use as reference"
-        accessibilityState={{ selected: imageMode === 'reference' }}
-        style={[styles.imageSwitchButton, imageMode === 'reference' && styles.imageSwitchActive]}
+        accessibilityState={{ selected: activeImageMode === 'reference' }}
+        style={[styles.imageSwitchButton, activeImageMode === 'reference' && styles.imageSwitchActive]}
         onPress={() => setImageMode('reference')}
       >
         <Text style={styles.imageSwitchText}>Use as reference</Text>
@@ -1661,8 +1719,8 @@ export function RedesignPanel({
         testID="image-mode-add"
         accessibilityRole="button"
         accessibilityLabel="Add to component"
-        accessibilityState={{ selected: imageMode === 'add' }}
-        style={[styles.imageSwitchButton, imageMode === 'add' && styles.imageSwitchActive]}
+        accessibilityState={{ selected: activeImageMode === 'add' }}
+        style={[styles.imageSwitchButton, activeImageMode === 'add' && styles.imageSwitchActive]}
         onPress={() => setImageMode('add')}
       >
         <Text style={styles.imageSwitchText}>Add to component</Text>

@@ -29,6 +29,7 @@ Needed only for the features that use them:
 - [GitHub CLI](https://cli.github.com) (`gh` on your `PATH`) signed in, for pull request mode (`--pr`)
 - `cloudflared` (`brew install cloudflared`) for remote mode (`--remote`), which tunnels the server and a credential-protected Metro proxy
 - `FIGMA_TOKEN` (or `--figma-token-file`) for Figma frame links
+- A [Mobbin](https://mobbin.com) account on a Pro, Team or Enterprise plan for Mobbin inspiration (no extra package to install; connect with `npx expo-swipe mobbin login`)
 - An iPhone on the same Wi-Fi as the Mac with Expo Go, for LAN mode on a real phone
 
 ## Install
@@ -137,8 +138,9 @@ These manual steps are an alternative to Quick setup above: use one or the other
 
 ```
 npx expo-swipe [options]
-npx expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--json]
+npx expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--mobbin] [--json]
 npx expo-swipe init [--root <dir>] [--lan] [--remote] [--pr] [--write] [--force]
+npx expo-swipe mobbin login|status|logout [--json]
 
   --root <dir>         App folder to edit (default: current directory; env SWIPE_ROOT)
   --port <n>           Port to listen on (default: 4318; env SWIPE_PORT)
@@ -150,11 +152,12 @@ npx expo-swipe init [--root <dir>] [--lan] [--remote] [--pr] [--write] [--force]
   --pair-scheme <name> App URL scheme for the pairing link (default: expo.scheme in app.json; env SWIPE_PAIR_SCHEME)
   --metro-port <n>     Local Metro port to tunnel in remote mode (default: 8081; env SWIPE_METRO_PORT)
   --device-label <name> Label for the first device that pairs in remote mode (default: device-1; env SWIPE_DEVICE_LABEL)
+  --mobbin             Turn on Mobbin inspiration search (env SWIPE_MOBBIN=1)
   --help               Show help
   --version            Show the version
 ```
 
-A flag wins over its environment variable. `--root` must be the same folder you passed as `root` to the Babel plugin. `init` and `doctor` are only recognised as the first argument; the default command still starts the server with the same flags as before.
+A flag wins over its environment variable. `--root` must be the same folder you passed as `root` to the Babel plugin. `init`, `doctor` and `mobbin` are only recognised as the first argument; the default command still starts the server with the same flags as before. `mobbin login` connects your Mobbin account, `mobbin status` reports whether a login is saved (exit code 0 when connected, 1 when not) and `mobbin logout` deletes it. `init` has no `--mobbin` option because nothing in the app changes.
 
 ## Pull request mode
 
@@ -182,6 +185,16 @@ In the Ask composer, tap the link icon and paste a Figma frame link (in Figma, r
 Create a personal access token with the **`file_content:read`** scope (read-only) following [Figma's instructions](https://developers.figma.com/docs/rest-api/personal-access-tokens/), then give it to the server with `FIGMA_TOKEN=… npx expo-swipe` or `npx expo-swipe --figma-token-file <path>`. The token stays on the Mac and is never sent to the app, logged or included in prompts. Without a token the app shows a one-line message naming `FIGMA_TOKEN` and does not screenshot the sign-in wall. Ordinary links still use Chrome screenshots.
 
 Figma's image and node endpoints are Tier 1 (20 calls per month for View/Collab seats and Starter; 10–20 per minute for Dev/Full seats on paid plans); Swipe makes two calls per Figma link.
+
+## Mobbin inspiration (optional)
+
+Search Mobbin's library of real app screens from the Ask composer and attach one screen as the reference image. It is off by default and needs a Mobbin account on a Pro, Team or Enterprise plan; there is no extra package to install.
+
+1. Connect on the Mac with `npx expo-swipe mobbin login` (opens Mobbin's sign-in page in the browser). The login is saved to `~/.swipe/mobbin.json` with file mode 0600 (`SWIPE_MOBBIN_TOKEN_FILE` overrides the path), stays on the Mac and is never sent to the app or a model prompt. Check it with `npx expo-swipe mobbin status` or `npx expo-swipe doctor --mobbin`; delete it with `npx expo-swipe mobbin logout`; revoke access on Mobbin's side at `https://mobbin.com/settings/mcp`.
+2. Start the server with `npx expo-swipe --mobbin` (or `SWIPE_MOBBIN=1`).
+3. In **Ask**, tap the sparkles icon (**Inspiration**, shown only when the server runs with `--mobbin`), choose iOS or Web, search, and tap one screen. It attaches as the reference image labelled `Inspiration: <App> (Mobbin)` and cannot be switched to **Add to component**.
+
+The prompts tell the model to use the screen only for layout, hierarchy and interaction patterns, not to copy its branding, copy, logos or exact visuals. Swipe uses Mobbin's Standard Search only (0 AI credits). Mobbin allows 60 requests per 60 seconds per user (a 429 comes back with Mobbin's `Retry-After`), and its high-resolution image URLs expire after 30 days. Search text goes to Mobbin and its AI query-interpretation providers; see [Mobbin's privacy and data page](https://docs.mobbin.com/mcp/privacy-and-data). Not yet verified with a live Mobbin account on a simulator or phone.
 
 ## Optional props
 

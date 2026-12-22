@@ -4,6 +4,12 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+### Added
+
+- Mobbin inspiration, off by default. Start the server with `--mobbin` (or `SWIPE_MOBBIN=1`) and the Ask composer gains an **Inspiration** input (sparkles icon): search Mobbin's iOS or web screens, pick one, and it attaches as the reference image labelled `Inspiration: <App> (Mobbin)`. The prompts treat it as inspiration for layout, hierarchy and interaction patterns only, not for branding, copy, logos or exact visuals, and a Mobbin screen cannot be switched to **Add to component**. Needs a Mobbin account on a Pro, Team or Enterprise plan; no extra package is installed.
+- `npx expo-swipe mobbin login|status|logout [--json]` connects, checks and disconnects the Mobbin account. `login` prints the sign-in URL as it opens the browser. The login is saved to `~/.swipe/mobbin.json` with mode 0600 (`SWIPE_MOBBIN_TOKEN_FILE` overrides the path) and is never sent to the app or a model prompt. `doctor --mobbin` checks that a login is saved, and the server prints the same fix at startup; `init` does not accept `--mobbin`.
+- Server routes `POST /mobbin/search` and `POST /mobbin/image`, behind the existing token check. Searches use Mobbin's Standard Search only (0 AI credits, at most 6 results); Mobbin's 429 responses pass on `Retry-After`, and each request to Mobbin gives up after 30 seconds. Search text goes to Mobbin and its AI query-interpretation providers, as described in the docs.
+
 ## [0.6.2] - 2026-12-21
 
 ### Security

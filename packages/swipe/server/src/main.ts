@@ -8,6 +8,7 @@ import { readPairScheme } from './pairing';
 import { createDeviceStore } from './devices';
 import { generateToken } from './security';
 import { createMetroProxy } from './metroProxy';
+import { createMobbinService } from './mobbin';
 import {
   createCloudflaredRunner,
   handleRemoteKey,
@@ -39,6 +40,7 @@ export type StartServerOptions = {
   tunnelTimeoutMs?: number;
   metroPort?: number;
   deviceLabel?: string;
+  mobbin?: boolean;
   metroProbe?: () => Promise<boolean>;
   terminalKeys?: boolean;
   doctorDeps?: DoctorDeps;
@@ -90,6 +92,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
       lan,
       remote: options.remote === true,
       pr: options.pr === true,
+      mobbin: options.mobbin === true,
       ...(options.metroPort !== undefined ? { metroPort: options.metroPort } : {}),
     },
     options.doctorDeps ?? createNodeDoctorDeps(),
@@ -130,6 +133,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
     ...(pullRequest?.ok ? { pullRequest: pullRequest.manager } : {}),
     ...(devices ? { devices } : {}),
     remote: options.remote === true,
+    mobbin: options.mobbin ? createMobbinService() : undefined,
   });
 
   let remoteHandoff: RemoteHandoff | null = null;

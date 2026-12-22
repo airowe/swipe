@@ -21,6 +21,7 @@ More screenshots from each build stage are in [`docs/`](docs).
 - **Direct manipulation and Style.** Eight resize handles, drag-to-reorder static children, delete with ghost preview and undo, and a Style strip for fill, text, border, corner radius and shadow with live preview and Keep.
 - **Design tokens.** Swipe discovers the app's tokens (W3C Design Tokens 2025.10 JSON or a conventional theme module), uses token expressions in versions and Style edits, and reports `N of M values from your theme` on Keep.
 - **Figma links.** Paste a Figma frame link in Ask → link to use that frame as the reference image and send a bounded summary of its exact values to the model.
+- **Mobbin inspiration (optional).** Start the server with `--mobbin`, search Mobbin from Ask → Inspiration and attach one real app screen as the reference image for layout and interaction patterns.
 - **Movable pill menu.** Drag to dock at the bottom or top, collapse to an edge bubble, hide behind a slim edge tab; every state is also available from **More** with accessible labels.
 - **Expo and bare React Native.** The main `expo-swipe` entry has no Expo dependency; the `expo-swipe/expo` entry adds optional on-device request chips and transcript cleanup.
 - **Pull request mode (hand-off).** `--lan --pr` records every Keep as one commit on a session branch and one pull request for the developer to review, while still keeping the change live in the app. See [docs/HANDOFF.md](docs/HANDOFF.md).
@@ -28,7 +29,7 @@ More screenshots from each build stage are in [`docs/`](docs).
 
 ## Documentation
 
-- [Using Swipe in your own Expo or React Native app](docs/USING-IN-YOUR-APP.md) — one-command setup with `init` and `doctor`, install, Babel config, `SwipeProvider`, CLI flags, bare React Native, design tokens, Figma links, pull request mode, shipping guard.
+- [Using Swipe in your own Expo or React Native app](docs/USING-IN-YOUR-APP.md) — one-command setup with `init` and `doctor`, install, Babel config, `SwipeProvider`, CLI flags, bare React Native, design tokens, Figma links, Mobbin inspiration, pull request mode, shipping guard.
 - [Handing a build to a designer with Swipe](docs/HANDOFF.md) — development builds, internal distribution, `--lan --pr`, what the designer and developer do, limits.
 - [PHONE-TESTS.md](PHONE-TESTS.md) — ordered manual test script for the simulator and a real iPhone.
 - [CHANGELOG.md](CHANGELOG.md) — release history for `expo-swipe`.
@@ -82,6 +83,7 @@ Needed only for the features that use them:
 - [GitHub CLI](https://cli.github.com) (`gh` on your `PATH`) signed in, for pull request mode (`--pr`)
 - `cloudflared` (`brew install cloudflared`) for remote mode (`--remote`), which exposes the Swipe server and a credential-protected Metro proxy through two Cloudflare quick tunnels and prints one hand-off link
 - `FIGMA_TOKEN` (or `--figma-token-file`) for Figma frame links
+- A [Mobbin](https://mobbin.com) account on a Pro, Team or Enterprise plan for Mobbin inspiration (no extra package to install; connect with `npx expo-swipe mobbin login`)
 - An iPhone on the same Wi-Fi as the Mac with Expo Go for SDK 58, for LAN mode on a real phone
 - [Bun](https://bun.sh) 1.4.2 or newer, for the test suite only
 
@@ -249,6 +251,19 @@ In the Ask composer, tap the link icon and paste a link to a Figma frame (in Fig
 - **Rate limits.** Figma tracks limits per user, per plan. The image and node endpoints are Tier 1: 20 calls per month for View/Collab seats and Starter plans, and 10–20 per minute for Dev/Full seats on Professional, Organization and Enterprise plans. Swipe makes two calls per Figma link; a 429 is reported as a rate-limit message with Figma's `Retry-After` seconds when present.
 
 Verified on 2026-12-19 on the iPhone 18 Pro simulator (iOS 27.2, Expo Go 58.0.9) with a public Figma community file frame (`DataTalks.Club-event-banners`, node `3389:164`): the frame was attached in the example app, the shape prompt appeared, four versions streamed, the strip swiped and **Keep** wrote the frame's colours and Ubuntu font into `ProductCard.tsx`; an `example.com` link still took the Chrome screenshot path; without `FIGMA_TOKEN` the one-line message appeared with no screenshot. Figma calls took 6.3 s image + 1.2 s nodes cold and 1.5 s + 0.4 s warm. Not verified: a physical phone, branch links live, and live rate-limit responses (all covered by unit tests with fixtures).
+
+## Mobbin inspiration (optional)
+
+Search [Mobbin](https://mobbin.com)'s library of real app screens from the Ask composer and attach one screen as the reference image. It is off by default and needs a Mobbin account on a Pro, Team or Enterprise plan; there is no extra package to install.
+
+- **Connect.** Run `npx expo-swipe mobbin login` on the Mac. It opens Mobbin's sign-in page in the browser and saves the login to `~/.swipe/mobbin.json` with file mode 0600 (`SWIPE_MOBBIN_TOKEN_FILE` overrides the path). `npx expo-swipe mobbin status` reports whether a login is saved and `npx expo-swipe mobbin logout` deletes it (both accept `--json`). Revoke Swipe's access on Mobbin's side at `https://mobbin.com/settings/mcp`. The login stays on the Mac: it is never sent to the app or included in a model prompt.
+- **Turn it on.** Start the server with `--mobbin` (or `SWIPE_MOBBIN=1`). `npx expo-swipe doctor --mobbin` checks that a login is saved, and the server prints the same one-line fix at startup when it is not.
+- **Use it.** In **Ask**, tap the sparkles icon (**Inspiration**, shown only when the server runs with `--mobbin`), choose iOS or Web, search, and tap one screen. The app calls `POST /mobbin/search` and `POST /mobbin/image` on the Swipe server (behind the same token as every other route), the server downloads the full-size screen from Mobbin, and the app attaches it as the reference image labelled `Inspiration: <App> (Mobbin)`. A Mobbin screen can only be a reference, not **Add to component**.
+- **How it is used.** The prompts name the app and its Mobbin link as data and tell the model to use the screen only for layout, hierarchy and interaction patterns, not to copy its branding, copy, logos or exact visuals.
+- **Limits.** Swipe uses Mobbin's Standard Search only (0 AI credits) and never Deep Search. Mobbin allows 60 requests per 60 seconds per user; a rate-limited search shows `Mobbin rate limit reached. Try again later.` and the server passes on Mobbin's `Retry-After`. Mobbin's high-resolution image URLs expire after 30 days.
+- **Privacy.** Your search text goes to Mobbin, which sends queries to its AI query-interpretation providers (Vercel AI Gateway, Google Cloud and OpenAI); see [Mobbin's privacy and data page](https://docs.mobbin.com/mcp/privacy-and-data). The chosen screen then goes to the model with your request like any reference image.
+
+Not yet verified on a simulator or phone with a live Mobbin account; the login, search, image download and error handling are covered by unit and route tests with stubbed Mobbin responses.
 
 ## On-device models (optional)
 

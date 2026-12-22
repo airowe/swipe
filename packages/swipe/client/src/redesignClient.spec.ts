@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'bun:test';
+import type { ReferenceImage } from './referenceImage';
 import {
   fetchPoolStatus,
   fetchSwipeToken,
   keepVersion,
   pollRedesign,
+  referencePayload,
   startRedesign,
   streamRedesign,
   type RedesignStartInput,
@@ -176,8 +178,45 @@ describe('redesign client', () => {
       urls.push(String(url));
       return jsonResponse({ ok: true, ready: false, warm: 2, total: 8 });
     }) as typeof fetch;
-    expect(await fetchPoolStatus(input.serverUrl, fetchFn)).toEqual({ ready: false, warm: 2, total: 8 });
+    expect(await fetchPoolStatus(input.serverUrl, fetchFn)).toEqual({
+      ready: false,
+      warm: 2,
+      total: 8,
+      mobbin: false,
+    });
     expect(urls).toEqual(['http://127.0.0.1:4318/health']);
+  });
+
+  it.each([
+    [{ ok: true, ready: true, warm: 8, total: 8, mobbin: true }, true],
+    [{ ok: true, ready: true, warm: 8, total: 8 }, false],
+    [{ ok: true, ready: true, warm: 8, total: 8, mobbin: 'yes' }, false],
+  ])('reports whether Mobbin is enabled from health (%o)', async (health, expected) => {
+    const fetchFn = (async () => jsonResponse(health)) as unknown as typeof fetch;
+    expect((await fetchPoolStatus(input.serverUrl, fetchFn)).mobbin).toBe(expected);
+  });
+
+  it('includes inspiration in the redesign request only when the attached image has it', () => {
+    const plain: ReferenceImage = { base64: 'aGVsbG8=', mimeType: 'image/png', width: 10, height: 20 };
+    const inspiration = { appName: 'Airbnb', mobbinUrl: 'https://mobbin.com/screens/screen-1' };
+    expect(referencePayload({ ...plain, notes: 'FRAME "Card"', inspiration })).toEqual({
+      image: { base64: 'aGVsbG8=', mimeType: 'image/png' },
+      referenceNotes: 'FRAME "Card"',
+      inspiration,
+    });
+    expect(referencePayload(plain)).toEqual({ image: { base64: 'aGVsbG8=', mimeType: 'image/png' } });
+    expect(referencePayload(null)).toEqual({});
+  });
+
+  it('sends inspiration in the redesign body when given', async () => {
+    const bodies: unknown[] = [];
+    const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return jsonResponse({ jobId: 'job-1' });
+    }) as typeof fetch;
+    const inspiration = { appName: 'Airbnb', mobbinUrl: 'https://mobbin.com/screens/screen-1' };
+    await startRedesign({ ...input, inspiration }, fetchFn);
+    expect(bodies[0]).toMatchObject({ inspiration });
   });
 
   it('sends the token header on every request when a token is given', async () => {

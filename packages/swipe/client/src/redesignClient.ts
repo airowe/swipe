@@ -1,4 +1,5 @@
 import { getPairing, notifyPairingRejected } from './pairing';
+import type { MobbinInspiration, ReferenceImage } from './referenceImage';
 
 export type VersionPayload = {
   index: number;
@@ -29,6 +30,7 @@ export type PoolStatus = {
   ready: boolean;
   warm: number;
   total: number;
+  mobbin: boolean;
 };
 
 export type JobSnapshot = {
@@ -68,8 +70,26 @@ export type RedesignStartInput = {
   image?: AttachedImage;
   addImage?: boolean;
   referenceNotes?: string;
+  inspiration?: MobbinInspiration;
   token?: string;
 };
+
+export type ReferencePayload = {
+  image?: AttachedImage;
+  referenceNotes?: string;
+  inspiration?: MobbinInspiration;
+};
+
+export function referencePayload(image: ReferenceImage | null): ReferencePayload {
+  if (!image) return {};
+  return {
+    image: { base64: image.base64, mimeType: image.mimeType },
+    ...(image.notes ? { referenceNotes: image.notes } : {}),
+    ...(image.inspiration
+      ? { inspiration: { appName: image.inspiration.appName, mobbinUrl: image.inspiration.mobbinUrl } }
+      : {}),
+  };
+}
 
 export type StreamEvent =
   | { type: 'plan'; jobId: string; plan: string }
@@ -158,8 +178,18 @@ export async function fetchPoolStatus(
     notifyPairingRejected(serverUrl, response);
     throw new Error(`Swipe: health failed: ${await readError(response)}`);
   }
-  const body = (await response.json()) as { ready?: boolean; warm?: number; total?: number };
-  return { ready: body.ready !== false, warm: body.warm ?? 0, total: body.total ?? 0 };
+  const body = (await response.json()) as {
+    ready?: boolean;
+    warm?: number;
+    total?: number;
+    mobbin?: unknown;
+  };
+  return {
+    ready: body.ready !== false,
+    warm: body.warm ?? 0,
+    total: body.total ?? 0,
+    mobbin: body.mobbin === true,
+  };
 }
 
 export async function keepVersion(

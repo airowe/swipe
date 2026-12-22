@@ -334,6 +334,7 @@ export async function runInit(options: InitOptions, deps: InitDeps): Promise<Ini
     lan: options.lan,
     remote: options.remote,
     pr: options.pr,
+    mobbin: false,
     ...(options.metroPort !== undefined ? { metroPort: options.metroPort } : {}),
   };
   const existingTargets = plan.changes.filter((change) => change.before !== null).map((c) => c.file);
