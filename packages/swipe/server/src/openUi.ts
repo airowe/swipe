@@ -395,6 +395,16 @@ function readGuide(bytes: Buffer): string | undefined {
   return text.trim() === '' ? undefined : text;
 }
 
+async function readCachedGuide(path: string): Promise<string | undefined> {
+  const cached = await readCached(path);
+  return cached && cached.bytes.byteLength <= MAX_GUIDE_BYTES ? readGuide(cached.bytes) : undefined;
+}
+
+async function readCachedImage(path: string, maxBytes: number): Promise<OpenUiPreview | undefined> {
+  const cached = await readCached(path);
+  return cached && cached.bytes.byteLength <= maxBytes ? toImage(cached.bytes) : undefined;
+}
+
 function unknownSnippet(): OpenUiError {
   return new OpenUiError('not-found', UNKNOWN_SNIPPET);
 }
@@ -467,8 +477,7 @@ export function createOpenUiService(options: OpenUiServiceOptions = {}): OpenUiS
     maxBytes: number,
     parent?: AbortSignal,
   ): Promise<OpenUiPreview | undefined> {
-    const cached = await readCached(path);
-    const fromDisk = cached && cached.bytes.byteLength <= maxBytes ? toImage(cached.bytes) : undefined;
+    const fromDisk = await readCachedImage(path, maxBytes);
     if (fromDisk) return fromDisk;
     try {
       const url = openUiMediaUrl(file);
@@ -493,8 +502,7 @@ export function createOpenUiService(options: OpenUiServiceOptions = {}): OpenUiS
   // The text is kept unchanged: it is reference material for the model, never run or obeyed.
   async function loadGuide(id: string, parent: AbortSignal): Promise<string | undefined> {
     const path = assetPath(id, 'DESIGN.md');
-    const cached = await readCached(path);
-    const fromDisk = cached && cached.bytes.byteLength <= MAX_GUIDE_BYTES ? readGuide(cached.bytes) : undefined;
+    const fromDisk = await readCachedGuide(path);
     if (fromDisk) return fromDisk;
     try {
       const url = openUiGuideUrl(id);
@@ -533,10 +541,18 @@ export function createOpenUiService(options: OpenUiServiceOptions = {}): OpenUiS
     return base;
   }
 
-  // While a refresh is still pending, the copy already held answers without assets.
-  function staleReference(id: string): OpenUiReference | undefined {
+  // While a refresh is still pending, the copy already held answers with assets from disk only.
+  async function staleReference(id: string): Promise<OpenUiReference | undefined> {
     const record = catalog?.byId.get(id);
-    return record ? toReference(record) : undefined;
+    if (!record) return undefined;
+    const reference = toReference(record);
+    const [guide, poster] = await Promise.all([
+      readCachedGuide(assetPath(id, 'DESIGN.md')),
+      record.posterFile ? readCachedImage(assetPath(id, 'poster'), MAX_POSTER_BYTES) : undefined,
+    ]);
+    if (guide !== undefined) reference.guide = guide;
+    if (poster) reference.poster = poster;
+    return reference;
   }
 
   return {
@@ -558,7 +574,7 @@ export function createOpenUiService(options: OpenUiServiceOptions = {}): OpenUiS
         );
       } catch (error) {
         const timedOut = error instanceof OpenUiError && error.code === 'timeout';
-        const fallback = timedOut ? (partial ?? staleReference(id)) : undefined;
+        const fallback = timedOut ? (partial ?? (await staleReference(id))) : undefined;
         if (fallback) return fallback;
         throw error;
       }

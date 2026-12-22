@@ -1032,6 +1032,49 @@ describe('createOpenUiService reference', () => {
     expect(fake.count(OPEN_UI_CATALOG_URL)).toBe(1);
   });
 
+  it('fills the guide and poster from the disk cache when the refresh stalls past the budget', async () => {
+    const cacheDir = tempDir();
+    writeDiskCatalog(cacheDir, CATALOG_JSON, START_MS - CATALOG_TTL_MS - MINUTE_MS);
+    const assetsDir = join(cacheDir, 'assets', '119');
+    mkdirSync(assetsDir, { recursive: true });
+    writeFileSync(join(assetsDir, 'DESIGN.md'), GUIDE_119);
+    writeFileSync(join(assetsDir, 'poster'), JPEG_BYTES);
+    const routes = referenceRoutes();
+    routes[OPEN_UI_CATALOG_URL] = stalled;
+    const { service, fake } = setup(routes, {
+      cacheDir,
+      resolveBudgetMs: STALL_TIMEOUT_MS,
+      catalogTimeoutMs: BUDGET_MS * 3,
+    });
+    const started = Date.now();
+    expect(await service.reference('119')).toStrictEqual({ ...REFERENCE_119, guide: GUIDE_119, poster: JPEG_PREVIEW });
+    expect(Date.now() - started).toBeLessThan(ONE_SECOND_MS);
+    expect(fake.count(GUIDE_119_URL)).toBe(0);
+    expect(fake.count(POSTER_119_URL)).toBe(0);
+  });
+
+  it.each<[string, string | Uint8Array, Uint8Array]>([
+    ['a blank guide and a non-image poster', ' \n\t\n', GIF_BYTES],
+    ['a blank guide and a broken poster header', '', PNG_SIGNATURE_ONLY],
+  ])('leaves out unusable cached assets on the stale fallback: %s', async (_label, guide, poster) => {
+    const cacheDir = tempDir();
+    writeDiskCatalog(cacheDir, CATALOG_JSON, START_MS - CATALOG_TTL_MS - MINUTE_MS);
+    const assetsDir = join(cacheDir, 'assets', '119');
+    mkdirSync(assetsDir, { recursive: true });
+    writeFileSync(join(assetsDir, 'DESIGN.md'), guide);
+    writeFileSync(join(assetsDir, 'poster'), poster);
+    const routes = referenceRoutes();
+    routes[OPEN_UI_CATALOG_URL] = stalled;
+    const { service, fake } = setup(routes, {
+      cacheDir,
+      resolveBudgetMs: STALL_TIMEOUT_MS,
+      catalogTimeoutMs: BUDGET_MS * 3,
+    });
+    expect(await service.reference('119')).toStrictEqual(REFERENCE_119);
+    expect(fake.count(GUIDE_119_URL)).toBe(0);
+    expect(fake.count(POSTER_119_URL)).toBe(0);
+  });
+
   it('rejects with a timeout when a stale catalog copy does not hold the id', async () => {
     const cacheDir = tempDir();
     writeDiskCatalog(cacheDir, CATALOG_JSON, START_MS - CATALOG_TTL_MS - MINUTE_MS);
