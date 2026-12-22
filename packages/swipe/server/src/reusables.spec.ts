@@ -7,6 +7,7 @@ import {
   ReusablesError,
   createReusablesService,
   parseReusablesCatalog,
+  pickDependencies,
   reusablesCacheDir,
   reusablesDocsUrl,
   reusablesItemUrl,
@@ -155,7 +156,7 @@ function itemBody(raw: { name: string; type: string; title: string; description?
 const BUTTON_ITEM_JSON = JSON.stringify(itemBody(BUTTON, BUTTON_SOURCE));
 const BUTTON_ITEM_URL = `${RAW_BASE}apps/docs/public/r/nativewind/button.json`;
 
-type Route = (() => Response | Promise<Response>) | Error;
+type Route = ((init?: RequestInit) => Response | Promise<Response>) | Error;
 type Call = { url: string; init?: RequestInit };
 
 function bytesResponse(bytes: Uint8Array | string, init: ResponseInit = {}): () => Response {
@@ -177,7 +178,7 @@ function fakeFetch(routes: Record<string, Route>) {
     const route = routes[url];
     if (route === undefined) return new Response('not found', { status: 404 });
     if (route instanceof Error) throw route;
-    return route();
+    return route(init);
   }) as typeof fetch;
   const count = (url: string) => calls.filter((call) => call.url === url).length;
   return { fetchFn, calls, count };
@@ -783,5 +784,256 @@ describe('createReusablesService reference', () => {
     expect(error.code).toBe('network');
     expect(error.message).toBe('React Native Reusables request failed (HTTP 503)');
     expect(fake.count(BUTTON_ITEM_URL)).toBe(0);
+  });
+});
+
+const NO_ANSWER = 'React Native Reusables did not answer in time';
+const BUDGET_MS = 200;
+const ELAPSED_LIMIT_MS = 1000;
+const OLD_SOURCE = '// Placeholder source from an older download\n';
+const HELPERS = ['text', 'icon', 'native-only-animated-view'];
+
+// Synthetic block listing helpers, a repeat and more than three eligible dependencies.
+const LOGIN_FORM = {
+  name: 'login-form',
+  type: 'registry:component',
+  title: 'Login Form',
+  description: 'Placeholder: a block with many dependencies.',
+  registryDependencies: [
+    `${REGISTRY_URL}icon.json`,
+    `${REGISTRY_URL}button.json`,
+    'text',
+    `${REGISTRY_URL}card.json`,
+    'native-only-animated-view',
+    'input',
+    'switch',
+    'button',
+  ],
+  dependencies: ['@rn-primitives/slot'],
+  files: registryFile('login-form', 'registry:component'),
+};
+const ITEM_NAMES = ['button', 'card', 'input', 'switch', 'text', 'sign-in-form', 'login-form'];
+
+function sourceOf(name: string): string {
+  return `// Placeholder ${name} source written for Swipe tests\n`;
+}
+
+function itemJson(name: string, source = sourceOf(name)): string {
+  return JSON.stringify(itemBody({ name, type: 'registry:ui', title: name }, source));
+}
+
+function dependency(name: string) {
+  return { name, source: sourceOf(name) };
+}
+
+function referenceRoutes(overrides: Record<string, Route> = {}): Record<string, Route> {
+  const routes: Record<string, Route> = { [REUSABLES_CATALOG_URL]: bytesResponse(catalogOf(...CATALOG.items, LOGIN_FORM)) };
+  for (const name of ITEM_NAMES) routes[reusablesItemUrl(name)] = bytesResponse(itemJson(name));
+  return { ...routes, ...overrides };
+}
+
+function itemPath(cacheDir: string, name: string): string {
+  return join(cacheDir, 'items', `${name}.json`);
+}
+
+function writeDiskItem(cacheDir: string, name: string, body: string, mtimeMs: number): void {
+  const path = itemPath(cacheDir, name);
+  mkdirSync(join(cacheDir, 'items'), { recursive: true });
+  writeFileSync(path, body);
+  utimesSync(path, mtimeMs / 1000, mtimeMs / 1000);
+}
+
+// Never answers, but rejects once its request is aborted so no timer outlives the test.
+function stalledUntilAbort(seen: (AbortSignal | null | undefined)[] = []): Route {
+  return (init) =>
+    new Promise<Response>((_resolve, reject) => {
+      seen.push(init?.signal);
+      init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    });
+}
+
+describe('pickDependencies', () => {
+  it.each<[string, string[], string[]]>([
+    ['nothing', [], []],
+    ['only helpers', HELPERS, []],
+    ['helpers mixed in', ['icon', 'button', 'text', 'card', 'native-only-animated-view'], ['button', 'card']],
+    ['repeats', ['card', 'button', 'card'], ['card', 'button']],
+    ['more than three', ['button', 'card', 'input', 'switch'], ['button', 'card', 'input']],
+    ['helpers before the cap', ['text', 'button', 'icon', 'card', 'input', 'switch'], ['button', 'card', 'input']],
+    ['unsafe names', ['../x', 'Button', 'a--b', 'card'], ['card']],
+  ])('picks the right names from %s', (_label, input, expected) => {
+    expect(pickDependencies(input)).toEqual(expected);
+  });
+});
+
+describe('createReusablesService reference dependencies', () => {
+  it('returns the main source and up to three dependency sources in listed order', async () => {
+    const { service, fake } = setup(referenceRoutes());
+    expect(await service.reference('sign-in-form')).toStrictEqual({
+      name: 'sign-in-form',
+      title: 'Sign In Form',
+      kind: 'block',
+      description: SIGN_IN_FORM.description,
+      docsUrl: `${BLOCK_DOCS}sign-in-form`,
+      source: sourceOf('sign-in-form'),
+      dependencySources: ['button', 'card', 'input'].map(dependency),
+      packages: [],
+    });
+    const expected = [REUSABLES_CATALOG_URL, ...['button', 'card', 'input', 'sign-in-form'].map(reusablesItemUrl)];
+    expect(fake.calls.map((call) => call.url).sort()).toEqual(expected.sort());
+    expect(fake.calls.every((call) => call.init?.redirect === 'error')).toBe(true);
+  });
+
+  it('requests only the first three eligible dependencies, once each', async () => {
+    const { service, fake } = setup(referenceRoutes());
+    const reference = await service.reference('login-form');
+    expect(reference.dependencySources).toStrictEqual(['button', 'card', 'input'].map(dependency));
+    expect(reference.packages).toEqual(['@rn-primitives/slot']);
+    for (const name of ['button', 'card', 'input']) expect(fake.count(reusablesItemUrl(name))).toBe(1);
+    for (const name of ['switch', ...HELPERS]) expect(fake.count(reusablesItemUrl(name))).toBe(0);
+  });
+
+  it.each<[string, Route]>([
+    ['HTTP 404', bytesResponse('gone', { status: 404 })],
+    ['HTTP 500', bytesResponse('down', { status: 500 })],
+    ['a network failure', new TypeError('fetch failed')],
+    ['a stall past the item timeout', stalledUntilAbort()],
+    ['a streamed size over 64 KB', streamResponse([new Uint8Array(MAX_ITEM_BYTES / 2 + 1), new Uint8Array(MAX_ITEM_BYTES / 2 + 1)])],
+    ['non-JSON', bytesResponse('<html>')],
+    ['a mismatched name', bytesResponse(itemJson('button'))],
+  ])('omits a dependency whose item fails with %s', async (_label, route) => {
+    const routes = referenceRoutes({ [reusablesItemUrl('card')]: route });
+    const { service, fake } = setup(routes, { itemTimeoutMs: BUDGET_MS });
+    const reference = await service.reference('login-form');
+    expect(reference.source).toBe(sourceOf('login-form'));
+    expect(reference.dependencySources).toStrictEqual(['button', 'input'].map(dependency));
+    expect(fake.count(reusablesItemUrl('switch'))).toBe(0);
+  });
+
+  it('resolves from a stale disk catalog when the refresh fails', async () => {
+    const cacheDir = tempDir();
+    writeDiskCatalog(cacheDir, catalogOf(...CATALOG.items, LOGIN_FORM), START_MS - CATALOG_TTL_MS - MINUTE_MS);
+    const routes = referenceRoutes({ [REUSABLES_CATALOG_URL]: bytesResponse('down', { status: 503 }) });
+    const { service, fake } = setup(routes, { cacheDir });
+    const reference = await service.reference('sign-in-form');
+    expect(reference.source).toBe(sourceOf('sign-in-form'));
+    expect(reference.dependencySources).toStrictEqual(['button', 'card', 'input'].map(dependency));
+    expect(fake.count(REUSABLES_CATALOG_URL)).toBe(1);
+  });
+});
+
+describe('createReusablesService item cache', () => {
+  it('writes items/<name>.json and a new service answers from disk without a request', async () => {
+    const { service, cacheDir } = setup(referenceRoutes());
+    const first = await service.reference('sign-in-form');
+    for (const name of ['sign-in-form', 'button', 'card', 'input']) {
+      expect(readFileSync(itemPath(cacheDir, name), 'utf8')).toBe(itemJson(name));
+      expect(Math.round(statSync(itemPath(cacheDir, name)).mtimeMs)).toBe(START_MS);
+    }
+
+    const offline = fakeFetch({});
+    const time = clock(START_MS + CATALOG_TTL_MS - MINUTE_MS);
+    const next = createReusablesService({ fetchFn: offline.fetchFn, now: time.now, cacheDir });
+    expect(await next.reference('sign-in-form')).toStrictEqual(first);
+    expect(offline.calls).toHaveLength(0);
+  });
+
+  it.each([
+    ['just inside the TTL', START_MS - CATALOG_TTL_MS + MINUTE_MS, OLD_SOURCE, 0],
+    ['at the TTL', START_MS - CATALOG_TTL_MS, sourceOf('button'), 1],
+  ])('uses a cached item %s only while it is fresh', async (_label, mtimeMs, expected, requests) => {
+    const cacheDir = tempDir();
+    writeDiskItem(cacheDir, 'button', itemJson('button', OLD_SOURCE), mtimeMs);
+    const { service, fake } = setup(referenceRoutes(), { cacheDir });
+    expect((await service.reference('button')).source).toBe(expected);
+    expect(fake.count(reusablesItemUrl('button'))).toBe(requests);
+  });
+
+  it('replaces an expired item with the new download', async () => {
+    const cacheDir = tempDir();
+    writeDiskItem(cacheDir, 'button', itemJson('button', OLD_SOURCE), START_MS - CATALOG_TTL_MS - MINUTE_MS);
+    const { service } = setup(referenceRoutes(), { cacheDir });
+    await service.reference('button');
+    expect(readFileSync(itemPath(cacheDir, 'button'), 'utf8')).toBe(itemJson('button'));
+    expect(Math.round(statSync(itemPath(cacheDir, 'button')).mtimeMs)).toBe(START_MS);
+  });
+
+  it('serves the stale cached item when the refetch fails', async () => {
+    const cacheDir = tempDir();
+    writeDiskItem(cacheDir, 'button', itemJson('button', OLD_SOURCE), START_MS - CATALOG_TTL_MS - MINUTE_MS);
+    const routes = referenceRoutes({ [reusablesItemUrl('button')]: bytesResponse('down', { status: 500 }) });
+    const { service, fake } = setup(routes, { cacheDir });
+    expect((await service.reference('button')).source).toBe(OLD_SOURCE);
+    expect(fake.count(reusablesItemUrl('button'))).toBe(1);
+  });
+
+  it.each([
+    ['not JSON', '{not json'],
+    ['an item with another name', itemJson('card')],
+  ])('ignores and replaces a cached item that is %s', async (_label, body) => {
+    const cacheDir = tempDir();
+    writeDiskItem(cacheDir, 'button', body, START_MS);
+    const { service, fake } = setup(referenceRoutes(), { cacheDir });
+    expect((await service.reference('button')).source).toBe(sourceOf('button'));
+    expect(fake.count(reusablesItemUrl('button'))).toBe(1);
+    expect(readFileSync(itemPath(cacheDir, 'button'), 'utf8')).toBe(itemJson('button'));
+  });
+
+  it('rejects with the download error when the only cached copy is corrupt', async () => {
+    const cacheDir = tempDir();
+    writeDiskItem(cacheDir, 'button', '{not json', START_MS);
+    const routes = referenceRoutes({ [reusablesItemUrl('button')]: bytesResponse('down', { status: 500 }) });
+    const { service } = setup(routes, { cacheDir });
+    const error = await rejection(service.reference('button'));
+    expect(error.code).toBe('network');
+    expect(error.message).toBe('React Native Reusables request failed (HTTP 500)');
+  });
+});
+
+describe('createReusablesService reference budget', () => {
+  it('aborts and omits a stalled dependency and returns the settled ones in time', async () => {
+    const seen: (AbortSignal | null | undefined)[] = [];
+    const routes = referenceRoutes({ [reusablesItemUrl('card')]: stalledUntilAbort(seen) });
+    const { service } = setup(routes, { resolveBudgetMs: BUDGET_MS });
+    const started = performance.now();
+    const reference = await service.reference('sign-in-form');
+    expect(performance.now() - started).toBeLessThan(ELAPSED_LIMIT_MS);
+    expect(reference.source).toBe(sourceOf('sign-in-form'));
+    expect(reference.dependencySources).toStrictEqual(['button', 'input'].map(dependency));
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.aborted).toBe(true);
+  });
+
+  it('rejects with a timeout when the main item stalls and nothing is cached', async () => {
+    const seen: (AbortSignal | null | undefined)[] = [];
+    const routes = referenceRoutes({ [reusablesItemUrl('sign-in-form')]: stalledUntilAbort(seen) });
+    const { service, fake } = setup(routes, { resolveBudgetMs: BUDGET_MS });
+    const started = performance.now();
+    const error = await rejection(service.reference('sign-in-form'));
+    expect(performance.now() - started).toBeLessThan(ELAPSED_LIMIT_MS);
+    expect(error.code).toBe('timeout');
+    expect(error.message).toBe(NO_ANSWER);
+    expect(seen[0]?.aborted).toBe(true);
+    expect(fake.count(reusablesItemUrl('button'))).toBe(0);
+  });
+
+  it('returns the cached main item without dependencies when the main item stalls', async () => {
+    const cacheDir = tempDir();
+    writeDiskItem(cacheDir, 'sign-in-form', itemJson('sign-in-form', OLD_SOURCE), START_MS - CATALOG_TTL_MS - MINUTE_MS);
+    const routes = referenceRoutes({ [reusablesItemUrl('sign-in-form')]: stalledUntilAbort() });
+    const { service, fake } = setup(routes, { cacheDir, resolveBudgetMs: BUDGET_MS });
+    const started = performance.now();
+    expect(await service.reference('sign-in-form')).toStrictEqual({
+      name: 'sign-in-form',
+      title: 'Sign In Form',
+      kind: 'block',
+      description: SIGN_IN_FORM.description,
+      docsUrl: `${BLOCK_DOCS}sign-in-form`,
+      source: OLD_SOURCE,
+      dependencySources: [],
+      packages: [],
+    });
+    expect(performance.now() - started).toBeLessThan(ELAPSED_LIMIT_MS);
+    expect(fake.count(reusablesItemUrl('button'))).toBe(0);
   });
 });

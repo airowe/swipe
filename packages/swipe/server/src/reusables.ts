@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { withDeadline } from './deadline';
 import {
   fetchCappedBytes,
   readCached,
@@ -18,6 +19,9 @@ const DEFAULT_CATALOG_TTL_MS = 24 * 60 * 60_000;
 const REFRESH_RETRY_MS = 5 * 60_000;
 const DEFAULT_CATALOG_TIMEOUT_MS = 15_000;
 const DEFAULT_ITEM_TIMEOUT_MS = 10_000;
+const DEFAULT_RESOLVE_BUDGET_MS = 20_000;
+const MAX_DEPENDENCIES = 3;
+const SKIPPED_DEPENDENCIES: ReadonlySet<string> = new Set(['text', 'icon', 'native-only-animated-view']);
 const MAX_CATALOG_BYTES = 512 * 1024;
 const MAX_ITEM_BYTES = 64 * 1024;
 const NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -191,6 +195,12 @@ export function parseReusablesCatalog(body: unknown): ReusablesRecord[] {
   return [...byName.values()];
 }
 
+// Helpers are left out: they add little reference value for the budget they cost.
+export function pickDependencies(names: readonly string[]): string[] {
+  const eligible = names.filter((name) => isItemName(name) && !SKIPPED_DEPENDENCIES.has(name));
+  return [...new Set(eligible)].slice(0, MAX_DEPENDENCIES);
+}
+
 function normalize(text: string): string {
   return text.toLowerCase().replace(/\s+/g, ' ').trim();
 }
@@ -239,8 +249,14 @@ const REUSABLES_MESSAGES: RemoteFileMessages = {
 
 const reusablesError: RemoteFileErrorFactory = (code, message) => new ReusablesError(code, message);
 
-function fetchBytes(fetchFn: typeof fetch, url: string, maxBytes: number, timeoutMs: number): Promise<Buffer> {
-  return fetchCappedBytes({ fetchFn, url, maxBytes, timeoutMs, makeError: reusablesError, messages: REUSABLES_MESSAGES });
+function fetchBytes(
+  fetchFn: typeof fetch,
+  url: string,
+  maxBytes: number,
+  timeoutMs: number,
+  parent?: AbortSignal,
+): Promise<Buffer> {
+  return fetchCappedBytes({ fetchFn, url, maxBytes, timeoutMs, parent, makeError: reusablesError, messages: REUSABLES_MESSAGES });
 }
 
 function parseJson(bytes: Uint8Array, message: string): unknown {
@@ -264,6 +280,25 @@ function parseReusablesItem(body: unknown, name: string): string {
   const file = isRecord(body) && body.name === name && Array.isArray(body.files) ? body.files.find(isSourceFile) : undefined;
   if (!file) throw new ReusablesError('invalid', UNEXPECTED_ITEM);
   return file.content;
+}
+
+function parseItemBytes(bytes: Uint8Array, name: string): string {
+  return parseReusablesItem(parseJson(bytes, UNEXPECTED_ITEM), name);
+}
+
+function tryParseItemBytes(bytes: Uint8Array, name: string): string | undefined {
+  try {
+    return parseItemBytes(bytes, name);
+  } catch {
+    return undefined;
+  }
+}
+
+function settledDependencies(names: readonly string[], sources: ReadonlyMap<string, string>): ReusablesDependencySource[] {
+  return names.flatMap((name) => {
+    const source = sources.get(name);
+    return source === undefined ? [] : [{ name, source }];
+  });
 }
 
 function toCatalog(records: ReusablesRecord[], fetchedAt: number): Catalog {
@@ -292,6 +327,7 @@ export function createReusablesService(options: ReusablesServiceOptions = {}): R
   const catalogTtlMs = options.catalogTtlMs ?? DEFAULT_CATALOG_TTL_MS;
   const catalogTimeoutMs = options.catalogTimeoutMs ?? DEFAULT_CATALOG_TIMEOUT_MS;
   const itemTimeoutMs = options.itemTimeoutMs ?? DEFAULT_ITEM_TIMEOUT_MS;
+  const resolveBudgetMs = options.resolveBudgetMs ?? DEFAULT_RESOLVE_BUDGET_MS;
   const catalogPath = join(cacheDir, 'nativewind.json');
   let catalog: Catalog | null = null;
   let diskRead: Promise<void> | null = null;
@@ -334,9 +370,63 @@ export function createReusablesService(options: ReusablesServiceOptions = {}): R
     }
   }
 
-  async function loadItemSource(name: string): Promise<string> {
-    const bytes = await fetchBytes(fetchFn, reusablesItemUrl(name), MAX_ITEM_BYTES, itemTimeoutMs);
-    return parseReusablesItem(parseJson(bytes, UNEXPECTED_ITEM), name);
+  function itemPath(name: string): string {
+    return join(cacheDir, 'items', `${name}.json`);
+  }
+
+  async function readCachedItem(name: string): Promise<string | undefined> {
+    const cached = await readCached(itemPath(name));
+    return cached ? tryParseItemBytes(cached.bytes, name) : undefined;
+  }
+
+  // A fresh disk copy answers without a request; a stale one answers only when the download fails.
+  async function loadItem(name: string, parent?: AbortSignal): Promise<string> {
+    const path = itemPath(name);
+    const cached = await readCached(path);
+    const fromDisk = cached ? tryParseItemBytes(cached.bytes, name) : undefined;
+    if (cached && fromDisk !== undefined && now() - cached.mtimeMs < catalogTtlMs) return fromDisk;
+    try {
+      const bytes = await fetchBytes(fetchFn, reusablesItemUrl(name), MAX_ITEM_BYTES, itemTimeoutMs, parent);
+      const source = parseItemBytes(bytes, name);
+      await writeCached(path, bytes, now());
+      return source;
+    } catch (error) {
+      if (fromDisk !== undefined) return fromDisk;
+      throw error;
+    }
+  }
+
+  // Dependencies that settle before the budget runs out are kept; the rest are aborted and left out.
+  async function resolveReference(
+    name: string,
+    signal: AbortSignal,
+    found: (base: ReusablesReference) => void,
+  ): Promise<ReusablesReference> {
+    const record = (await loadCatalog()).byName.get(name);
+    if (!record) throw unknownComponent();
+    const base = toReference(record, await loadItem(name, signal));
+    found(base);
+    const dependencies = pickDependencies(record.registryDependencies);
+    const sources = new Map<string, string>();
+    await Promise.all(
+      dependencies.map(async (dependency) => {
+        try {
+          const source = await loadItem(dependency, signal);
+          if (signal.aborted) return;
+          sources.set(dependency, source);
+          base.dependencySources = settledDependencies(dependencies, sources);
+        } catch {}
+      }),
+    );
+    return base;
+  }
+
+  // Once the budget is spent, only the disk copy of the main item can still answer.
+  async function cachedReference(name: string): Promise<ReusablesReference | undefined> {
+    const record = catalog?.byName.get(name);
+    if (!record) return undefined;
+    const source = await readCachedItem(name);
+    return source === undefined ? undefined : toReference(record, source);
   }
 
   return {
@@ -348,9 +438,19 @@ export function createReusablesService(options: ReusablesServiceOptions = {}): R
     // The name is checked before any request, so no URL or path is ever built from an unsafe name.
     async reference(name) {
       if (!isItemName(name)) throw unknownComponent();
-      const record = (await loadCatalog()).byName.get(name);
-      if (!record) throw unknownComponent();
-      return toReference(record, await loadItemSource(name));
+      let partial: ReusablesReference | undefined;
+      try {
+        return await withDeadline(
+          resolveBudgetMs,
+          (signal) => resolveReference(name, signal, (base) => (partial = base)),
+          () => new ReusablesError('timeout', NO_ANSWER),
+        );
+      } catch (error) {
+        const timedOut = error instanceof ReusablesError && error.code === 'timeout';
+        const fallback = timedOut ? (partial ?? (await cachedReference(name))) : undefined;
+        if (fallback) return fallback;
+        throw error;
+      }
     },
   };
 }
