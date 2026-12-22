@@ -1,10 +1,12 @@
 import { accessSync, constants, readFileSync, statSync } from 'node:fs';
+import { basename } from 'node:path';
 import {
   findOnPath,
   HELP_TEXT,
   parseCliArgs,
   parseSubcommandArgs,
   type MobbinSubcommandOptions,
+  type NewSubcommandOptions,
 } from './cliArgs';
 import { startServer, type StartServerOptions } from './main';
 import {
@@ -27,6 +29,7 @@ import {
   type MobbinTokens,
 } from './mobbinAuth';
 import { MobbinError } from './mobbinMcp';
+import { createNewApp, createNewAppAsk, createNodeNewAppDeps, type NewAppDeps } from './newApp';
 
 export const CLAUDE_MISSING_MESSAGE =
   "Swipe needs Claude Code (routed through Fireworks Nexus) installed: 'claude' was not found on PATH. Install Claude Code, then run 'nexus login' and 'nexus claude on'.";
@@ -50,6 +53,7 @@ export type CliRuntime = {
   doctorDeps?: DoctorDeps;
   initDeps?: InitDeps;
   mobbinDeps?: MobbinCliDeps;
+  newDeps?: NewAppDeps;
 };
 
 function executableFile(file: string): boolean {
@@ -63,7 +67,7 @@ function executableFile(file: string): boolean {
 }
 
 export function runCli(argv: readonly string[], runtime: CliRuntime): number | Promise<number> {
-  if (argv[0] === 'doctor' || argv[0] === 'init' || argv[0] === 'mobbin') {
+  if (argv[0] === 'doctor' || argv[0] === 'init' || argv[0] === 'mobbin' || argv[0] === 'new') {
     return runSubcommand(argv, runtime);
   }
   const parsed = parseCliArgs(argv, runtime.env, runtime.cwd);
@@ -150,6 +154,9 @@ async function runSubcommand(argv: readonly string[], runtime: CliRuntime): Prom
     }
     return report.ok ? 0 : 1;
   }
+  if (parsed.options.command === 'new') {
+    return runNew(parsed.options, runtime);
+  }
   const options = parsed.options;
   const deps = runtime.initDeps ?? createNodeInitDeps();
   const result = await runInit(
@@ -224,5 +231,51 @@ async function runMobbinSubcommand(
     throw error;
   }
   runtime.stdout('Mobbin connected.');
+  return 0;
+}
+
+async function runNew(options: NewSubcommandOptions, runtime: CliRuntime): Promise<number> {
+  const name = basename(options.dir);
+  const base = runtime.newDeps ?? createNodeNewAppDeps();
+  let ask = base.ask;
+  if (options.prompt !== undefined && ask === undefined) {
+    if (!findOnPath('claude', runtime.env.PATH, runtime.isExecutable ?? executableFile)) {
+      runtime.stderr(CLAUDE_MISSING_MESSAGE);
+      return 1;
+    }
+    ask = createNewAppAsk(options.dir);
+  }
+  const result = await createNewApp({
+    dir: options.dir,
+    name,
+    ...(options.prompt !== undefined ? { prompt: options.prompt } : {}),
+    install: options.install,
+    dryRun: options.dryRun,
+    force: options.force,
+    swipeVersion: runtime.version,
+    deps: { ...base, ...(ask ? { ask } : {}), log: runtime.stdout },
+  });
+  if (!result.ok) {
+    runtime.stderr(result.error);
+    return 1;
+  }
+  if (result.dryRun) {
+    runtime.stdout('Dry run: nothing written or run.');
+    runtime.stdout(`Would create ${name} in ${options.dir}:`);
+  } else {
+    runtime.stdout(`Created ${name} in ${options.dir}:`);
+  }
+  for (const file of result.files) runtime.stdout(`  ${file}`);
+  if (result.generated.length > 0) {
+    runtime.stdout(`Generated ${result.generated.length} ${result.generated.length === 1 ? 'file' : 'files'} with Nexus:`);
+    for (const file of result.generated) runtime.stdout(`  ${file}`);
+  }
+  if (result.dryRun) {
+    runtime.stdout('Would run:');
+    for (const command of result.commands) runtime.stdout(`  ${command}`);
+  }
+  for (const action of result.actions) runtime.stdout(action);
+  runtime.stdout('Next steps:');
+  for (const step of result.nextSteps) runtime.stdout(`  ${step}`);
   return 0;
 }

@@ -1,7 +1,13 @@
 import { posix } from 'node:path';
 import type * as t from '@babel/types';
 import { hookSignature } from '../../shared/hookSignature';
-import { checkModuleContract, compileSource, findComponentNode, parseProgram } from './extract';
+import {
+  checkModuleContract,
+  compileSource,
+  defaultExportIsComponent,
+  findComponentNode,
+  parseProgram,
+} from './extract';
 
 export type GeneratedFile = { relativeFile: string; source: string };
 
@@ -24,6 +30,7 @@ export type ValidateGeneratedInput = {
   existingFiles?: readonly string[];
   newComponentName?: string;
   parent?: GeneratedParent;
+  defaultExportFiles?: readonly string[];
   maxFiles?: number;
   maxBytes?: number;
 };
@@ -281,6 +288,11 @@ export function validateGeneratedFiles(input: ValidateGeneratedInput): Generated
     const name = input.newComponentName;
     const found = Array.from(programs.values()).some((program) => exportsComponentNamed(program, name));
     if (!found) return fail(`export: no candidate file exports a component named ${name}`);
+  }
+
+  for (const relativeFile of input.defaultExportFiles ?? []) {
+    const program = programs.get(relativeFile);
+    if (!program || !defaultExportIsComponent(program)) return fail(`${relativeFile}: must default-export a component`);
   }
 
   if (input.parent) {

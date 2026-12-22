@@ -355,3 +355,80 @@ describe('parseSubcommandArgs', () => {
     expect(bad.error).toContain('metro-port');
   });
 });
+
+describe('parseSubcommandArgs new', () => {
+  const WORK = '/work';
+  const defaults = {
+    command: 'new',
+    dir: '/work/my-app',
+    prompt: undefined,
+    install: true,
+    dryRun: false,
+    force: false,
+    help: false,
+  };
+
+  it('parses a target directory with defaults, resolved against the working directory', () => {
+    expect(parseSubcommandArgs(['new', 'my-app'], {}, WORK)).toEqual({ ok: true, options: defaults });
+  });
+
+  it('accepts an absolute target directory', () => {
+    const result = parseSubcommandArgs(['new', '/elsewhere/app'], {}, WORK);
+    expect(result).toEqual({ ok: true, options: { ...defaults, dir: '/elsewhere/app' } });
+  });
+
+  it.each([
+    [['new', 'my-app', '--prompt', 'a habit tracker'], { prompt: 'a habit tracker' }],
+    [['new', '--prompt=a habit tracker', 'my-app'], { prompt: 'a habit tracker' }],
+    [['new', 'my-app', '--no-install'], { install: false }],
+    [['new', 'my-app', '--dry-run'], { dryRun: true }],
+    [['new', 'my-app', '--force'], { force: true }],
+    [['new', 'my-app', '--help'], { help: true }],
+  ])('parses %p', (argv, overrides) => {
+    expect(parseSubcommandArgs(argv, {}, WORK)).toEqual({ ok: true, options: { ...defaults, ...overrides } });
+  });
+
+  it('parses every flag together', () => {
+    const result = parseSubcommandArgs(
+      ['new', 'my-app', '--prompt', 'shop', '--no-install', '--dry-run', '--force'],
+      {},
+      WORK,
+    );
+    expect(result).toEqual({
+      ok: true,
+      options: { ...defaults, prompt: 'shop', install: false, dryRun: true, force: true },
+    });
+  });
+
+  it('allows --help without a target directory', () => {
+    const result = parseSubcommandArgs(['new', '--help'], {}, WORK);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.options.help).toBe(true);
+  });
+
+  it('ignores SWIPE_ROOT, which belongs to the server', () => {
+    const result = parseSubcommandArgs(['new', 'my-app'], { SWIPE_ROOT: '/env/app' }, WORK);
+    expect(result).toEqual({ ok: true, options: defaults });
+  });
+
+  it.each([
+    [['new'], 'new needs a target directory: expo-swipe new <dir>'],
+    [['new', 'a', 'b'], 'Unexpected argument: b'],
+    [['new', 'my-app', '--prompt'], '--prompt needs a value'],
+    [['new', 'my-app', '--prompt='], '--prompt needs a value'],
+    [['new', 'my-app', '--prompt', '--force'], '--prompt needs a value'],
+    [['new', 'my-app', '--write'], 'Unknown option: --write'],
+    [['new', 'my-app', '--root', 'x'], 'Unknown option: --root'],
+    [['new', 'my-app', '--lan'], 'Unknown option: --lan'],
+  ])('rejects %p', (argv, error) => {
+    expect(parseSubcommandArgs(argv, {}, WORK)).toEqual({ ok: false, error });
+  });
+
+  it('keeps new-only flags out of the other subcommands', () => {
+    for (const flag of ['--prompt', '--no-install', '--dry-run']) {
+      expect(parseSubcommandArgs(['init', flag], {}, WORK).ok).toBe(false);
+      expect(parseSubcommandArgs(['doctor', flag], {}, WORK).ok).toBe(false);
+    }
+  });
+});

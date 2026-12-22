@@ -57,6 +57,26 @@ The quick setup and the manual steps under Setup are alternatives: if `init --wr
 
 `init` creates or edits the Babel config, wraps the root component (`src/app/_layout.tsx`, `app/_layout.tsx` or `App.tsx`) in `<SwipeProvider>` behind `__DEV__`, and uses `expo-swipe/expo` only when `expo-ai` is installed (otherwise the main `expo-swipe` entry). Add `--lan` for the Metro `/swipe-token` route and `.swipe-token` in `.gitignore`, `--remote` for `app.json`'s `expo.scheme` plus install commands for `expo-dev-client` and `cloudflared`, and `--pr` to check `gh`. It never installs packages, runs a package manager, edits native folders, stages or commits. `init --write` refuses to overwrite an existing target file that is untracked or has uncommitted changes in git: it names the files, writes nothing and exits 1. Commit those files first, or pass `--force` to overwrite them anyway. A second run plans nothing. Unparseable or computed shapes are left untouched and printed as manual steps. `doctor` checks the package version, Babel plugin, `SwipeProvider` guard and entry, git repository, `claude`, Nexus, and the mode-specific pieces; `--json` prints JSON and the exit code is 0 only when every applicable check passes. The server prints the same one-line fix at startup for a missing piece of `--lan`, `--remote` or `--pr`.
 
+## Create a new app from scratch
+
+From the folder that should contain the new app:
+
+```sh
+npx expo-swipe new my-app --prompt "a habit tracker with today and stats screens"
+```
+
+`new` scaffolds a minimal Expo SDK 58 Expo Router app in `my-app` with Swipe already set up: `package.json` (with `expo-swipe` as a dev dependency), `app.json`, `babel.config.js` with the Swipe Babel plugin, `tsconfig.json`, `.gitignore`, `app/_layout.tsx` with `SwipeProvider` behind `__DEV__`, a placeholder `app/index.tsx` and a `src/theme.ts` theme module. It runs `npm install` by default and commits the scaffold to a new git repository. With `--prompt`, it sends your description to Nexus in one `claude` call (`claude` and Nexus must be set up as under Requirements) for the first screens, theme and components. The reply is checked before anything is written (only `app/index.tsx`, other `app/<route>.tsx` routes and `src/` files; no changes to the scaffold's config files or `app/_layout.tsx`; every route default-exports a component; only `react`, `react-native`, packages in `package.json` and relative imports; every file parses and compiles). Files that pass are written together with rollback and committed; a reply that fails a check writes nothing, `new` exits 1 with the file and reason, and the scaffold stays runnable.
+
+`--no-install` skips `npm install`, `--dry-run` prints the planned files and commands and writes, runs and asks nothing, and `--force` writes the scaffold files into a non-empty folder while keeping its other files (without it, `new` refuses a non-empty folder). `new` does not start Metro or a simulator; it prints the next steps:
+
+```sh
+cd my-app
+npx expo start --ios
+npx expo-swipe        # in a second terminal, from my-app
+```
+
+The new app needs no `init`: Swipe's in-app flows work in it as soon as the server and the app are running, including **Add component** and, because it is an Expo Router app, **New screen**. Full details: [Create a new app from scratch](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md#create-a-new-app-from-scratch).
+
 ## Setup (Expo)
 
 1. Add the Babel plugin in `babel.config.js` (or run `npx expo-swipe init --write`):
@@ -142,6 +162,7 @@ npx expo-swipe [options]
 npx expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--mobbin] [--json]
 npx expo-swipe init [--root <dir>] [--lan] [--remote] [--pr] [--write] [--force]
 npx expo-swipe mobbin login|status|logout [--json]
+npx expo-swipe new <dir> [--prompt <text>] [--no-install] [--dry-run] [--force]
 
   --root <dir>         App folder to edit (default: current directory; env SWIPE_ROOT)
   --port <n>           Port to listen on (default: 4318; env SWIPE_PORT)
@@ -158,7 +179,7 @@ npx expo-swipe mobbin login|status|logout [--json]
   --version            Show the version
 ```
 
-A flag wins over its environment variable. `--root` must be the same folder you passed as `root` to the Babel plugin. `init`, `doctor` and `mobbin` are only recognised as the first argument; the default command still starts the server with the same flags as before. `mobbin login` connects your Mobbin account, `mobbin status` reports whether a login is saved (exit code 0 when connected, 1 when not) and `mobbin logout` deletes it. `init` has no `--mobbin` option because nothing in the app changes.
+A flag wins over its environment variable. `--root` must be the same folder you passed as `root` to the Babel plugin. `init`, `doctor`, `mobbin` and `new` are only recognised as the first argument; the default command still starts the server with the same flags as before. `mobbin login` connects your Mobbin account, `mobbin status` reports whether a login is saved (exit code 0 when connected, 1 when not) and `mobbin logout` deletes it. `init` has no `--mobbin` option because nothing in the app changes.
 
 ## Pull request mode
 
