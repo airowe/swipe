@@ -31,6 +31,7 @@ Needed only for the features that use them:
 - `FIGMA_TOKEN` (or `--figma-token-file`) for Figma frame links
 - A [Mobbin](https://mobbin.com) account on a Pro, Team or Enterprise plan for Mobbin inspiration (no extra package to install; connect with `npx expo-swipe mobbin login`)
 - Network access from the Mac to `raw.githubusercontent.com` for Open UI in Add component (no account or token; downloads are cached under `~/.swipe/openui/`)
+- Network access from the Mac to `raw.githubusercontent.com` for React Native Reusables in Add component (no account or token; downloads are cached under `~/.swipe/reusables/`)
 - An iPhone on the same Wi-Fi as the Mac with Expo Go, for LAN mode on a real phone
 
 ## Install
@@ -211,6 +212,16 @@ In **Add component**, **Browse Open UI** searches [Open UI](https://github.com/2
 - Your search text is not sent to GitHub. The chosen snippet's short description, guide, Swift source and image go to the model with your description.
 
 Covered by unit and route tests with stubbed GitHub responses; not yet checked on a simulator or phone. Steps and limits: [Start from an Open UI snippet](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md#start-from-an-open-ui-snippet).
+
+## React Native Reusables in Add component
+
+In **Add component**, **Browse Reusables** searches [React Native Reusables](https://github.com/founded-labs/react-native-reusables), an MIT-licensed registry of copy-paste components (37 pickable items on 2026-12-22). Picking one asks Nexus for four fresh React Native components adapted from its source and up to 3 dependencies. You preview and keep them like any added component. The result is an adaptation, not the upstream file.
+
+- Picking an item fills the name and, when it is empty, the description. Text you typed is never replaced. A removable chip shows the choice, and the app sends only the name.
+- A kept file starts with the MIT header line `React Native Reusables, MIT License, Copyright (c) 2025 Founded Labs — https://github.com/founded-labs/react-native-reusables/blob/main/LICENSE`.
+- No flag, account or token. The Mac fetches from `raw.githubusercontent.com` at run time and caches under `~/.swipe/reusables/` (`SWIPE_REUSABLES_CACHE_DIR` overrides the folder). The cache refreshes after 24 hours, and the older copy is used when GitHub cannot be reached.
+
+Covered by unit and route tests with stubbed GitHub responses; not yet checked on a simulator or phone. Steps and limits: [Start from a React Native Reusables component](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md#start-from-a-react-native-reusables-component).
 
 ## Optional props
 
