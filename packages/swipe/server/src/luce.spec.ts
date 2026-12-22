@@ -27,7 +27,12 @@ const MAX_SLUG_CHARS = 40;
 const MAX_NAME = 120;
 const MAX_DESCRIPTION = 1000;
 const STALL_TIMEOUT_MS = 20;
+const MAX_PROMPT_BYTES = 32 * 1024;
+const SHORT_BUDGET_MS = 200;
+const SLOW_TIMEOUT_MS = 5_000;
+const WITHIN_MS = 1_000;
 const TEXT_PLAIN = 'text/plain; charset=utf-8';
+const TEXT_HTML = 'text/html; charset=utf-8';
 
 const CATALOG_FORMAT = 'Luce returned a catalog in an unexpected format';
 const NO_COMPONENTS = 'Luce returned a catalog with no readable components';
@@ -181,11 +186,15 @@ function thrownBy(run: () => unknown): LuceError {
   throw new Error('expected a throw');
 }
 
-function writeDiskCatalog(cacheDir: string, body: string, mtimeMs: number): void {
-  mkdirSync(cacheDir, { recursive: true });
-  const path = join(cacheDir, 'llms.txt');
+function writeDiskFile(cacheDir: string, relative: string, body: string, mtimeMs: number): void {
+  const path = join(cacheDir, relative);
+  mkdirSync(join(path, '..'), { recursive: true });
   writeFileSync(path, body);
   utimesSync(path, mtimeMs / 1000, mtimeMs / 1000);
+}
+
+function writeDiskCatalog(cacheDir: string, body: string, mtimeMs: number): void {
+  writeDiskFile(cacheDir, 'llms.txt', body, mtimeMs);
 }
 
 function componentsOf(...lines: string[]): string {
@@ -504,12 +513,96 @@ describe('createLuceService search', () => {
   });
 });
 
+const PROMPT_URL = `${LUCE_BASE}prompts/stream-text.md`;
+const MOTION_URL = `${LUCE_BASE}motion.md`;
+const PROMPT_PATH = join('prompts', 'stream-text.md');
+const MOTION_PATH = 'motion.md';
+// Synthetic stand-ins for a component prompt and motion.md. The surrounding whitespace must survive unchanged.
+const PROMPT = '\n# StreamText\n\nPlaceholder prompt: show the reply a few characters at a time.\n\n';
+const MOTION = '# Motion\n\nPlaceholder guidance: ease out over a short moment.\n';
+const OLD_PROMPT = '# StreamText\n\nPlaceholder prompt from an earlier download.\n';
+const OLD_MOTION = '# Motion\n\nPlaceholder guidance from an earlier download.\n';
+const HTML_PAGE = '<!doctype html><html><body>Placeholder page fallback</body></html>';
+const STALE_MS = START_MS - CATALOG_TTL_MS - MINUTE_MS;
+
+const FULL_REFERENCE = { ...STREAM_RECORD, prompt: PROMPT, motion: MOTION };
+
+function htmlPage(): Response {
+  return new Response(HTML_PAGE, { headers: { 'content-type': TEXT_HTML } });
+}
+
+function assetRoutes(overrides: Record<string, Route> = {}): Record<string, Route> {
+  return { ...defaultRoutes(), [PROMPT_URL]: textResponse(PROMPT), [MOTION_URL]: textResponse(MOTION), ...overrides };
+}
+
+// A request that never answers until its signal aborts or the test releases it.
+function stalled() {
+  let signal: AbortSignal | undefined;
+  let release = () => {};
+  const route: Route = (init) =>
+    new Promise<Response>((_resolve, reject) => {
+      signal = init?.signal ?? undefined;
+      release = () => reject(new TypeError('released'));
+      signal?.addEventListener('abort', release, { once: true });
+    });
+  return { route, aborted: () => signal?.aborted === true, release: () => release() };
+}
+
+function sortedUrls(calls: readonly Call[]): string[] {
+  return calls.map((call) => call.url).sort();
+}
+
+function cachedText(cacheDir: string, relative: string): string | null {
+  const path = join(cacheDir, relative);
+  return existsSync(path) ? readFileSync(path, 'utf8') : null;
+}
+
+async function timed<T>(promise: Promise<T>): Promise<{ value: T; elapsedMs: number }> {
+  const started = performance.now();
+  const value = await promise;
+  return { value, elapsedMs: performance.now() - started };
+}
+
 describe('createLuceService reference', () => {
-  it('returns the catalog fields for a known slug', async () => {
+  it('resolves the catalog fields with the prompt and motion.md', async () => {
+    const { service, fake } = setup(assetRoutes());
+    expect(await service.reference('stream-text')).toStrictEqual(FULL_REFERENCE);
+    expect(sortedUrls(fake.calls)).toEqual([LUCE_CATALOG_URL, MOTION_URL, PROMPT_URL]);
+    expect(fake.calls.every((call) => call.init?.redirect === 'error')).toBe(true);
+  });
+
+  it('returns the catalog fields alone when neither asset exists', async () => {
     const { service, fake } = setup();
     expect(await service.reference('stream-text')).toStrictEqual(STREAM_RECORD);
-    expect(fake.calls.map((call) => call.url)).toEqual([LUCE_CATALOG_URL]);
-    expect(fake.calls.every((call) => call.init?.redirect === 'error')).toBe(true);
+    expect(sortedUrls(fake.calls)).toEqual([LUCE_CATALOG_URL, MOTION_URL, PROMPT_URL]);
+  });
+
+  it.each([
+    ['an uppercase slug', 'Bad'],
+    ['a parent path', '../x'],
+    ['a double hyphen', 'a--b'],
+    ['a slug over the length limit', 'x'.repeat(MAX_SLUG_CHARS + 1)],
+    ['an empty slug', ''],
+    ['a leading space', ' stream'],
+    ['a trailing newline', 'stream\n'],
+  ])('rejects %s before any request', async (_label, slug) => {
+    const { service, fake } = setup();
+    const error = await rejection(service.reference(slug));
+    expect(error.code).toBe('not-found');
+    expect(error.message).toBe(UNKNOWN_COMPONENT);
+    expect(fake.calls).toHaveLength(0);
+  });
+
+  it.each([
+    ['a number', 42],
+    ['null', null],
+    ['an object', { slug: 'stream-text' }],
+  ])('rejects %s as a slug before any request', async (_label, slug) => {
+    const { service, fake } = setup();
+    const error = await rejection(service.reference(slug as unknown as string));
+    expect(error.code).toBe('not-found');
+    expect(error.message).toBe(UNKNOWN_COMPONENT);
+    expect(fake.calls).toHaveLength(0);
   });
 
   it.each([
@@ -548,17 +641,243 @@ describe('createLuceService reference', () => {
     expect(error.message).toBe(WRONG_TYPE);
   });
 
-  it('rejects with the catalog error when there is no catalog', async () => {
-    const { service } = setup({ [LUCE_CATALOG_URL]: textResponse('down', { status: 503 }) });
+  it.each<[string, Route, string]>([
+    ['HTTP 503', textResponse('down', { status: 503 }), 'Luce request failed (HTTP 503)'],
+    ['no network', new TypeError('fetch failed'), 'Could not reach Luce'],
+  ])('rejects with the catalog error on %s when there is no cached catalog', async (_label, route, message) => {
+    const { service } = setup(assetRoutes({ [LUCE_CATALOG_URL]: route }));
     const error = await rejection(service.reference('stream-text'));
     expect(error.code).toBe('network');
-    expect(error.message).toBe('Luce request failed (HTTP 503)');
+    expect(error.message).toBe(message);
   });
 
-  it('answers from a stale disk catalog when the refresh fails', async () => {
+  it.each<[string, Route]>([
+    ['HTTP 500', textResponse('down', { status: 500 })],
+    ['HTTP 503', textResponse('down', { status: 503 })],
+    ['no network', new TypeError('fetch failed')],
+  ])('answers from a stale disk catalog when the refresh fails with %s', async (_label, route) => {
     const cacheDir = tempDir();
-    writeDiskCatalog(cacheDir, CATALOG, START_MS - CATALOG_TTL_MS - MINUTE_MS);
-    const { service } = setup({ [LUCE_CATALOG_URL]: textResponse('down', { status: 500 }) }, { cacheDir });
-    expect(await service.reference('stream-text')).toStrictEqual(STREAM_RECORD);
+    writeDiskCatalog(cacheDir, CATALOG, STALE_MS);
+    const { service } = setup(assetRoutes({ [LUCE_CATALOG_URL]: route }), { cacheDir });
+    expect(await service.reference('stream-text')).toStrictEqual(FULL_REFERENCE);
+  });
+
+  describe('a missing asset', () => {
+    const tooLarge = textResponse('p'.repeat(MAX_PROMPT_BYTES + 1));
+    const cases: [string, Route][] = [
+      ['HTTP 404', textResponse('gone', { status: 404 })],
+      ['HTTP 500', textResponse('down', { status: 500 })],
+      ['no network', new TypeError('fetch failed')],
+      ['blank text', textResponse(' \n\t\n ')],
+      ['an empty body', textResponse('')],
+      ['a body over 32 KB', tooLarge],
+      ['an HTML page fallback (HTTP 200 text/html)', htmlPage],
+    ];
+
+    it.each(cases)('omits only the prompt for %s and does not cache it', async (_label, route) => {
+      const { service, cacheDir } = setup(assetRoutes({ [PROMPT_URL]: route }));
+      expect(await service.reference('stream-text')).toStrictEqual({ ...STREAM_RECORD, motion: MOTION });
+      expect(cachedText(cacheDir, PROMPT_PATH)).toBeNull();
+    });
+
+    it.each(cases)('omits only motion.md for %s and does not cache it', async (_label, route) => {
+      const { service, cacheDir } = setup(assetRoutes({ [MOTION_URL]: route }));
+      expect(await service.reference('stream-text')).toStrictEqual({ ...STREAM_RECORD, prompt: PROMPT });
+      expect(cachedText(cacheDir, MOTION_PATH)).toBeNull();
+    });
+
+    it('keeps a prompt of exactly 32 KB', async () => {
+      const prompt = 'p'.repeat(MAX_PROMPT_BYTES);
+      const { service } = setup(assetRoutes({ [PROMPT_URL]: textResponse(prompt) }));
+      expect((await service.reference('stream-text')).prompt).toBe(prompt);
+    });
+
+    it('never lets an HTML fallback into any field', async () => {
+      const { service } = setup(assetRoutes({ [PROMPT_URL]: htmlPage, [MOTION_URL]: htmlPage }));
+      const reference = await service.reference('stream-text');
+      expect(reference).toStrictEqual(STREAM_RECORD);
+      expect(JSON.stringify(reference)).not.toContain('<html');
+    });
+  });
+
+  describe('the asset cache', () => {
+    it('writes the prompt and motion.md and a new service answers offline with no request', async () => {
+      const { service, cacheDir } = setup(assetRoutes());
+      await service.reference('stream-text');
+      expect(cachedText(cacheDir, PROMPT_PATH)).toBe(PROMPT);
+      expect(cachedText(cacheDir, MOTION_PATH)).toBe(MOTION);
+      expect(Math.round(statSync(join(cacheDir, PROMPT_PATH)).mtimeMs)).toBe(START_MS);
+
+      const offline = fakeFetch({});
+      const time = clock(START_MS + CATALOG_TTL_MS - MINUTE_MS);
+      const next = createLuceService({ fetchFn: offline.fetchFn, now: time.now, cacheDir });
+      expect(await next.reference('stream-text')).toStrictEqual(FULL_REFERENCE);
+      expect(offline.calls).toHaveLength(0);
+    });
+
+    it('does not download a cached asset again within the TTL', async () => {
+      const { service, fake, time } = setup(assetRoutes());
+      await service.reference('stream-text');
+      time.set(START_MS + CATALOG_TTL_MS - 1);
+      expect(await service.reference('stream-text')).toStrictEqual(FULL_REFERENCE);
+      expect(fake.count(PROMPT_URL)).toBe(1);
+      expect(fake.count(MOTION_URL)).toBe(1);
+    });
+
+    it('downloads a failed asset again on the next call', async () => {
+      const routes = assetRoutes({ [PROMPT_URL]: textResponse('down', { status: 500 }) });
+      const { service, fake, cacheDir } = setup(routes);
+      expect(await service.reference('stream-text')).toStrictEqual({ ...STREAM_RECORD, motion: MOTION });
+      routes[PROMPT_URL] = textResponse(PROMPT);
+      expect(await service.reference('stream-text')).toStrictEqual(FULL_REFERENCE);
+      expect(fake.count(PROMPT_URL)).toBe(2);
+      expect(fake.count(MOTION_URL)).toBe(1);
+      expect(cachedText(cacheDir, PROMPT_PATH)).toBe(PROMPT);
+    });
+
+    it('replaces a stale copy with a fresh download', async () => {
+      const cacheDir = tempDir();
+      writeDiskFile(cacheDir, PROMPT_PATH, OLD_PROMPT, STALE_MS);
+      writeDiskFile(cacheDir, MOTION_PATH, OLD_MOTION, STALE_MS);
+      const { service } = setup(assetRoutes(), { cacheDir });
+      expect(await service.reference('stream-text')).toStrictEqual(FULL_REFERENCE);
+      expect(cachedText(cacheDir, PROMPT_PATH)).toBe(PROMPT);
+      expect(cachedText(cacheDir, MOTION_PATH)).toBe(MOTION);
+    });
+
+    it.each<[string, Route]>([
+      ['no network', new TypeError('fetch failed')],
+      ['HTTP 500', textResponse('down', { status: 500 })],
+      ['blank text', textResponse('   \n')],
+      ['an HTML page fallback', htmlPage],
+    ])('keeps using a stale copy when the refetch fails with %s', async (_label, route) => {
+      const cacheDir = tempDir();
+      writeDiskFile(cacheDir, PROMPT_PATH, OLD_PROMPT, STALE_MS);
+      writeDiskFile(cacheDir, MOTION_PATH, OLD_MOTION, STALE_MS);
+      const { service, fake } = setup(assetRoutes({ [PROMPT_URL]: route, [MOTION_URL]: route }), { cacheDir });
+      expect(await service.reference('stream-text')).toStrictEqual({
+        ...STREAM_RECORD,
+        prompt: OLD_PROMPT,
+        motion: OLD_MOTION,
+      });
+      expect(fake.count(PROMPT_URL)).toBe(1);
+      expect(fake.count(MOTION_URL)).toBe(1);
+      expect(cachedText(cacheDir, PROMPT_PATH)).toBe(OLD_PROMPT);
+    });
+
+    it('ignores a blank cached copy and downloads the asset', async () => {
+      const cacheDir = tempDir();
+      writeDiskFile(cacheDir, PROMPT_PATH, '  \n', START_MS);
+      const { service, fake } = setup(assetRoutes(), { cacheDir });
+      expect(await service.reference('stream-text')).toStrictEqual(FULL_REFERENCE);
+      expect(fake.count(PROMPT_URL)).toBe(1);
+    });
+
+    it('ignores a cached copy over 32 KB and downloads the asset', async () => {
+      const cacheDir = tempDir();
+      writeDiskFile(cacheDir, PROMPT_PATH, 'p'.repeat(MAX_PROMPT_BYTES + 1), START_MS);
+      const { service, fake } = setup(assetRoutes(), { cacheDir });
+      expect(await service.reference('stream-text')).toStrictEqual(FULL_REFERENCE);
+      expect(fake.count(PROMPT_URL)).toBe(1);
+    });
+  });
+
+  describe('time limits', () => {
+    it('drops a stalled prompt after the asset timeout and aborts its request', async () => {
+      const prompt = stalled();
+      const { service, cacheDir } = setup(assetRoutes({ [PROMPT_URL]: prompt.route }), {
+        assetTimeoutMs: STALL_TIMEOUT_MS,
+      });
+      expect(await service.reference('stream-text')).toStrictEqual({ ...STREAM_RECORD, motion: MOTION });
+      expect(prompt.aborted()).toBe(true);
+      expect(cachedText(cacheDir, PROMPT_PATH)).toBeNull();
+    });
+
+    it('returns the settled asset when the budget runs out mid-download and aborts the stalled one', async () => {
+      const prompt = stalled();
+      const { service } = setup(assetRoutes({ [PROMPT_URL]: prompt.route }), {
+        assetTimeoutMs: SLOW_TIMEOUT_MS,
+        resolveBudgetMs: SHORT_BUDGET_MS,
+      });
+      const { value, elapsedMs } = await timed(service.reference('stream-text'));
+      expect(value).toStrictEqual({ ...STREAM_RECORD, motion: MOTION });
+      expect(elapsedMs).toBeLessThan(WITHIN_MS);
+      expect(prompt.aborted()).toBe(true);
+    });
+
+    it('leaves the returned reference alone when an asset settles after the budget', async () => {
+      const cacheDir = tempDir();
+      writeDiskFile(cacheDir, PROMPT_PATH, OLD_PROMPT, STALE_MS);
+      const prompt = stalled();
+      const { service } = setup(assetRoutes({ [PROMPT_URL]: prompt.route }), {
+        cacheDir,
+        assetTimeoutMs: SLOW_TIMEOUT_MS,
+        resolveBudgetMs: SHORT_BUDGET_MS,
+      });
+      const reference = await service.reference('stream-text');
+      await new Promise((resolve) => setTimeout(resolve, STALL_TIMEOUT_MS));
+      expect(reference).toStrictEqual({ ...STREAM_RECORD, motion: MOTION });
+    });
+
+    it('rejects with a timeout when the budget runs out before any catalog is read', async () => {
+      const catalog = stalled();
+      const { service } = setup(assetRoutes({ [LUCE_CATALOG_URL]: catalog.route }), {
+        catalogTimeoutMs: SLOW_TIMEOUT_MS,
+        resolveBudgetMs: SHORT_BUDGET_MS,
+      });
+      const started = performance.now();
+      const error = await rejection(service.reference('stream-text'));
+      expect(performance.now() - started).toBeLessThan(WITHIN_MS);
+      expect(error.code).toBe('timeout');
+      expect(error.message).toBe(NO_ANSWER);
+      catalog.release();
+    });
+
+    it('returns the catalog fields from the stale copy when the budget runs out during a refresh', async () => {
+      const cacheDir = tempDir();
+      writeDiskCatalog(cacheDir, CATALOG, STALE_MS);
+      writeDiskFile(cacheDir, PROMPT_PATH, PROMPT, START_MS);
+      const catalog = stalled();
+      const { service } = setup(assetRoutes({ [LUCE_CATALOG_URL]: catalog.route }), {
+        cacheDir,
+        catalogTimeoutMs: SLOW_TIMEOUT_MS,
+        resolveBudgetMs: SHORT_BUDGET_MS,
+      });
+      const { value, elapsedMs } = await timed(service.reference('stream-text'));
+      expect(value).toStrictEqual(STREAM_RECORD);
+      expect(elapsedMs).toBeLessThan(WITHIN_MS);
+      catalog.release();
+    });
+
+    it('still rejects an unknown slug when the budget runs out during a refresh of a stale copy', async () => {
+      const cacheDir = tempDir();
+      writeDiskCatalog(cacheDir, CATALOG, STALE_MS);
+      const catalog = stalled();
+      const { service } = setup(assetRoutes({ [LUCE_CATALOG_URL]: catalog.route }), {
+        cacheDir,
+        catalogTimeoutMs: SLOW_TIMEOUT_MS,
+        resolveBudgetMs: SHORT_BUDGET_MS,
+      });
+      const error = await rejection(service.reference('magic-lasso'));
+      expect(error.code).toBe('timeout');
+      expect(error.message).toBe(NO_ANSWER);
+      catalog.release();
+    });
+
+    it('answers from a stale disk catalog and a cached prompt within the budget when the refresh stalls', async () => {
+      const cacheDir = tempDir();
+      writeDiskCatalog(cacheDir, CATALOG, STALE_MS);
+      writeDiskFile(cacheDir, PROMPT_PATH, PROMPT, START_MS);
+      const catalog = stalled();
+      const { service, fake } = setup(
+        { [LUCE_CATALOG_URL]: catalog.route, [MOTION_URL]: new TypeError('fetch failed') },
+        { cacheDir, catalogTimeoutMs: STALL_TIMEOUT_MS, resolveBudgetMs: WITHIN_MS },
+      );
+      const { value, elapsedMs } = await timed(service.reference('stream-text'));
+      expect(value).toStrictEqual({ ...STREAM_RECORD, prompt: PROMPT });
+      expect(elapsedMs).toBeLessThan(WITHIN_MS);
+      expect(catalog.aborted()).toBe(true);
+      expect(sortedUrls(fake.calls)).toEqual([LUCE_CATALOG_URL, MOTION_URL]);
+    });
   });
 });

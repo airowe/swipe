@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { withDeadline } from './deadline';
 import {
   fetchCappedBytes,
   readCached,
@@ -10,6 +11,7 @@ import {
 
 const LUCE_BASE = 'https://luceui.dev/';
 export const LUCE_CATALOG_URL = `${LUCE_BASE}llms.txt`;
+const LUCE_MOTION_URL = `${LUCE_BASE}motion.md`;
 
 const TEXT_CONTENT_TYPE = 'text/plain';
 const DEFAULT_LIMIT = 12;
@@ -17,7 +19,11 @@ const MAX_LIMIT = 24;
 const DEFAULT_CATALOG_TTL_MS = 24 * 60 * 60_000;
 const REFRESH_RETRY_MS = 5 * 60_000;
 const DEFAULT_CATALOG_TIMEOUT_MS = 10_000;
+const DEFAULT_ASSET_TIMEOUT_MS = 10_000;
+const DEFAULT_RESOLVE_BUDGET_MS = 20_000;
 const MAX_CATALOG_BYTES = 64 * 1024;
+const MAX_PROMPT_BYTES = 32 * 1024;
+const MAX_MOTION_BYTES = 32 * 1024;
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_SLUG_CHARS = 40;
 const PACKAGE_SCOPE = '@luce-ui/';
@@ -91,8 +97,8 @@ export function luceDocsUrl(slug: string): string {
   return `${LUCE_BASE}components/${slug}`;
 }
 
-function isSlug(value: string): boolean {
-  return value.length <= MAX_SLUG_CHARS && SLUG_PATTERN.test(value);
+function isSlug(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= MAX_SLUG_CHARS && SLUG_PATTERN.test(value);
 }
 
 function cleanText(value: string | undefined, max: number): string | undefined {
@@ -183,16 +189,29 @@ const LUCE_MESSAGES: RemoteFileMessages = {
 
 const luceError: RemoteFileErrorFactory = (code, message) => new LuceError(code, message);
 
-function fetchText(fetchFn: typeof fetch, url: string, maxBytes: number, timeoutMs: number): Promise<Buffer> {
+function fetchText(
+  fetchFn: typeof fetch,
+  url: string,
+  maxBytes: number,
+  timeoutMs: number,
+  parent?: AbortSignal,
+): Promise<Buffer> {
   return fetchCappedBytes({
     fetchFn,
     url,
     maxBytes,
     timeoutMs,
+    parent,
     makeError: luceError,
     messages: LUCE_MESSAGES,
     contentType: TEXT_CONTENT_TYPE,
   });
+}
+
+// Blank text counts as missing. Anything else is kept unchanged: it is reference material, never run or obeyed.
+function readAssetText(bytes: Uint8Array): string | undefined {
+  const text = Buffer.from(bytes).toString('utf8');
+  return text.trim() === '' ? undefined : text;
 }
 
 function parseCatalogBytes(bytes: Uint8Array): LuceRecord[] {
@@ -219,7 +238,10 @@ export function createLuceService(options: LuceServiceOptions = {}): LuceService
   const cacheDir = options.cacheDir ?? luceCacheDir();
   const catalogTtlMs = options.catalogTtlMs ?? DEFAULT_CATALOG_TTL_MS;
   const catalogTimeoutMs = options.catalogTimeoutMs ?? DEFAULT_CATALOG_TIMEOUT_MS;
+  const assetTimeoutMs = options.assetTimeoutMs ?? DEFAULT_ASSET_TIMEOUT_MS;
+  const resolveBudgetMs = options.resolveBudgetMs ?? DEFAULT_RESOLVE_BUDGET_MS;
   const catalogPath = join(cacheDir, 'llms.txt');
+  const motionPath = join(cacheDir, 'motion.md');
   let catalog: Catalog | null = null;
   let diskRead: Promise<void> | null = null;
   let refreshing: Promise<Catalog> | null = null;
@@ -261,6 +283,57 @@ export function createLuceService(options: LuceServiceOptions = {}): LuceService
     }
   }
 
+  // A fresh disk copy answers without a request; a stale one answers when the download fails.
+  // Failures are never written to the cache, so the next call downloads again.
+  async function readAsset(
+    path: string,
+    url: string,
+    maxBytes: number,
+    parent?: AbortSignal,
+  ): Promise<string | undefined> {
+    const cached = await readCached(path);
+    const onDisk = cached && cached.bytes.byteLength <= maxBytes ? readAssetText(cached.bytes) : undefined;
+    if (cached && onDisk !== undefined && now() - cached.mtimeMs < catalogTtlMs) return onDisk;
+    try {
+      const bytes = await fetchText(fetchFn, url, maxBytes, assetTimeoutMs, parent);
+      const text = readAssetText(bytes);
+      if (text === undefined) return onDisk;
+      await writeCached(path, bytes, now());
+      return text;
+    } catch {
+      return onDisk;
+    }
+  }
+
+  function readPrompt(slug: string, parent?: AbortSignal): Promise<string | undefined> {
+    return readAsset(join(cacheDir, 'prompts', `${slug}.md`), lucePromptUrl(slug), MAX_PROMPT_BYTES, parent);
+  }
+
+  function readMotion(parent?: AbortSignal): Promise<string | undefined> {
+    return readAsset(motionPath, LUCE_MOTION_URL, MAX_MOTION_BYTES, parent);
+  }
+
+  // Assets that settle before the budget runs out are kept; the rest are aborted and left out.
+  async function resolveReference(
+    slug: string,
+    signal: AbortSignal,
+    found: (base: LuceReference) => void,
+  ): Promise<LuceReference> {
+    const record = (await loadCatalog()).bySlug.get(slug);
+    if (!record) throw unknownComponent();
+    const base: LuceReference = toEntry(record);
+    found(base);
+    await Promise.all([
+      readPrompt(slug, signal).then((prompt) => {
+        if (prompt !== undefined && !signal.aborted) base.prompt = prompt;
+      }),
+      readMotion(signal).then((motion) => {
+        if (motion !== undefined && !signal.aborted) base.motion = motion;
+      }),
+    ]);
+    return base;
+  }
+
   return {
     async search(input) {
       const { records } = await loadCatalog();
@@ -268,11 +341,23 @@ export function createLuceService(options: LuceServiceOptions = {}): LuceService
     },
 
     // The slug is checked before any request, so no URL or path is ever built from an unsafe slug.
+    // Only a missing catalog, an unknown slug or a budget spent with no catalog copy holding the slug fail the call.
     async reference(slug) {
       if (!isSlug(slug)) throw unknownComponent();
-      const record = (await loadCatalog()).bySlug.get(slug);
-      if (!record) throw unknownComponent();
-      return toEntry(record);
+      let partial: LuceReference | undefined;
+      try {
+        return await withDeadline(
+          resolveBudgetMs,
+          (signal) => resolveReference(slug, signal, (base) => (partial = base)),
+          () => new LuceError('timeout', NO_ANSWER),
+        );
+      } catch (error) {
+        if (!(error instanceof LuceError && error.code === 'timeout')) throw error;
+        if (partial) return partial;
+        const record = catalog?.bySlug.get(slug);
+        if (record) return toEntry(record);
+        throw error;
+      }
     },
   };
 }
