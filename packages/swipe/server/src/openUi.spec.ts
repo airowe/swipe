@@ -845,4 +845,178 @@ describe('createOpenUiService reference', () => {
     expect(error.code).toBe('not-found');
     expect(error.message).toBe('Unknown Open UI snippet');
   });
+
+  const MAX_GUIDE_BYTES = 256 * 1024;
+  const MAX_POSTER_BYTES = 4 * 1024 * 1024;
+  const BUDGET_MS = 100;
+  const ONE_SECOND_MS = 1000;
+  const GUIDE_119_URL = `${RAW_BASE}guides/snippets/119/DESIGN.md`;
+  const GUIDE_056_URL = `${RAW_BASE}guides/snippets/056/DESIGN.md`;
+  const GUIDE_027_URL = `${RAW_BASE}guides/snippets/027/DESIGN.md`;
+  const POSTER_119_URL = `${RAW_BASE}library/by-app/Things%203/snippets/119-drag-plus-into-list-create-row-interaction/image-1.png`;
+  const POSTER_056_URL = `${RAW_BASE}library/${ALMA_DIR}/image-1.png`;
+  // Our own placeholder guide; the surrounding whitespace checks the text is kept unchanged.
+  const GUIDE_119 = '\n# Placeholder guide for Swipe tests\n\nSpring the row in from the plus button.\n\n';
+  const GUIDE_056 = '# Placeholder guide for 056\n';
+  const GUIDE_027 = '# Placeholder guide for 027\n';
+  const REFERENCE_119 = {
+    id: '119',
+    title: 'Drag Plus Into List Create Row',
+    app: 'Things 3',
+    url: 'https://github.com/21ar/open-ui/blob/main/guides/snippets/119/DESIGN.md',
+    description: SNIPPET_119.fields['Short Description'],
+    swift: SNIPPET_119.fields.Code,
+  };
+  const stalled: Route = () => new Promise<Response>(() => {});
+
+  function referenceRoutes(): Record<string, Route> {
+    return {
+      ...defaultRoutes(),
+      [GUIDE_119_URL]: bytesResponse(GUIDE_119, { headers: { 'content-type': 'text/plain' } }),
+      [GUIDE_056_URL]: bytesResponse(GUIDE_056),
+      [GUIDE_027_URL]: bytesResponse(GUIDE_027),
+      [POSTER_119_URL]: bytesResponse(JPEG_BYTES, { headers: { 'content-type': 'image/png' } }),
+      [POSTER_056_URL]: bytesResponse(PNG_BYTES, { headers: { 'content-type': 'application/octet-stream' } }),
+    };
+  }
+
+  function signalOf(fake: ReturnType<typeof fakeFetch>, url: string): AbortSignal | undefined {
+    return fake.calls.find((call) => call.url === url)?.init?.signal ?? undefined;
+  }
+
+  it('resolves the guide, the Swift source and the largest image as poster', async () => {
+    const { service, fake } = setup(referenceRoutes());
+    expect(await service.reference('119')).toStrictEqual({ ...REFERENCE_119, guide: GUIDE_119, poster: JPEG_PREVIEW });
+    expect([...fake.urls()].sort()).toEqual([GUIDE_119_URL, POSTER_119_URL, OPEN_UI_CATALOG_URL]);
+    expect(fake.calls.every((call) => call.init?.redirect === 'error')).toBe(true);
+  });
+
+  it('types the poster from its bytes, not its name or content type', async () => {
+    const { service } = setup(referenceRoutes());
+    expect((await service.reference('056')).poster).toEqual(PNG_PREVIEW);
+    expect((await service.reference('119')).poster).toEqual(JPEG_PREVIEW);
+  });
+
+  const guideTooLarge = new Uint8Array(MAX_GUIDE_BYTES + 1).fill(0x61);
+
+  it.each<[string, Route | undefined]>([
+    ['a 404', undefined],
+    ['HTTP 500', bytesResponse('down', { status: 500 })],
+    ['a network failure', new TypeError('fetch failed')],
+    ['blank text', bytesResponse(' \n\t \n')],
+    ['a file over 256 KB', streamResponse([guideTooLarge])],
+  ])('omits only the guide on %s', async (_label, route) => {
+    const routes = referenceRoutes();
+    if (route === undefined) delete routes[GUIDE_119_URL];
+    else routes[GUIDE_119_URL] = route;
+    const { service, cacheDir } = setup(routes);
+    expect(await service.reference('119')).toStrictEqual({ ...REFERENCE_119, poster: JPEG_PREVIEW });
+    expect(existsSync(join(cacheDir, 'assets', '119', 'DESIGN.md'))).toBe(false);
+  });
+
+  const posterTooLarge = new Uint8Array(MAX_POSTER_BYTES + 1);
+  posterTooLarge.set(JPEG_BYTES);
+
+  it.each<[string, Route | undefined]>([
+    ['a 404', undefined],
+    ['a network failure', new TypeError('fetch failed')],
+    ['non-image bytes', bytesResponse(GIF_BYTES)],
+    ['a broken header', bytesResponse(PNG_SIGNATURE_ONLY)],
+    ['a file over 4 MB', streamResponse([posterTooLarge])],
+  ])('omits only the poster on %s', async (_label, route) => {
+    const routes = referenceRoutes();
+    if (route === undefined) delete routes[POSTER_119_URL];
+    else routes[POSTER_119_URL] = route;
+    const { service, cacheDir } = setup(routes);
+    expect(await service.reference('119')).toStrictEqual({ ...REFERENCE_119, guide: GUIDE_119 });
+    expect(existsSync(join(cacheDir, 'assets', '119', 'poster'))).toBe(false);
+  });
+
+  it('returns neither swift nor poster for a snippet without code or images', async () => {
+    const routes = referenceRoutes();
+    routes[OPEN_UI_CATALOG_URL] = bytesResponse(catalogWith(SNIPPET_027_VIDEO_ONLY));
+    const { service, fake } = setup(routes);
+    expect(await service.reference('027')).toStrictEqual({
+      id: '027',
+      title: 'Tactile Button Interaction',
+      app: 'Duolingo',
+      url: 'https://github.com/21ar/open-ui/blob/main/guides/snippets/027/DESIGN.md',
+      description: SNIPPET_027.fields['Short Description'],
+      guide: GUIDE_027,
+    });
+    expect([...fake.urls()].sort()).toEqual([GUIDE_027_URL, OPEN_UI_CATALOG_URL]);
+  });
+
+  it('caches the guide and poster on disk and resolves offline with no requests', async () => {
+    const { service, cacheDir } = setup(referenceRoutes());
+    await service.reference('119');
+    expect(readFileSync(join(cacheDir, 'assets', '119', 'DESIGN.md'), 'utf8')).toBe(GUIDE_119);
+    expect(new Uint8Array(readFileSync(join(cacheDir, 'assets', '119', 'poster')))).toEqual(JPEG_BYTES);
+
+    const offline = fakeFetch({});
+    const next = createOpenUiService({ fetchFn: offline.fetchFn, now: clock().now, cacheDir });
+    expect(await next.reference('119')).toStrictEqual({ ...REFERENCE_119, guide: GUIDE_119, poster: JPEG_PREVIEW });
+    expect(offline.calls).toHaveLength(0);
+  });
+
+  it('does not cache a failed asset and downloads it again on the next call', async () => {
+    const routes = referenceRoutes();
+    routes[GUIDE_119_URL] = bytesResponse('down', { status: 500 });
+    const { service, fake } = setup(routes);
+    expect('guide' in (await service.reference('119'))).toBe(false);
+    routes[GUIDE_119_URL] = bytesResponse(GUIDE_119);
+    expect(await service.reference('119')).toStrictEqual({ ...REFERENCE_119, guide: GUIDE_119, poster: JPEG_PREVIEW });
+    expect(fake.count(GUIDE_119_URL)).toBe(2);
+    expect(fake.count(POSTER_119_URL)).toBe(1);
+  });
+
+  it('resolves from a stale disk catalog when the refresh fails', async () => {
+    const cacheDir = tempDir();
+    writeDiskCatalog(cacheDir, CATALOG_JSON, START_MS - CATALOG_TTL_MS - MINUTE_MS);
+    const routes = referenceRoutes();
+    routes[OPEN_UI_CATALOG_URL] = bytesResponse('unavailable', { status: 503 });
+    const { service, fake } = setup(routes, { cacheDir });
+    expect(await service.reference('119')).toStrictEqual({ ...REFERENCE_119, guide: GUIDE_119, poster: JPEG_PREVIEW });
+    expect(fake.count(OPEN_UI_CATALOG_URL)).toBe(1);
+  });
+
+  it('rejects with the catalog error when there is no cached copy', async () => {
+    const routes = referenceRoutes();
+    routes[OPEN_UI_CATALOG_URL] = new TypeError('fetch failed');
+    const { service, fake } = setup(routes);
+    const error = await rejection(service.reference('119'));
+    expect(error.code).toBe('network');
+    expect(error.message).toBe('Could not reach Open UI');
+    expect(fake.urls()).toEqual([OPEN_UI_CATALOG_URL]);
+  });
+
+  it('drops a stalled guide after the asset timeout and aborts its request', async () => {
+    const routes = referenceRoutes();
+    routes[GUIDE_119_URL] = stalled;
+    const { service, fake } = setup(routes, { assetTimeoutMs: STALL_TIMEOUT_MS });
+    expect(await service.reference('119')).toStrictEqual({ ...REFERENCE_119, poster: JPEG_PREVIEW });
+    expect(signalOf(fake, GUIDE_119_URL)?.aborted).toBe(true);
+  });
+
+  it('keeps settled assets and aborts the rest when the budget runs out during downloads', async () => {
+    const routes = referenceRoutes();
+    routes[GUIDE_119_URL] = stalled;
+    const { service, fake } = setup(routes, { resolveBudgetMs: BUDGET_MS });
+    const started = Date.now();
+    expect(await service.reference('119')).toStrictEqual({ ...REFERENCE_119, poster: JPEG_PREVIEW });
+    expect(Date.now() - started).toBeLessThan(ONE_SECOND_MS);
+    expect(signalOf(fake, GUIDE_119_URL)?.aborted).toBe(true);
+  });
+
+  it('rejects with a timeout when the budget runs out before the catalog is read', async () => {
+    const routes = referenceRoutes();
+    routes[OPEN_UI_CATALOG_URL] = stalled;
+    const { service, fake } = setup(routes, { resolveBudgetMs: STALL_TIMEOUT_MS, catalogTimeoutMs: BUDGET_MS * 3 });
+    const started = Date.now();
+    const error = await rejection(service.reference('119'));
+    expect(Date.now() - started).toBeLessThan(ONE_SECOND_MS);
+    expect(error.code).toBe('timeout');
+    expect(error.message).toBe('Open UI did not answer in time');
+    expect(signalOf(fake, OPEN_UI_CATALOG_URL)?.aborted).toBe(false);
+  });
 });

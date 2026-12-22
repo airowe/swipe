@@ -14,9 +14,12 @@ const MAX_LIMIT = 24;
 const DEFAULT_CATALOG_TTL_MS = 24 * 60 * 60_000;
 const DEFAULT_CATALOG_TIMEOUT_MS = 30_000;
 const DEFAULT_ASSET_TIMEOUT_MS = 15_000;
+const DEFAULT_RESOLVE_BUDGET_MS = 30_000;
 const REFRESH_RETRY_MS = 5 * 60_000;
 const MAX_CATALOG_BYTES = 16 * 1024 * 1024;
 const MAX_PREVIEW_BYTES = 512 * 1024;
+const MAX_POSTER_BYTES = 4 * 1024 * 1024;
+const MAX_GUIDE_BYTES = 256 * 1024;
 const ID_PATTERN = /^\d{3}$/;
 const IMAGE_FILE = /\.(png|jpe?g)$/i;
 const MAX_TITLE = 200;
@@ -100,7 +103,13 @@ export type OpenUiRecord = {
 
 type MediaImage = { file: string; bytes?: number };
 type Catalog = { records: OpenUiRecord[]; byId: Map<string, OpenUiRecord>; fetchedAt: number };
-type FetchBytesInput = { fetchFn: typeof fetch; url: string; maxBytes: number; timeoutMs: number };
+type FetchBytesInput = {
+  fetchFn: typeof fetch;
+  url: string;
+  maxBytes: number;
+  timeoutMs: number;
+  parent?: AbortSignal;
+};
 
 export function openUiCacheDir(env: NodeJS.ProcessEnv = process.env): string {
   const override = env.SWIPE_OPENUI_CACHE_DIR;
@@ -289,6 +298,7 @@ async function readCappedBody(response: Response, maxBytes: number, signal: Abor
 }
 
 async function requestBytes({ fetchFn, url, maxBytes }: FetchBytesInput, signal: AbortSignal): Promise<Buffer> {
+  if (signal.aborted) throw new OpenUiError('timeout', NO_ANSWER);
   let response: Response;
   try {
     response = await fetchFn(url, { signal: signal as unknown as RequestInit['signal'], redirect: 'error' });
@@ -312,9 +322,23 @@ async function requestBytes({ fetchFn, url, maxBytes }: FetchBytesInput, signal:
   }
 }
 
-// One deadline covers both the request and the body read.
+// Aborts when either signal does. AbortSignal.any is avoided: the package supports Node 20.
+function linkedSignal(signal: AbortSignal, parent: AbortSignal | undefined): AbortSignal {
+  if (!parent) return signal;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal.aborted || parent.aborted) {
+    abort();
+  } else {
+    signal.addEventListener('abort', abort, { once: true });
+    parent.addEventListener('abort', abort, { once: true });
+  }
+  return controller.signal;
+}
+
+// One deadline covers both the request and the body read; a parent signal can end it sooner.
 function fetchBytes(input: FetchBytesInput): Promise<Buffer> {
-  return withDeadline(input.timeoutMs, (signal) => requestBytes(input, signal), () =>
+  return withDeadline(input.timeoutMs, (signal) => requestBytes(input, linkedSignal(signal, input.parent)), () =>
     new OpenUiError('timeout', NO_ANSWER),
   );
 }
@@ -365,6 +389,12 @@ function toReference(record: OpenUiRecord): OpenUiReference {
   return reference;
 }
 
+// A guide of only whitespace counts as missing.
+function readGuide(bytes: Buffer): string | undefined {
+  const text = bytes.toString('utf8');
+  return text.trim() === '' ? undefined : text;
+}
+
 function unknownSnippet(): OpenUiError {
   return new OpenUiError('not-found', UNKNOWN_SNIPPET);
 }
@@ -377,6 +407,7 @@ export function createOpenUiService(options: OpenUiServiceOptions = {}): OpenUiS
   const catalogTtlMs = options.catalogTtlMs ?? DEFAULT_CATALOG_TTL_MS;
   const catalogTimeoutMs = options.catalogTimeoutMs ?? DEFAULT_CATALOG_TIMEOUT_MS;
   const assetTimeoutMs = options.assetTimeoutMs ?? DEFAULT_ASSET_TIMEOUT_MS;
+  const resolveBudgetMs = options.resolveBudgetMs ?? DEFAULT_RESOLVE_BUDGET_MS;
   const catalogPath = join(cacheDir, 'snippets.json');
   const previews = new Map<string, OpenUiPreview>();
   let catalog: Catalog | null = null;
@@ -430,12 +461,18 @@ export function createOpenUiService(options: OpenUiServiceOptions = {}): OpenUiS
   }
 
   // Failures are not cached, so the next call tries the download again.
-  async function loadImage(path: string, file: string, maxBytes: number): Promise<OpenUiPreview | undefined> {
+  async function loadImage(
+    path: string,
+    file: string,
+    maxBytes: number,
+    parent?: AbortSignal,
+  ): Promise<OpenUiPreview | undefined> {
     const cached = await readCached(path);
     const fromDisk = cached && cached.bytes.byteLength <= maxBytes ? toImage(cached.bytes) : undefined;
     if (fromDisk) return fromDisk;
     try {
-      const bytes = await fetchBytes({ fetchFn, url: openUiMediaUrl(file), maxBytes, timeoutMs: assetTimeoutMs });
+      const url = openUiMediaUrl(file);
+      const bytes = await fetchBytes({ fetchFn, url, maxBytes, timeoutMs: assetTimeoutMs, parent });
       const image = toImage(bytes);
       if (image) await writeCached(path, bytes, now());
       return image;
@@ -453,6 +490,49 @@ export function createOpenUiService(options: OpenUiServiceOptions = {}): OpenUiS
     return preview;
   }
 
+  // The text is kept unchanged: it is reference material for the model, never run or obeyed.
+  async function loadGuide(id: string, parent: AbortSignal): Promise<string | undefined> {
+    const path = assetPath(id, 'DESIGN.md');
+    const cached = await readCached(path);
+    const fromDisk = cached && cached.bytes.byteLength <= MAX_GUIDE_BYTES ? readGuide(cached.bytes) : undefined;
+    if (fromDisk) return fromDisk;
+    try {
+      const url = openUiGuideUrl(id);
+      const bytes = await fetchBytes({ fetchFn, url, maxBytes: MAX_GUIDE_BYTES, timeoutMs: assetTimeoutMs, parent });
+      const guide = readGuide(bytes);
+      if (guide) await writeCached(path, bytes, now());
+      return guide;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function loadPoster(record: OpenUiRecord, parent: AbortSignal): Promise<OpenUiPoster | undefined> {
+    if (!record.posterFile) return undefined;
+    return loadImage(assetPath(record.id, 'poster'), record.posterFile, MAX_POSTER_BYTES, parent);
+  }
+
+  // Assets that settle before the budget runs out are kept; the rest are aborted and left out.
+  async function resolveReference(
+    id: string,
+    signal: AbortSignal,
+    found: (base: OpenUiReference) => void,
+  ): Promise<OpenUiReference> {
+    const record = (await loadCatalog()).byId.get(id);
+    if (!record) throw unknownSnippet();
+    const base = toReference(record);
+    found(base);
+    await Promise.all([
+      loadGuide(id, signal).then((guide) => {
+        if (guide !== undefined && !signal.aborted) base.guide = guide;
+      }),
+      loadPoster(record, signal).then((poster) => {
+        if (poster && !signal.aborted) base.poster = poster;
+      }),
+    ]);
+    return base;
+  }
+
   return {
     async search(input) {
       const { records } = await loadCatalog();
@@ -460,11 +540,21 @@ export function createOpenUiService(options: OpenUiServiceOptions = {}): OpenUiS
       return Promise.all(matches.map(async (record) => toEntry(record, await loadPreview(record))));
     },
 
+    // Only a missing catalog, an unknown id or a budget spent before the record is found fail the call.
     async reference(id) {
       if (typeof id !== 'string' || !ID_PATTERN.test(id)) throw unknownSnippet();
-      const record = (await loadCatalog()).byId.get(id);
-      if (!record) throw unknownSnippet();
-      return toReference(record);
+      let partial: OpenUiReference | undefined;
+      try {
+        return await withDeadline(
+          resolveBudgetMs,
+          (signal) => resolveReference(id, signal, (base) => (partial = base)),
+          () => new OpenUiError('timeout', NO_ANSWER),
+        );
+      } catch (error) {
+        const timedOut = error instanceof OpenUiError && error.code === 'timeout';
+        if (timedOut && partial) return partial;
+        throw error;
+      }
     },
   };
 }
