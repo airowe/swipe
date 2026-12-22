@@ -62,7 +62,7 @@ Open UI needs no account or token, so it is always on: no CLI flag, no `/health`
 - `reference(id)`: returns `{ id, title, app, url, guide, swift, poster? }` for generation. Fetches the guide and poster lazily and caches them; missing guide or poster degrades gracefully (`guide`/`poster` absent, still usable with description and Swift).
 - Catalog cache: in-memory; disk copy `snippets.json` with 24 h TTL; stale copy served if refresh fails. Guide and poster cached on disk per id. Cache write failures are non-fatal.
 - Timeouts: 30 s for the catalog download, 15 s for each guide or poster request, and a 30 s total budget for resolving one reference. All requests share the `withDeadline` helper.
-- Errors: a typed `OpenUiError` with codes `network`, `timeout`, `invalid`, `not-found`, mapped to HTTP 502/504/502/400 by the route layer (mirroring `MobbinError`).
+- Errors: a typed `OpenUiError` with codes `network`, `timeout`, `invalid`, `not-found`; the route layer maps `network`/`invalid` to 502, `timeout` to 504, search `not-found` to 404, and an unknown snippet on insert to 400 `unknown Open UI snippet` (mirroring `MobbinError`).
 
 ### Server routes
 
