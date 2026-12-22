@@ -11,6 +11,7 @@ export type RemoteFileMessages = {
   broken: string;
   timeout: string;
   tooLarge: string;
+  wrongType?: string;
 };
 export type FetchCappedBytesInput = {
   fetchFn: typeof fetch;
@@ -20,6 +21,7 @@ export type FetchCappedBytesInput = {
   parent?: AbortSignal;
   makeError: RemoteFileErrorFactory;
   messages: RemoteFileMessages;
+  contentType?: string;
 };
 
 // Errors made here pass through unchanged; any other failure while reading the body means it broke.
@@ -83,6 +85,13 @@ async function requestBytes(input: FetchCappedBytesInput, signal: AbortSignal): 
   if (response.status !== 200) {
     await discardBody(response);
     throw fail(input, 'network', messages.http(response.status));
+  }
+  if (input.contentType) {
+    const type = (response.headers.get('content-type') ?? '').trim().toLowerCase();
+    if (!type.startsWith(input.contentType.toLowerCase())) {
+      await discardBody(response);
+      throw fail(input, 'invalid', messages.wrongType ?? messages.tooLarge);
+    }
   }
   const declaredLength = Number(response.headers.get('content-length') ?? Number.NaN);
   if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {

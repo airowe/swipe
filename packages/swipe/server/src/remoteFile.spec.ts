@@ -191,6 +191,56 @@ describe('fetchCappedBytes', () => {
     expect(fake.calls[0]!.init?.signal?.aborted).toBe(true);
     expect(state.cancelled).toBe(true);
   });
+
+  describe('with a required content type', () => {
+    const REQUIRED_TYPE = 'text/plain';
+    const WRONG_TYPE_MESSAGES: RemoteFileMessages = { ...MESSAGES, wrongType: 'wrong type' };
+    const BODY = new Uint8Array([1, 2, 3]);
+
+    it('returns the bytes of a response with the required type', async () => {
+      const fake = recordingFetch(() => new Response(BODY, { headers: { 'content-type': REQUIRED_TYPE } }));
+      const bytes = await fetchCappedBytes(input(fake.fetchFn, { contentType: REQUIRED_TYPE }));
+      expect([...bytes]).toEqual([...BODY]);
+    });
+
+    it('accepts the type in any case with parameters', async () => {
+      const fake = recordingFetch(() => new Response(BODY, { headers: { 'content-type': 'TEXT/PLAIN; charset=utf-8' } }));
+      const bytes = await fetchCappedBytes(input(fake.fetchFn, { contentType: REQUIRED_TYPE }));
+      expect([...bytes]).toEqual([...BODY]);
+    });
+
+    it('discards the body of a response with another type and reports the wrong-type message', async () => {
+      const { stream, state } = trackedStream([BODY], { stall: true });
+      const fake = recordingFetch(() => new Response(stream, { headers: { 'content-type': 'text/html' } }));
+      const message = await rejectionMessage(
+        fetchCappedBytes(input(fake.fetchFn, { contentType: REQUIRED_TYPE, messages: WRONG_TYPE_MESSAGES })),
+      );
+      expect(message).toBe(`invalid:${WRONG_TYPE_MESSAGES.wrongType}`);
+      expect(state.cancelled).toBe(true);
+    });
+
+    it('rejects a response with no content-type header', async () => {
+      const response = new Response(BODY);
+      response.headers.delete('content-type');
+      const fake = recordingFetch(() => response);
+      const message = await rejectionMessage(
+        fetchCappedBytes(input(fake.fetchFn, { contentType: REQUIRED_TYPE, messages: WRONG_TYPE_MESSAGES })),
+      );
+      expect(message).toBe(`invalid:${WRONG_TYPE_MESSAGES.wrongType}`);
+    });
+
+    it('falls back to the too-large message when no wrong-type message is given', async () => {
+      const fake = recordingFetch(() => new Response(BODY, { headers: { 'content-type': 'text/html' } }));
+      const message = await rejectionMessage(fetchCappedBytes(input(fake.fetchFn, { contentType: REQUIRED_TYPE })));
+      expect(message).toBe(`invalid:${MESSAGES.tooLarge}`);
+    });
+
+    it('does not check the type when none is required', async () => {
+      const fake = recordingFetch(() => new Response(BODY, { headers: { 'content-type': 'text/html' } }));
+      const bytes = await fetchCappedBytes(input(fake.fetchFn));
+      expect([...bytes]).toEqual([...BODY]);
+    });
+  });
 });
 
 describe('readCached', () => {
