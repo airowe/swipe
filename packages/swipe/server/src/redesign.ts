@@ -61,6 +61,7 @@ export type StartJobInput = {
   ask: AskFn;
   directions?: readonly string[];
   tokens?: TokenContext;
+  onDrop?: (reason: string, direction: string) => void;
 };
 
 export type RedesignJob = VersionJob<VersionEvent>;
@@ -152,6 +153,7 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
         },
       };
     },
+    ...(input.onDrop ? { onDrop: input.onDrop } : {}),
   });
 
   return runner.job;

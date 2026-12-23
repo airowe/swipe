@@ -8,7 +8,10 @@ export type ScaffoldInput = { name: string; slug: string; swipeVersion: string }
 const SLUG_PATTERN = /^[a-z][a-z0-9-]*$/;
 
 // Versions from a fresh `create-expo-app --template default` (Expo SDK 58), restricted
-// to what an Expo Router app with Swipe needs.
+// to what an Expo Router app with Swipe needs. react-dom must match react exactly:
+// expo-router's Radix dependencies require it as a peer, and npm would otherwise
+// install the latest react-dom, which peers a newer react. react-native-web is
+// what the `web` script needs.
 const DEPENDENCIES: Record<string, string> = {
   expo: '~58.1.4',
   'expo-constants': '~58.0.16',
@@ -16,24 +19,29 @@ const DEPENDENCIES: Record<string, string> = {
   'expo-router': '~58.1.1',
   'expo-status-bar': '~58.0.6',
   react: '19.3.0',
+  'react-dom': '19.3.0',
   'react-native': '0.88.2',
   'react-native-safe-area-context': '~5.11.1',
   'react-native-screens': '~4.31.0',
+  'react-native-web': '~0.21.4',
 };
 
 const GITIGNORE_ENTRIES = ['node_modules/', '.expo/', '.swipe-token', 'dist/', 'web-build/'];
 
 const LAYOUT_SOURCE = `import { Fragment } from 'react';
 import { Stack } from 'expo-router';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SwipeProvider } from 'expo-swipe';
 
 const SwipeRoot = __DEV__ ? SwipeProvider : Fragment;
 
 export default function RootLayout() {
   return (
-    <SwipeRoot>
-      <Stack />
-    </SwipeRoot>
+    <SafeAreaProvider>
+      <SwipeRoot>
+        <Stack screenOptions={{ headerShown: false }} />
+      </SwipeRoot>
+    </SafeAreaProvider>
   );
 }
 `;

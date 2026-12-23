@@ -13,6 +13,8 @@ const request: RedesignRequest = {
 const VALID = `import { View, Text } from 'react-native';
 export function Card() { return <View><Text>hi</Text></View>; }`;
 
+const LODASH_REPLY = `import { View } from 'react-native'; import { thing } from 'lodash'; export function Card() { return <View />; }`;
+
 type Deferred = { resolve: (value: string) => void; reject: (error: Error) => void; promise: Promise<string> };
 
 function deferred(): Deferred {
@@ -158,6 +160,42 @@ export default function Card() { return <View><Text>hi</Text></View>; }`;
     for (const version of job.snapshot().versions) {
       expect(version.source).toContain('export default function Card');
     }
+  });
+
+  it('reports each dropped version with its reason and direction', async () => {
+    const drops: Array<{ reason: string; direction: string }> = [];
+    const directions = ['Warm', 'Bold'];
+    const job = startRedesignJob({
+      source: 'x',
+      request,
+      directions,
+      ask: (_prompt, direction) => {
+        if (direction === 'plan') return Promise.resolve('{"type":"plan","text":"Plan"}');
+        if (direction === 'Bold') return Promise.reject(new Error('network down'));
+        return Promise.resolve(LODASH_REPLY);
+      },
+      onDrop: (reason, direction) => drops.push({ reason, direction }),
+    });
+    await job.finished;
+    expect(job.snapshot().dropped).toBe(2);
+    expect(drops.sort((a, b) => a.direction.localeCompare(b.direction))).toEqual([
+      { reason: 'ask failed: network down', direction: 'Bold' },
+      { reason: 'import not allowed: lodash', direction: 'Warm' },
+    ]);
+  });
+
+  it('does not report kept versions as dropped', async () => {
+    const drops: string[] = [];
+    const job = startRedesignJob({
+      source: 'x',
+      request,
+      ask: (_prompt, direction) =>
+        Promise.resolve(direction === 'plan' ? '{"type":"plan","text":"Plan"}' : VALID),
+      onDrop: (reason) => drops.push(reason),
+    });
+    await job.finished;
+    expect(job.snapshot().versions).toHaveLength(4);
+    expect(drops).toEqual([]);
   });
 
   it('counts a rejected request as dropped', async () => {

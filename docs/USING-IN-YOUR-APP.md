@@ -53,19 +53,19 @@ npx expo-swipe new my-app --prompt "a habit tracker with today and stats screens
 
 What `new` scaffolds in `my-app`, a minimal Expo SDK 58 Expo Router app:
 
-- `package.json` with `main: "expo-router/entry"`, the Expo SDK 58 packages the Expo Router template uses (`expo`, `expo-router`, `expo-status-bar`, `expo-linking`, `expo-constants`, `react`, `react-native`, `react-native-safe-area-context`, `react-native-screens`) and `expo-swipe` as a dev dependency
+- `package.json` with `main: "expo-router/entry"`, the Expo SDK 58 packages the Expo Router template uses (`expo`, `expo-router`, `expo-status-bar`, `expo-linking`, `expo-constants`, `react`, `react-dom`, `react-native`, `react-native-safe-area-context`, `react-native-screens`, `react-native-web`; `react-dom` is pinned to the same version as `react`, because Expo Router's dependencies need it as a peer) and `expo-swipe` as a dev dependency
 - `app.json` with the app name, slug and URL scheme, and no icon or splash images
 - `babel.config.js` with `babel-preset-expo` and the Swipe Babel plugin (`root: __dirname`), the same config `init` creates
 - `tsconfig.json` (strict), and a `.gitignore` that already ignores `.swipe-token`
-- `app/_layout.tsx` rendering the router `Stack` inside `SwipeProvider` behind `__DEV__` (`const SwipeRoot = __DEV__ ? SwipeProvider : Fragment;`)
+- `app/_layout.tsx` rendering the router `Stack` inside `SwipeProvider` behind `__DEV__` (`const SwipeRoot = __DEV__ ? SwipeProvider : Fragment;`), all wrapped in `SafeAreaProvider` from `react-native-safe-area-context`. The Stack hides its header (`headerShown: false`), so every screen draws its own title and, on routes other than `app/index.tsx`, its own back control
 - `app/index.tsx`, a placeholder first screen, and `src/theme.ts`, a theme module with colors, spacing and radius
 
 Then, in order:
 
 1. `npm install` runs in the new folder (skip it with `--no-install`).
 2. The scaffold is committed to a new git repository (`chore: scaffold my-app`). If the new folder is inside an existing git repository, nothing is committed and `new` tells you to commit the files yourself.
-3. With `--prompt`, your description is sent to Nexus in one `claude` call (so `claude` must be on your `PATH` and Nexus set up as in [What you need](#what-you-need); the call can take a few minutes and gives up after five). The prompt includes your description, labelled as data, and the scaffold's `app/_layout.tsx` and `src/theme.ts`, and asks for the first screens, theme and components.
-4. The reply is checked before anything is written. It may only create or change `app/index.tsx`, other `app/<route>.tsx` routes one level deep, and files under `src/`; `package.json`, `app.json`, `babel.config.js`, `tsconfig.json`, `.gitignore` and `app/_layout.tsx` cannot be changed. `app/index.tsx` is required, every route must default-export a component, imports must be `react`, `react-native`, packages in `package.json`, or relative paths to the generated files or the scaffold's `src/theme.ts`, and every file must parse and compile (at most 12 files and 256 KB). Files that pass are written together, with any earlier write undone if a later one fails, and committed (`feat: generate initial app`).
+3. With `--prompt`, your description is sent to Nexus in a `claude` call (so `claude` must be on your `PATH` and Nexus set up as in [What you need](#what-you-need); each call can take a few minutes and gives up after five). The prompt includes your description, labelled as data, and the scaffold's `app/_layout.tsx` and `src/theme.ts`, and asks for the first screens, theme and components. The first screen you describe goes in `app/index.tsx`.
+4. The reply is checked before anything is written. It may only create or change `app/index.tsx`, other `app/<route>.tsx` routes one level deep, and files under `src/`; `package.json`, `app.json`, `babel.config.js`, `tsconfig.json`, `.gitignore` and `app/_layout.tsx` cannot be changed. `app/index.tsx` is required, every route must default-export a component, imports must be `react`, `react-native`, packages in `package.json` other than the web-only `react-dom` and `react-native-web`, or relative paths to the generated files or the scaffold's `src/theme.ts`, and every file must parse and compile (at most 12 files and 256 KB). Files that pass are written together, with any earlier write undone if a later one fails, and committed (`feat: generate initial app`). If the reply fails a check, `new` prints the reason and asks once more, with the reason and the file paths it returned in the prompt.
 
 Flags:
 
@@ -90,7 +90,7 @@ When something fails, `new` exits 1 and says what to do next:
 
 - **The folder is not empty:** nothing is written. Choose a new folder, or pass `--force`.
 - **`npm install` fails:** the scaffold stays in place, the prompt is not sent, and `new` prints the command to retry (`cd <folder> && npm install`).
-- **The generated reply fails a check:** nothing from it is written, the message names the file and the reason, and the scaffold stays in place and runnable. To try again, run `new` with `--prompt` in a new folder.
+- **The generated reply fails a check twice:** `new` asks once more after the first failure. If the second reply fails too, nothing from either is written, the message names the file and the last reason, and the scaffold stays in place and runnable. A failed or timed-out `claude` call is not retried. To try again, run `new` with `--prompt` in a new folder.
 
 The new app needs no `init` and no manual Babel or `SwipeProvider` steps: Swipe is already wired, so the in-app flows work as soon as the server and the app are running, including **Add component** and, because the scaffold is an Expo Router app, **New screen**.
 
@@ -557,7 +557,7 @@ In an Expo Router app, Swipe can generate a new route screen.
 3. Four screens come back. The chosen one is shown full-screen inside Swipe's own overlay, with a fixed strip at the bottom: arrows to move between versions, **Keep** and **Discard**.
 4. **Keep** writes `app/<route>.tsx` (or `src/app/<route>.tsx` when your router lives in `src/app`), and shows the route path (`/<route>`) and the diff. Open that path in the app to see the new screen. **Discard** writes nothing.
 
-**What Swipe expects.** The app has `app/_layout.tsx` or `src/app/_layout.tsx`. Each screen is one self-contained file that exports a default component with no props, and imports only `react`, `react-native` and the packages your root layout already imports. The preview uses the modules your root layout has loaded, so a screen that imports anything else is dropped before it is shown.
+**What Swipe expects.** The app has `app/_layout.tsx` or `src/app/_layout.tsx`. Each screen is one self-contained file that exports a default component with no props, and imports only `react`, `react-native` and the packages your root layout already imports. The preview uses the modules your root layout has loaded, so a screen that imports anything else is dropped before it is shown. The layout that `new` creates imports `react-native-safe-area-context`, so New screens in a generated app can use its `SafeAreaView` and `useSafeAreaInsets`; because that layout hides the Stack header, each new screen draws its own title and back control.
 
 **Conflicts and limits.** If the route file already exists, Send is refused with a message; if it appears between generation and **Keep**, Keep answers `409` and writes nothing. React Navigation and other apps without Expo Router get a clear message from the server and no file is written; they are not supported in this version. Swipe does not add the new route to your tabs or menus, so open it by its path.
 
@@ -647,7 +647,7 @@ Keeping `expo-swipe` in `devDependencies` makes it harder to ship by accident.
 | Requests return 401 on a phone | The `/swipe-token` Metro route is missing, or `--token-file` does not match the path Metro reads |
 | Versions never arrive | `nexus claude status` does not report `Connection: on`, or the pool has not finished warming |
 | Keep is refused | The file changed on disk after the versions were generated. Send the request again |
-| Fewer than four versions appear, or a version is missing | Swipe dropped a reply that would not fit the file: wrong syntax, an import the file does not allow, different hooks, or a changed module contract (`export default` vs named export, or another export of the file removed or renamed). Send the request again |
+| Fewer than four versions appear, or a version is missing | Swipe dropped a reply that would not fit the file: wrong syntax, an import the file does not allow, different hooks, or a changed module contract (`export default` vs named export, or another export of the file removed or renamed). The server terminal prints one `[swipe] <kind> candidate dropped: <reason>` line for each dropped reply (`redesign` for Ask). Send the request again |
 | No request chips in a bare React Native app | Expected: on-device suggestions need Expo (`expo-swipe/expo` with `expo-ai`) |
 | No sparkles (**Inspiration**) icon in **Ask** | The server was started without `--mobbin` / `SWIPE_MOBBIN=1` |
 | `Mobbin is not connected. Run 'npx expo-swipe mobbin login' on the Mac.` | No saved Mobbin login. Run `npx expo-swipe mobbin login` on the Mac running the server |

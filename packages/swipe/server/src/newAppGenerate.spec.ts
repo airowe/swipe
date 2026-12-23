@@ -27,6 +27,12 @@ function block(path: string, source: string): string {
 }
 
 const VALID_REPLY = [block('app/index.tsx', INDEX_SOURCE), block('src/components/Stat.tsx', STAT_SOURCE)].join('\n');
+const TODAY_SOURCE = "import { Text } from 'react-native';\nexport default function Today() { return <Text>Today</Text>; }";
+const STATS_SOURCE = "import { Text } from 'react-native';\nexport default function Stats() { return <Text>Stats</Text>; }";
+const NAMED_ROUTES_REPLY = [block('app/today.tsx', TODAY_SOURCE), block('app/stats.tsx', STATS_SOURCE)].join('\n');
+const NAMED_ROUTES_REASON = 'candidate must include app/index.tsx; the reply returned app/today.tsx, app/stats.tsx';
+const WEB_ONLY_PACKAGES = ['react-dom', 'react-native-web'];
+const RETRY_LOG = /^Nexus reply failed a check \(.+\); asking once more\.\.\.$/;
 
 function fakeDeps(options: { files?: Record<string, string> } = {}) {
   const files: Record<string, string> =
@@ -34,6 +40,7 @@ function fakeDeps(options: { files?: Record<string, string> } = {}) {
   const writes: string[] = [];
   const removes: string[] = [];
   const mkdirs: string[] = [];
+  const logs: string[] = [];
   const deps: NewAppDeps = {
     exists: (path) => path in files,
     listDir: () => null,
@@ -51,14 +58,28 @@ function fakeDeps(options: { files?: Record<string, string> } = {}) {
     readFile: (path) => files[path] ?? null,
     run: async () => ({ code: 0, stdout: '', stderr: '' }),
     env: {},
+    log: (line) => {
+      logs.push(line);
+    },
   };
-  return { deps, files, writes, removes, mkdirs };
+  return { deps, files, writes, removes, mkdirs, logs };
 }
 
 function fakeAsk(reply: string) {
   const calls: Array<{ prompt: string; direction: string }> = [];
   const ask: AskFn = async (prompt, direction) => {
     calls.push({ prompt, direction });
+    return reply;
+  };
+  return { ask, calls };
+}
+
+function fakeAsks(...replies: Array<string | Error>) {
+  const calls: Array<{ prompt: string; direction: string }> = [];
+  const ask: AskFn = async (prompt, direction) => {
+    calls.push({ prompt, direction });
+    const reply = replies[Math.min(calls.length, replies.length) - 1];
+    if (reply instanceof Error) throw reply;
     return reply;
   };
   return { ask, calls };
@@ -117,6 +138,54 @@ describe('buildNewAppPrompt', () => {
     expect(build()).toContain('src/theme.ts');
     expect(build(null)).not.toContain('src/theme.ts');
   });
+
+  it.each([
+    ['the first-screen rule', 'The first screen the user describes is app/index.tsx'],
+    ['the named-route counterexample', 'never app/today.tsx or src/app/index.tsx'],
+    ['the link rule', 'reached from app/index.tsx with expo-router Link'],
+    ['the hidden header', 'headerShown: false'],
+    ['the safe-area package', 'react-native-safe-area-context'],
+    ['the deprecated SafeAreaView rule', 'Never import SafeAreaView from react-native'],
+    ['the back control', 'router.back()'],
+    ['the back guard', 'router.canGoBack()'],
+  ])('includes %s', (_label, text) => {
+    expect(build()).toContain(text);
+  });
+
+  it('has no rejection note on the first ask', () => {
+    expect(build()).not.toContain('previous reply was rejected');
+  });
+
+  it('builds a self-contained retry prompt with the rejection reason and the returned paths', () => {
+    const base = build();
+    const retry = buildNewAppPrompt({
+      name: NAME,
+      prompt: USER_PROMPT,
+      layoutSource: LAYOUT,
+      themeSource: THEME,
+      allowedImports: ALLOWED,
+      installedPackages: INSTALLED,
+      rejection: { reason: NAMED_ROUTES_REASON, files: ['app/today.tsx', 'app/stats.tsx'] },
+    });
+    expect(retry).toContain(`Your previous reply was rejected: ${NAMED_ROUTES_REASON}.`);
+    expect(retry).toContain('It returned: app/today.tsx, app/stats.tsx.');
+    expect(retry).toContain('Return the complete set of files again, following every rule.');
+    for (const line of base.split('\n')) expect(retry).toContain(line);
+  });
+
+  it('says when no files could be read from the rejected reply', () => {
+    const retry = buildNewAppPrompt({
+      name: NAME,
+      prompt: USER_PROMPT,
+      layoutSource: LAYOUT,
+      themeSource: THEME,
+      allowedImports: ALLOWED,
+      installedPackages: INSTALLED,
+      rejection: { reason: 'reply was empty', files: [] },
+    });
+    expect(retry).toContain('Your previous reply was rejected: reply was empty.');
+    expect(retry).toContain('No files could be read from it.');
+  });
 });
 
 describe('generateNewApp', () => {
@@ -133,6 +202,82 @@ describe('generateNewApp', () => {
     expect(a.calls[0].direction).toBe('new-app');
     expect(a.calls[0].prompt).toContain(LAYOUT);
     expect(a.calls[0].prompt).toContain(USER_PROMPT);
+    expect(a.calls[0].prompt).toContain(
+      'Allowed imports: expo-router, expo-status-bar, react, react-native, react-native-safe-area-context, expo-swipe.',
+    );
+    expect(f.logs).toEqual([]);
+  });
+
+  it('keeps web-only scaffold packages out of the installed packages it offers', async () => {
+    const a = fakeAsk(VALID_REPLY);
+    await generate(fakeDeps().deps, a.ask);
+    const installedLine = a.calls[0].prompt.split('\n').find((line) => line.startsWith('- Installed packages: '));
+    expect(installedLine).toBeDefined();
+    const offered = (installedLine ?? '').replace('- Installed packages: ', '').replace(/\.$/, '').split(', ');
+    expect(offered).toContain('react-native-safe-area-context');
+    for (const name of WEB_ONLY_PACKAGES) {
+      expect(JSON.parse(SCAFFOLD_SOURCE['package.json']).dependencies).toHaveProperty(name);
+      expect(offered).not.toContain(name);
+    }
+  });
+
+  it.each(WEB_ONLY_PACKAGES)('rejects native code that imports the web-only package %s', async (name) => {
+    const f = fakeDeps();
+    const index = `import { Text } from 'react-native';\nimport * as Web from '${name}';\nexport default function Home() { return <Text>{String(Web)}</Text>; }`;
+    const a = fakeAsk([block('app/index.tsx', index), block('src/components/Stat.tsx', STAT_SOURCE)].join('\n'));
+    expect(await failureOf(generate(f.deps, a.ask))).toBe(`app/index.tsx: import not allowed: ${name}`);
+    expect(f.writes).toEqual([]);
+  });
+
+  it('asks once more with the rejection reason and writes only the second reply', async () => {
+    const f = fakeDeps();
+    const a = fakeAsks(NAMED_ROUTES_REPLY, VALID_REPLY);
+    const result = await generate(f.deps, a.ask);
+    expect(result).toEqual({ ok: true, files: ['app/index.tsx', 'src/components/Stat.tsx'], reply: VALID_REPLY });
+    expect(a.calls).toHaveLength(2);
+    expect(a.calls.map((call) => call.direction)).toEqual(['new-app', 'new-app']);
+    expect(a.calls[0].prompt).not.toContain('previous reply was rejected');
+    expect(a.calls[1].prompt).toContain(`Your previous reply was rejected: ${NAMED_ROUTES_REASON}.`);
+    expect(a.calls[1].prompt).toContain('It returned: app/today.tsx, app/stats.tsx.');
+    expect(a.calls[1].prompt).toContain(LAYOUT);
+    expect(a.calls[1].prompt).toContain(USER_PROMPT);
+    expect(a.calls[1].prompt).not.toContain(TODAY_SOURCE);
+    expect(f.writes.sort()).toEqual([`${DIR}/app/index.tsx`, `${DIR}/src/components/Stat.tsx`]);
+    expect(`${DIR}/app/today.tsx` in f.files).toBe(false);
+    expect(f.logs).toEqual([`Nexus reply failed a check (${NAMED_ROUTES_REASON}); asking once more...`]);
+  });
+
+  it('reports the last reason when the retry is rejected too and writes nothing', async () => {
+    const f = fakeDeps();
+    const a = fakeAsks(NAMED_ROUTES_REPLY, block('src/components/Stat.tsx', STAT_SOURCE));
+    expect(await failureOf(generate(f.deps, a.ask))).toBe(
+      'candidate must include app/index.tsx; the reply returned src/components/Stat.tsx',
+    );
+    expect(a.calls).toHaveLength(2);
+    expect(f.writes).toEqual([]);
+    expect(f.logs).toHaveLength(1);
+    expect(f.logs[0]).toMatch(RETRY_LOG);
+  });
+
+  it.each([
+    ['named routes only', NAMED_ROUTES_REPLY],
+    ['the first screen under src/app', [block('src/app/index.tsx', TODAY_SOURCE), block('app/stats.tsx', STATS_SOURCE)].join('\n')],
+    ['only src/ files', block('src/components/Stat.tsx', STAT_SOURCE)],
+    [
+      'two unmarked blocks plus one marked',
+      [block('src/components/Stat.tsx', STAT_SOURCE), '```tsx', INDEX_SOURCE, '```', '```tsx', TODAY_SOURCE, '```'].join('\n'),
+    ],
+    ['several unmarked blocks', ['```tsx', INDEX_SOURCE, '```', '```tsx', STAT_SOURCE, '```'].join('\n')],
+    ['a protected app/_layout.tsx', [VALID_REPLY, block('app/_layout.tsx', TODAY_SOURCE)].join('\n')],
+    ['a compile error', block('app/index.tsx', "import { Text } from 'react-native';\nexport default function Home() { return <Text>; ")],
+  ])('retries a reply with %s once and succeeds on a valid second reply', async (_label, bad) => {
+    const f = fakeDeps();
+    const a = fakeAsks(bad, VALID_REPLY);
+    const result = await generate(f.deps, a.ask);
+    expect(result.ok).toBe(true);
+    expect(a.calls).toHaveLength(2);
+    expect(f.logs).toHaveLength(1);
+    expect(f.logs[0]).toMatch(RETRY_LOG);
   });
 
   it('allows imports of installed packages, layout imports and existing scaffold files', async () => {
@@ -212,9 +357,13 @@ describe('generateNewApp', () => {
   it('requires app/index.tsx and a default export in every route file', async () => {
     const missingIndex = fakeDeps();
     expect(await failureOf(generate(missingIndex.deps, fakeAsk(block('src/components/Stat.tsx', STAT_SOURCE)).ask))).toBe(
-      'candidate must include app/index.tsx',
+      'candidate must include app/index.tsx; the reply returned src/components/Stat.tsx',
     );
     expect(missingIndex.writes).toEqual([]);
+
+    const namedRoutes = fakeDeps();
+    expect(await failureOf(generate(namedRoutes.deps, fakeAsk(NAMED_ROUTES_REPLY).ask))).toBe(NAMED_ROUTES_REASON);
+    expect(namedRoutes.writes).toEqual([]);
 
     const namedOnly = fakeDeps();
     const stats = "import { Text } from 'react-native';\nexport function Stats() { return <Text>Stats</Text>; }";
@@ -232,10 +381,13 @@ describe('generateNewApp', () => {
       if (path.endsWith('/src/components/Stat.tsx')) throw new Error('ENOSPC: no space left on device');
       return write(path, content);
     };
-    const reason = await failureOf(generate(f.deps, fakeAsk(VALID_REPLY).ask));
+    const a = fakeAsk(VALID_REPLY);
+    const reason = await failureOf(generate(f.deps, a.ask));
     expect(reason).toBe('could not write src/components/Stat.tsx: ENOSPC: no space left on device');
     expect(f.files[`${DIR}/app/index.tsx`]).toBe(SCAFFOLD_SOURCE['app/index.tsx']);
     expect(`${DIR}/src/components/Stat.tsx` in f.files).toBe(false);
+    expect(a.calls).toHaveLength(1);
+    expect(f.logs).toEqual([]);
   });
 
   it('refuses a generated path that resolves outside the app folder and writes nothing', async () => {
@@ -256,12 +408,20 @@ describe('generateNewApp', () => {
     }
   });
 
-  it('returns the reason when the model call fails and writes nothing', async () => {
+  it('returns the reason when the model call fails, without asking again, and writes nothing', async () => {
     const f = fakeDeps();
-    const ask: AskFn = async () => {
-      throw new Error('nexus timed out');
-    };
-    expect(await failureOf(generate(f.deps, ask))).toBe('nexus timed out');
+    const a = fakeAsks(new Error('nexus timed out'), VALID_REPLY);
+    expect(await failureOf(generate(f.deps, a.ask))).toBe('nexus timed out');
+    expect(a.calls).toHaveLength(1);
+    expect(f.writes).toEqual([]);
+    expect(f.logs).toEqual([]);
+  });
+
+  it('returns the retry ask failure when the second call fails', async () => {
+    const f = fakeDeps();
+    const a = fakeAsks(NAMED_ROUTES_REPLY, new Error('nexus timed out'));
+    expect(await failureOf(generate(f.deps, a.ask))).toBe('nexus timed out');
+    expect(a.calls).toHaveLength(2);
     expect(f.writes).toEqual([]);
   });
 });

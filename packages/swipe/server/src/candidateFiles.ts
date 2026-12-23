@@ -1,10 +1,11 @@
 import { posix } from 'node:path';
-import { extractCode } from './extract';
 import type { CandidateFile } from '../../shared/app';
 
 export type { CandidateFile } from '../../shared/app';
 
-const FENCE = /```[a-zA-Z0-9_-]*[ \t]*\r?\n([\s\S]*?)(?:```|$)/g;
+// An opening fence may carry an info string: a language, then optional
+// attributes after a space or colon (```tsx title="a.tsx", ```tsx:a.tsx).
+const FENCE = /```(?:[\w+.-]+(?:[ \t:][^`\r\n]*)?)?[ \t]*\r?\n([\s\S]*?)(?:```|$)/g;
 const FILE_MARKER = /^\s*\/\/\s*file:\s*(\S+)\s*$/;
 
 function normalizeRelative(path: string): string | null {
@@ -52,7 +53,8 @@ export function parseCandidateFiles(reply: string, defaultRelativeFile: string):
   }
   const anyMarked = blocks.some((block) => block.path !== null);
   if (!anyMarked) {
-    const source = extractCode(reply);
+    if (blocks.length > 1) return `reply has ${blocks.length} code blocks but no "// file: <path>" markers`;
+    const { source } = blocks[0];
     if (!source) return 'reply was empty';
     return [{ relativeFile: defaultPath, source }];
   }

@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { createSwipeServer, type SwipeServerOptions } from './server';
 import type { AskFn } from './redesign';
 import { TranscribeError } from './transcribe';
@@ -114,6 +114,31 @@ describe('swipe server', () => {
     expect(snapshot.versions[0].source).toBe(VALID);
     expect(snapshot.versions[0].name).toBe('ProductCard');
     expect(snapshot.versions[0].signature).toBe('');
+  });
+
+  it('logs each dropped redesign version with its reason', async () => {
+    const lines: string[] = [];
+    const log = spyOn(console, 'log').mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    try {
+      const reply = `import { View } from 'react-native'; import { thing } from 'lodash'; export function ProductCard() { return <View />; }`;
+      const { base } = await start(() => Promise.resolve(reply));
+      const post = await fetch(`${base}/redesign`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(redesignBody()),
+      });
+      const { jobId } = (await post.json()) as { jobId: string };
+      const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as { dropped: number; done: boolean };
+      expect(snapshot.done).toBe(true);
+      expect(snapshot.dropped).toBe(4);
+      const drops = lines.filter((line) => line.includes('redesign candidate dropped'));
+      expect(drops).toHaveLength(4);
+      for (const line of drops) expect(line.endsWith('[swipe] redesign candidate dropped: import not allowed: lodash')).toBe(true);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it('returns only versions at or after the requested index', async () => {

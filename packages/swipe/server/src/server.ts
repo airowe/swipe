@@ -1104,6 +1104,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         request: effectiveRequest,
         ask,
         ...(tokenContext ? { tokens: tokenContext } : {}),
+        onDrop: (reason) => log(`[swipe] redesign candidate dropped: ${reason}`),
       }),
       request: effectiveRequest,
       target,

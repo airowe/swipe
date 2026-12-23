@@ -28,6 +28,47 @@ describe('parseCandidateFiles', () => {
     ]);
   });
 
+  it.each([
+    ['a title attribute', '```tsx title="src/components/Banner.tsx"'],
+    ['a colon path', '```tsx:src/components/Banner.tsx'],
+    ['a language and trailing spaces', '```tsx   '],
+    ['a dotted language with an attribute', '```c++ {1,3}'],
+  ])('accepts a fence info string with %s and pairs the fences correctly', (_label, opening) => {
+    const reply = [
+      opening,
+      '// file: src/components/Banner.tsx',
+      'export function Banner() { return null; }',
+      '```',
+      opening.replace('Banner', 'Badge'),
+      '// file: src/components/Badge.tsx',
+      'export function Badge() { return null; }',
+      '```',
+    ].join('\n');
+    expect(parseCandidateFiles(reply, DEFAULT_FILE)).toEqual([
+      { relativeFile: 'src/components/Banner.tsx', source: 'export function Banner() { return null; }' },
+      { relativeFile: 'src/components/Badge.tsx', source: 'export function Badge() { return null; }' },
+    ]);
+  });
+
+  it('uses the default path for one unmarked block whose fence has an info string', () => {
+    const reply = '```tsx title="Banner"\nexport function Banner() { return null; }\n```';
+    expect(parseCandidateFiles(reply, DEFAULT_FILE)).toEqual([
+      { relativeFile: DEFAULT_FILE, source: 'export function Banner() { return null; }' },
+    ]);
+  });
+
+  it.each([
+    ['two', 2],
+    ['three', 3],
+  ])('rejects %s fenced blocks with no file markers instead of keeping one', (_label, count) => {
+    const reply = Array.from({ length: count }, (_, index) =>
+      ['```tsx', `export const value${index} = ${index};`, '```'].join('\n'),
+    ).join('\nAnd another:\n');
+    expect(parseCandidateFiles(reply, DEFAULT_FILE)).toBe(
+      `reply has ${count} code blocks but no "// file: <path>" markers`,
+    );
+  });
+
   it('uses the default path for one unmarked fenced block', () => {
     const reply = 'Sure:\n```tsx\nexport function Banner() { return null; }\n```\nDone.';
     expect(parseCandidateFiles(reply, DEFAULT_FILE)).toEqual([

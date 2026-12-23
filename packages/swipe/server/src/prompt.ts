@@ -525,6 +525,8 @@ export function buildScreenPrompt(input: ScreenPromptInput): string {
     `- Export the screen as \`export default function ${name}()\` with no props, route params or navigation props. It must render on its own.`,
     `- You may use React hooks such as useState inside ${name}.`,
     `- Only import from these modules: ${input.allowedImports.join(', ')}. Do not import anything else.`,
+    '- Never import SafeAreaView from react-native; it is deprecated. If react-native-safe-area-context is in the allowed modules, use its SafeAreaView or useSafeAreaInsets for the top inset.',
+    "- If the root layout below hides the navigator header (headerShown: false), draw the screen's own title and a back control that calls router.back() when router.canGoBack() (useRouter from expo-router). Otherwise rely on the header and do not repeat its title.",
     '- Stay self-contained in this one file: React Native primitives, the allowed imports above and local constants and components only.',
     '- Do not return the root layout or any other file.',
     '- Keep the code compact, around 60-120 lines, and return only the TSX code.',

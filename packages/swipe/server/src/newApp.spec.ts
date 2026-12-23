@@ -494,12 +494,14 @@ describe('createNewApp prompt', () => {
       'a protected file',
       block('package.json', '{}'),
       'package.json: is part of the scaffold and cannot be changed',
+      2,
     ],
-    ['a model error', new Error('claude timed out after 240000ms'), 'claude timed out after 240000ms'],
-  ])('returns an error and keeps the scaffold when generation fails on %s', async (_label, reply, reason) => {
+    ['a model error', new Error('claude timed out after 240000ms'), 'claude timed out after 240000ms', 1],
+  ])('returns an error and keeps the scaffold when generation fails on %s', async (_label, reply, reason, askCount) => {
     const f = fakeDeps();
-    withAsk(f, reply);
+    const asks = withAsk(f, reply);
     const result = await create(f.deps, { prompt: PROMPT });
+    expect(asks).toHaveLength(askCount);
     expect(result).toEqual({
       ok: false,
       error: `Could not generate the app: ${reason}. The scaffold in ${DIR} is intact; to try again, run npx expo-swipe new with --prompt in a new folder.`,

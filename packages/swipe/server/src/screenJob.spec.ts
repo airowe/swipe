@@ -114,6 +114,10 @@ describe('buildScreenPrompt', () => {
     ['the inspiration pattern rule', 'do not copy its branding'],
     ['the reference notes', 'Headline: 32px'],
     ['the layout source', LAYOUT],
+    ['the deprecated SafeAreaView rule', 'Never import SafeAreaView from react-native'],
+    ['the safe-area-context hint', 'use its SafeAreaView or useSafeAreaInsets'],
+    ['the hidden-header rule', 'hides the navigator header (headerShown: false)'],
+    ['the guarded back control', 'router.back() when router.canGoBack()'],
   ];
   for (const [label, text] of expected) {
     it(`includes ${label}`, () => {
