@@ -2,8 +2,8 @@ import { describe, expect, it } from 'bun:test';
 import manifest from './package.json';
 
 describe('expo-swipe package manifest', () => {
-  it('is version 0.8.0', () => {
-    expect(manifest.version).toBe('0.8.0');
+  it('is version 0.9.0', () => {
+    expect(manifest.version).toBe('0.9.0');
   });
 
   it('clears old build output before packing so stale files cannot ship', () => {
