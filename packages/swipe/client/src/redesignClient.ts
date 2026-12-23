@@ -84,6 +84,7 @@ export type RedesignStartInput = {
   addImage?: boolean;
   referenceNotes?: string;
   inspiration?: MobbinInspiration;
+  openUi?: { id: string };
   token?: string;
 };
 

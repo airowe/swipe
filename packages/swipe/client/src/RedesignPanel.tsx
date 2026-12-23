@@ -48,6 +48,9 @@ import { INPUT_MODES, modeAfterTranscription, type InputMode } from './inputMode
 import { fetchLinkScreenshot, linkHost, parseLinkMessage } from './linkClient';
 import { fetchMobbinImage, searchMobbin, type MobbinPlatform, type MobbinSearchScreen } from './mobbinClient';
 import { MobbinSearch } from './MobbinSearch';
+import { askOpenUiChip, askOpenUiPayload, askOpenUiReducer } from './askOpenUi';
+import { searchOpenUi, type OpenUiSearchEntry, type OpenUiSearchInput } from './openUiClient';
+import { OpenUiSearch } from './OpenUiSearch';
 import type { OnDeviceAssistant } from './onDevice';
 import { OpacitySlider } from './OpacitySlider';
 import { readyStatusText, voiceHint } from './panelChrome';
@@ -202,6 +205,7 @@ export function RedesignPanel({
   const [history, setHistory] = useState<string[]>(chat.history);
   const [carriedVersions, setCarriedVersions] = useState<VersionPayload[]>(chat.versions);
   const [attached, setAttached] = useState<ReferenceImage | null>(null);
+  const [openUi, dispatchOpenUi] = useReducer(askOpenUiReducer, null);
   const [attaching, setAttaching] = useState(false);
   const [overlayVisible, setOverlayVisible] = useState(true);
   const [overlayOpacity, setOverlayOpacity] = useState(0.5);
@@ -245,6 +249,8 @@ export function RedesignPanel({
   carriedVersionsRef.current = carriedVersions;
   const attachedRef = useRef<ReferenceImage | null>(attached);
   attachedRef.current = attached;
+  const openUiRef = useRef(openUi);
+  openUiRef.current = openUi;
   const frameRef = useRef(frame);
   frameRef.current = frame;
   const imageFocusRef = useRef<ImageFocus | null>(imageFocus);
@@ -519,6 +525,7 @@ export function RedesignPanel({
         ...(versions.length > 0 ? { versions } : {}),
         ...referencePayload(image),
         ...(addImage ? { addImage: true } : {}),
+        ...askOpenUiPayload(openUiRef.current),
       })) {
         if (runIdRef.current !== runId) return;
         if (event.type === 'plan') {
@@ -704,6 +711,24 @@ export function RedesignPanel({
     },
     [addMessage, metroOrigin, serverUrl],
   );
+
+  const searchOpenUiEntries = useCallback(
+    async (input: OpenUiSearchInput): Promise<OpenUiSearchEntry[]> => {
+      try {
+        const token = await fetchSwipeToken(metroOrigin);
+        return await searchOpenUi(serverUrl, input, fetch, token ?? undefined);
+      } catch (error) {
+        throw new Error(errorMessage(error, serverUrl));
+      }
+    },
+    [metroOrigin, serverUrl],
+  );
+
+  const chooseOpenUiEntry = useCallback((entry: OpenUiSearchEntry) => {
+    dispatchOpenUi({ type: 'choose', entry });
+    setInputMode('Keyboard');
+    setStatusNotice(null);
+  }, []);
 
   const matchThis = useCallback(() => {
     const image = attachedRef.current;
@@ -1571,6 +1596,25 @@ export function RedesignPanel({
     </View>
   ) : null;
 
+  const openUiLabel = askOpenUiChip(openUi);
+  const openUiChip = openUiLabel ? (
+    <View style={styles.attachedRow} testID="openui-chip">
+      <Icon name="openui" size={16} color="#D1D5DB" />
+      <Text style={styles.attachedText} numberOfLines={1}>
+        {openUiLabel}
+      </Text>
+      <Pressable
+        testID="openui-remove"
+        accessibilityRole="button"
+        accessibilityLabel="Remove Open UI reference"
+        style={styles.attachedRemove}
+        onPress={() => dispatchOpenUi({ type: 'remove' })}
+      >
+        <Icon name="close" size={16} color="#FFFFFF" />
+      </Pressable>
+    </View>
+  ) : null;
+
   const chatLog =
     messages.length > 0 ? (
       <ScrollView
@@ -1655,6 +1699,7 @@ export function RedesignPanel({
     { mode: 'Camera', icon: 'camera', label: 'Camera input', testID: 'mode-camera' },
     { mode: 'Link', icon: 'link', label: 'Link input', testID: 'mode-link' },
     { mode: 'Inspiration', icon: 'sparkles', label: 'Mobbin inspiration', testID: 'mode-inspiration' },
+    { mode: 'OpenUi', icon: 'openui', label: 'Open UI reference', testID: 'mode-openui' },
   ];
   const inputMeta = allInputs.filter(({ mode }) => mode !== 'Inspiration' || mobbinEnabled);
 
@@ -1680,7 +1725,7 @@ export function RedesignPanel({
             accessibilityRole="button"
             accessibilityLabel={label}
             accessibilityState={{ selected }}
-            style={[styles.iconButton, selected && styles.iconButtonActive]}
+            style={[styles.iconButton, styles.modeButton, selected && styles.iconButtonActive]}
             disabled={attaching && (mode === 'Photo' || mode === 'Camera')}
             onPress={() => pickInput(mode)}
           >
@@ -1723,6 +1768,8 @@ export function RedesignPanel({
       </View>
     ) : inputMode === 'Inspiration' && mobbinEnabled ? (
       <MobbinSearch onSearch={searchInspiration} onChoose={chooseInspiration} />
+    ) : inputMode === 'OpenUi' ? (
+      <OpenUiSearch onSearch={searchOpenUiEntries} onChoose={chooseOpenUiEntry} />
     ) : null;
 
   const imageModeSwitch = canAddToComponent(attached) ? (
@@ -1780,6 +1827,7 @@ export function RedesignPanel({
       {chatLog}
       {imageModeSwitch}
       {attachedPreview}
+      {openUiChip}
       {statusLines}
       {inputBox}
       {inputBar}
@@ -2442,6 +2490,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: 12,
     backgroundColor: '#1F2937',
+  },
+  // Seven inputs (with Mobbin) are wider than the row on 375-point phones, so they may shrink a little.
+  modeButton: {
+    flexShrink: 1,
   },
   iconButtonActive: {
     backgroundColor: '#FF5A1F',

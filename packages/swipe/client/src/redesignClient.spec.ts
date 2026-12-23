@@ -243,6 +243,20 @@ describe('redesign client', () => {
     expect(bodies[0]).toMatchObject({ inspiration });
   });
 
+  it.each([
+    ['includes', { openUi: { id: '119' } }, { id: '119' }],
+    ['omits', {}, undefined],
+  ])('%s openUi in the redesign body', async (_label, extra, expected) => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return jsonResponse({ jobId: 'job-1' });
+    }) as typeof fetch;
+    await startRedesign({ ...input, ...extra }, fetchFn);
+    expect(bodies[0].openUi).toEqual(expected);
+    expect('openUi' in bodies[0]).toBe(expected !== undefined);
+  });
+
   it('sends the token header on every request when a token is given', async () => {
     const headers: Array<Record<string, string>> = [];
     const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {

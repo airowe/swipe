@@ -1,4 +1,4 @@
-export const INPUT_MODES = ['Keyboard', 'Microphone', 'Photo', 'Camera', 'Link', 'Inspiration'] as const;
+export const INPUT_MODES = ['Keyboard', 'Microphone', 'Photo', 'Camera', 'Link', 'Inspiration', 'OpenUi'] as const;
 
 export type InputMode = (typeof INPUT_MODES)[number];
 
