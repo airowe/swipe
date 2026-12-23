@@ -1,13 +1,22 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Icon } from './Icon';
 import { insertDestination, isComponentName, streamInsert } from './insertClient';
+import {
+  INSERT_SOURCES,
+  PLACEMENT_ICON_CHOICES,
+  filePlaceholder,
+  insertTitle,
+  optionsInitiallyOpen,
+  toggleSource,
+  type InsertSource,
+} from './insertPanelLayout';
 import { LuceSearch } from './LuceSearch';
 import { searchLuce, type LuceSearchEntry, type LuceSearchInput } from './luceClient';
 import { OpenUiSearch } from './OpenUiSearch';
 import { searchOpenUi, type OpenUiSearchEntry, type OpenUiSearchInput } from './openUiClient';
 import {
   DEFAULT_COMPONENT_NAME,
-  PLACEMENT_CHOICES,
   initialInsertForm,
   initialInsertOptions,
   insertFormReducer,
@@ -45,6 +54,11 @@ type InsertPanelProps = {
 };
 
 const ROW_HEIGHT = 44;
+const CHIP_HEIGHT = 36;
+const CLOSE_SIZE = 32;
+const ICON_SIZE = 20;
+const ACCENT = '#FF5A1F';
+const ICON_IDLE = '#D1D5DB';
 
 export function InsertPanel({
   meta,
@@ -59,13 +73,12 @@ export function InsertPanel({
 }: InsertPanelProps) {
   const [form, dispatchForm] = useReducer(insertFormReducer, initialInsertForm);
   const { componentName, description, selection } = form;
-  const [browsingOpenUi, setBrowsingOpenUi] = useState(false);
-  const [browsingReusables, setBrowsingReusables] = useState(false);
-  const [browsingLuce, setBrowsingLuce] = useState(false);
+  const [browsing, setBrowsing] = useState<InsertSource | null>(null);
   const [reference, setReference] = useState<PanelReference | null>(null);
   const [referenceSheet, setReferenceSheet] = useState<PanelReferenceSheet | null>(null);
   const [fileOverride, setFileOverride] = useState('');
   const [options, setOptions] = useState(initialInsertOptions);
+  const [optionsOpen, setOptionsOpen] = useState(() => optionsInitiallyOpen(initialInsertOptions.propsText, ''));
   const optionsResult = useMemo(() => insertOptionsPayload(options), [options]);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [preview, dispatch] = useReducer(previewReducer, initialState);
@@ -200,9 +213,7 @@ export function InsertPanel({
   const chooseOpenUiEntry = useCallback((entry: OpenUiSearchEntry) => {
     const takenNames = [metaRef.current.name, ...metaRef.current.imports.flatMap((item) => Object.keys(item.module))];
     dispatchForm({ type: 'chooseOpenUi', entry, takenNames });
-    setBrowsingOpenUi(false);
-    setBrowsingReusables(false);
-    setBrowsingLuce(false);
+    setBrowsing(null);
   }, []);
 
   const searchReusablesEntries = useCallback(
@@ -221,9 +232,7 @@ export function InsertPanel({
     (entry: ReusablesSearchEntry) => {
       const takenNames = [metaRef.current.name, ...metaRef.current.imports.flatMap((item) => Object.keys(item.module))];
       dispatchForm({ type: 'chooseReusables', entry, takenNames });
-      setBrowsingOpenUi(false);
-      setBrowsingReusables(false);
-      setBrowsingLuce(false);
+      setBrowsing(null);
     },
     [],
   );
@@ -243,38 +252,18 @@ export function InsertPanel({
   const chooseLuceEntry = useCallback((entry: LuceSearchEntry) => {
     const takenNames = [metaRef.current.name, ...metaRef.current.imports.flatMap((item) => Object.keys(item.module))];
     dispatchForm({ type: 'chooseLuce', entry, takenNames });
-    setBrowsingOpenUi(false);
-    setBrowsingReusables(false);
-    setBrowsingLuce(false);
+    setBrowsing(null);
   }, []);
 
-  const toggleOpenUi = useCallback(() => {
-    setBrowsingOpenUi((open) => !open);
-    setBrowsingReusables(false);
-    setBrowsingLuce(false);
-    setReferenceSheet(null);
-  }, []);
-
-  const toggleReusables = useCallback(() => {
-    setBrowsingReusables((open) => !open);
-    setBrowsingOpenUi(false);
-    setBrowsingLuce(false);
-    setReferenceSheet(null);
-  }, []);
-
-  const toggleLuce = useCallback(() => {
-    setBrowsingLuce((open) => !open);
-    setBrowsingOpenUi(false);
-    setBrowsingReusables(false);
+  const toggleBrowsing = useCallback((source: InsertSource) => {
+    setBrowsing((current) => toggleSource(current, source));
     setReferenceSheet(null);
   }, []);
 
   const changeReferenceSheet = useCallback((sheet: PanelReferenceSheet | null) => {
     setReferenceSheet(sheet);
     if (!sheet) return;
-    setBrowsingOpenUi(false);
-    setBrowsingReusables(false);
-    setBrowsingLuce(false);
+    setBrowsing(null);
   }, []);
 
   const move = useCallback(
@@ -361,19 +350,25 @@ export function InsertPanel({
 
   return (
     <View style={styles.container} testID="insert-panel">
-      <Text style={styles.title}>Add a component inside {meta.name}</Text>
+      <View style={styles.header}>
+        <Text style={styles.title} numberOfLines={1}>
+          {insertTitle(meta.name)}
+        </Text>
+        {!previewing ? (
+          <Pressable
+            testID="insert-cancel"
+            accessibilityRole="button"
+            accessibilityLabel="Cancel"
+            hitSlop={6}
+            style={styles.close}
+            onPress={onDismiss}
+          >
+            <Icon name="close" size={16} color={ICON_IDLE} />
+          </Pressable>
+        ) : null}
+      </View>
       {!previewing ? (
         <>
-          <TextInput
-            testID="insert-name"
-            style={styles.input}
-            value={componentName}
-            onChangeText={(value) => dispatchForm({ type: 'editName', value })}
-            placeholder="Component name, like PromoBanner"
-            placeholderTextColor="#9CA3AF"
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
           <TextInput
             testID="insert-description"
             style={styles.input}
@@ -382,6 +377,17 @@ export function InsertPanel({
             placeholder="Describe the new component…"
             placeholderTextColor="#9CA3AF"
             multiline
+          />
+          <TextInput
+            testID="insert-name"
+            accessibilityLabel="Component name"
+            style={styles.nameInput}
+            value={componentName}
+            onChangeText={(value) => dispatchForm({ type: 'editName', value })}
+            placeholder="Component name, like PromoBanner"
+            placeholderTextColor="#6B7280"
+            autoCapitalize="none"
+            autoCorrect={false}
           />
           <ReferenceInputs
             testIDPrefix="insert"
@@ -410,87 +416,77 @@ export function InsertPanel({
               </Pressable>
             </View>
           ) : null}
-          <Pressable
-            testID="insert-openui-toggle"
-            accessibilityRole="button"
-            accessibilityLabel={browsingOpenUi ? 'Hide Open UI' : 'Browse Open UI'}
-            style={[styles.button, styles.secondary]}
-            onPress={toggleOpenUi}
-          >
-            <Text style={styles.buttonText}>{browsingOpenUi ? 'Hide Open UI' : 'Browse Open UI'}</Text>
-          </Pressable>
-          {browsingOpenUi ? <OpenUiSearch onSearch={searchOpenUiEntries} onChoose={chooseOpenUiEntry} /> : null}
-          <Pressable
-            testID="insert-reusables-toggle"
-            accessibilityRole="button"
-            accessibilityLabel={browsingReusables ? 'Hide Reusables' : 'Browse Reusables'}
-            style={[styles.button, styles.secondary]}
-            onPress={toggleReusables}
-          >
-            <Text style={styles.buttonText}>{browsingReusables ? 'Hide Reusables' : 'Browse Reusables'}</Text>
-          </Pressable>
-          {browsingReusables ? (
-            <ReusablesSearch onSearch={searchReusablesEntries} onChoose={chooseReusablesEntry} />
-          ) : null}
-          <Pressable
-            testID="insert-luce-toggle"
-            accessibilityRole="button"
-            accessibilityLabel={browsingLuce ? 'Hide Luce' : 'Browse Luce'}
-            style={[styles.button, styles.secondary]}
-            onPress={toggleLuce}
-          >
-            <Text style={styles.buttonText}>{browsingLuce ? 'Hide Luce' : 'Browse Luce'}</Text>
-          </Pressable>
-          {browsingLuce ? <LuceSearch onSearch={searchLuceEntries} onChoose={chooseLuceEntry} /> : null}
-          <View style={styles.row} accessibilityRole="radiogroup">
-            {PLACEMENT_CHOICES.map((choice) => {
-              const chosen = options.placement === choice.placement;
+          <View style={styles.row}>
+            {INSERT_SOURCES.map(({ source, icon, label, testID }) => {
+              const open = browsing === source;
               return (
                 <Pressable
-                  key={choice.placement}
-                  testID={`insert-placement-${choice.placement}`}
-                  accessibilityRole="radio"
-                  accessibilityLabel={choice.label}
-                  accessibilityState={{ selected: chosen }}
-                  style={[styles.placementChip, chosen && styles.placementChipChosen]}
-                  onPress={() => setOptions((current) => ({ ...current, placement: choice.placement }))}
+                  key={source}
+                  testID={testID}
+                  accessibilityRole="button"
+                  accessibilityLabel={label}
+                  accessibilityState={{ expanded: open }}
+                  style={[styles.iconButton, open && styles.iconButtonActive]}
+                  onPress={() => toggleBrowsing(source)}
                 >
-                  <Text style={styles.placementText}>{choice.label}</Text>
+                  <Icon name={icon} size={ICON_SIZE} color={open ? '#FFFFFF' : ICON_IDLE} />
                 </Pressable>
               );
             })}
+            <View style={styles.spacer} />
+            <Pressable
+              testID="insert-options"
+              accessibilityRole="button"
+              accessibilityLabel="Options"
+              accessibilityState={{ expanded: optionsOpen }}
+              style={[styles.iconButton, optionsOpen && styles.iconButtonActive]}
+              onPress={() => setOptionsOpen((open) => !open)}
+            >
+              <Icon name="sliders" size={ICON_SIZE} color={optionsOpen ? '#FFFFFF' : ICON_IDLE} />
+            </Pressable>
           </View>
-          <TextInput
-            testID="insert-props"
-            style={styles.input}
-            value={options.propsText}
-            onChangeText={(propsText) => setOptions((current) => ({ ...current, propsText }))}
-            placeholder="Props (optional), one name=value per line, like label=Today"
-            placeholderTextColor="#9CA3AF"
-            autoCapitalize="none"
-            autoCorrect={false}
-            multiline
-          />
+          {browsing === 'openui' ? <OpenUiSearch onSearch={searchOpenUiEntries} onChoose={chooseOpenUiEntry} /> : null}
+          {browsing === 'reusables' ? (
+            <ReusablesSearch onSearch={searchReusablesEntries} onChoose={chooseReusablesEntry} />
+          ) : null}
+          {browsing === 'luce' ? <LuceSearch onSearch={searchLuceEntries} onChoose={chooseLuceEntry} /> : null}
+          {optionsOpen ? (
+            <>
+              <TextInput
+                testID="insert-props"
+                style={styles.input}
+                value={options.propsText}
+                onChangeText={(propsText) => setOptions((current) => ({ ...current, propsText }))}
+                placeholder="Props, one name=value per line, like label=Today"
+                placeholderTextColor="#9CA3AF"
+                autoCapitalize="none"
+                autoCorrect={false}
+                multiline
+              />
+              <TextInput
+                testID="insert-file"
+                accessibilityLabel="File"
+                style={[styles.input, styles.fileInput]}
+                value={fileOverride}
+                onChangeText={setFileOverride}
+                placeholder={filePlaceholder(componentName, meta.relativeFile)}
+                placeholderTextColor="#9CA3AF"
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </>
+          ) : null}
           {!optionsResult.ok ? (
             <Text style={styles.error} testID="insert-props-error">
               {optionsResult.error}
             </Text>
           ) : null}
-          <TextInput
-            testID="insert-file"
-            style={styles.input}
-            value={fileOverride}
-            onChangeText={setFileOverride}
-            placeholder={`File (optional): ${insertDestination(nameValid ? name : DEFAULT_COMPONENT_NAME, meta.relativeFile)}`}
-            placeholderTextColor="#9CA3AF"
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
         </>
-      ) : null}
-      <Text style={styles.path} testID="insert-destination" numberOfLines={1}>
-        Writes {destination}
-      </Text>
+      ) : (
+        <Text style={styles.path} testID="insert-destination" numberOfLines={1}>
+          Writes {destination}
+        </Text>
+      )}
       {statusText ? (
         <Text style={styles.status} testID="insert-status">
           {statusText}
@@ -503,27 +499,38 @@ export function InsertPanel({
       ) : null}
       {!previewing ? (
         <View style={styles.row}>
-          <Pressable
-            testID="insert-cancel"
-            accessibilityRole="button"
-            accessibilityLabel="Cancel"
-            style={[styles.button, styles.secondary]}
-            onPress={onDismiss}
-          >
-            <Text style={styles.buttonText}>Cancel</Text>
-          </Pressable>
+          <View style={styles.row} accessibilityRole="radiogroup">
+            {PLACEMENT_ICON_CHOICES.map(({ placement, icon, label, testID }) => {
+              const chosen = options.placement === placement;
+              return (
+                <Pressable
+                  key={placement}
+                  testID={testID}
+                  accessibilityRole="radio"
+                  accessibilityLabel={label}
+                  accessibilityState={{ selected: chosen }}
+                  hitSlop={4}
+                  style={[styles.placementChip, chosen && styles.iconButtonActive]}
+                  onPress={() => setOptions((current) => ({ ...current, placement }))}
+                >
+                  <Icon name={icon} size={18} color={chosen ? '#FFFFFF' : ICON_IDLE} />
+                </Pressable>
+              );
+            })}
+          </View>
+          <View style={styles.spacer} />
           <Pressable
             testID="insert-send"
             accessibilityRole="button"
             accessibilityLabel="Send"
             accessibilityState={{ disabled: !canSend }}
-            style={[styles.button, styles.primary, !canSend && styles.disabled]}
+            style={[styles.send, !canSend && styles.disabled]}
             disabled={!canSend}
             onPress={() => {
               void send();
             }}
           >
-            <Text style={styles.buttonText}>Send</Text>
+            <Icon name="send" size={ICON_SIZE} color="#FFFFFF" />
           </Pressable>
         </View>
       ) : (
@@ -587,10 +594,25 @@ const styles = StyleSheet.create({
   container: {
     gap: 6,
   },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: CLOSE_SIZE,
+  },
   title: {
+    flex: 1,
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
+  },
+  close: {
+    width: CLOSE_SIZE,
+    height: CLOSE_SIZE,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: CLOSE_SIZE / 2,
+    backgroundColor: '#1F2937',
   },
   input: {
     minHeight: ROW_HEIGHT,
@@ -600,6 +622,19 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     fontSize: 14,
     color: '#111827',
+  },
+  nameInput: {
+    height: 30,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    backgroundColor: '#1F2937',
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontFamily: 'Menlo',
+  },
+  fileInput: {
+    fontSize: 12,
+    fontFamily: 'Menlo',
   },
   path: {
     color: '#A7F3D0',
@@ -619,6 +654,31 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
+  spacer: {
+    flex: 1,
+  },
+  iconButton: {
+    width: ROW_HEIGHT,
+    height: ROW_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+    backgroundColor: '#1F2937',
+  },
+  iconButtonActive: {
+    borderColor: ACCENT,
+    backgroundColor: '#374151',
+  },
+  send: {
+    width: ROW_HEIGHT,
+    height: ROW_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    backgroundColor: ACCENT,
+  },
   button: {
     flex: 1,
     height: ROW_HEIGHT,
@@ -627,7 +687,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   primary: {
-    backgroundColor: '#FF5A1F',
+    backgroundColor: ACCENT,
   },
   secondary: {
     backgroundColor: '#374151',
@@ -677,21 +737,14 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   placementChip: {
-    flex: 1,
-    minHeight: 36,
+    width: ROW_HEIGHT,
+    height: CHIP_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 12,
-    borderRadius: 18,
+    borderRadius: CHIP_HEIGHT / 2,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
     backgroundColor: '#1F2937',
-  },
-  placementChipChosen: {
-    backgroundColor: '#FF5A1F',
-  },
-  placementText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
   },
   chipRemove: {
     color: '#D1D5DB',
