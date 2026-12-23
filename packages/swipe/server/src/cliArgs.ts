@@ -1,5 +1,6 @@
 import { join, resolve } from 'node:path';
 import { isModelName } from './model';
+import { DEFAULT_ASK_TIMEOUT_MS } from './nexus';
 
 export const DEFAULT_PORT = 4318;
 export const DEFAULT_POOL_SIZE = 8;
@@ -21,6 +22,7 @@ export type CliOptions = {
   metroPort: number;
   deviceLabel: string | undefined;
   mobbin: boolean;
+  askTimeoutMs: number;
   help: boolean;
   version: boolean;
 };
@@ -54,6 +56,8 @@ Options:
   --lan                Listen on all network interfaces for a phone on the same Wi-Fi (env SWIPE_LAN=1)
   --token-file <path>  Where to write the LAN token (default: ${DEFAULT_TOKEN_FILE}; env SWIPE_TOKEN_FILE)
   --pool-size <n>      Number of warm model workers (default: ${DEFAULT_POOL_SIZE}; env SWIPE_POOL_SIZE)
+  --ask-timeout <s>    Seconds a claude request may take before it is dropped, 10-600
+                       (default: ${DEFAULT_ASK_TIMEOUT_MS / 1000}; env SWIPE_ASK_TIMEOUT)
   --model <name>       Model that writes the versions (env SWIPE_MODEL). Default: auto when Fireworks
                        Nexus is connected, otherwise haiku through your Claude Code login or API key.
                        Any Claude Code model name works; apple runs on this Mac (free, experimental)
@@ -96,6 +100,7 @@ export function parseCliArgs(
   let root = envValue(env, 'SWIPE_ROOT') ?? cwd;
   let portText = envValue(env, 'SWIPE_PORT') ?? String(DEFAULT_PORT);
   let poolText = envValue(env, 'SWIPE_POOL_SIZE') ?? String(DEFAULT_POOL_SIZE);
+  let askTimeoutText = envValue(env, 'SWIPE_ASK_TIMEOUT') ?? String(DEFAULT_ASK_TIMEOUT_MS / 1000);
   let model = envValue(env, 'SWIPE_MODEL');
   let tokenFile = envValue(env, 'SWIPE_TOKEN_FILE') ?? DEFAULT_TOKEN_FILE;
   let figmaTokenFile: string | undefined;
@@ -163,7 +168,8 @@ export function parseCliArgs(
       name === '--tokens' ||
       name === '--pair-scheme' ||
       name === '--metro-port' ||
-      name === '--device-label'
+      name === '--device-label' ||
+      name === '--ask-timeout'
     ) {
       const taken = takeValue(name, i, flagValue(argv, i).inline);
       if ('error' in taken) return { ok: false, error: taken.error };
@@ -177,6 +183,7 @@ export function parseCliArgs(
       else if (name === '--pair-scheme') pairScheme = taken.value;
       else if (name === '--metro-port') metroPortText = taken.value;
       else if (name === '--device-label') deviceLabel = taken.value;
+      else if (name === '--ask-timeout') askTimeoutText = taken.value;
       else poolText = taken.value;
       continue;
     }
@@ -199,6 +206,11 @@ export function parseCliArgs(
     const source = flagValueFrom(argv, '--metro-port') ? '--metro-port' : 'SWIPE_METRO_PORT';
     return { ok: false, error: `Invalid ${source}: ${metroPortText}` };
   }
+  const askTimeoutSeconds = parseInteger(askTimeoutText, 10, 600);
+  if (askTimeoutSeconds === null) {
+    const source = flagValueFrom(argv, '--ask-timeout') ? '--ask-timeout' : 'SWIPE_ASK_TIMEOUT';
+    return { ok: false, error: `Invalid ${source}: ${askTimeoutText}` };
+  }
 
   const modelError = invalidModel(model, argv);
   if (modelError) return { ok: false, error: modelError };
@@ -220,6 +232,7 @@ export function parseCliArgs(
       metroPort,
       deviceLabel,
       mobbin,
+      askTimeoutMs: askTimeoutSeconds * 1000,
       help,
       version,
     },

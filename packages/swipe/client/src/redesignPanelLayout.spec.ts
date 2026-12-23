@@ -1,0 +1,224 @@
+import { describe, expect, it } from 'bun:test';
+import { INPUT_MODES } from './inputModes';
+import { PILL_TOOLS, type PillTool } from './pillState';
+import type { PreviewStatus } from './previewState';
+import { bottomOffset } from './panelText';
+import {
+  INPUT_MODE_BUTTONS,
+  PILL_BOTTOM,
+  PILL_TOOL_BUTTONS,
+  STRIP_GAP,
+  STRIP_HEIGHT,
+  adjustSurfacesShown,
+  askGates,
+  canSwipeVersions,
+  chromeCoverHeight,
+  pillBottomOffset,
+  showRequestChips,
+  visibleInputModes,
+  type AdjustSurfaceInput,
+  type AskGateInput,
+  type RequestChipsInput,
+} from './redesignPanelLayout';
+
+const KEYBOARD = 300;
+const PILL_HEIGHT = 120;
+const STRIP = STRIP_HEIGHT + STRIP_GAP;
+
+describe('INPUT_MODE_BUTTONS', () => {
+  it('has one button per input mode, in the same order', () => {
+    expect(INPUT_MODE_BUTTONS.map((button) => button.mode)).toEqual([...INPUT_MODES]);
+  });
+
+  it('keeps the input test IDs and labels', () => {
+    expect(INPUT_MODE_BUTTONS.map(({ testID, label }) => [testID, label])).toEqual([
+      ['mode-keyboard', 'Keyboard input'],
+      ['mode-microphone', 'Microphone input'],
+      ['mode-photo', 'Photo input'],
+      ['mode-camera', 'Camera input'],
+      ['mode-link', 'Link input'],
+      ['mode-inspiration', 'Mobbin inspiration'],
+      ['mode-openui', 'Open UI reference'],
+    ]);
+  });
+});
+
+describe('visibleInputModes', () => {
+  it('shows every input when Mobbin is enabled', () => {
+    expect(visibleInputModes(true)).toEqual([...INPUT_MODE_BUTTONS]);
+  });
+
+  it('hides only the Mobbin inspiration input when Mobbin is off', () => {
+    expect(visibleInputModes(false).map((button) => button.mode)).toEqual(
+      INPUT_MODES.filter((mode) => mode !== 'Inspiration'),
+    );
+  });
+});
+
+describe('PILL_TOOL_BUTTONS', () => {
+  it('has one button per pill tool, labelled with the tool name', () => {
+    expect(PILL_TOOL_BUTTONS.map(({ tool, label }) => [tool, label])).toEqual(
+      PILL_TOOLS.map((tool) => [tool, tool]),
+    );
+  });
+});
+
+describe('pillBottomOffset', () => {
+  it.each<[string, number, boolean, number]>([
+    ['resting', 0, false, PILL_BOTTOM],
+    ['above the strip', 0, true, bottomOffset(0) + STRIP],
+    ['above the keyboard', KEYBOARD, false, KEYBOARD + 8],
+    ['above the keyboard and strip', KEYBOARD, true, KEYBOARD + 8 + STRIP],
+  ])('sits %s', (_label, keyboardHeight, versionsActive, expected) => {
+    expect(pillBottomOffset(keyboardHeight, versionsActive)).toBe(expected);
+  });
+});
+
+describe('chromeCoverHeight', () => {
+  it.each<[boolean, boolean, number]>([
+    [false, false, 0],
+    [false, true, 0],
+    [true, false, PILL_HEIGHT],
+    [true, true, PILL_HEIGHT + STRIP],
+  ])('visible=%p versionsActive=%p covers %p', (visible, versionsActive, expected) => {
+    expect(chromeCoverHeight(visible, PILL_HEIGHT, versionsActive)).toBe(expected);
+  });
+});
+
+describe('canSwipeVersions', () => {
+  const versions = (count: number) => Array.from({ length: count }, () => ({}) as never);
+
+  it.each<[PreviewStatus, boolean]>([
+    ['streaming', true],
+    ['ready', true],
+    ['error', true],
+    ['idle', false],
+    ['keeping', false],
+    ['kept', false],
+  ])('with two versions while %p: %p', (status, expected) => {
+    expect(canSwipeVersions({ status, versions: versions(2) })).toBe(expected);
+  });
+
+  it.each([0, 1])('never with %p version(s)', (count) => {
+    expect(canSwipeVersions({ status: 'ready', versions: versions(count) })).toBe(false);
+  });
+});
+
+describe('askGates', () => {
+  const open: AskGateInput = {
+    status: 'idle',
+    warming: false,
+    linking: false,
+    recording: false,
+    transcribing: false,
+    complaint: 'Make it blue',
+    linkInput: 'https://example.com',
+    addImageReady: false,
+    focusChosen: true,
+  };
+
+  it('leaves everything open for a ready composer', () => {
+    expect(askGates(open)).toEqual({ inputLocked: false, sendDisabled: false, linkSendDisabled: false });
+  });
+
+  it.each<[string, Partial<AskGateInput>]>([
+    ['streaming', { status: 'streaming' }],
+    ['keeping', { status: 'keeping' }],
+    ['kept', { status: 'kept' }],
+    ['warming', { warming: true }],
+    ['linking', { linking: true }],
+  ])('locks input and both sends while %s', (_label, change) => {
+    expect(askGates({ ...open, ...change })).toEqual({
+      inputLocked: true,
+      sendDisabled: true,
+      linkSendDisabled: true,
+    });
+  });
+
+  it.each<[string, Partial<AskGateInput>]>([
+    ['recording', { recording: true }],
+    ['transcribing', { transcribing: true }],
+  ])('locks input and send but not the link send while %s', (_label, change) => {
+    expect(askGates({ ...open, ...change })).toEqual({
+      inputLocked: true,
+      sendDisabled: true,
+      linkSendDisabled: false,
+    });
+  });
+
+  it('disables send for a blank request', () => {
+    expect(askGates({ ...open, complaint: '   ' }).sendDisabled).toBe(true);
+  });
+
+  it('allows a blank request when adding the photo', () => {
+    expect(askGates({ ...open, complaint: '', addImageReady: true, focusChosen: false }).sendDisabled).toBe(false);
+  });
+
+  it('disables send until a focus is chosen for a reference image', () => {
+    expect(askGates({ ...open, focusChosen: false }).sendDisabled).toBe(true);
+  });
+
+  it('disables the link send for a blank link', () => {
+    expect(askGates({ ...open, linkInput: '  ' }).linkSendDisabled).toBe(true);
+  });
+});
+
+describe('showRequestChips', () => {
+  const fresh: RequestChipsInput = {
+    suggestions: ['Make it bolder'],
+    askOpen: true,
+    inputMode: 'Keyboard',
+    complaint: '',
+    messageCount: 0,
+    readyCount: 0,
+    kept: false,
+  };
+
+  it('shows on a fresh Ask composer', () => {
+    expect(showRequestChips(fresh)).toBe(true);
+  });
+
+  it.each<[string, Partial<RequestChipsInput>]>([
+    ['there are no suggestions yet', { suggestions: null }],
+    ['the suggestions are empty', { suggestions: [] }],
+    ['Ask is closed', { askOpen: false }],
+    ['another input is chosen', { inputMode: 'Link' }],
+    ['a request is typed', { complaint: 'x' }],
+    ['the chat has messages', { messageCount: 1 }],
+    ['versions are ready', { readyCount: 1 }],
+    ['a version was kept', { kept: true }],
+  ])('hides when %s', (_label, change) => {
+    expect(showRequestChips({ ...fresh, ...change })).toBe(false);
+  });
+});
+
+describe('adjustSurfacesShown', () => {
+  const styling: AdjustSurfaceInput = {
+    adjustMode: true,
+    kept: false,
+    versionsActive: false,
+    insertOpen: false,
+    deleteMode: false,
+    activeTool: 'Style',
+    pillShowing: true,
+  };
+
+  it.each<[PillTool | null]>([['Style'], ['Scope'], ['More'], [null]])(
+    'shows while Style owns the component and %p is open',
+    (activeTool) => {
+      expect(adjustSurfacesShown({ ...styling, activeTool })).toBe(true);
+    },
+  );
+
+  it.each<[string, Partial<AdjustSurfaceInput>]>([
+    ['outside adjust mode', { adjustMode: false }],
+    ['after a keep', { kept: true }],
+    ['while versions show', { versionsActive: true }],
+    ['while inserting', { insertOpen: true }],
+    ['while deleting', { deleteMode: true }],
+    ['while Ask is open', { activeTool: 'Ask' }],
+    ['when the pill is collapsed', { pillShowing: false }],
+  ])('hides %s', (_label, change) => {
+    expect(adjustSurfacesShown({ ...styling, ...change })).toBe(false);
+  });
+});

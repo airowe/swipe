@@ -39,6 +39,7 @@ describe('parseCliArgs defaults', () => {
       metroPort: 8081,
       deviceLabel: undefined,
       mobbin: false,
+      askTimeoutMs: 90_000,
     });
   });
 
@@ -67,6 +68,7 @@ describe('parseCliArgs defaults', () => {
       metroPort: 8081,
       deviceLabel: undefined,
       mobbin: false,
+      askTimeoutMs: 90_000,
     });
   });
 
@@ -112,6 +114,7 @@ describe('parseCliArgs flags', () => {
       metroPort: 8081,
       deviceLabel: undefined,
       mobbin: false,
+      askTimeoutMs: 90_000,
     });
   });
 
@@ -124,6 +127,15 @@ describe('parseCliArgs flags', () => {
     expect(fromEnv.deviceLabel).toBe('Sam');
     expect(parse(['--metro-port=8084'], { SWIPE_METRO_PORT: '8083' }).metroPort).toBe(8084);
     expect(parseError(['--metro-port', '0'])).toBe('Invalid --metro-port: 0');
+  });
+
+  it.each([
+    ['the flag', ['--ask-timeout', '120'], {}, 120_000],
+    ['the inline flag', ['--ask-timeout=45'], {}, 45_000],
+    ['the environment variable', [], { SWIPE_ASK_TIMEOUT: '150' }, 150_000],
+    ['the flag over the environment variable', ['--ask-timeout', '100'], { SWIPE_ASK_TIMEOUT: '150' }, 100_000],
+  ])('reads the model ask timeout in seconds from %s', (_name, argv, env, expectedMs) => {
+    expect(parse(argv, env).askTimeoutMs).toBe(expectedMs);
   });
 
   it('accepts --flag=value', () => {
@@ -217,6 +229,13 @@ describe('parseCliArgs errors', () => {
       expect(parseError(['--port', value])).toContain('port');
     }
     expect(parseError([], { SWIPE_PORT: 'nope' })).toContain('SWIPE_PORT');
+  });
+
+  it('rejects an ask timeout outside 10-600 whole seconds', () => {
+    for (const value of ['0', '9', '601', 'abc', '1.5', '-30']) {
+      expect(parseError(['--ask-timeout', value])).toBe(`Invalid --ask-timeout: ${value}`);
+    }
+    expect(parseError([], { SWIPE_ASK_TIMEOUT: '90000' })).toBe('Invalid SWIPE_ASK_TIMEOUT: 90000');
   });
 
   it('rejects invalid pool sizes', () => {

@@ -265,6 +265,7 @@ A flag wins over its environment variable:
 | `--token-file <path>` | `SWIPE_TOKEN_FILE` | `.swipe-token` | Where to write the LAN token |
 | `--model <name>` | `SWIPE_MODEL` | `auto` with Nexus connected, otherwise `haiku` | Model that writes the versions; see [Choose a model](#choose-a-model) |
 | `--pool-size <n>` | `SWIPE_POOL_SIZE` | `8` | Number of warm model workers |
+| `--ask-timeout <s>` | `SWIPE_ASK_TIMEOUT` | `90` | Seconds a request to `claude` (Nexus or a Claude Code model) may take before it is dropped (10–600); `--model apple` keeps its own 120 s limit. With `--remote`, keep it under 100: Cloudflare ends a tunnelled request that waits longer, and a Keep that needs the model waits for its reply |
 | `--pr` | `SWIPE_PR=1` | off | Record every Keep on a session branch and one pull request (needs git, a remote and signed-in `gh`) |
 | `--remote` | `SWIPE_REMOTE=1` | off | Expose the server through a `cloudflared` quick tunnel with QR/link pairing; always requires a token |
 | `--pair-scheme <name>` | `SWIPE_PAIR_SCHEME` | `expo.scheme` in `app.json` | App URL scheme used in the pairing link |
