@@ -35,10 +35,10 @@ type ReferenceInputsProps = {
 const ROW_HEIGHT = 44;
 const THUMB_SIZE = 28;
 
-const INPUT_META: Record<PanelReferenceInput, { icon: IconName; label: string; a11y: string; testID: string }> = {
-  Photo: { icon: 'photo', label: 'Photo', a11y: 'Attach a photo', testID: 'image' },
-  Link: { icon: 'link', label: 'Link', a11y: 'Attach a link screenshot', testID: 'url' },
-  Inspiration: { icon: 'sparkles', label: 'Inspiration', a11y: 'Mobbin inspiration', testID: 'inspiration' },
+const INPUT_META: Record<PanelReferenceInput, { icon: IconName; a11y: string; testID: string }> = {
+  Photo: { icon: 'photo', a11y: 'Attach a photo', testID: 'image' },
+  Link: { icon: 'link', a11y: 'Attach a link screenshot', testID: 'url' },
+  Inspiration: { icon: 'sparkles', a11y: 'Mobbin inspiration', testID: 'inspiration' },
 };
 
 // Mobbin is opt-in on the server (--mobbin), so panels without a health poll of
@@ -192,10 +192,7 @@ export function ReferenceInputs({
               {loading ? (
                 <ActivityIndicator size="small" color="#FFFFFF" />
               ) : (
-                <>
-                  <Icon name={meta.icon} size={16} color="#FFFFFF" />
-                  <Text style={styles.buttonText}>{meta.label}</Text>
-                </>
+                <Icon name={meta.icon} size={18} color="#FFFFFF" />
               )}
             </Pressable>
           );
@@ -254,9 +251,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   button: {
-    flex: 1,
-    flexDirection: 'row',
-    gap: 6,
+    width: ROW_HEIGHT,
     height: ROW_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
@@ -270,11 +265,6 @@ const styles = StyleSheet.create({
   },
   disabled: {
     opacity: 0.5,
-  },
-  buttonText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
   },
   input: {
     minHeight: ROW_HEIGHT,

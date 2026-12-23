@@ -507,11 +507,11 @@ With a component selected, Swipe can generate a new component and place it insid
 
 ### Attach a reference image (optional)
 
-Under the description, Add component and New screen offer the reference inputs of the Ask composer, so the model can follow a picture as well as your words. One image can be attached at a time; a new one replaces the old one.
+Under the description, Add component and New screen offer the reference inputs of the Ask composer as a short row of icon buttons (photo, link, sparkles), so the model can follow a picture as well as your words. One image can be attached at a time; a new one replaces the old one.
 
-- **Photo** opens the photo library through your app's [`pickImage`](#optional-props) prop. It is shown only when the app passes `pickImage`.
-- **Link** opens a field for a URL (with `https://`). Tap the send arrow and the Swipe server screenshots the page in Google Chrome on the Mac, or fetches the frame of a [Figma link](#figma-links), and attaches it.
-- **Inspiration** opens the [Mobbin](#mobbin-inspiration-optional) search. It is shown only when the server runs with `--mobbin`. The screen you tap is attached with its app name and Mobbin link.
+- **Photo** (photo icon) opens the photo library through your app's [`pickImage`](#optional-props) prop. It is shown only when the app passes `pickImage`.
+- **Link** (link icon) opens a field for a URL (with `https://`). Tap the send arrow and the Swipe server screenshots the page in Google Chrome on the Mac, or fetches the frame of a [Figma link](#figma-links), and attaches it.
+- **Inspiration** (sparkles icon) opens the [Mobbin](#mobbin-inspiration-optional) search. It is shown only when the server runs with `--mobbin`. The screen you tap is attached with its app name and Mobbin link.
 
 A chip with a thumbnail shows what is attached (for example `Photo · 1280×960`, `Screenshot of example.com` or `Inspiration: Airbnb (Mobbin)`); tap **×** to remove it. Errors from the picker, the screenshot or Mobbin show under the buttons, and the panel still sends without an image. The app sends the image with `POST /insert` or `POST /generate/screen` as `image` (`base64` and `mimeType`), with `referenceNotes` when the screenshot came with notes (Figma frames do) and `inspiration` (`appName`, `mobbinUrl`) for a Mobbin screen; the prompt names a Mobbin screen as data and asks for its layout and patterns only, as in Ask. In Add component an image can be combined with an Open UI, Reusables or Luce pick; with Open UI, your image is sent instead of the snippet's own image.
 
