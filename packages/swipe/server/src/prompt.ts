@@ -455,7 +455,12 @@ export type InsertPromptInput = {
   direction: string;
 };
 
+export function compactSnippetRule(parentName: string): string {
+  return `- The reference above may be a whole demo screen. Adapt only its core piece as a compact component that sits inside ${parentName} as one of its children: not a full-screen page or phone mockup, so no flex: 1, no screen-sized width or height, no SafeAreaView, status bar, navigation bar or device frame, and no page title or background. Let it size to its content within the parent's width, and reuse the design tokens when listed, otherwise the spacing, radii, colors and font sizes ${parentName} already uses.`;
+}
+
 export function buildInsertPrompt(input: InsertPromptInput): string {
+  const snippetLines = [...openUiLines(input.openUi), ...reusablesLines(input.reusables), ...luceLines(input.luce)];
   return [
     'Create one new React Native component. Return only the complete TSX source of the new component file, with no explanation and no markdown fences.',
     '',
@@ -466,15 +471,14 @@ export function buildInsertPrompt(input: InsertPromptInput): string {
     '',
     ...referenceLines(input.referenceNotes),
     ...inspirationLines(input.inspiration),
-    ...openUiLines(input.openUi),
-    ...reusablesLines(input.reusables),
-    ...luceLines(input.luce),
+    ...snippetLines,
     ...(input.tokenLines && input.tokenLines.length > 0 ? [...input.tokenLines, ''] : []),
     'Rules:',
     `- Export the component as \`export function ${input.componentName}()\` with no props. It must render on its own, without props, context or navigation params.`,
     `- You may use React hooks such as useState inside ${input.componentName}.`,
     `- Only import from these modules: ${input.allowedImports.join(', ')}. Do not import anything else.`,
     '- Stay self-contained in this one file: React Native primitives, the allowed imports above and local constants only.',
+    ...(snippetLines.length > 0 ? [compactSnippetRule(input.parentName)] : []),
     `- Do not return ${input.parentName} or any other file; Swipe inserts the new component into it for you.`,
     '- Keep the code compact, around 40-70 lines, and return only the TSX code.',
     '',

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { isComponentName } from './insertClient';
-import { MAX_COMPONENT_NAME_CHARS } from './openUiClient';
+import { MAX_COMPONENT_NAME_CHARS, MAX_DERIVED_NAME_CHARS } from './openUiClient';
 import type { LuceSearchEntry } from './luceClient';
 import type { OpenUiSearchEntry } from './openUiClient';
 import {
@@ -43,7 +43,7 @@ const ENTRY: OpenUiSearchEntry = {
   tags: ['drag', 'list'],
   description: 'Dragging the plus button into a list creates a row.',
 };
-const ENTRY_NAME = 'DragPlusIntoListCreateRow';
+const ENTRY_NAME = 'DragPlusIntoList';
 const ENTRY_DESCRIPTION = 'Drag Plus Into List Create Row: Dragging the plus button into a list creates a row.';
 
 const OTHER: OpenUiSearchEntry = {
@@ -363,10 +363,34 @@ describe('REUSABLES_RESERVED_NAMES', () => {
 });
 
 describe('reusablesNameFromTitle', () => {
-  const longBase = `A${'a'.repeat(MAX_COMPONENT_NAME_CHARS - 1)}`;
-  const longExample = `${longBase.slice(0, MAX_COMPONENT_NAME_CHARS - 'Example'.length)}Example`;
+  const longBase = `A${'a'.repeat(MAX_DERIVED_NAME_CHARS - 1)}`;
+  const longExample = `${longBase}Example`;
   const cases: Array<{ label: string; title: string; taken: string[]; expected: string }> = [
     { label: 'a free name is kept', title: 'Button', taken: [], expected: 'Button' },
+    {
+      label: 'a long title is cut to its first words',
+      title: 'List Item Accordion Expand Interaction',
+      taken: [],
+      expected: 'ListItemAccordionExpand',
+    },
+    {
+      label: 'a cut name that is taken keeps its whole stem before Example',
+      title: 'List Item Accordion Expand Interaction',
+      taken: ['ListItemAccordionExpand'],
+      expected: 'ListItemAccordionExpandExample',
+    },
+    {
+      label: 'a title sharing its first words with a taken name gets Example',
+      title: 'List Item Accordion Expand Collapse',
+      taken: ['ListItemAccordionExpand'],
+      expected: 'ListItemAccordionExpandExample',
+    },
+    {
+      label: 'a title starting with a symbol and digit is kept valid',
+      title: '#1 Habit Streak Counter Widget',
+      taken: ['Ui1HabitStreakCounter'],
+      expected: 'Ui1HabitStreakCounterExample',
+    },
     { label: 'an unrelated taken name is ignored', title: 'Button', taken: ['Card'], expected: 'Button' },
     { label: 'a taken name gets Example', title: 'Button', taken: ['Button'], expected: 'ButtonExample' },
     { label: 'a reserved name gets Example', title: 'Text', taken: [], expected: 'TextExample' },
@@ -385,12 +409,12 @@ describe('reusablesNameFromTitle', () => {
     },
     { label: 'a reserved name with Example taken gets 2', title: 'View', taken: ['ViewExample'], expected: 'ViewExample2' },
     { label: 'a title at the cap is kept', title: longBase, taken: [], expected: longBase },
-    { label: 'a title at the cap is trimmed to fit Example', title: longBase, taken: [longBase], expected: longExample },
+    { label: 'a name at the cap keeps its whole stem before Example', title: longBase, taken: [longBase], expected: longExample },
     {
-      label: 'a trimmed Example name is numbered within the cap',
+      label: 'an Example name at the cap is numbered',
       title: longBase,
       taken: [longBase, longExample],
-      expected: `${longExample.slice(0, MAX_COMPONENT_NAME_CHARS - 1)}2`,
+      expected: `${longExample}2`,
     },
     { label: 'a digit prefix is kept valid', title: '3D Card', taken: [], expected: 'Ui3DCard' },
     { label: 'an untitled entry falls back', title: '', taken: ['OpenUiComponent'], expected: 'OpenUiComponentExample' },
@@ -406,7 +430,8 @@ describe('reusablesNameFromTitle', () => {
     ['Text', []],
     ['Text', ['TextExample', 'TextExample2']],
     ['3D Card', ['Ui3DCard']],
-    ['x'.repeat(100), ['X'.repeat(1), `X${'x'.repeat(MAX_COMPONENT_NAME_CHARS - 1)}`]],
+    ['x'.repeat(100), ['X'.repeat(1), `X${'x'.repeat(MAX_DERIVED_NAME_CHARS - 1)}`]],
+    ['List Item Accordion Expand Interaction', ['ListItemAccordionExpand', 'ListItemAccordionExpandExample']],
     ['', ['OpenUiComponent', 'OpenUiComponentExample', 'OpenUiComponentExample2']],
   ] as Array<[string, string[]]>)('always yields a valid, free, unreserved name for %p', (title, taken) => {
     const name = reusablesNameFromTitle(title, taken);
@@ -418,8 +443,8 @@ describe('reusablesNameFromTitle', () => {
 });
 
 describe('componentNameForPick', () => {
-  const longBase = `A${'a'.repeat(MAX_COMPONENT_NAME_CHARS - 1)}`;
-  const longExample = `${longBase.slice(0, MAX_COMPONENT_NAME_CHARS - 'Example'.length)}Example`;
+  const longBase = `A${'a'.repeat(MAX_DERIVED_NAME_CHARS - 1)}`;
+  const longExample = `${longBase}Example`;
   const cases: Array<{ label: string; title: string; taken: string[]; expected: string }> = [
     { label: 'a free name is kept', title: 'Button', taken: [], expected: 'Button' },
     { label: 'a taken name gets Example', title: 'Button', taken: ['Button'], expected: 'ButtonExample' },
@@ -431,7 +456,7 @@ describe('componentNameForPick', () => {
       expected: 'ButtonExample2',
     },
     { label: 'a title at the cap is kept', title: longBase, taken: [], expected: longBase },
-    { label: 'a title at the cap is trimmed to fit Example', title: longBase, taken: [longBase], expected: longExample },
+    { label: 'a name at the cap keeps its whole stem before Example', title: longBase, taken: [longBase], expected: longExample },
     { label: 'a digit prefix is kept valid', title: '3D Card', taken: [], expected: 'Ui3DCard' },
     { label: 'a Luce name is kept', title: 'ShimmerText', taken: [], expected: 'ShimmerText' },
     { label: 'a taken Luce name gets Example', title: 'ShimmerText', taken: ['ShimmerText'], expected: 'ShimmerTextExample' },
@@ -446,7 +471,7 @@ describe('componentNameForPick', () => {
     ['Button', []],
     ['Text', ['TextExample', 'TextExample2']],
     ['3D Card', ['Ui3DCard']],
-    ['x'.repeat(100), [`X${'x'.repeat(MAX_COMPONENT_NAME_CHARS - 1)}`]],
+    ['x'.repeat(100), [`X${'x'.repeat(MAX_DERIVED_NAME_CHARS - 1)}`]],
     ['', ['OpenUiComponent', 'OpenUiComponentExample']],
     ['日本語', ['OpenUiComponent']],
   ] as Array<[string, string[]]>)('always yields a valid, free, unreserved name for %p', (title, taken) => {
@@ -562,11 +587,16 @@ describe('insertFormReducer', () => {
     expect(state.description).toBe(OTHER_DESCRIPTION);
   });
 
-  it('caps the auto-filled name at the component name limit', () => {
+  it('caps the auto-filled name at the derived name limit', () => {
     const long: OpenUiSearchEntry = { ...OTHER, title: 'A'.repeat(MAX_COMPONENT_NAME_CHARS * 2) };
     expect(apply(initialInsertForm, { type: 'chooseOpenUi', entry: long }).componentName).toHaveLength(
-      MAX_COMPONENT_NAME_CHARS,
+      MAX_DERIVED_NAME_CHARS,
     );
+  });
+
+  it('auto-fills a short name for a long Open UI title', () => {
+    const long: OpenUiSearchEntry = { ...OTHER, title: 'List Item Accordion Expand Interaction' };
+    expect(apply(initialInsertForm, { type: 'chooseOpenUi', entry: long }).componentName).toBe('ListItemAccordionExpand');
   });
 
   it('clears the selection and resets untouched auto-filled fields', () => {
