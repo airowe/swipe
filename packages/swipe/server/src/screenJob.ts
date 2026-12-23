@@ -8,7 +8,7 @@ import { validateGeneratedFiles } from './generateValidation';
 import { createJobRunner, runDirections, type Candidate, type VersionJob } from './jobRunner';
 import { reactNavigationNavigator } from './navigationRegister';
 import type { NexusImage } from './nexus';
-import { buildScreenPrompt, DIRECTIONS, screenNameForRoute, type PromptInspiration } from './prompt';
+import { buildScreenPrompt, DIRECTIONS, screenNameForRoute, type PromptInspiration, type PromptOpenUi } from './prompt';
 import type { AskFn, VersionEvent } from './redesign';
 
 export type ScreenRequest = {
@@ -17,6 +17,7 @@ export type ScreenRequest = {
   image?: NexusImage;
   referenceNotes?: string;
   inspiration?: PromptInspiration;
+  openUi?: PromptOpenUi;
   // Keep adds a <Link> to the new route on the home screen unless this is false.
   link?: boolean;
 };
@@ -178,6 +179,7 @@ export function startScreenJob(input: {
           componentName: request.componentName,
           ...(request.referenceNotes ? { referenceNotes: request.referenceNotes } : {}),
           ...(request.inspiration ? { inspiration: request.inspiration } : {}),
+          ...(request.openUi ? { openUi: request.openUi } : {}),
         }),
         direction,
         request.image,

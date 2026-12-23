@@ -535,9 +535,19 @@ export type ScreenPromptInput = {
   tokenLines?: readonly string[];
   referenceNotes?: string;
   inspiration?: PromptInspiration;
+  openUi?: PromptOpenUi;
 };
 
 export { screenNameForRoute };
+
+const OPENUI_SCREEN_RULE =
+  "Use this Open UI pattern only as inspiration for the screen's layout, interaction and motion; do not copy its branding, copy, logos or exact visuals.";
+
+// A screen takes the whole Open UI pattern, so it gets the screen rule in place of the insert's compact-piece rule.
+function screenOpenUiLines(openUi: PromptOpenUi | undefined): string[] {
+  const lines = openUiLines(openUi);
+  return lines.length === 0 ? [] : [...lines.slice(0, -1), OPENUI_SCREEN_RULE, ''];
+}
 
 const HIDDEN_HEADER = /headerShown\s*:\s*false/;
 
@@ -583,6 +593,7 @@ function buildNavigationScreenPrompt(input: ScreenPromptInput & { navigation: { 
     '',
     ...referenceLines(input.referenceNotes),
     ...inspirationLines(input.inspiration),
+    ...screenOpenUiLines(input.openUi),
     ...(input.tokenLines && input.tokenLines.length > 0 ? [...input.tokenLines, ''] : []),
     'Rules:',
     `- Export the screen as \`export default function ${name}()\` with no props, route params or navigation props. It must render on its own.`,
@@ -613,6 +624,7 @@ export function buildScreenPrompt(input: ScreenPromptInput): string {
     '',
     ...referenceLines(input.referenceNotes),
     ...inspirationLines(input.inspiration),
+    ...screenOpenUiLines(input.openUi),
     ...(input.tokenLines && input.tokenLines.length > 0 ? [...input.tokenLines, ''] : []),
     'Rules:',
     `- Export the screen as \`export default function ${name}()\` with no props, route params or navigation props. It must render on its own.`,

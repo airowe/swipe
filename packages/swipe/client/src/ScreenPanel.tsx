@@ -11,6 +11,9 @@ import {
 import { silenceRenderErrorDialog } from './errorDialog';
 import { Icon } from './Icon';
 import { keptScreenFrom, keptScreenStore, type KeptScreen } from './keptScreen';
+import { OpenUiSearch } from './OpenUiSearch';
+import { searchOpenUi, type OpenUiSearchEntry, type OpenUiSearchInput } from './openUiClient';
+import { openUiChipLabel } from './openUiPanel';
 import { panelReferencePayload, type PanelReference, type PanelReferenceSheet } from './panelReference';
 import { errorMessage } from './panelText';
 import {
@@ -33,7 +36,13 @@ import {
   screenRoutePath,
   streamScreen,
 } from './screenClient';
-import { screenNoteOpen } from './screenForm';
+import {
+  SCREEN_OPENUI_TOGGLE,
+  initialScreenForm,
+  screenFormReducer,
+  screenNoteOpen,
+  screenOpenUiPayload,
+} from './screenForm';
 import type { SwipeImpl, SwipeMeta } from './types';
 
 type ScreenPanelProps = {
@@ -49,6 +58,9 @@ type ScreenPanelProps = {
 const DEFAULT_ROUTE = 'new-screen';
 const PANEL = '#111827';
 const ROW_HEIGHT = 44;
+const ICON_SIZE = 20;
+const ACCENT = '#FF5A1F';
+const ICON_IDLE = '#D1D5DB';
 
 type BoundaryProps = { onError: () => void; children: ReactNode };
 type BoundaryState = { failed: boolean };
@@ -79,7 +91,9 @@ export function ScreenPanel({
   pickImage,
 }: ScreenPanelProps) {
   const [route, setRoute] = useState(DEFAULT_ROUTE);
-  const [prompt, setPrompt] = useState('');
+  const [form, dispatchForm] = useReducer(screenFormReducer, initialScreenForm);
+  const { prompt, selection } = form;
+  const [browsingOpenUi, setBrowsingOpenUi] = useState(false);
   const [reference, setReference] = useState<PanelReference | null>(null);
   const [referenceSheet, setReferenceSheet] = useState<PanelReferenceSheet | null>(null);
   const mobbinEnabled = useMobbinEnabled(serverUrl, metroOrigin);
@@ -138,6 +152,7 @@ export function ScreenPanel({
         prompt: description,
         route: slug,
         ...panelReferencePayload(reference),
+        ...screenOpenUiPayload(selection),
       })) {
         if (runIdRef.current !== runId) return;
         if (event.type === 'version') {
@@ -160,7 +175,34 @@ export function ScreenPanel({
       if (runIdRef.current !== runId) return;
       commit({ type: 'streamError', error: errorMessage(error, serverUrl) });
     }
-  }, [canSend, commit, description, metroOrigin, reference, serverUrl, slug]);
+  }, [canSend, commit, description, metroOrigin, reference, selection, serverUrl, slug]);
+
+  const searchOpenUiEntries = useCallback(
+    async (input: OpenUiSearchInput): Promise<OpenUiSearchEntry[]> => {
+      try {
+        const token = await fetchSwipeToken(metroOrigin);
+        return await searchOpenUi(serverUrl, input, fetch, token ?? undefined);
+      } catch (error) {
+        throw new Error(errorMessage(error, serverUrl));
+      }
+    },
+    [metroOrigin, serverUrl],
+  );
+
+  const chooseOpenUiEntry = useCallback((entry: OpenUiSearchEntry) => {
+    dispatchForm({ type: 'chooseOpenUi', entry });
+    setBrowsingOpenUi(false);
+  }, []);
+
+  const toggleOpenUi = useCallback(() => {
+    setBrowsingOpenUi((open) => !open);
+    setReferenceSheet(null);
+  }, []);
+
+  const changeReferenceSheet = useCallback((sheet: PanelReferenceSheet | null) => {
+    setReferenceSheet(sheet);
+    if (sheet) setBrowsingOpenUi(false);
+  }, []);
 
   const move = useCallback((delta: number) => commit({ type: 'move', delta }), [commit]);
 
@@ -332,7 +374,7 @@ export function ScreenPanel({
               testID="screen-prompt"
               style={[styles.input, styles.promptInput]}
               value={prompt}
-              onChangeText={setPrompt}
+              onChangeText={(value) => dispatchForm({ type: 'editPrompt', value })}
               placeholder="Describe the new screen…"
               placeholderTextColor="#9CA3AF"
               multiline
@@ -360,8 +402,37 @@ export function ScreenPanel({
             reference={reference}
             onReferenceChange={setReference}
             sheet={referenceSheet}
-            onSheetChange={setReferenceSheet}
+            onSheetChange={changeReferenceSheet}
           />
+          {selection ? (
+            <View style={styles.chip} testID="screen-selection-chip">
+              <Text style={styles.chipText} numberOfLines={1}>
+                {openUiChipLabel(selection)}
+              </Text>
+              <Pressable
+                testID="screen-selection-remove"
+                accessibilityRole="button"
+                accessibilityLabel="Remove reference"
+                hitSlop={8}
+                onPress={() => dispatchForm({ type: 'clearSelection' })}
+              >
+                <Text style={styles.chipRemove}>×</Text>
+              </Pressable>
+            </View>
+          ) : null}
+          <View style={styles.row}>
+            <Pressable
+              testID={SCREEN_OPENUI_TOGGLE.testID}
+              accessibilityRole="button"
+              accessibilityLabel={SCREEN_OPENUI_TOGGLE.label}
+              accessibilityState={{ expanded: browsingOpenUi }}
+              style={[styles.iconButton, browsingOpenUi && styles.iconButtonActive]}
+              onPress={toggleOpenUi}
+            >
+              <Icon name={SCREEN_OPENUI_TOGGLE.icon} size={ICON_SIZE} color={browsingOpenUi ? '#FFFFFF' : ICON_IDLE} />
+            </Pressable>
+          </View>
+          {browsingOpenUi ? <OpenUiSearch onSearch={searchOpenUiEntries} onChoose={chooseOpenUiEntry} /> : null}
           {noteOpen ? (
             <Text style={styles.note} testID="screen-note" numberOfLines={2}>
               {screenKeepNote(layoutMeta, slug)}
@@ -634,6 +705,40 @@ const styles = StyleSheet.create({
   },
   disabled: {
     opacity: 0.5,
+  },
+  iconButton: {
+    width: ROW_HEIGHT,
+    height: ROW_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+    backgroundColor: '#1F2937',
+  },
+  iconButtonActive: {
+    borderColor: ACCENT,
+    backgroundColor: '#374151',
+  },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: 18,
+    backgroundColor: '#1F2937',
+  },
+  chipText: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  chipRemove: {
+    color: '#D1D5DB',
+    fontSize: 18,
+    fontWeight: '700',
   },
   buttonText: {
     color: '#FFFFFF',
