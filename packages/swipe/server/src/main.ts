@@ -44,6 +44,7 @@ export type StartServerOptions = {
   metroPort?: number;
   deviceLabel?: string;
   mobbin?: boolean;
+  askTimeoutMs?: number;
   metroProbe?: () => Promise<boolean>;
   terminalKeys?: boolean;
   doctorDeps?: DoctorDeps;
@@ -130,7 +131,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
   const pool =
     model === APPLE_MODEL
       ? createAppleModelPool({ log })
-      : createNexusPool({ cwd: root, size: poolSize, model, log });
+      : createNexusPool({ cwd: root, size: poolSize, model, log, timeoutMs: options.askTimeoutMs });
   const server = createSwipeServer({
     root,
     ask: (prompt, direction, image) => pool.ask(prompt, direction, image),

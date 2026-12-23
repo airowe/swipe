@@ -83,6 +83,7 @@ describe('runCli', () => {
         metroPort: 8081,
         deviceLabel: undefined,
         mobbin: false,
+        askTimeoutMs: 90_000,
       },
     ]);
   });

@@ -170,6 +170,7 @@ npx expo-swipe new <dir> [--prompt <text>] [--no-install] [--dry-run] [--force]
   --lan                Listen on all network interfaces for a phone on the same Wi-Fi (env SWIPE_LAN=1)
   --token-file <path>  Where to write the LAN token (default: .swipe-token; env SWIPE_TOKEN_FILE)
   --pool-size <n>      Number of warm Nexus workers (default: 8; env SWIPE_POOL_SIZE)
+  --ask-timeout <s>    Seconds a claude request may take before it is dropped, 10-600 (default: 90; env SWIPE_ASK_TIMEOUT)
   --pr                 Record every Keep as one commit on a session branch and one pull request (env SWIPE_PR=1)
   --remote             Expose the server through a cloudflared tunnel with QR/link pairing (env SWIPE_REMOTE=1)
   --pair-scheme <name> App URL scheme for the pairing link (default: expo.scheme in app.json; env SWIPE_PAIR_SCHEME)

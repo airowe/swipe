@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { describe, expect, it } from 'bun:test';
-import { createNexusPool, nexusStreamArgs } from './nexus';
+import { describe, expect, it, jest } from 'bun:test';
+import { createNexusPool, DEFAULT_ASK_TIMEOUT_MS, nexusStreamArgs } from './nexus';
 
 type FakeChild = EventEmitter & {
   stdin: PassThrough;
@@ -246,6 +246,109 @@ describe('createNexusPool with another model', () => {
     pool.close();
     expect(lines.filter((line) => line.includes('Invalid API key'))).toHaveLength(1);
     expect(delays).toEqual([500, 1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);
+  });
+});
+
+// Slowest glm-5p3-flash reply seen behind Nexus Auto in a 15-job run on 0.9.0.
+const SLOWEST_MEASURED_REPLY_MS = 58_700;
+// Cloudflare closes a proxied request with no answer after 100 s (error 524),
+// which a synchronous ask such as POST /adjust meets in --remote mode.
+const CLOUDFLARE_PROXY_LIMIT_MS = 100_000;
+
+// Warms at once, then answers each ask after replyAfterMs, or never when null.
+function slowClaudeSpawn(replyAfterMs: number | null) {
+  return (() => {
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill: () => {},
+    });
+    let buffer = '';
+    child.stdin.on('data', (chunk) => {
+      buffer += chunk.toString();
+      let index: number;
+      while ((index = buffer.indexOf('\n')) !== -1) {
+        const text = JSON.parse(buffer.slice(0, index)).message.content[0].text as string;
+        buffer = buffer.slice(index + 1);
+        const warmup = text === 'Reply with OK';
+        const reply = () =>
+          child.stdout.write(`${JSON.stringify({ type: 'result', result: warmup ? 'OK' : 'slow reply' })}\n`);
+        if (warmup) reply();
+        else if (replyAfterMs !== null) setTimeout(reply, replyAfterMs);
+      }
+    });
+    return child;
+  }) as unknown as typeof import('node:child_process').spawn;
+}
+
+type Outcome = { reply: string } | { error: string } | null;
+
+async function flushStreams() {
+  for (let i = 0; i < 5; i += 1) await new Promise<void>((resolve) => process.nextTick(resolve));
+}
+
+async function askWithFakeClock(options: { replyAfterMs: number | null; timeoutMs?: number }) {
+  const pool = createNexusPool({
+    cwd: '/project',
+    size: 1,
+    spawnFn: slowClaudeSpawn(options.replyAfterMs),
+    log: () => {},
+    retry: () => {},
+    ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+  });
+  await pool.ready();
+  jest.useFakeTimers();
+  let outcome: Outcome = null;
+  void pool.ask('make it pop').then(
+    (reply) => {
+      outcome = { reply };
+    },
+    (error: Error) => {
+      outcome = { error: error.message };
+    },
+  );
+  await flushStreams();
+  const advance = async (ms: number): Promise<Outcome> => {
+    jest.advanceTimersByTime(ms);
+    await flushStreams();
+    return outcome;
+  };
+  const finish = () => {
+    jest.useRealTimers();
+    pool.close();
+  };
+  return { advance, finish };
+}
+
+describe('createNexusPool ask timeout', () => {
+  it('leaves headroom over the slowest measured reply and stays under the tunnel limit', () => {
+    expect(DEFAULT_ASK_TIMEOUT_MS).toBeGreaterThanOrEqual(SLOWEST_MEASURED_REPLY_MS * 1.5);
+    expect(DEFAULT_ASK_TIMEOUT_MS).toBeLessThan(CLOUDFLARE_PROXY_LIMIT_MS);
+  });
+
+  it('keeps the slowest measured reply by default', async () => {
+    const clock = await askWithFakeClock({ replyAfterMs: SLOWEST_MEASURED_REPLY_MS });
+    try {
+      expect(await clock.advance(SLOWEST_MEASURED_REPLY_MS - 1)).toBeNull();
+      expect(await clock.advance(1)).toEqual({ reply: 'slow reply' });
+    } finally {
+      clock.finish();
+    }
+  });
+
+  it.each([
+    ['the default', undefined, DEFAULT_ASK_TIMEOUT_MS],
+    ['the timeoutMs option', 30_000, 30_000],
+    ['a longer timeoutMs option', 150_000, 150_000],
+  ])('drops an ask that never answers after %s', async (_name, timeoutMs, expectedMs) => {
+    const clock = await askWithFakeClock({ replyAfterMs: null, timeoutMs });
+    try {
+      expect(await clock.advance(expectedMs - 1)).toBeNull();
+      expect(await clock.advance(1)).toEqual({ error: `claude timed out after ${expectedMs}ms` });
+    } finally {
+      clock.finish();
+    }
   });
 });
 

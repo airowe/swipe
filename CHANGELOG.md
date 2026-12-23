@@ -4,6 +4,10 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+### Fixed
+
+- **Slow Nexus routes no longer time out at 60 s.** Nexus Auto sends some asks to `glm-5p3-flash`, which in a 15-job run on 0.9.0 averaged 25.1 s and took up to 58.7 s, right at the old 60 s limit for one model request; a request that timed out was dropped as `ask failed: claude timed out after 60000ms` and not asked again. The limit is now 90 s, and `--ask-timeout <seconds>` (env `SWIPE_ASK_TIMEOUT`, 10–600) changes it (`--model apple` keeps its own 120 s limit). A request that never answers is still dropped at the limit, and the retry of rejected versions is unchanged. With `--remote`, keep the limit under 100 s, since Cloudflare ends a tunnelled request that waits longer and a Keep that needs the model waits for its reply. Covered by tests; not yet measured on a live run.
+
 ## [0.10.0] - 2026-12-23
 
 ### Added
