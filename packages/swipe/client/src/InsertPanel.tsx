@@ -318,7 +318,7 @@ export function InsertPanel({
     : streaming
       ? readyCount > 0
         ? `${readyCount} ready · waiting for more…`
-        : `Asking Nexus for four ${name} components…`
+        : `Asking for four ${name} components…`
       : preview.status === 'ready' && readyCount === 0
         ? 'No usable versions came back. Try again or change the description.'
         : '';
@@ -498,7 +498,7 @@ export function InsertPanel({
               <Text style={styles.arrowText}>‹</Text>
             </Pressable>
             <Text testID="insert-label" style={styles.label} numberOfLines={1}>
-              {readyCount > 0 ? stripLabel(preview) : 'Waiting for Nexus…'}
+              {readyCount > 0 ? stripLabel(preview) : 'Waiting for the first version…'}
             </Text>
             <Pressable
               testID="insert-next"

@@ -5,23 +5,22 @@
 
 Tap any component in your running Expo or React Native app, describe a change in a sentence, and swipe through four live redesigns. Keep the one you like and it lands in your code as a clean diff.
 
-Swipe is a development tool for Expo SDK 58 and bare React Native apps: a Babel plugin that tags your components, a floating pill menu inside your app, and a local server on your Mac that asks Claude Code (routed through Fireworks Nexus) for the redesigns. It is not meant to ship in a release build.
+Swipe is a development tool for Expo SDK 58 and bare React Native apps: a Babel plugin that tags your components, a floating pill menu inside your app, and a local server on your Mac that asks a model for the redesigns: Claude Code with your own login or API key, Fireworks Nexus, a local model, or Apple's on-device model. It is not meant to ship in a release build.
 
 - Full guide: [Using Swipe in your own Expo or React Native app](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md)
 - Hand-off guide: [Handing a build to a designer with Swipe](https://github.com/airowe/swipe/blob/main/docs/HANDOFF.md)
 - Releases: [CHANGELOG.md](https://github.com/airowe/swipe/blob/main/CHANGELOG.md) and [GitHub releases](https://github.com/airowe/swipe/releases)
 
-**Releases:** 0.7.0 adds the prototype loop — `expo-swipe new` (a new Expo Router app with Swipe wired and its first screens generated from a prompt), **Add component** (from a description or an Open UI, React Native Reusables or Luce reference), **New screen** (generates a route, links it from the home screen on Keep and offers an Open button), and Mobbin inspiration with `--mobbin` — and fixes design tokens for default-export theme modules, the scaffold's web peer pins, generated-app headers and safe areas, and multi-file reply parsing. 0.6.2 fixes a failed-login lockout bypass in `--lan` and `--remote`, makes `doctor` checks stricter (Babel preset resolution, config parsing, installed version, Metro on the port), and tightens the export contract, symlink writes, `init` refusal message and pack/release checks. 0.6.1 makes kept versions keep the file's module contract and writes kept files atomically. 0.6.0 adds the `init` and `doctor` setup commands. One-link remote hand-off, Metro through the tunnel, persistent pairing and multiple devices ship from 0.5.0; 0.5.1 adds two remote-mode security fixes, so use it for `--remote`.
+**Releases:** 0.8.0 makes Fireworks Nexus optional: Swipe works with a plain Claude Code login or your own API key, `--model` picks the model, and `--model apple` tries Apple's on-device model (experimental). A rejected key or login is now reported at once. 0.7.0 adds the prototype loop — `expo-swipe new` (a new Expo Router app with Swipe wired and its first screens generated from a prompt), **Add component** (from a description or an Open UI, React Native Reusables or Luce reference), **New screen** (generates a route, links it from the home screen on Keep and offers an Open button), and Mobbin inspiration with `--mobbin` — and fixes design tokens for default-export theme modules, the scaffold's web peer pins, generated-app headers and safe areas, and multi-file reply parsing. 0.6.2 fixes a failed-login lockout bypass in `--lan` and `--remote`, makes `doctor` checks stricter (Babel preset resolution, config parsing, installed version, Metro on the port), and tightens the export contract, symlink writes, `init` refusal message and pack/release checks. 0.6.1 makes kept versions keep the file's module contract and writes kept files atomically. 0.6.0 adds the `init` and `doctor` setup commands. One-link remote hand-off, Metro through the tunnel, persistent pairing and multiple devices ship from 0.5.0; 0.5.1 adds two remote-mode security fixes, so use it for `--remote`.
 
 ## Requirements
 
 Required:
 
 - macOS with Xcode and an iOS simulator, with an Expo SDK 58 app running in Expo Go or a development build on the simulator, or a bare React Native app built with Xcode
-- Node.js 22 or newer (the Nexus CLI needs it) and npm
+- Node.js 22 or newer and npm
 - git, with your app in a git repository, so every kept change is a reviewable diff (`init --write` also checks the git status of the files it edits)
-- [Claude Code](https://code.claude.com/docs/en/setup) CLI (`claude` on your `PATH`): install with `curl -fsSL https://claude.ai/install.sh | bash` (see https://code.claude.com/docs/en/setup)
-- Nexus CLI (`nexus` on your `PATH`), signed in to Fireworks Nexus: install with `curl -fsSL https://nexus.fireworks.ai/install.sh | bash` (see https://docs.fireworks.ai/nexus/quickstart; needs Node.js 22 or later), then run `nexus login` and `nexus claude on`. `nexus claude status` should report `Connection: on`, `Provider: Fireworks` and `Model: auto`
+- [Claude Code](https://code.claude.com/docs/en/setup) CLI (`claude` on your `PATH`): install with `curl -fsSL https://claude.ai/install.sh | bash` (see https://code.claude.com/docs/en/setup), then run `claude` once to sign in. An API key or a local model works too: see [Choose a model](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md#choose-a-model)
 
 Needed only for the features that use them:
 

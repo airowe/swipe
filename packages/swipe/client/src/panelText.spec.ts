@@ -73,7 +73,7 @@ describe('firstReadyText', () => {
 
 describe('warmingText', () => {
   it('tells the user how many workers are warm', () => {
-    expect(warmingText(2, 8)).toBe('Warming up Nexus… 2 of 8 workers ready');
+    expect(warmingText(2, 8)).toBe('Warming up the model… 2 of 8 workers ready');
   });
 });
 

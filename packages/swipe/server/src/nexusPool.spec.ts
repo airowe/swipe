@@ -202,3 +202,89 @@ describe('createNexusPool', () => {
     pool.close();
   });
 });
+
+describe('createNexusPool with another model', () => {
+  it('starts workers on the chosen model', async () => {
+    const seen: string[][] = [];
+    const fake = fakeClaudeSpawn();
+    const spawnFn = ((command: string, args: string[], options: object) => {
+      seen.push(args);
+      return (fake.spawnFn as unknown as (c: string, a: string[], o: object) => unknown)(command, args, options);
+    }) as unknown as typeof import('node:child_process').spawn;
+    const pool = createNexusPool({ cwd: '/project', size: 1, spawnFn, model: 'haiku', log: () => {} });
+    await pool.ready();
+    expect(seen[0]).toEqual(nexusStreamArgs('haiku'));
+    pool.close();
+  });
+
+  it('logs a repeated warm-up failure once and waits longer between tries', async () => {
+    const lines: string[] = [];
+    const delays: number[] = [];
+    const spawnFn = (() => {
+      const child = Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        kill: () => {},
+      });
+      queueMicrotask(() =>
+        child.stdout.write(`${JSON.stringify({ type: 'result', is_error: true, result: 'Invalid API key' })}\n`),
+      );
+      return child;
+    }) as unknown as typeof import('node:child_process').spawn;
+    const pool = createNexusPool({
+      cwd: '/project',
+      size: 1,
+      spawnFn,
+      log: (line) => lines.push(line),
+      retry: (fn, ms) => {
+        delays.push(ms);
+        if (delays.length < 9) setTimeout(fn, 0);
+      },
+    });
+    await Bun.sleep(50);
+    pool.close();
+    expect(lines.filter((line) => line.includes('Invalid API key'))).toHaveLength(1);
+    expect(delays).toEqual([500, 1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);
+  });
+});
+
+describe('createNexusPool when the API refuses', () => {
+  function poolReporting(event: object, lines: string[]) {
+    const spawnFn = (() => {
+      const child = Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        kill: () => {},
+      });
+      queueMicrotask(() => child.stdout.write(`${JSON.stringify(event)}\n`));
+      return child;
+    }) as unknown as typeof import('node:child_process').spawn;
+    return createNexusPool({ cwd: '/project', size: 2, spawnFn, log: (line) => lines.push(line), retry: () => {} });
+  }
+
+  it.each([401, 403])('reports a rejected key at once instead of waiting for claude to give up (%d)', async (status) => {
+    const lines: string[] = [];
+    const pool = poolReporting(
+      { type: 'system', subtype: 'api_retry', attempt: 1, error_status: status, error: 'authentication_failed' },
+      lines,
+    );
+    await Bun.sleep(5);
+    pool.close();
+    expect(lines).toEqual([
+      `[swipe] a model worker could not start, retrying: the API rejected your key or login (${status} authentication_failed)`,
+    ]);
+  });
+
+  it('lets claude retry a temporary error', async () => {
+    const lines: string[] = [];
+    const pool = poolReporting(
+      { type: 'system', subtype: 'api_retry', attempt: 1, error_status: 529, error: 'overloaded' },
+      lines,
+    );
+    await Bun.sleep(5);
+    pool.close();
+    expect(lines).toEqual([]);
+  });
+});

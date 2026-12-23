@@ -58,7 +58,7 @@ const GENERATED_COMMIT_MESSAGE = 'feat: generate initial app';
 // One call writes several files, so it gets longer than an in-app redesign.
 const NEW_APP_ASK_TIMEOUT_MS = 300_000;
 const ASK_MISSING_ERROR =
-  'Generating an app from --prompt needs Nexus. Run it from the command line: npx expo-swipe new <dir> --prompt <text>.';
+  'Generating an app from --prompt needs a model. Run it from the command line: npx expo-swipe new <dir> --prompt <text>.';
 
 export function shellQuote(value: string): string {
   return SAFE_SHELL_WORD.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
@@ -177,7 +177,7 @@ function plannedCommands(options: {
     ...(options.prompt === undefined
       ? []
       : [
-          `ask Nexus to generate the app from: ${JSON.stringify(options.prompt)}`,
+          `ask the model to generate the app from: ${JSON.stringify(options.prompt)}`,
           generatedAdd,
           formatCommand('git', gitPlan(GENERATED_COMMIT_MESSAGE, null).commitArgs),
         ]),
@@ -256,7 +256,7 @@ export async function createNewApp(options: CreateNewAppOptions): Promise<Create
 
   let generated: string[] = [];
   if (prompt !== undefined && ask !== undefined) {
-    deps.log?.('Generating the app with Nexus (this can take a few minutes)...');
+    deps.log?.('Generating the app (this can take a few minutes)...');
     const generation = await generateNewApp({ dir, name, prompt, deps, ask });
     if (!generation.ok) {
       return {
@@ -284,9 +284,9 @@ export async function createNewApp(options: CreateNewAppOptions): Promise<Create
   };
 }
 
-export function createNewAppAsk(dir: string, spawnFn?: typeof spawn): AskFn {
+export function createNewAppAsk(dir: string, model: string, spawnFn?: typeof spawn): AskFn {
   return (prompt) =>
-    askNexus(prompt, { cwd: dir, timeoutMs: NEW_APP_ASK_TIMEOUT_MS, ...(spawnFn ? { spawnFn } : {}) });
+    askNexus(prompt, { cwd: dir, model, timeoutMs: NEW_APP_ASK_TIMEOUT_MS, ...(spawnFn ? { spawnFn } : {}) });
 }
 
 function isDirectory(path: string): boolean {

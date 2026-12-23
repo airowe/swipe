@@ -3,6 +3,7 @@ import { lookup } from 'node:dns/promises';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { startGuardedProxy, type Dial, type GuardedProxy, type TargetDecision } from './linkProxy';
 
 export type LinkScreenshotResult = {
   url: string;
@@ -39,6 +40,7 @@ export type ScreenshotInput = {
   timeoutMs?: number;
   run?: CommandRunner;
   resolve?: (hostname: string) => Promise<string[]>;
+  dial?: Dial;
   now?: () => number;
   log?: (line: string) => void;
 };
@@ -106,6 +108,28 @@ function isIpLiteral(host: string): boolean {
   return ipv4Octets(host) !== null || host.includes(':');
 }
 
+function isLocalHostname(host: string): boolean {
+  return host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local');
+}
+
+export async function checkLinkHost(
+  rawHost: string,
+  resolve: (hostname: string) => Promise<string[]>,
+): Promise<TargetDecision> {
+  const host = rawHost.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (isLocalHostname(host)) return { kind: 'block' };
+  if (isIpLiteral(host)) return isPrivateAddress(host) ? { kind: 'block' } : { kind: 'allow', address: host };
+  let addresses: string[];
+  try {
+    addresses = await resolve(host);
+  } catch (error) {
+    return { kind: 'fail', message: `Could not resolve ${host}: ${(error as Error).message}` };
+  }
+  if (addresses.length === 0) return { kind: 'fail', message: `Could not resolve ${host}.` };
+  if (addresses.some((address) => isPrivateAddress(address))) return { kind: 'block' };
+  return { kind: 'allow', address: addresses[0] };
+}
+
 export function validateLinkUrl(raw: string): URL | string {
   const trimmed = raw.trim();
   if (!/^https?:\/\//i.test(trimmed)) {
@@ -123,7 +147,7 @@ export function validateLinkUrl(raw: string): URL | string {
   const host = url.hostname.toLowerCase().replace(/\.$/, '');
   if (!host) return 'Enter a valid URL starting with http:// or https://';
   const bare = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
-  if (bare === 'localhost' || bare.endsWith('.localhost') || bare.endsWith('.local')) {
+  if (isLocalHostname(bare)) {
     return 'Local and private addresses are not allowed.';
   }
   if (isIpLiteral(bare) && isPrivateAddress(bare)) {
@@ -183,26 +207,14 @@ export async function screenshotUrl(input: ScreenshotInput): Promise<LinkScreens
   const url = validated;
   const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
 
-  if (!isIpLiteral(host)) {
-    const resolve = input.resolve ?? defaultResolve;
-    let addresses: string[];
-    try {
-      addresses = await resolve(host);
-    } catch (error) {
-      throw new LinkScreenshotError(
-        'failed',
-        `Could not resolve ${host}: ${(error as Error).message}`,
-      );
-    }
-    if (addresses.length === 0) {
-      throw new LinkScreenshotError('failed', `Could not resolve ${host}.`);
-    }
-    if (addresses.some((address) => isPrivateAddress(address))) {
-      throw new LinkScreenshotError(
-        'blocked-address',
-        'That link resolves to a private or local address, which is not allowed.',
-      );
-    }
+  const resolve = input.resolve ?? defaultResolve;
+  const decision = await checkLinkHost(host, resolve);
+  if (decision.kind === 'fail') throw new LinkScreenshotError('failed', decision.message);
+  if (decision.kind === 'block') {
+    throw new LinkScreenshotError(
+      'blocked-address',
+      'That link resolves to a private or local address, which is not allowed.',
+    );
   }
 
   const chrome = input.chromePath ?? process.env.SWIPE_CHROME_PATH ?? DEFAULT_CHROME_PATH;
@@ -212,7 +224,12 @@ export async function screenshotUrl(input: ScreenshotInput): Promise<LinkScreens
   const dir = await mkdtemp(join(tmpdir(), 'swipe-link-'));
   const shotPath = join(dir, 'page.png');
   const started = now();
+  let proxy: GuardedProxy | undefined;
   try {
+    proxy = await startGuardedProxy({
+      resolveTarget: (target) => checkLinkHost(target, resolve),
+      ...(input.dial ? { dial: input.dial } : {}),
+    });
     try {
       await run({
         cmd: chrome,
@@ -223,6 +240,10 @@ export async function screenshotUrl(input: ScreenshotInput): Promise<LinkScreens
           '--no-first-run',
           '--no-default-browser-check',
           '--disable-extensions',
+          '--disable-background-networking',
+          `--proxy-server=http://127.0.0.1:${proxy.port}`,
+          '--proxy-bypass-list=<-loopback>',
+          '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
           `--user-data-dir=${join(dir, 'profile')}`,
           `--window-size=${WINDOW_SIZE}`,
           '--virtual-time-budget=3000',
@@ -246,6 +267,14 @@ export async function screenshotUrl(input: ScreenshotInput): Promise<LinkScreens
         );
       }
       throw new LinkScreenshotError('failed', `Chrome failed: ${tail(caught.message)}`);
+    }
+    const blocked = proxy.blocked();
+    if (blocked.length > 0) {
+      input.log?.(`[swipe] screenshot: url=${host} blocked=${[...new Set(blocked)].join(',')}`);
+      throw new LinkScreenshotError(
+        'blocked-address',
+        'That page tried to load a private or local address (for example through a redirect), which is not allowed.',
+      );
     }
     let png: Buffer;
     try {
@@ -271,6 +300,7 @@ export async function screenshotUrl(input: ScreenshotInput): Promise<LinkScreens
       durationMs,
     };
   } finally {
+    await proxy?.close();
     await rm(dir, { recursive: true, force: true });
   }
 }

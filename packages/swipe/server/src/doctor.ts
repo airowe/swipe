@@ -2,6 +2,7 @@ import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync 
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { findOnPath } from './cliArgs';
+import { APPLE_MODEL, DEFAULT_CLAUDE_MODEL, NEXUS_MODEL, nexusConnection } from './model';
 import { analyzeBabelConfig, checkBabelModules } from './babelConfig';
 import { satisfiesVersion } from './versionRange';
 import { analyzeMetroConfig } from './metroConfig';
@@ -32,6 +33,7 @@ export type DoctorOptions = {
   remote: boolean;
   pr: boolean;
   mobbin: boolean;
+  model?: string;
   metroPort?: number;
 };
 
@@ -162,7 +164,7 @@ function makeCheck(
   id: string,
   title: string,
   modes: DoctorMode[],
-  result: { status: 'pass' | 'fail' | 'unknown'; detail: string; fix?: string },
+  result: { status: CheckStatus; detail: string; fix?: string },
 ): CheckResult {
   return { id, title, modes, ...result };
 }
@@ -384,18 +386,50 @@ async function checkGit(ctx: CheckContext): Promise<CheckResult> {
 }
 
 function checkClaude(ctx: CheckContext): CheckResult {
+  if (ctx.options.model === APPLE_MODEL) {
+    return makeCheck('claude', 'claude on PATH', [], { status: 'skip', detail: 'not needed with --model apple' });
+  }
   const found = findOnPath('claude', ctx.deps.env.PATH, ctx.deps.isExecutable);
   if (!found) {
     return makeCheck('claude', 'claude on PATH', [], {
       status: 'fail',
       detail: "'claude' was not found on PATH",
-      fix: "Install Claude Code with 'curl -fsSL https://claude.ai/install.sh | bash' (see https://code.claude.com/docs/en/setup), then run 'nexus login' and 'nexus claude on'.",
+      fix: "Install Claude Code with 'curl -fsSL https://claude.ai/install.sh | bash' (see https://code.claude.com/docs/en/setup), then run 'claude' once to sign in, or connect Fireworks Nexus with 'nexus login' and 'nexus claude on'.",
     });
   }
   return makeCheck('claude', 'claude on PATH', [], { status: 'pass', detail: found });
 }
 
+function checkAppleModel(ctx: CheckContext): CheckResult {
+  const title = "tools for Apple's on-device model";
+  if (ctx.options.model !== APPLE_MODEL) {
+    return makeCheck('apple-model', title, [], { status: 'skip', detail: 'not applicable (requires --model apple)' });
+  }
+  const found = findOnPath('xcrun', ctx.deps.env.PATH, ctx.deps.isExecutable);
+  if (!found) {
+    return makeCheck('apple-model', title, [], {
+      status: 'fail',
+      detail: "'xcrun' was not found on PATH",
+      fix: 'Install Xcode 26 or later on a Mac with Apple Intelligence turned on.',
+    });
+  }
+  return makeCheck('apple-model', title, [], { status: 'pass', detail: found });
+}
+
 async function checkNexus(ctx: CheckContext): Promise<CheckResult> {
+  const { model } = ctx.options;
+  if (model !== undefined && model !== NEXUS_MODEL) {
+    return makeCheck('nexus', 'Nexus connection', [], { status: 'skip', detail: `not needed with --model ${model}` });
+  }
+  const check = await checkNexusConnection(ctx);
+  if (model === NEXUS_MODEL || check.status !== 'fail') return check;
+  return makeCheck('nexus', 'Nexus connection', [], {
+    status: 'pass',
+    detail: `not connected (optional); Swipe will use Claude Code with ${DEFAULT_CLAUDE_MODEL}`,
+  });
+}
+
+async function checkNexusConnection(ctx: CheckContext): Promise<CheckResult> {
   const nexus = findOnPath('nexus', ctx.deps.env.PATH, ctx.deps.isExecutable);
   if (!nexus) {
     return makeCheck('nexus', 'Nexus connection', [], {
@@ -421,7 +455,7 @@ async function checkNexus(ctx: CheckContext): Promise<CheckResult> {
     });
   }
   const output = result.stdout;
-  const connection = /^Connection:\s*(\S+)/m.exec(output)?.[1];
+  const connection = nexusConnection(output);
   const provider = /^Provider:\s*(.+)$/m.exec(output)?.[1]?.trim();
   const model = /^Model:\s*(\S+)/m.exec(output)?.[1];
   if (!connection) {
@@ -742,6 +776,7 @@ export async function runDoctor(
     await checkGit(ctx),
     checkClaude(ctx),
     await checkNexus(ctx),
+    checkAppleModel(ctx),
     checkMetroToken(ctx),
     checkTokenGitignore(ctx),
     checkScheme(ctx),

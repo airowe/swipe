@@ -8,6 +8,23 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 - **Reference images in Add component and New screen.** Both panels gain the Ask composer's reference inputs under the description: **Photo** (the photo library, shown when the app passes `pickImage`), **Link** (a Chrome screenshot of a URL, or a Figma frame, through `POST /screenshot`) and **Inspiration** (Mobbin search, shown only when the server runs with `--mobbin`). A chip with a thumbnail shows the attached image (`Photo · <w>×<h>`, `Screenshot of <host>` or `Inspiration: <App> (Mobbin)`) and **×** removes it. The image goes with `POST /insert` or `POST /generate/screen` as `image`, with `referenceNotes` and `inspiration` when the source sends them; both routes already accepted these fields, and the New screen client now sends them. In Add component an image combines with an Open UI, Reusables or Luce pick, and replaces the Open UI snippet's own image. New test IDs: `insert-image`, `insert-url`, `insert-inspiration`, `insert-url-input`, `insert-url-send`, `insert-image-chip`, `insert-image-remove`, `insert-image-error`, and the same with `screen-`.
 
+## [0.8.0] - 2026-12-23
+
+### Added
+
+- `--model <name>` (or `SWIPE_MODEL`) picks the model that writes the versions, for the server, `doctor` and `new --prompt`. Any Claude Code model name works, including names from another provider or a local model set up through Claude Code's environment variables. Your own API key works the same way, and Swipe never reads or logs it.
+- `--model apple` writes versions on the Mac with Apple's on-device model: free, private and without `claude`. It is experimental, slower, and only fits small components.
+
+### Changed
+
+- Fireworks Nexus is optional. With no `--model`, Swipe uses Nexus when it is connected and otherwise Haiku through your Claude Code login or API key. `doctor` no longer fails when Nexus is missing.
+- The server prints the model it uses at startup, and the app's messages no longer name Nexus.
+
+### Fixed
+
+- A model worker that cannot start prints the reason once, such as a rejected key, and waits longer between tries instead of retrying silently every half second.
+- `new --prompt` reports the reason a `claude` call failed instead of unrelated plugin warnings.
+
 ## [0.7.0] - 2026-12-22
 
 ### Added

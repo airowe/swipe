@@ -1960,7 +1960,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       try {
         reply = await ask(prompt, 'adjust');
       } catch (error) {
-        sendJson(res, 502, { error: `Nexus request failed: ${(error as Error).message}` });
+        sendJson(res, 502, { error: `The model request failed: ${(error as Error).message}` });
         return;
       }
       const code = extractCode(reply);
@@ -1974,7 +1974,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         ...(keepTokens ? { tokenContext: keepTokens } : {}),
       });
       if (!check.ok) {
-        sendJson(res, 422, { error: `Nexus edit failed checks: ${check.reason}` });
+        sendJson(res, 422, { error: `The model's edit failed checks: ${check.reason}` });
         return;
       }
       finalSource = check.source;

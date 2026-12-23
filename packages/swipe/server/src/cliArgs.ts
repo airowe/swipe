@@ -1,4 +1,5 @@
 import { join, resolve } from 'node:path';
+import { isModelName } from './model';
 
 export const DEFAULT_PORT = 4318;
 export const DEFAULT_POOL_SIZE = 8;
@@ -9,6 +10,7 @@ export type CliOptions = {
   root: string;
   port: number;
   poolSize: number;
+  model: string | undefined;
   lan: boolean;
   tokenFile: string;
   figmaTokenFile: string | undefined;
@@ -30,10 +32,10 @@ export type CliParseResult =
 type Env = Record<string, string | undefined>;
 
 export const HELP_TEXT = `Usage: expo-swipe [options]
-       expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--mobbin] [--json]
+       expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--mobbin] [--model <name>] [--json]
        expo-swipe init [--root <dir>] [--lan] [--remote] [--pr] [--write] [--force]
        expo-swipe mobbin login|status|logout [--json]
-       expo-swipe new <dir> [--prompt <text>] [--no-install] [--dry-run] [--force]
+       expo-swipe new <dir> [--prompt <text>] [--model <name>] [--no-install] [--dry-run] [--force]
 
 Starts the Swipe server for the Expo app in the current directory.
 
@@ -44,14 +46,17 @@ Subcommands (only recognised as the first argument):
   new <dir>            Create an Expo Router app in <dir> with Swipe set up, run npm install
                        (skip with --no-install) and commit it with git (--dry-run shows the
                        plan; --force writes into a non-empty folder, keeping other files).
-                       --prompt <text> then asks Nexus for the first screens and commits them
+                       --prompt <text> then asks the model for the first screens and commits them
 
 Options:
   --root <dir>         App folder to edit (default: current directory; env SWIPE_ROOT)
   --port <n>           Port to listen on (default: ${DEFAULT_PORT}; env SWIPE_PORT)
   --lan                Listen on all network interfaces for a phone on the same Wi-Fi (env SWIPE_LAN=1)
   --token-file <path>  Where to write the LAN token (default: ${DEFAULT_TOKEN_FILE}; env SWIPE_TOKEN_FILE)
-  --pool-size <n>      Number of warm Nexus workers (default: ${DEFAULT_POOL_SIZE}; env SWIPE_POOL_SIZE)
+  --pool-size <n>      Number of warm model workers (default: ${DEFAULT_POOL_SIZE}; env SWIPE_POOL_SIZE)
+  --model <name>       Model that writes the versions (env SWIPE_MODEL). Default: auto when Fireworks
+                       Nexus is connected, otherwise haiku through your Claude Code login or API key.
+                       Any Claude Code model name works; apple runs on this Mac (free, experimental)
   --figma-token-file <path>  Read the Figma access token from a file (default: FIGMA_TOKEN env)
   --tokens <path>      Design tokens file to use (default: auto-discover; env SWIPE_TOKENS)
   --pr                 Record every Keep as a commit on a session branch and one pull request (env SWIPE_PR=1)
@@ -91,6 +96,7 @@ export function parseCliArgs(
   let root = envValue(env, 'SWIPE_ROOT') ?? cwd;
   let portText = envValue(env, 'SWIPE_PORT') ?? String(DEFAULT_PORT);
   let poolText = envValue(env, 'SWIPE_POOL_SIZE') ?? String(DEFAULT_POOL_SIZE);
+  let model = envValue(env, 'SWIPE_MODEL');
   let tokenFile = envValue(env, 'SWIPE_TOKEN_FILE') ?? DEFAULT_TOKEN_FILE;
   let figmaTokenFile: string | undefined;
   let tokens = envValue(env, 'SWIPE_TOKENS');
@@ -152,6 +158,7 @@ export function parseCliArgs(
       name === '--port' ||
       name === '--token-file' ||
       name === '--pool-size' ||
+      name === '--model' ||
       name === '--figma-token-file' ||
       name === '--tokens' ||
       name === '--pair-scheme' ||
@@ -163,6 +170,7 @@ export function parseCliArgs(
       i = taken.next;
       if (name === '--root') root = taken.value;
       else if (name === '--port') portText = taken.value;
+      else if (name === '--model') model = taken.value;
       else if (name === '--token-file') tokenFile = taken.value;
       else if (name === '--figma-token-file') figmaTokenFile = taken.value;
       else if (name === '--tokens') tokens = taken.value;
@@ -192,12 +200,16 @@ export function parseCliArgs(
     return { ok: false, error: `Invalid ${source}: ${metroPortText}` };
   }
 
+  const modelError = invalidModel(model, argv);
+  if (modelError) return { ok: false, error: modelError };
+
   return {
     ok: true,
     options: {
       root: resolve(cwd, root),
       port,
       poolSize,
+      model,
       lan,
       tokenFile: resolve(cwd, tokenFile),
       figmaTokenFile: figmaTokenFile === undefined ? undefined : resolve(cwd, figmaTokenFile),
@@ -214,6 +226,11 @@ export function parseCliArgs(
   };
 }
 
+function invalidModel(model: string | undefined, argv: readonly string[]): string | null {
+  if (model === undefined || isModelName(model)) return null;
+  return `Invalid ${flagValueFrom(argv, '--model') ? '--model' : 'SWIPE_MODEL'}: ${model}`;
+}
+
 function flagValueFrom(argv: readonly string[], name: string): boolean {
   return argv.some((arg) => arg === name || arg.startsWith(`${name}=`));
 }
@@ -227,6 +244,7 @@ export type DoctorSubcommandOptions = {
   pr: boolean;
   metroPort: number;
   mobbin: boolean;
+  model: string | undefined;
   json: boolean;
   help: boolean;
 };
@@ -256,6 +274,7 @@ export type NewSubcommandOptions = {
   command: 'new';
   dir: string;
   prompt: string | undefined;
+  model: string | undefined;
   install: boolean;
   dryRun: boolean;
   force: boolean;
@@ -308,9 +327,10 @@ function parseMobbinArgs(argv: readonly string[]): SubcommandParseResult {
   return { ok: true, options: { command: 'mobbin', action, json, help } };
 }
 
-function parseNewArgs(argv: readonly string[], cwd: string): SubcommandParseResult {
+function parseNewArgs(argv: readonly string[], env: Env, cwd: string): SubcommandParseResult {
   let dir: string | undefined;
   let prompt: string | undefined;
+  let model = envValue(env, 'SWIPE_MODEL');
   let install = true;
   let dryRun = false;
   let force = false;
@@ -330,11 +350,21 @@ function parseNewArgs(argv: readonly string[], cwd: string): SubcommandParseResu
       }
       if (inline === undefined) i += 1;
       prompt = value;
+    } else if (arg === '--model' || arg.startsWith('--model=')) {
+      const inline = flagValue(argv, i).inline;
+      const value = inline ?? argv[i + 1];
+      if (value === undefined || value === '' || (inline === undefined && value.startsWith('--'))) {
+        return { ok: false, error: '--model needs a value' };
+      }
+      if (inline === undefined) i += 1;
+      model = value;
     } else if (arg.startsWith('-')) return { ok: false, error: `Unknown option: ${arg}` };
     else if (dir !== undefined) return { ok: false, error: `Unexpected argument: ${arg}` };
     else dir = arg;
   }
 
+  const modelError = invalidModel(model, argv);
+  if (modelError) return { ok: false, error: modelError };
   if (dir === undefined && !help) {
     return { ok: false, error: 'new needs a target directory: expo-swipe new <dir>' };
   }
@@ -344,6 +374,7 @@ function parseNewArgs(argv: readonly string[], cwd: string): SubcommandParseResu
       command: 'new',
       dir: resolve(cwd, dir ?? '.'),
       prompt,
+      model,
       install,
       dryRun,
       force,
@@ -359,7 +390,7 @@ export function parseSubcommandArgs(
 ): SubcommandParseResult {
   const first = argv[0];
   if (first === 'mobbin') return parseMobbinArgs(argv);
-  if (first === 'new') return parseNewArgs(argv, cwd);
+  if (first === 'new') return parseNewArgs(argv, env, cwd);
   if (first !== 'doctor' && first !== 'init') {
     return { ok: false, error: `Unknown command: ${first ?? ''}` };
   }
@@ -370,6 +401,7 @@ export function parseSubcommandArgs(
   let pr = env.SWIPE_PR === '1';
   let metroPortText = envValue(env, 'SWIPE_METRO_PORT') ?? String(DEFAULT_METRO_PORT);
   let mobbin = env.SWIPE_MOBBIN === '1';
+  let model = envValue(env, 'SWIPE_MODEL');
   let json = false;
   let write = false;
   let force = false;
@@ -414,7 +446,7 @@ export function parseSubcommandArgs(
       continue;
     }
     const name = arg.includes('=') ? arg.slice(0, arg.indexOf('=')) : arg;
-    if (name === '--root' || name === '--metro-port') {
+    if (name === '--root' || name === '--metro-port' || (name === '--model' && command === 'doctor')) {
       const equals = arg.indexOf('=');
       const inline = equals === -1 ? undefined : arg.slice(equals + 1);
       let value: string;
@@ -430,6 +462,7 @@ export function parseSubcommandArgs(
         i += 1;
       }
       if (name === '--root') root = value;
+      else if (name === '--model') model = value;
       else metroPortText = value;
       continue;
     }
@@ -442,6 +475,8 @@ export function parseSubcommandArgs(
     return { ok: false, error: `Invalid --metro-port: ${metroPortText}` };
   }
   if (command === 'doctor') {
+    const modelError = invalidModel(model, argv);
+    if (modelError) return { ok: false, error: modelError };
     return {
       ok: true,
       options: {
@@ -452,6 +487,7 @@ export function parseSubcommandArgs(
         pr,
         metroPort,
         mobbin,
+        model,
         json,
         help,
       },
