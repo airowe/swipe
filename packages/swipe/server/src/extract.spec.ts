@@ -54,6 +54,39 @@ describe('extractCode', () => {
       "import { View } from 'react-native';\nexport function Card() { return <View />; }",
     );
   });
+
+  const CARD_SOURCE = "import { View } from 'react-native';\nexport function Card() { return <View />; }";
+
+  it.each([
+    ['a title attribute', '```tsx title="Card.tsx"'],
+    ['a colon path', '```tsx:Card.tsx'],
+    ['a language only', '```tsx'],
+    ['no info string', '```'],
+  ])('reads a fence opened with %s', (_label, opening) => {
+    const reply = `${opening}\n${CARD_SOURCE}\n\`\`\`\n`;
+    expect(extractCode(reply)).toBe(CARD_SOURCE);
+  });
+
+  it.each([
+    ['a title attribute', '```tsx title="Card.tsx"'],
+    ['a colon path', '```tsx:Card.tsx'],
+  ])('keeps prose out of the code when the fence has %s', (_label, opening) => {
+    const reply = `Here is the redesign:\n\n${opening}\n${CARD_SOURCE}\n\`\`\`\n\nThe card now uses a View.`;
+    expect(extractCode(reply)).toBe(CARD_SOURCE);
+  });
+
+  it('pairs fences correctly when an earlier block has an info string', () => {
+    const reply = [
+      '```ts title="notes.ts"',
+      'const note = "old";',
+      '```',
+      'Then:',
+      '```tsx:Card.tsx',
+      CARD_SOURCE,
+      '```',
+    ].join('\n');
+    expect(extractCode(reply)).toBe(CARD_SOURCE);
+  });
 });
 
 describe('validateVersion', () => {
