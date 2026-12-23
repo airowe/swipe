@@ -501,7 +501,7 @@ describe('insertFormReducer', () => {
   });
 
   it('fills an untouched form from the entry', () => {
-    expect(apply(initialInsertForm, { type: 'chooseOpenUi', entry: ENTRY })).toEqual({
+    expect(apply(initialInsertForm, { type: 'chooseOpenUi', entry: ENTRY, takenNames: [] })).toEqual({
       componentName: ENTRY_NAME,
       description: ENTRY_DESCRIPTION,
       autoName: ENTRY_NAME,
@@ -516,7 +516,7 @@ describe('insertFormReducer', () => {
       { type: 'editName', value: TYPED_NAME },
       { type: 'editDescription', value: TYPED_DESCRIPTION },
     );
-    expect(apply(typed, { type: 'chooseOpenUi', entry: ENTRY })).toEqual({
+    expect(apply(typed, { type: 'chooseOpenUi', entry: ENTRY, takenNames: [] })).toEqual({
       componentName: TYPED_NAME,
       description: TYPED_DESCRIPTION,
       autoName: null,
@@ -526,7 +526,7 @@ describe('insertFormReducer', () => {
   });
 
   it('fills only the untouched description when the name was typed', () => {
-    const state = apply(initialInsertForm, { type: 'editName', value: TYPED_NAME }, { type: 'chooseOpenUi', entry: ENTRY });
+    const state = apply(initialInsertForm, { type: 'editName', value: TYPED_NAME }, { type: 'chooseOpenUi', entry: ENTRY, takenNames: [] });
     expect(state.componentName).toBe(TYPED_NAME);
     expect(state.autoName).toBeNull();
     expect(state.description).toBe(ENTRY_DESCRIPTION);
@@ -537,7 +537,7 @@ describe('insertFormReducer', () => {
     const state = apply(
       initialInsertForm,
       { type: 'editDescription', value: TYPED_DESCRIPTION },
-      { type: 'chooseOpenUi', entry: ENTRY },
+      { type: 'chooseOpenUi', entry: ENTRY, takenNames: [] },
     );
     expect(state.componentName).toBe(ENTRY_NAME);
     expect(state.autoName).toBe(ENTRY_NAME);
@@ -546,12 +546,12 @@ describe('insertFormReducer', () => {
   });
 
   it('treats a blank typed description as untouched', () => {
-    const state = apply(initialInsertForm, { type: 'editDescription', value: '   ' }, { type: 'chooseOpenUi', entry: ENTRY });
+    const state = apply(initialInsertForm, { type: 'editDescription', value: '   ' }, { type: 'chooseOpenUi', entry: ENTRY, takenNames: [] });
     expect(state.description).toBe(ENTRY_DESCRIPTION);
   });
 
   it('replaces auto-filled fields when another entry is picked', () => {
-    const state = apply(initialInsertForm, { type: 'chooseOpenUi', entry: ENTRY }, { type: 'chooseOpenUi', entry: OTHER });
+    const state = apply(initialInsertForm, { type: 'chooseOpenUi', entry: ENTRY, takenNames: [] }, { type: 'chooseOpenUi', entry: OTHER, takenNames: [] });
     expect(state).toEqual({
       componentName: OTHER_NAME,
       description: OTHER_DESCRIPTION,
@@ -564,10 +564,10 @@ describe('insertFormReducer', () => {
   it('keeps edits made after an auto-fill when another entry is picked', () => {
     const state = apply(
       initialInsertForm,
-      { type: 'chooseOpenUi', entry: ENTRY },
+      { type: 'chooseOpenUi', entry: ENTRY, takenNames: [] },
       { type: 'editName', value: TYPED_NAME },
       { type: 'editDescription', value: TYPED_DESCRIPTION },
-      { type: 'chooseOpenUi', entry: OTHER },
+      { type: 'chooseOpenUi', entry: OTHER, takenNames: [] },
     );
     expect(state.componentName).toBe(TYPED_NAME);
     expect(state.description).toBe(TYPED_DESCRIPTION);
@@ -579,9 +579,9 @@ describe('insertFormReducer', () => {
   it('keeps only the edited field after an auto-fill when another entry is picked', () => {
     const state = apply(
       initialInsertForm,
-      { type: 'chooseOpenUi', entry: ENTRY },
+      { type: 'chooseOpenUi', entry: ENTRY, takenNames: [] },
       { type: 'editName', value: TYPED_NAME },
-      { type: 'chooseOpenUi', entry: OTHER },
+      { type: 'chooseOpenUi', entry: OTHER, takenNames: [] },
     );
     expect(state.componentName).toBe(TYPED_NAME);
     expect(state.description).toBe(OTHER_DESCRIPTION);
@@ -589,18 +589,25 @@ describe('insertFormReducer', () => {
 
   it('caps the auto-filled name at the derived name limit', () => {
     const long: OpenUiSearchEntry = { ...OTHER, title: 'A'.repeat(MAX_COMPONENT_NAME_CHARS * 2) };
-    expect(apply(initialInsertForm, { type: 'chooseOpenUi', entry: long }).componentName).toHaveLength(
+    expect(apply(initialInsertForm, { type: 'chooseOpenUi', entry: long, takenNames: [] }).componentName).toHaveLength(
       MAX_DERIVED_NAME_CHARS,
     );
   });
 
   it('auto-fills a short name for a long Open UI title', () => {
     const long: OpenUiSearchEntry = { ...OTHER, title: 'List Item Accordion Expand Interaction' };
-    expect(apply(initialInsertForm, { type: 'chooseOpenUi', entry: long }).componentName).toBe('ListItemAccordionExpand');
+    expect(apply(initialInsertForm, { type: 'chooseOpenUi', entry: long, takenNames: [] }).componentName).toBe('ListItemAccordionExpand');
+  });
+
+  it('adds an Example suffix to an Open UI name already used in the parent', () => {
+    const taken = apply(initialInsertForm, { type: 'chooseOpenUi', entry: ENTRY, takenNames: [ENTRY_NAME] });
+    expect(taken.componentName).toBe('DragPlusIntoListExample');
+    const parentTaken = apply(initialInsertForm, { type: 'chooseOpenUi', entry: ENTRY, takenNames: ['HabitCard'] });
+    expect(parentTaken.componentName).toBe(ENTRY_NAME);
   });
 
   it('clears the selection and resets untouched auto-filled fields', () => {
-    const state = apply(initialInsertForm, { type: 'chooseOpenUi', entry: ENTRY }, { type: 'clearSelection' });
+    const state = apply(initialInsertForm, { type: 'chooseOpenUi', entry: ENTRY, takenNames: [] }, { type: 'clearSelection' });
     expect(state).toEqual(initialInsertForm);
   });
 
@@ -608,7 +615,7 @@ describe('insertFormReducer', () => {
     const state = apply(
       initialInsertForm,
       { type: 'editName', value: TYPED_NAME },
-      { type: 'chooseOpenUi', entry: ENTRY },
+      { type: 'chooseOpenUi', entry: ENTRY, takenNames: [] },
       { type: 'clearSelection' },
     );
     expect(state).toEqual({
@@ -623,7 +630,7 @@ describe('insertFormReducer', () => {
   it('clears the auto-filled name but keeps a typed description', () => {
     const state = apply(
       initialInsertForm,
-      { type: 'chooseOpenUi', entry: ENTRY },
+      { type: 'chooseOpenUi', entry: ENTRY, takenNames: [] },
       { type: 'editDescription', value: TYPED_DESCRIPTION },
       { type: 'clearSelection' },
     );
@@ -633,7 +640,7 @@ describe('insertFormReducer', () => {
   });
 
   it('updates only the edited field', () => {
-    const filled = apply(initialInsertForm, { type: 'chooseOpenUi', entry: ENTRY });
+    const filled = apply(initialInsertForm, { type: 'chooseOpenUi', entry: ENTRY, takenNames: [] });
     expect(insertFormReducer(filled, { type: 'editName', value: TYPED_NAME })).toEqual({
       ...filled,
       componentName: TYPED_NAME,
@@ -739,7 +746,7 @@ describe('insertFormReducer', () => {
   it('replaces an Open UI selection when a Reusables entry is picked', () => {
     const state = apply(
       initialInsertForm,
-      { type: 'chooseOpenUi', entry: ENTRY },
+      { type: 'chooseOpenUi', entry: ENTRY, takenNames: [] },
       { type: 'chooseReusables', entry: RNU_ENTRY, takenNames: NO_TAKEN_NAMES },
     );
     expect(state.selection).toEqual(RNU_SELECTION);
@@ -752,7 +759,7 @@ describe('insertFormReducer', () => {
     const state = apply(
       initialInsertForm,
       { type: 'chooseReusables', entry: RNU_ENTRY, takenNames: NO_TAKEN_NAMES },
-      { type: 'chooseOpenUi', entry: ENTRY },
+      { type: 'chooseOpenUi', entry: ENTRY, takenNames: [] },
     );
     expect(state.selection).toEqual(OPEN_UI_SELECTION);
     expect(state.componentName).toBe(ENTRY_NAME);
@@ -764,7 +771,7 @@ describe('insertFormReducer', () => {
     const state = apply(
       initialInsertForm,
       { type: 'editName', value: TYPED_NAME },
-      { type: 'chooseOpenUi', entry: ENTRY },
+      { type: 'chooseOpenUi', entry: ENTRY, takenNames: [] },
       { type: 'chooseReusables', entry: RNU_ENTRY, takenNames: NO_TAKEN_NAMES },
     );
     expect(state.componentName).toBe(TYPED_NAME);
@@ -885,7 +892,7 @@ describe('insertFormReducer', () => {
   });
 
   it.each([
-    ['Open UI', { type: 'chooseOpenUi', entry: ENTRY }],
+    ['Open UI', { type: 'chooseOpenUi', entry: ENTRY, takenNames: [] }],
     ['Reusables', { type: 'chooseReusables', entry: RNU_ENTRY, takenNames: NO_TAKEN_NAMES }],
   ] as const)('replaces a %s selection when a Luce entry is picked', (_label, first) => {
     const state = apply(initialInsertForm, first, {
@@ -900,7 +907,7 @@ describe('insertFormReducer', () => {
   });
 
   it.each([
-    ['Open UI', { type: 'chooseOpenUi', entry: ENTRY }, ENTRY_NAME, { openUi: { id: ENTRY.id } }],
+    ['Open UI', { type: 'chooseOpenUi', entry: ENTRY, takenNames: [] }, ENTRY_NAME, { openUi: { id: ENTRY.id } }],
     [
       'Reusables',
       { type: 'chooseReusables', entry: RNU_ENTRY, takenNames: NO_TAKEN_NAMES },
@@ -918,7 +925,7 @@ describe('insertFormReducer', () => {
       initialInsertForm,
       { type: 'editName', value: TYPED_NAME },
       { type: 'chooseLuce', entry: LUCE_ENTRY, takenNames: NO_TAKEN_NAMES },
-      { type: 'chooseOpenUi', entry: ENTRY },
+      { type: 'chooseOpenUi', entry: ENTRY, takenNames: [] },
     );
     expect(state.componentName).toBe(TYPED_NAME);
     expect(state.autoName).toBeNull();

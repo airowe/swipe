@@ -277,7 +277,7 @@ async function runNew(options: NewSubcommandOptions, runtime: CliRuntime): Promi
   }
   for (const file of result.files) runtime.stdout(`  ${file}`);
   if (result.generated.length > 0) {
-    runtime.stdout(`Generated ${result.generated.length} ${result.generated.length === 1 ? 'file' : 'files'}:`);
+    runtime.stdout(`Generated ${result.generated.length} files:`);
     for (const file of result.generated) runtime.stdout(`  ${file}`);
   }
   if (result.dryRun) {

@@ -148,8 +148,10 @@ describe('buildNewAppPrompt', () => {
     ['the hidden header', 'headerShown: false'],
     ['the safe-area package', 'react-native-safe-area-context'],
     ['the deprecated SafeAreaView rule', 'Never import SafeAreaView from react-native'],
-    ['the back control', 'router.back()'],
-    ['the back guard', 'router.canGoBack()'],
+    ['the back control', 'always shows a visible back control at the top of the screen'],
+    ['the back label', 'a Pressable with the text "Back" and accessibilityRole="button"'],
+    ['the back fallback', "router.replace('/')"],
+    ['the back guard', 'Never hide it when router.canGoBack() is false.'],
     [
       'the component rule',
       "Put each screen's repeated UI piece (for example the list row or card it renders) in its own component file under src/components/ and import it from the screen.",

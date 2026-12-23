@@ -170,7 +170,8 @@ export function InsertPanel({
   );
 
   const chooseOpenUiEntry = useCallback((entry: OpenUiSearchEntry) => {
-    dispatchForm({ type: 'chooseOpenUi', entry });
+    const takenNames = [metaRef.current.name, ...metaRef.current.imports.flatMap((item) => Object.keys(item.module))];
+    dispatchForm({ type: 'chooseOpenUi', entry, takenNames });
     setBrowsingOpenUi(false);
     setBrowsingReusables(false);
     setBrowsingLuce(false);

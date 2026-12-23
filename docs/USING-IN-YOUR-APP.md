@@ -92,7 +92,7 @@ When something fails, `new` exits 1 and says what to do next:
 - **`npm install` fails:** the scaffold stays in place, the prompt is not sent, and `new` prints the command to retry (`cd <folder> && npm install`).
 - **The generated reply fails a check twice:** `new` asks once more after the first failure. If the second reply fails too, nothing from either is written, the message names the file and the last reason, and the scaffold stays in place and runnable. A failed or timed-out `claude` call is not retried. To try again, run `new` with `--prompt` in a new folder.
 
-The new app needs no `init` and no manual Babel or `SwipeProvider` steps: Swipe is already wired, so the in-app flows work as soon as the server and the app are running, including **Add component** and, because the scaffold is an Expo Router app, **New screen**.
+The new app needs no `init` and no manual Babel or `SwipeProvider` steps: Swipe is already wired, so the in-app flows work as soon as the server and the app are running, including **Add component** and, because the scaffold is an Expo Router app, **New screen**. With `--prompt`, the generated app always includes at least one component file under `src/components/` so there is something to select.
 
 ## What you need
 
@@ -584,7 +584,7 @@ In an Expo Router app, Swipe can generate a new route screen.
 3. Four screens come back. The chosen one is shown full-screen inside Swipe's own overlay, with a fixed strip at the bottom: arrows to move between versions, **Keep** and **Discard**.
 4. **Keep** writes `app/<route>.tsx` (or `src/app/<route>.tsx` when your router lives in `src/app`) and adds a link to it on the home screen, `app/index.tsx`, when it can (see **Home screen link** below). The kept card says `Linked from app/index.tsx` or `Not linked: <reason>`, and **View diff** shows every file Keep wrote. **Open /<route>** closes the panel and opens the new screen. **Discard** writes nothing.
 
-**What Swipe expects.** The app has `app/_layout.tsx` or `src/app/_layout.tsx`. Each screen is one self-contained file that exports a default component with no props, and imports only `react`, `react-native` and the packages your root layout already imports. The preview uses the modules your root layout has loaded, so a screen that imports anything else is dropped before it is shown. The layout that `new` creates imports `react-native-safe-area-context`, so New screens in a generated app can use its `SafeAreaView` and `useSafeAreaInsets`; because that layout hides the Stack header, each new screen draws its own title and back control.
+**What Swipe expects.** The app has `app/_layout.tsx` or `src/app/_layout.tsx`. Each screen is one self-contained file that exports a default component with no props, and imports only `react`, `react-native` and the packages your root layout already imports. The preview uses the modules your root layout has loaded, so a screen that imports anything else is dropped before it is shown. The layout that `new` creates imports `react-native-safe-area-context`, so New screens in a generated app can use its `SafeAreaView` and `useSafeAreaInsets`; because that layout hides the Stack header, each new screen always draws its own title and a visible **Back** control at the top (it goes back when it can, otherwise to `/`).
 
 **Home screen link.** On **Keep**, Swipe reads `app/index.tsx` (or `src/app/index.tsx`) as it is at that moment, so edits you made to it while the versions were generating are kept, not refused. If the home screen already renders a text link such as `<Link href="/stats" style={styles.link}>Stats →</Link>`, Swipe copies it right after that link with `href="/<route>"` and a label made from the slug (`weekly` becomes `Weekly →`, `weekly-report` becomes `Weekly report →`), so the new link keeps the same style. Otherwise it adds `<Link href="/<route>">…</Link>` as the last child of the home screen's root element. It adds `import { Link } from 'expo-router';` only when `Link` is not imported yet. The route file and the home file are written together (both or neither), shown in one diff and, in pull request mode, recorded in one commit.
 
@@ -604,7 +604,7 @@ With Expo Router typed routes on, `href="/<route>"` can fail `tsc` until the rou
 
 **Conflicts and limits.** If the route file already exists, Send is refused with a message; if it appears between generation and **Keep**, Keep answers `409` and writes nothing, the home screen included. React Navigation and other apps without Expo Router get a clear message from the server and no file is written; they are not supported in this version. Apart from the home screen link, Swipe does not add the new route to your tabs or menus.
 
-Add a component and New screen are covered by unit and route tests with fake Nexus replies. They have not yet been checked on a simulator or a phone. Please open an issue if a step fails.
+Add component and New screen are covered by unit and route tests with fake Nexus replies. On 2026-12-23 they were checked through the UI on the iOS simulator with an app built from `expo-swipe` 0.7.0: Ask and Add component from Reusables, Luce and Open UI, New screen previews and Keep with its home-screen link. They have not yet been checked on a physical phone. Please open an issue if a step fails.
 
 ## What Swipe expects from your code
 

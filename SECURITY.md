@@ -23,6 +23,13 @@ Swipe is a local development tool. While it is running, its server can read and 
 | `POST /app/navigation` | token | Starts Nexus workers for four layouts | `relativeFile`, name, allowed imports |
 | `POST /transcribe` | token | Runs `whisper-cli` on uploaded audio (10 MB cap) | audio bytes + content type |
 | `POST /screenshot` | token | Runs headless Chrome on a link, or fetches a Figma frame through `api.figma.com` | `url` |
+| `POST /insert` | token | Reads the parent component and any chosen reference (Open UI, Reusables or Luce), starts model workers for four new components | `relativeFile`, component name, description, reference id/name/slug, image, reference notes |
+| `POST /generate/screen` | token | Reads the router root layout, starts model workers for four screens | route, description, image, reference notes, `link` |
+| `POST /mobbin/search` | token | Searches Mobbin for inspiration screens (only when started with `--mobbin`) | query, platform |
+| `POST /mobbin/image` | token | Downloads one Mobbin screen as the reference image | screen id, platform |
+| `POST /openui/search` | token | Searches the cached Open UI snippet catalog | query, category, tag |
+| `POST /reusables/search` | token | Searches the cached React Native Reusables catalog | query, kind |
+| `POST /luce/search` | token | Searches the cached Luce component catalog | query |
 
 **Credentials today**
 
