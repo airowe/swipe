@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { silenceRenderErrorDialog } from './errorDialog';
 import { keptScreenFrom, keptScreenStore, type KeptScreen } from './keptScreen';
+import { panelReferencePayload, type PanelReference, type PanelReferenceSheet } from './panelReference';
 import { errorMessage } from './panelText';
 import {
   currentVersion,
@@ -20,6 +21,7 @@ import {
   type PreviewState,
 } from './previewState';
 import { fetchSwipeToken, keepVersion, type KeepResult, type VersionPayload } from './redesignClient';
+import { ReferenceInputs, useMobbinEnabled, type PickImage } from './ReferenceInputs';
 import { baseModules } from './runtimeModules';
 import {
   evaluateScreenVersion,
@@ -39,6 +41,7 @@ type ScreenPanelProps = {
   kept: KeptScreen | null;
   onDismiss: () => void;
   onKeptChange?: (kept: boolean) => void;
+  pickImage?: PickImage;
 };
 
 const DEFAULT_ROUTE = 'new-screen';
@@ -64,9 +67,20 @@ class ScreenBoundary extends Component<BoundaryProps, BoundaryState> {
   }
 }
 
-export function ScreenPanel({ layoutMeta, serverUrl, metroOrigin, kept, onDismiss, onKeptChange }: ScreenPanelProps) {
+export function ScreenPanel({
+  layoutMeta,
+  serverUrl,
+  metroOrigin,
+  kept,
+  onDismiss,
+  onKeptChange,
+  pickImage,
+}: ScreenPanelProps) {
   const [route, setRoute] = useState(DEFAULT_ROUTE);
   const [prompt, setPrompt] = useState('');
+  const [reference, setReference] = useState<PanelReference | null>(null);
+  const [referenceSheet, setReferenceSheet] = useState<PanelReferenceSheet | null>(null);
+  const mobbinEnabled = useMobbinEnabled(serverUrl, metroOrigin);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [failed, setFailed] = useState<ReadonlySet<number>>(new Set());
   const [diffOpen, setDiffOpen] = useState(false);
@@ -120,6 +134,7 @@ export function ScreenPanel({ layoutMeta, serverUrl, metroOrigin, kept, onDismis
         ...(token ? { token } : {}),
         prompt: description,
         route: slug,
+        ...panelReferencePayload(reference),
       })) {
         if (runIdRef.current !== runId) return;
         if (event.type === 'version') {
@@ -142,7 +157,7 @@ export function ScreenPanel({ layoutMeta, serverUrl, metroOrigin, kept, onDismis
       if (runIdRef.current !== runId) return;
       commit({ type: 'streamError', error: errorMessage(error, serverUrl) });
     }
-  }, [canSend, commit, description, metroOrigin, serverUrl, slug]);
+  }, [canSend, commit, description, metroOrigin, reference, serverUrl, slug]);
 
   const move = useCallback((delta: number) => commit({ type: 'move', delta }), [commit]);
 
@@ -291,6 +306,17 @@ export function ScreenPanel({ layoutMeta, serverUrl, metroOrigin, kept, onDismis
             placeholder="Describe the new screen…"
             placeholderTextColor="#9CA3AF"
             multiline
+          />
+          <ReferenceInputs
+            testIDPrefix="screen"
+            serverUrl={serverUrl}
+            metroOrigin={metroOrigin}
+            pickImage={pickImage}
+            mobbinEnabled={mobbinEnabled}
+            reference={reference}
+            onReferenceChange={setReference}
+            sheet={referenceSheet}
+            onSheetChange={setReferenceSheet}
           />
           <Text style={styles.note}>{screenKeepNote(layoutMeta, slug)}</Text>
           {preview.status === 'ready' && readyCount === 0 ? (

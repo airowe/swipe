@@ -3,13 +3,14 @@ import { notifyPairingRejected } from './pairing';
 import {
   streamJob,
   type HomeLinkResult,
+  type ReferencePayload,
   type StreamEvent,
   type StreamOptions,
   type VersionPayload,
 } from './redesignClient';
 import type { SwipeImpl, SwipeMeta } from './types';
 
-export type ScreenStartPayload = { prompt: string; route: string };
+export type ScreenStartPayload = { prompt: string; route: string } & ReferencePayload;
 
 export type ScreenStreamInput = ScreenStartPayload & { serverUrl: string; token?: string };
 
@@ -71,7 +72,13 @@ export async function startScreen(
   const response = await fetchFn(`${serverUrl}/generate/screen`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...authHeaders(token) },
-    body: JSON.stringify({ prompt: payload.prompt, route: payload.route }),
+    body: JSON.stringify({
+      prompt: payload.prompt,
+      route: payload.route,
+      ...(payload.image ? { image: payload.image } : {}),
+      ...(payload.referenceNotes ? { referenceNotes: payload.referenceNotes } : {}),
+      ...(payload.inspiration ? { inspiration: payload.inspiration } : {}),
+    }),
   });
   if (!response.ok) {
     notifyPairingRejected(serverUrl, response);

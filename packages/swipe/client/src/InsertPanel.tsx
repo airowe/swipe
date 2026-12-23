@@ -12,6 +12,7 @@ import {
   insertPayload,
   selectionChipLabel,
 } from './openUiPanel';
+import { panelReferencePayload, type PanelReference, type PanelReferenceSheet } from './panelReference';
 import { errorMessage } from './panelText';
 import { ReusablesSearch } from './ReusablesSearch';
 import {
@@ -23,6 +24,7 @@ import {
   type PreviewState,
 } from './previewState';
 import { fetchSwipeToken, keepVersion, type VersionPayload } from './redesignClient';
+import { ReferenceInputs, type PickImage } from './ReferenceInputs';
 import { searchReusables, type ReusablesSearchEntry, type ReusablesSearchInput } from './reusablesClient';
 import { resetComponent, swapComponent } from './registry';
 import type { SwipeImpl, SwipeMeta } from './types';
@@ -35,6 +37,8 @@ type InsertPanelProps = {
   onDismiss: () => void;
   onKeptChange?: (kept: boolean) => void;
   onVersionsShowingChange?: (showing: boolean) => void;
+  pickImage?: PickImage;
+  mobbinEnabled?: boolean;
 };
 
 const ROW_HEIGHT = 44;
@@ -47,12 +51,16 @@ export function InsertPanel({
   onDismiss,
   onKeptChange,
   onVersionsShowingChange,
+  pickImage,
+  mobbinEnabled = false,
 }: InsertPanelProps) {
   const [form, dispatchForm] = useReducer(insertFormReducer, initialInsertForm);
   const { componentName, description, selection } = form;
   const [browsingOpenUi, setBrowsingOpenUi] = useState(false);
   const [browsingReusables, setBrowsingReusables] = useState(false);
   const [browsingLuce, setBrowsingLuce] = useState(false);
+  const [reference, setReference] = useState<PanelReference | null>(null);
+  const [referenceSheet, setReferenceSheet] = useState<PanelReferenceSheet | null>(null);
   const [fileOverride, setFileOverride] = useState('');
   const [renderError, setRenderError] = useState<string | null>(null);
   const [preview, dispatch] = useReducer(previewReducer, initialState);
@@ -128,6 +136,7 @@ export function InsertPanel({
         complaint,
         componentName: name,
         ...insertPayload(selection),
+        ...panelReferencePayload(reference),
         ...(override ? { componentFile: override } : {}),
       })) {
         if (runIdRef.current !== runId) return;
@@ -155,7 +164,19 @@ export function InsertPanel({
       if (runIdRef.current !== runId) return;
       commit({ type: 'streamError', error: errorMessage(error, serverUrl) });
     }
-  }, [applyVersion, canSend, commit, complaint, fileOverride, metroOrigin, name, prepareVersion, selection, serverUrl]);
+  }, [
+    applyVersion,
+    canSend,
+    commit,
+    complaint,
+    fileOverride,
+    metroOrigin,
+    name,
+    prepareVersion,
+    reference,
+    selection,
+    serverUrl,
+  ]);
 
   const searchOpenUiEntries = useCallback(
     async (input: OpenUiSearchInput): Promise<OpenUiSearchEntry[]> => {
@@ -224,18 +245,29 @@ export function InsertPanel({
     setBrowsingOpenUi((open) => !open);
     setBrowsingReusables(false);
     setBrowsingLuce(false);
+    setReferenceSheet(null);
   }, []);
 
   const toggleReusables = useCallback(() => {
     setBrowsingReusables((open) => !open);
     setBrowsingOpenUi(false);
     setBrowsingLuce(false);
+    setReferenceSheet(null);
   }, []);
 
   const toggleLuce = useCallback(() => {
     setBrowsingLuce((open) => !open);
     setBrowsingOpenUi(false);
     setBrowsingReusables(false);
+    setReferenceSheet(null);
+  }, []);
+
+  const changeReferenceSheet = useCallback((sheet: PanelReferenceSheet | null) => {
+    setReferenceSheet(sheet);
+    if (!sheet) return;
+    setBrowsingOpenUi(false);
+    setBrowsingReusables(false);
+    setBrowsingLuce(false);
   }, []);
 
   const move = useCallback(
@@ -343,6 +375,17 @@ export function InsertPanel({
             placeholder="Describe the new component…"
             placeholderTextColor="#9CA3AF"
             multiline
+          />
+          <ReferenceInputs
+            testIDPrefix="insert"
+            serverUrl={serverUrl}
+            metroOrigin={metroOrigin}
+            pickImage={pickImage}
+            mobbinEnabled={mobbinEnabled}
+            reference={reference}
+            onReferenceChange={setReference}
+            sheet={referenceSheet}
+            onSheetChange={changeReferenceSheet}
           />
           {selection ? (
             <View style={styles.chip} testID="insert-selection-chip">

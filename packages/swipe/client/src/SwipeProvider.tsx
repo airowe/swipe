@@ -615,6 +615,7 @@ export function SwipeProvider({
             kept={keptScreen}
             onDismiss={closeScreenPanel}
             onKeptChange={setPanelKept}
+            pickImage={pickImage}
           />
         ) : null}
         {enabled && appAction && appAction !== 'Screen' && appFiles ? (

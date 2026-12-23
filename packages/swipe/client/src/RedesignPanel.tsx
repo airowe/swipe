@@ -1892,6 +1892,8 @@ export function RedesignPanel({
           prepareVersion={prepareVersion}
           onDismiss={() => setInsertOpen(false)}
           onVersionsShowingChange={setInsertShowing}
+          pickImage={pickImage}
+          mobbinEnabled={mobbinEnabled}
         />
       ) : null}
       {scopeWhole ? (
