@@ -1121,6 +1121,20 @@ describe('buildInsertPrompt keeps a snippet compact for its parent', () => {
     }
   });
 
+  it('asks for one piece sized to a single parent row, not stacked groups', () => {
+    for (const phrase of [
+      'one compact component',
+      `a single row of ${insertInput.parentName}`,
+      'a single row or a small control group',
+      'Do not stack cards or lists',
+      'one group only',
+      'no FlatList, ScrollView or SectionList',
+      'no taller than about 120 points',
+    ]) {
+      expect(rule).toContain(phrase);
+    }
+  });
+
   it.each([
     ['an Open UI snippet', { openUi }],
     ['a React Native Reusables item', { reusables }],

@@ -1,3 +1,4 @@
+import { insertJsx, insertPropsSignature, type InsertPlacement, type InsertProps } from '../../shared/insertProps';
 import { screenNameForRoute } from '../../shared/screenName';
 import { describeModuleExports } from './extract';
 import { navigationRouteName } from './navigationRegister';
@@ -454,29 +455,47 @@ export type InsertPromptInput = {
   openUi?: PromptOpenUi;
   reusables?: PromptReusables;
   luce?: PromptLuce;
+  placement?: InsertPlacement;
+  props?: InsertProps;
   direction: string;
 };
 
+function insertPlacementLines(input: InsertPromptInput): { rendered: string; exportRule: string } {
+  const position = input.placement === 'start' ? 'first' : 'last';
+  const props = input.props && Object.keys(input.props).length > 0 ? input.props : null;
+  if (!props) {
+    return {
+      rendered: `Swipe renders it as <${input.componentName} /> with no props, as the ${position} child of the root element of ${input.parentName}.`,
+      exportRule: `- Export the component as \`export function ${input.componentName}()\` with no props. It must render on its own, without props, context or navigation params.`,
+    };
+  }
+  return {
+    rendered: `Swipe renders it as ${insertJsx(input.componentName, props)} as the ${position} child of the root element of ${input.parentName}.`,
+    exportRule: `- Export the component as \`${insertPropsSignature(input.componentName, props)}\`: it takes exactly these props, all optional with these defaults, and uses them in what it renders. It must also render on its own with the defaults, without context or navigation params.`,
+  };
+}
+
 export function compactSnippetRule(parentName: string): string {
-  return `- The reference above may be a whole demo screen. Adapt only its core piece as a compact component that sits inside ${parentName} as one of its children: not a full-screen page or phone mockup, so no flex: 1, no screen-sized width or height, no SafeAreaView, status bar, navigation bar or device frame, and no page title or background. Let it size to its content within the parent's width, and reuse the design tokens when listed, otherwise the spacing, radii, colors and font sizes ${parentName} already uses.`;
+  return `- The reference above may be a whole demo screen. Adapt only its core piece as one compact component that sits inside ${parentName} as one of its children, sized to fit a single row of ${parentName}: a single row or a small control group, such as one expandable row, one toggle row or a short row of buttons. Do not stack cards or lists, and render one group only: no several sections, headers or repeated items, no FlatList, ScrollView or SectionList, and no taller than about 120 points at rest, so ${parentName} stays about as tall as before. It is not a full-screen page or phone mockup, so no flex: 1, no screen-sized width or height, no SafeAreaView, status bar, navigation bar or device frame, and no page title or background. Let it size to its content within the parent's width, and reuse the design tokens when listed, otherwise the spacing, radii, colors and font sizes ${parentName} already uses.`;
 }
 
 export function buildInsertPrompt(input: InsertPromptInput): string {
   const snippetLines = [...openUiLines(input.openUi), ...reusablesLines(input.reusables), ...luceLines(input.luce)];
+  const placement = insertPlacementLines(input);
   return [
     'Create one new React Native component. Return only the complete TSX source of the new component file, with no explanation and no markdown fences.',
     '',
     `New component: ${input.componentName} (file: ${input.componentFile})`,
     `Design direction: ${input.direction}`,
     `What the user wants: "${input.complaint}"`,
-    `Swipe renders it as <${input.componentName} /> with no props, as the last child of the root element of ${input.parentName}.`,
+    placement.rendered,
     '',
     ...referenceLines(input.referenceNotes),
     ...inspirationLines(input.inspiration),
     ...snippetLines,
     ...(input.tokenLines && input.tokenLines.length > 0 ? [...input.tokenLines, ''] : []),
     'Rules:',
-    `- Export the component as \`export function ${input.componentName}()\` with no props. It must render on its own, without props, context or navigation params.`,
+    placement.exportRule,
     `- You may use React hooks such as useState inside ${input.componentName}.`,
     `- Only import from these modules: ${input.allowedImports.join(', ')}. Do not import anything else.`,
     '- Stay self-contained in this one file: React Native primitives, the allowed imports above and local constants only.',

@@ -137,6 +137,17 @@ describe('startInsert', () => {
     expect(sent).toEqual({ ...request, reusables: { name: 'button' } });
   });
 
+  it('sends the placement and literal props with the request', async () => {
+    let sent: unknown;
+    const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body));
+      return jsonResponse({ jobId: 'job-insert' });
+    }) as unknown as typeof fetch;
+    const options = { placement: 'start' as const, props: { label: 'Today', count: 3, enabled: true } };
+    await startInsert(SERVER, { ...request, ...options }, fetchFn);
+    expect(sent).toEqual({ ...request, ...options });
+  });
+
   it('sends the Luce reference with the request', async () => {
     let sent: unknown;
     const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
