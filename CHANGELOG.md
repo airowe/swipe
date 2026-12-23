@@ -4,6 +4,8 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-23
+
 ### Added
 
 - **Placement and props in Add component.** Two optional controls above the file field: **Add at start** / **Add at end** chips choose whether the new component becomes the first or last child of the selected component's root element, and a **Props** field takes `name=value` lines (numbers, `true`/`false`, otherwise strings) that Swipe writes as literal attributes, as in `<PromoBanner label="Today" count={3} enabled />`. The model is asked to declare those props as optional with the given defaults. `POST /insert` accepts `placement` (`'start'` or `'end'`, default `'end'`) and `props` (at most 12 string, number or boolean values whose names are JavaScript identifiers other than `key`, `ref` and reserved words) and answers `400` otherwise. With neither set the request and the result are unchanged. New test IDs: `insert-placement-start`, `insert-placement-end`, `insert-props`, `insert-props-error`.
