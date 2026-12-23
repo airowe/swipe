@@ -76,6 +76,26 @@ describe('parseCandidateFiles', () => {
     ]);
   });
 
+  const DUPLICATED = "import { useRef } from 'react';\nimport { useCallback, useRef } from 'react';\nexport const a = 1;";
+  const MERGED = "import { useRef, useCallback } from 'react';\nexport const a = 1;";
+
+  it.each([
+    ['an unfenced reply', DUPLICATED],
+    ['one unmarked fenced block', ['```tsx', DUPLICATED, '```'].join('\n')],
+    ['a marked block', ['```tsx', `// file: ${DEFAULT_FILE}`, DUPLICATED, '```'].join('\n')],
+  ])('merges duplicated imports in a code file from %s', (_label, reply) => {
+    expect(parseCandidateFiles(reply, DEFAULT_FILE)).toEqual([{ relativeFile: DEFAULT_FILE, source: MERGED }]);
+  });
+
+  it('leaves files that are not code as written', () => {
+    const json = "import { a } from 'x';\nimport { a } from 'x';";
+    const reply = ['```json', '// file: src/data.json', json, '```', '```tsx', `// file: ${DEFAULT_FILE}`, DUPLICATED, '```'].join('\n');
+    expect(parseCandidateFiles(reply, DEFAULT_FILE)).toEqual([
+      { relativeFile: 'src/data.json', source: json },
+      { relativeFile: DEFAULT_FILE, source: MERGED },
+    ]);
+  });
+
   it('returns the trimmed reply for the default path when there are no fences', () => {
     expect(parseCandidateFiles('\n  export const a = 1;\n\n', DEFAULT_FILE)).toEqual([
       { relativeFile: DEFAULT_FILE, source: 'export const a = 1;' },
