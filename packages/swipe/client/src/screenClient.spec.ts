@@ -106,6 +106,16 @@ describe('startScreen', () => {
     expect(sent).toEqual({ ...PAYLOAD, ...reference });
   });
 
+  it('sends the Open UI id alongside the reference image', async () => {
+    let sent: unknown;
+    const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body));
+      return jsonResponse({ jobId: 'job-screen' });
+    }) as unknown as typeof fetch;
+    await startScreen(SERVER, { ...PAYLOAD, image: REFERENCE_IMAGE, openUi: { id: '119' } }, fetchFn);
+    expect(sent).toEqual({ ...PAYLOAD, image: REFERENCE_IMAGE, openUi: { id: '119' } });
+  });
+
   it('sends only the image when the reference has no notes or inspiration', async () => {
     let sent: unknown;
     const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {

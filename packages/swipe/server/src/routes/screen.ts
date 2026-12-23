@@ -13,7 +13,7 @@ import {
   type ServerContext,
 } from '../http';
 import { generatedPathProblem } from '../generateValidation';
-import { createNewFile, keepInsertFiles } from '../insertJob';
+import { applyOpenUiReference, createNewFile, keepInsertFiles } from '../insertJob';
 import { homeFileFor, planHomeLink } from '../homeLink';
 import { navigationScreenFile, planNavigationRegistration } from '../navigationRegister';
 import {
@@ -25,6 +25,7 @@ import {
   type ScreenJobRequest,
   type ScreenRequest,
 } from '../screenJob';
+import { OpenUiError } from '../openUi';
 import { resolveInsideRoot } from '../security';
 import {
   MAX_COMPLAINT_CHARS,
@@ -32,14 +33,18 @@ import {
   MAX_REFERENCE_NOTES_CHARS,
   parseImage,
   parseInspiration,
+  parseOpenUiSelection,
 } from './fields';
+import { openUiInsertFailure } from './sources';
 
 type HomeLinkOutcome = { file: string; ok: true } | { file: string; ok: false; reason: string };
 
 const NOT_EXPO_ROUTER =
   'New screen needs an Expo Router app (app/_layout.tsx or src/app/_layout.tsx) or a React Navigation root layout that renders a navigator such as <Stack.Navigator>. This project has neither, so no screen was generated.';
 
-function parseScreenRequest(body: unknown): ScreenRequest | string {
+type ParsedScreenRequest = Omit<ScreenRequest, 'openUi'> & { openUiId?: string };
+
+function parseScreenRequest(body: unknown): ParsedScreenRequest | string {
   if (typeof body !== 'object' || body === null) return 'body must be a JSON object';
   const record = body as Record<string, unknown>;
   if (typeof record.prompt !== 'string') return 'prompt must be a string';
@@ -61,6 +66,8 @@ function parseScreenRequest(body: unknown): ScreenRequest | string {
   const inspiration = parseInspiration(record.inspiration);
   if (typeof inspiration === 'string') return inspiration;
   if (record.link !== undefined && typeof record.link !== 'boolean') return 'link must be true or false';
+  const openUi = parseOpenUiSelection(record.openUi);
+  if (openUi && 'error' in openUi) return openUi.error;
   return {
     prompt,
     route: record.route,
@@ -68,6 +75,7 @@ function parseScreenRequest(body: unknown): ScreenRequest | string {
     ...(referenceNotes ? { referenceNotes } : {}),
     ...(inspiration ? { inspiration } : {}),
     ...(record.link === false ? { link: false } : {}),
+    ...(openUi ? { openUiId: openUi.id } : {}),
   };
 }
 
@@ -125,12 +133,23 @@ async function handleScreen(ctx: ServerContext, req: IncomingMessage, res: Serve
     sendJson(res, 404, { error: `source file not found: ${screenTarget.layoutFile}` });
     return;
   }
-  const request: ScreenJobRequest = {
-    ...parsed,
+  const { openUiId, ...screenRequest } = parsed;
+  let request: ScreenJobRequest = {
+    ...screenRequest,
     relativeFile,
     componentName,
     allowedImports: screenAllowedImports(layoutSource),
   };
+  if (openUiId) {
+    try {
+      request = applyOpenUiReference(request, await ctx.openUi.reference(openUiId));
+    } catch (error) {
+      if (!(error instanceof OpenUiError)) throw error;
+      const failure = openUiInsertFailure(error);
+      sendJson(res, failure.status, { error: failure.error });
+      return;
+    }
+  }
   const jobId = randomUUID();
   ctx.jobs.set(jobId, {
     kind: 'screen',
