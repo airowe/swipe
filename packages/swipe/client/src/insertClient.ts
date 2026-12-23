@@ -1,4 +1,5 @@
 import { defaultComponentFile } from '../../shared/componentFile';
+import type { InsertPlacement, InsertProps } from '../../shared/insertProps';
 import { buildRequireMap, evaluateComponent, evaluateModule, type ModuleMap } from './evaluate';
 import { notifyPairingRejected } from './pairing';
 import type { MobbinInspiration } from './referenceImage';
@@ -30,6 +31,8 @@ export type InsertStartInput = {
   openUi?: { id: string };
   reusables?: { name: string };
   luce?: { slug: string };
+  placement?: InsertPlacement;
+  props?: InsertProps;
 };
 
 export type InsertStreamInput = InsertStartInput & { serverUrl: string; token?: string };

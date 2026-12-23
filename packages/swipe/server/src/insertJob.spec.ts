@@ -108,6 +108,41 @@ describe('buildInsertPrompt', () => {
   });
 });
 
+describe('buildInsertPrompt placement and props', () => {
+  const base = {
+    parentName: 'Card',
+    parentSource: PARENT,
+    componentName: 'PromoBanner',
+    componentFile: COMPONENT_FILE,
+    complaint: 'a banner',
+    allowedImports: ['react', 'react-native'],
+    direction: 'Minimal and premium',
+  };
+
+  it('keeps the no-props, last-child lines when neither is given', () => {
+    const prompt = buildInsertPrompt(base);
+    expect(prompt).toContain('Swipe renders it as <PromoBanner /> with no props, as the last child of the root element of Card.');
+    expect(prompt).toContain('- Export the component as `export function PromoBanner()` with no props.');
+  });
+
+  it('names the first child and the literal props, and asks for a matching optional props signature', () => {
+    const prompt = buildInsertPrompt({ ...base, placement: 'start', props: { label: 'Today', count: 3, enabled: true } });
+    expect(prompt).toContain(
+      'Swipe renders it as <PromoBanner label="Today" count={3} enabled /> as the first child of the root element of Card.',
+    );
+    expect(prompt).toContain(
+      '- Export the component as `export function PromoBanner({ label = "Today", count = 3, enabled = true }: { label?: string; count?: number; enabled?: boolean })`',
+    );
+    expect(prompt).not.toContain('with no props');
+  });
+
+  it('names the first child without props when only the placement is given', () => {
+    expect(buildInsertPrompt({ ...base, placement: 'start' })).toContain(
+      'Swipe renders it as <PromoBanner /> with no props, as the first child of the root element of Card.',
+    );
+  });
+});
+
 describe('componentAllowedImports', () => {
   it('keeps package imports and only same-folder relative imports of the parent, plus tokens', () => {
     expect(
@@ -444,6 +479,39 @@ const LUCE_WORKLET_REASON = 'Luce components must not import react-native-reanim
 const REANIMATED_REQUEST: InsertJobRequest = { ...REQUEST, allowedImports: [...PARENT_IMPORTS, 'react-native-reanimated'] };
 const WORKLETS_REQUEST: InsertJobRequest = { ...REQUEST, allowedImports: [...PARENT_IMPORTS, 'react-native-worklets'] };
 const REANIMATED_COMPONENT = `import Animated from 'react-native-reanimated';\n${COMPONENT}`;
+
+describe('startInsertJob placement and props', () => {
+  const PROPS = { label: 'Today', count: 3 };
+  const WITH_PROPS = COMPONENT.replace(
+    'PromoBanner()',
+    'PromoBanner({ label = "Today", count = 3 }: { label?: string; count?: number })',
+  ).replace("'Sale today'", '`${label} ${count}`');
+  const PROPS_REQUEST: InsertJobRequest = { ...REQUEST, placement: 'start', props: PROPS };
+
+  it('inserts the child with its props as the first child and prompts with them', async () => {
+    const { snapshot, prompts, drops } = await runJob(() => WITH_PROPS, { request: PROPS_REQUEST });
+    expect(drops).toEqual([]);
+    expect(snapshot.versions).toHaveLength(DIRECTIONS.length);
+    for (const version of snapshot.versions) {
+      expect(version.source).toContain('    <View>\n      <PromoBanner label="Today" count={3} />\n      <Text>');
+    }
+    for (const entry of prompts) expect(entry.prompt).toContain('<PromoBanner label="Today" count={3} /> as the first child');
+  });
+
+  it('drops a reply that ignores the requested props', async () => {
+    const { snapshot, drops } = await runJob((direction) => (direction === 'Two' ? COMPONENT : WITH_PROPS), {
+      request: PROPS_REQUEST,
+    });
+    expect(snapshot.versions).toHaveLength(DIRECTIONS.length - 1);
+    expect(drops).toEqual(['PromoBanner must accept its props (label, count) as one props object']);
+  });
+
+  it('still drops a reply with props when none were requested', async () => {
+    const { drops } = await runJob(() => WITH_PROPS, { request: { ...REQUEST, placement: 'start' } });
+    expect(drops).toHaveLength(DIRECTIONS.length);
+    for (const drop of drops) expect(drop).toMatch(/must take no props/);
+  });
+});
 
 describe('applyLuceReference', () => {
   it('adds the Luce prompt fields and leaves the image unset', () => {

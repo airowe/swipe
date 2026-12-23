@@ -3,6 +3,7 @@ import { link, lstat, mkdir, readlink, rename, rmdir, unlink, writeFile, chmod }
 import { dirname, posix } from 'node:path';
 import type * as t from '@babel/types';
 import { defaultComponentFile } from '../../shared/componentFile';
+import type { InsertPlacement, InsertProps } from '../../shared/insertProps';
 import { writeFileAtomic, type AtomicWriteFs } from './atomicWrite';
 import { parseCandidateFiles } from './candidateFiles';
 import { describeModuleExports, findComponentNode, parseProgram } from './extract';
@@ -40,6 +41,8 @@ export type InsertRequest = {
   openUi?: PromptOpenUi;
   reusables?: PromptReusables;
   luce?: PromptLuce;
+  placement?: InsertPlacement;
+  props?: InsertProps;
 };
 
 export type InsertJobRequest = InsertRequest & { componentFile: string };
@@ -167,14 +170,21 @@ function withAttribution(source: string, request: InsertJobRequest): string {
   return source;
 }
 
-function takesProps(source: string, name: string): boolean {
-  const node = findComponentNode(parseProgram(source), name);
-  const fn = node as t.Node | null;
-  return (
-    fn !== null &&
-    (fn.type === 'FunctionDeclaration' || fn.type === 'FunctionExpression' || fn.type === 'ArrowFunctionExpression') &&
-    fn.params.length > 0
-  );
+function propsParamCount(source: string, name: string): number {
+  const fn = findComponentNode(parseProgram(source), name) as t.Node | null;
+  if (fn === null) return 0;
+  if (fn.type !== 'FunctionDeclaration' && fn.type !== 'FunctionExpression' && fn.type !== 'ArrowFunctionExpression') {
+    return 0;
+  }
+  return fn.params.length;
+}
+
+// Without requested props the component takes none; with them it takes one props object.
+function propsProblem(source: string, request: InsertJobRequest): string | null {
+  const names = Object.keys(request.props ?? {});
+  const params = propsParamCount(source, request.componentName);
+  if (names.length === 0) return params > 0 ? `${request.componentName} must take no props` : null;
+  return params === 1 ? null : `${request.componentName} must accept its props (${names.join(', ')}) as one props object`;
 }
 
 function buildInsertCandidate(input: {
@@ -206,9 +216,8 @@ function buildInsertCandidate(input: {
   if (!describeModuleExports(component.source, request.componentName)?.namedComponent) {
     return fail(`export: ${request.componentName} must be a named export (export function ${request.componentName}())`);
   }
-  if (takesProps(component.source, request.componentName)) {
-    return fail(`${request.componentName} must take no props`);
-  }
+  const propsIssue = propsProblem(component.source, request);
+  if (propsIssue) return fail(propsIssue);
   if (input.tokens) {
     const unknown = unknownTokenReference(component.source, input.tokens);
     if (unknown) return fail(`unknown token: ${unknown}`);
@@ -219,6 +228,8 @@ function buildInsertCandidate(input: {
     parentName: request.name,
     childName: request.componentName,
     importPath: importSource,
+    ...(request.placement ? { placement: request.placement } : {}),
+    ...(request.props ? { props: request.props } : {}),
   });
   if (!inserted.ok) return fail(inserted.reason);
   const parentCheck = validateGeneratedFiles({
@@ -286,6 +297,8 @@ export function startInsertJob(input: {
           ...(request.openUi ? { openUi: request.openUi } : {}),
           ...(request.reusables ? { reusables: request.reusables } : {}),
           ...(request.luce ? { luce: request.luce } : {}),
+          ...(request.placement ? { placement: request.placement } : {}),
+          ...(request.props ? { props: request.props } : {}),
         }),
         direction,
         request.image,
