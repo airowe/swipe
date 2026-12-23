@@ -1,6 +1,7 @@
 import { posix } from 'node:path';
 import type * as t from '@babel/types';
 import { hookSignature } from '../../shared/hookSignature';
+import { insertJsx, type InsertPlacement, type InsertProps } from '../../shared/insertProps';
 import { checkModuleContract, findComponentNode, parseProgram } from './extract';
 
 export type InsertComponentInput = {
@@ -8,6 +9,8 @@ export type InsertComponentInput = {
   parentName: string;
   childName: string;
   importPath: string;
+  placement?: InsertPlacement;
+  props?: InsertProps;
 };
 
 export type InsertComponentResult = { ok: true; source: string } | { ok: false; reason: string };
@@ -136,6 +139,7 @@ export type InsertJsxInput = {
   importSource: string;
   // Add component turns `<View />` into `<View>…</View>`; the home link does not.
   expandSelfClosing?: boolean;
+  placement?: InsertPlacement;
   fileLabel?: string;
 };
 
@@ -177,12 +181,25 @@ export function componentRootJsx(program: t.Program, componentName: string): Jsx
   return rootJsx(fn, componentName);
 }
 
+function isBlankText(node: t.Node): boolean {
+  return node.type === 'JSXText' && node.value.trim() === '';
+}
+
+// Puts the JSX on its own line before `anchor`, indented like `anchor`, or
+// right at `anchor` when it shares a line with other code.
+function lineEditBefore(source: string, anchor: number, jsx: string, indent: string | null): Edit {
+  if (indent === null) return { at: anchor, end: anchor, text: jsx };
+  const at = lineStart(source, anchor);
+  return { at, end: at, text: `${indent}${jsx}\n` };
+}
+
 function childEdit(
   source: string,
   root: JsxRoot,
   jsx: string,
   componentName: string,
   expandSelfClosing: boolean,
+  placement: InsertPlacement,
 ): Edit | string {
   if (root.type === 'JSXElement' && root.openingElement.selfClosing) {
     const opening = root.openingElement;
@@ -193,17 +210,21 @@ function childEdit(
     const openingText = source.slice(opening.start!, opening.end!).replace(/\s*\/>$/, '>');
     return { at: opening.start!, end: opening.end!, text: `${openingText}${jsx}</${tagName}>` };
   }
+  const children = root.children.filter((node) => !isBlankText(node));
+  if (placement === 'start' && children.length > 0) {
+    const firstStart = children[0].start!;
+    const indent = indentBefore(source, firstStart);
+    if (indent !== null) return lineEditBefore(source, firstStart, jsx, indent);
+    const opening = root.type === 'JSXElement' ? root.openingElement : root.openingFragment;
+    return { at: opening.end!, end: opening.end!, text: jsx };
+  }
   const closing = root.type === 'JSXElement' ? root.closingElement : root.closingFragment;
   const closingStart = closing!.start!;
   const closingIndent = indentBefore(source, closingStart);
   if (closingIndent === null) return { at: closingStart, end: closingStart, text: jsx };
-  const lastChild = [...root.children]
-    .reverse()
-    .find((node) => node.type !== 'JSXText' || node.value.trim() !== '');
+  const lastChild = children[children.length - 1];
   const lastIndent = lastChild ? indentBefore(source, lastChild.start!) : null;
-  const indent = lastIndent ?? `${closingIndent}  `;
-  const at = lineStart(source, closingStart);
-  return { at, end: at, text: `${indent}${jsx}\n` };
+  return lineEditBefore(source, closingStart, jsx, lastIndent ?? `${closingIndent}  `);
 }
 
 // Returns null when the same binding is already imported.
@@ -273,7 +294,14 @@ export function insertJsxIntoComponent(input: InsertJsxInput): InsertComponentRe
   if (leaf) return fail(leaf);
   const imported = importEdit(program, { name: input.importName, source: input.importSource }, input.fileLabel);
   if (typeof imported === 'string') return fail(imported);
-  const child = childEdit(input.source, root, input.jsx, input.componentName, input.expandSelfClosing ?? true);
+  const child = childEdit(
+    input.source,
+    root,
+    input.jsx,
+    input.componentName,
+    input.expandSelfClosing ?? true,
+    input.placement ?? 'end',
+  );
   if (typeof child === 'string') return fail(child);
   const source = applyEdits(input.source, [child, ...(imported ? [imported] : [])]);
   const problem = checkEditedSource({ source: input.source, program }, source, input.componentName);
@@ -285,8 +313,9 @@ export function insertComponentIntoParent(input: InsertComponentInput): InsertCo
   return insertJsxIntoComponent({
     source: input.parentSource,
     componentName: input.parentName,
-    jsx: `<${input.childName} />`,
+    jsx: insertJsx(input.childName, input.props),
     importName: input.childName,
     importSource: input.importPath,
+    ...(input.placement ? { placement: input.placement } : {}),
   });
 }

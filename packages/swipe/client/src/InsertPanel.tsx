@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { insertDestination, isComponentName, streamInsert } from './insertClient';
 import { LuceSearch } from './LuceSearch';
@@ -7,8 +7,11 @@ import { OpenUiSearch } from './OpenUiSearch';
 import { searchOpenUi, type OpenUiSearchEntry, type OpenUiSearchInput } from './openUiClient';
 import {
   DEFAULT_COMPONENT_NAME,
+  PLACEMENT_CHOICES,
   initialInsertForm,
+  initialInsertOptions,
   insertFormReducer,
+  insertOptionsPayload,
   insertPayload,
   selectionChipLabel,
 } from './openUiPanel';
@@ -62,6 +65,8 @@ export function InsertPanel({
   const [reference, setReference] = useState<PanelReference | null>(null);
   const [referenceSheet, setReferenceSheet] = useState<PanelReferenceSheet | null>(null);
   const [fileOverride, setFileOverride] = useState('');
+  const [options, setOptions] = useState(initialInsertOptions);
+  const optionsResult = useMemo(() => insertOptionsPayload(options), [options]);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [preview, dispatch] = useReducer(previewReducer, initialState);
   const stateRef = useRef<PreviewState>(preview);
@@ -113,10 +118,10 @@ export function InsertPanel({
   const nameValid = isComponentName(name);
   const streaming = preview.status === 'streaming';
   const keeping = preview.status === 'keeping';
-  const canSend = nameValid && complaint.length > 0 && !streaming && !keeping;
+  const canSend = nameValid && complaint.length > 0 && optionsResult.ok && !streaming && !keeping;
 
   const send = useCallback(async () => {
-    if (!canSend) return;
+    if (!canSend || !optionsResult.ok) return;
     const runId = ++runIdRef.current;
     const target = metaRef.current;
     implsRef.current = new Map();
@@ -138,6 +143,7 @@ export function InsertPanel({
         ...insertPayload(selection),
         ...panelReferencePayload(reference),
         ...(override ? { componentFile: override } : {}),
+        ...optionsResult.payload,
       })) {
         if (runIdRef.current !== runId) return;
         if (event.type === 'version') {
@@ -172,6 +178,7 @@ export function InsertPanel({
     fileOverride,
     metroOrigin,
     name,
+    optionsResult,
     prepareVersion,
     reference,
     selection,
@@ -435,6 +442,40 @@ export function InsertPanel({
             <Text style={styles.buttonText}>{browsingLuce ? 'Hide Luce' : 'Browse Luce'}</Text>
           </Pressable>
           {browsingLuce ? <LuceSearch onSearch={searchLuceEntries} onChoose={chooseLuceEntry} /> : null}
+          <View style={styles.row} accessibilityRole="radiogroup">
+            {PLACEMENT_CHOICES.map((choice) => {
+              const chosen = options.placement === choice.placement;
+              return (
+                <Pressable
+                  key={choice.placement}
+                  testID={`insert-placement-${choice.placement}`}
+                  accessibilityRole="radio"
+                  accessibilityLabel={choice.label}
+                  accessibilityState={{ selected: chosen }}
+                  style={[styles.placementChip, chosen && styles.placementChipChosen]}
+                  onPress={() => setOptions((current) => ({ ...current, placement: choice.placement }))}
+                >
+                  <Text style={styles.placementText}>{choice.label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <TextInput
+            testID="insert-props"
+            style={styles.input}
+            value={options.propsText}
+            onChangeText={(propsText) => setOptions((current) => ({ ...current, propsText }))}
+            placeholder="Props (optional), one name=value per line, like label=Today"
+            placeholderTextColor="#9CA3AF"
+            autoCapitalize="none"
+            autoCorrect={false}
+            multiline
+          />
+          {!optionsResult.ok ? (
+            <Text style={styles.error} testID="insert-props-error">
+              {optionsResult.error}
+            </Text>
+          ) : null}
           <TextInput
             testID="insert-file"
             style={styles.input}
@@ -631,6 +672,23 @@ const styles = StyleSheet.create({
   },
   chipText: {
     flex: 1,
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  placementChip: {
+    flex: 1,
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    borderRadius: 18,
+    backgroundColor: '#1F2937',
+  },
+  placementChipChosen: {
+    backgroundColor: '#FF5A1F',
+  },
+  placementText: {
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',

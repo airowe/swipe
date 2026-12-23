@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { MAX_INSERT_PROPS } from '../../shared/insertProps';
 import { isComponentName } from './insertClient';
 import { MAX_COMPONENT_NAME_CHARS, MAX_DERIVED_NAME_CHARS } from './openUiClient';
 import type { LuceSearchEntry } from './luceClient';
@@ -11,8 +12,11 @@ import {
   MAX_TAGS_SHOWN,
   REUSABLES_RESERVED_NAMES,
   componentNameForPick,
+  PLACEMENT_CHOICES,
   initialInsertForm,
+  initialInsertOptions,
   insertFormReducer,
+  insertOptionsPayload,
   insertPayload,
   luceChipLabel,
   luceDescription,
@@ -955,5 +959,35 @@ describe('insertFormReducer', () => {
       autoDescription: null,
       selection: null,
     });
+  });
+});
+
+describe('insert placement and props', () => {
+  it('starts at the end with no props, which adds nothing to the request', () => {
+    expect(initialInsertOptions).toEqual({ placement: 'end', propsText: '' });
+    expect(insertOptionsPayload(initialInsertOptions)).toEqual({ ok: true, payload: {} });
+  });
+
+  it('offers a start and an end chip', () => {
+    expect(PLACEMENT_CHOICES).toEqual([
+      { placement: 'start', label: 'Add at start' },
+      { placement: 'end', label: 'Add at end' },
+    ]);
+  });
+
+  it('sends start and parsed props', () => {
+    expect(insertOptionsPayload({ placement: 'start', propsText: 'label=Today\ncount=3\nenabled=true' })).toEqual({
+      ok: true,
+      payload: { placement: 'start', props: { label: 'Today', count: 3, enabled: true } },
+    });
+  });
+
+  it.each([
+    ['my-label=x', '"my-label" is not a valid prop name'],
+    [Array.from({ length: MAX_INSERT_PROPS + 1 }, (_, index) => `p${index}=${index}`).join('\n'), 'too many props'],
+  ])('blocks Send with an inline error for %p', (propsText, expected) => {
+    const result = insertOptionsPayload({ placement: 'end', propsText });
+    expect(result.ok).toBe(false);
+    expect(result.ok ? '' : result.error).toContain(expected);
   });
 });
