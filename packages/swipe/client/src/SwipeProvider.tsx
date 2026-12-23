@@ -10,6 +10,13 @@ import {
   type ReactNode,
 } from 'react';
 import { ActivityIndicator, Dimensions, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  chatSessionFor,
+  clearChatSessions,
+  saveChatSession,
+  type ChatSession,
+  type ChatSessions,
+} from './chatSession';
 import { silenceRenderErrorDialog } from './errorDialog';
 import { buildRequireMap, evaluateComponent } from './evaluate';
 import { evaluateInsertVersion } from './insertClient';
@@ -199,6 +206,12 @@ export function SwipeProvider({
   const [deleteSignal, setDeleteSignal] = useState(0);
   const otherFramesRef = useRef<InstanceRect[]>([]);
   const [panelKept, setPanelKept] = useState(false);
+  // The panel remounts per component, so each component's Ask conversation is
+  // kept here, in memory only: it lasts until Swipe is turned off or the app reloads.
+  const chatSessionsRef = useRef<ChatSessions>(clearChatSessions());
+  const saveChat = useCallback((componentId: string, session: ChatSession) => {
+    chatSessionsRef.current = saveChatSession(chatSessionsRef.current, componentId, session);
+  }, []);
   const keptScreen = useKeptScreen();
   useEffect(() => {
     if (keptScreen) setEnabled(true);
@@ -490,6 +503,7 @@ export function SwipeProvider({
   }, [refreshSelectionFrame]);
 
   const disableSwipe = useCallback(() => {
+    chatSessionsRef.current = clearChatSessions();
     setEnabled(false);
     setSelection(null);
     setMissed(false);
@@ -605,6 +619,8 @@ export function SwipeProvider({
             pickImage={pickImage}
             voice={voice}
             onDevice={onDeviceAssistant}
+            chat={chatSessionFor(chatSessionsRef.current, selection.meta.id)}
+            onChatChange={saveChat}
           />
         ) : null}
         {keptScreen || (enabled && appAction === 'Screen' && appFiles) ? (
