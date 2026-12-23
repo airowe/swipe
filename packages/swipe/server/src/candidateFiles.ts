@@ -1,11 +1,9 @@
 import { posix } from 'node:path';
 import type { CandidateFile } from '../../shared/app';
+import { FENCE } from './extract';
 
 export type { CandidateFile } from '../../shared/app';
 
-// An opening fence may carry an info string: a language, then optional
-// attributes after a space or colon (```tsx title="a.tsx", ```tsx:a.tsx).
-const FENCE = /```(?:[\w+.-]+(?:[ \t:][^`\r\n]*)?)?[ \t]*\r?\n([\s\S]*?)(?:```|$)/g;
 const FILE_MARKER = /^\s*\/\/\s*file:\s*(\S+)\s*$/;
 
 function normalizeRelative(path: string): string | null {
