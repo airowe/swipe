@@ -20,7 +20,15 @@ import {
 } from './previewState';
 import { fetchSwipeToken, keepVersion, type VersionPayload } from './redesignClient';
 import { baseModules } from './runtimeModules';
-import { evaluateScreenVersion, isRouteSlug, screenRoutePath, streamScreen } from './screenClient';
+import {
+  evaluateScreenVersion,
+  isRouteSlug,
+  routerFrom,
+  screenKeepNote,
+  screenLinkText,
+  screenRoutePath,
+  streamScreen,
+} from './screenClient';
 import type { SwipeImpl, SwipeMeta } from './types';
 
 type ScreenPanelProps = {
@@ -157,6 +165,7 @@ export function ScreenPanel({ layoutMeta, serverUrl, metroOrigin, onDismiss, onK
         file: result.file,
         diff: result.diff,
         ...(result.pullRequest ? { pullRequest: result.pullRequest } : {}),
+        ...(result.link ? { link: result.link } : {}),
       });
     } catch (error) {
       commit({ type: 'keepError', error: errorMessage(error, serverUrl) });
@@ -177,6 +186,9 @@ export function ScreenPanel({ layoutMeta, serverUrl, metroOrigin, onDismiss, onK
   }, [previewing]);
 
   if (kept && preview.kept) {
+    const router = routerFrom(layoutMeta);
+    const routePath = screenRoutePath(slug);
+    const linkText = screenLinkText(preview.kept.link);
     return (
       <View style={styles.keptChrome} testID="screen-panel">
         {diffOpen ? (
@@ -192,11 +204,36 @@ export function ScreenPanel({ layoutMeta, serverUrl, metroOrigin, onDismiss, onK
           <Text style={styles.keptTitle} numberOfLines={1}>
             Kept {preview.kept.file}
           </Text>
-          <Text style={styles.path} testID="screen-route-path">
-            Open {screenRoutePath(slug)} in the app
-          </Text>
+          {linkText ? (
+            <Text style={preview.kept.link?.ok ? styles.path : styles.status} testID="screen-link">
+              {linkText}
+            </Text>
+          ) : null}
+          {router ? null : (
+            <Text style={styles.path} testID="screen-route-path">
+              Open {routePath} in the app
+            </Text>
+          )}
           {preview.kept.pullRequest && !preview.kept.pullRequest.ok ? (
             <Text style={styles.error}>{preview.kept.pullRequest.error}</Text>
+          ) : null}
+          {router ? (
+            <View style={styles.row}>
+              <Pressable
+                testID="screen-open"
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${routePath}`}
+                style={[styles.button, styles.primary]}
+                onPress={() => {
+                  onDismiss();
+                  router.push(routePath);
+                }}
+              >
+                <Text style={styles.buttonText} numberOfLines={1}>
+                  Open {routePath}
+                </Text>
+              </Pressable>
+            </View>
           ) : null}
           <View style={styles.row}>
             <Pressable
@@ -212,7 +249,7 @@ export function ScreenPanel({ layoutMeta, serverUrl, metroOrigin, onDismiss, onK
               testID="screen-close"
               accessibilityRole="button"
               accessibilityLabel="Close"
-              style={[styles.button, styles.primary]}
+              style={[styles.button, router ? styles.secondary : styles.primary]}
               onPress={onDismiss}
             >
               <Text style={styles.buttonText}>Close</Text>
@@ -254,7 +291,7 @@ export function ScreenPanel({ layoutMeta, serverUrl, metroOrigin, onDismiss, onK
             placeholderTextColor="#9CA3AF"
             multiline
           />
-          <Text style={styles.note}>Expo Router apps only. Keep writes one new route file.</Text>
+          <Text style={styles.note}>{screenKeepNote(layoutMeta, slug)}</Text>
           {preview.status === 'ready' && readyCount === 0 ? (
             <Text style={styles.status} testID="screen-status">
               No usable screens came back. Try again or change the description.

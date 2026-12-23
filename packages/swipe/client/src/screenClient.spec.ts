@@ -6,6 +6,9 @@ import type { VersionPayload } from './redesignClient';
 import {
   evaluateScreenVersion,
   isRouteSlug,
+  routerFrom,
+  screenKeepNote,
+  screenLinkText,
   screenRoutePath,
   startScreen,
   streamScreen,
@@ -223,5 +226,54 @@ describe('isRouteSlug', () => {
 describe('screenRoutePath', () => {
   it('prefixes the route slug with a slash', () => {
     expect(screenRoutePath('promo')).toBe('/promo');
+  });
+});
+
+describe('routerFrom', () => {
+  const metaWith = (imports: SwipeMeta['imports']): SwipeMeta => ({ ...layoutMeta, imports });
+
+  it("returns the root layout's expo-router router when it can push", () => {
+    const pushed: string[] = [];
+    const router = { push: (href: string) => pushed.push(href) };
+    const found = routerFrom(metaWith([{ source: 'expo-router', module: { ...ROUTER, router } }]));
+    found?.push('/weekly');
+    expect(found).toBe(router);
+    expect(pushed).toEqual(['/weekly']);
+  });
+
+  it.each([
+    ['no layout meta', null],
+    ['no expo-router import', metaWith([{ source: 'react-native', module: REACT_NATIVE }])],
+    ['no router export', metaWith([{ source: 'expo-router', module: ROUTER }])],
+    ['a router without push', metaWith([{ source: 'expo-router', module: { router: { back: () => {} } } }])],
+    ['a router that is not an object', metaWith([{ source: 'expo-router', module: { router: 'router' } }])],
+  ])('returns null with %s', (_label, meta) => {
+    expect(routerFrom(meta)).toBeNull();
+  });
+});
+
+describe('screenLinkText', () => {
+  it.each([
+    [{ file: 'app/index.tsx', ok: true }, 'Linked from app/index.tsx'],
+    [
+      { file: 'app/index.tsx', ok: false, reason: 'home screen redirects; add a link where you want it' },
+      'Not linked: home screen redirects; add a link where you want it',
+    ],
+    [{ file: 'src/app/index.tsx', ok: false }, 'Not linked from src/app/index.tsx'],
+    [undefined, null],
+  ])('describes %j as %j', (link, expected) => {
+    expect(screenLinkText(link)).toBe(expected);
+  });
+});
+
+describe('screenKeepNote', () => {
+  it.each([
+    ['app/_layout.tsx', 'weekly', 'Keep writes app/weekly.tsx and adds a link on the home screen when it can.'],
+    ['src/app/_layout.tsx', 'weekly', 'Keep writes src/app/weekly.tsx and adds a link on the home screen when it can.'],
+    ['app/_layout.tsx', 'Not A Slug', 'Keep writes app/<route>.tsx and adds a link on the home screen when it can.'],
+    [null, 'weekly', 'Keep writes app/weekly.tsx and adds a link on the home screen when it can.'],
+  ])('with the layout at %s and route %j', (layoutFile, route, expected) => {
+    const meta = layoutFile ? { ...layoutMeta, relativeFile: layoutFile } : null;
+    expect(screenKeepNote(meta, route)).toBe(`Expo Router apps only. ${expected}`);
   });
 });

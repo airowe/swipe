@@ -1,6 +1,12 @@
 import { buildRequireMap, evaluateComponent, type ModuleMap } from './evaluate';
 import { notifyPairingRejected } from './pairing';
-import { streamJob, type StreamEvent, type StreamOptions, type VersionPayload } from './redesignClient';
+import {
+  streamJob,
+  type HomeLinkResult,
+  type StreamEvent,
+  type StreamOptions,
+  type VersionPayload,
+} from './redesignClient';
 import type { SwipeImpl, SwipeMeta } from './types';
 
 export type ScreenStartPayload = { prompt: string; route: string };
@@ -15,6 +21,31 @@ export function isRouteSlug(route: string): boolean {
 
 export function screenRoutePath(route: string): string {
   return `/${route}`;
+}
+
+export type ScreenRouter = { push(href: string): void };
+
+// Swipe does not depend on expo-router: it borrows the router the app's root
+// layout already imports, which the Babel plugin records as a namespace.
+export function routerFrom(layoutMeta: SwipeMeta | null): ScreenRouter | null {
+  const router = layoutMeta?.imports.find((entry) => entry.source === 'expo-router')?.module.router;
+  if (typeof router !== 'object' || router === null) return null;
+  return typeof (router as { push?: unknown }).push === 'function' ? (router as ScreenRouter) : null;
+}
+
+function routerDir(layoutMeta: SwipeMeta | null): string {
+  return layoutMeta?.relativeFile.replace(/\/?_layout\.[jt]sx?$/, '') || 'app';
+}
+
+export function screenKeepNote(layoutMeta: SwipeMeta | null, route: string): string {
+  const file = `${routerDir(layoutMeta)}/${isRouteSlug(route) ? route : '<route>'}.tsx`;
+  return `Expo Router apps only. Keep writes ${file} and adds a link on the home screen when it can.`;
+}
+
+export function screenLinkText(link: HomeLinkResult | undefined): string | null {
+  if (!link) return null;
+  if (link.ok) return `Linked from ${link.file}`;
+  return link.reason ? `Not linked: ${link.reason}` : `Not linked from ${link.file}`;
 }
 
 function authHeaders(token?: string): Record<string, string> {
