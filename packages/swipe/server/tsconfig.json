@@ -11,6 +11,6 @@
     "esModuleInterop": true,
     "types": ["node"]
   },
-  "include": ["../shared/hookSignature.ts", "../shared/adjust.ts", "../shared/app.ts", "src"],
+  "include": ["../shared/hookSignature.ts", "../shared/adjust.ts", "../shared/app.ts", "../shared/screenName.ts", "src"],
   "exclude": ["src/**/*.spec.ts"]
 }

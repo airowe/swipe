@@ -1,5 +1,7 @@
 import { insertJsx, insertPropsSignature, type InsertPlacement, type InsertProps } from '../../shared/insertProps';
+import { screenNameForRoute } from '../../shared/screenName';
 import { describeModuleExports } from './extract';
+import { navigationRouteName } from './navigationRegister';
 
 export const DIRECTIONS = [
   'Bold and high-contrast',
@@ -512,6 +514,8 @@ export type ScreenPromptInput = {
   allowedImports: readonly string[];
   route: string;
   routerDir?: 'app' | 'src/app';
+  // Set for a React Navigation app: the screen file Swipe will write.
+  navigation?: { file: string };
   prompt: string;
   direction: string;
   componentName?: string;
@@ -520,15 +524,7 @@ export type ScreenPromptInput = {
   inspiration?: PromptInspiration;
 };
 
-export function screenNameForRoute(route: string): string {
-  const pascal = route
-    .split('-')
-    .filter(Boolean)
-    .map((word) => `${word[0].toUpperCase()}${word.slice(1)}`)
-    .join('');
-  if (/^[0-9]/.test(pascal)) return `Route${pascal}Screen`;
-  return pascal.endsWith('Screen') ? pascal : `${pascal}Screen`;
-}
+export { screenNameForRoute };
 
 const HIDDEN_HEADER = /headerShown\s*:\s*false/;
 
@@ -545,7 +541,53 @@ function screenHeaderRule(layoutSource: string, allowedImports: readonly string[
   return `- If the root layout below hides the navigator header (headerShown: false), draw the screen's own title and, above it, ${backControl}. Otherwise rely on the header's back button and title and do not repeat them.`;
 }
 
+// Swipe previews the screen outside the app's navigator, so the screen reads
+// the navigation object from context, where it is undefined in the preview,
+// instead of calling useNavigation, which throws there.
+function navigationHeaderRule(layoutSource: string, allowedImports: readonly string[]): string {
+  if (!HIDDEN_HEADER.test(layoutSource)) {
+    return "- The navigator draws this screen's header and title; do not repeat the title at the top of the screen.";
+  }
+  if (!allowedImports.includes('@react-navigation/native')) {
+    return "- The root layout hides the navigator header (headerShown: false), so this screen has no native header. Draw the screen's own title at the top.";
+  }
+  return [
+    '- The root layout hides the navigator header (headerShown: false), so this screen has no native header or back button.',
+    'Put a visible back control at the top of the screen, above the title: a Pressable with the text "Back" and accessibilityRole="button" whose onPress calls navigation.goBack() when navigation?.canGoBack(), where navigation = useContext(NavigationContext) from @react-navigation/native (it is undefined in Swipe\'s preview, so guard every use).',
+    "Always render it. Draw the screen's own title below it.",
+  ].join(' ');
+}
+
+function buildNavigationScreenPrompt(input: ScreenPromptInput & { navigation: { file: string } }): string {
+  const name = input.componentName ?? screenNameForRoute(input.route);
+  return [
+    'Create one new screen for this React Navigation app. Return only the complete TSX source of the new screen file, with no explanation and no markdown fences.',
+    '',
+    `App: ${toSingleLine(input.appName)}`,
+    `Screen: ${name}, registered as "${navigationRouteName(input.route)}" (file: ${input.navigation.file})`,
+    `Design direction: ${input.direction}`,
+    `What the user wants: "${input.prompt}"`,
+    '',
+    ...referenceLines(input.referenceNotes),
+    ...inspirationLines(input.inspiration),
+    ...(input.tokenLines && input.tokenLines.length > 0 ? [...input.tokenLines, ''] : []),
+    'Rules:',
+    `- Export the screen as \`export default function ${name}()\` with no props, route params or navigation props. It must render on its own.`,
+    `- You may use React hooks such as useState inside ${name}. Do not call useNavigation or useRoute: Swipe previews the screen outside the navigator, where they throw.`,
+    `- Only import from these modules: ${input.allowedImports.join(', ')}. Do not import anything else.`,
+    '- Never import SafeAreaView from react-native; it is deprecated. If react-native-safe-area-context is in the allowed modules, use its SafeAreaView or useSafeAreaInsets for the top inset.',
+    navigationHeaderRule(input.layoutSource, input.allowedImports),
+    '- Stay self-contained in this one file: React Native primitives, the allowed imports above and local constants and components only.',
+    '- Do not return the root layout or any other file; Swipe registers the screen in the navigator for you.',
+    '- Keep the code compact, around 60-120 lines, and return only the TSX code.',
+    '',
+    'Root layout of the app (for context only; do not return it):',
+    input.layoutSource,
+  ].join('\n');
+}
+
 export function buildScreenPrompt(input: ScreenPromptInput): string {
+  if (input.navigation) return buildNavigationScreenPrompt({ ...input, navigation: input.navigation });
   const file = `${input.routerDir ?? 'app'}/${input.route}.tsx`;
   const name = input.componentName ?? screenNameForRoute(input.route);
   return [
