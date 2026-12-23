@@ -456,7 +456,7 @@ export type InsertPromptInput = {
 };
 
 export function compactSnippetRule(parentName: string): string {
-  return `- The reference above may be a whole demo screen. Adapt only its core piece as a compact component that sits inside ${parentName} as one of its children: not a full-screen page or phone mockup, so no flex: 1, no screen-sized width or height, no SafeAreaView, status bar, navigation bar or device frame, and no page title or background. Let it size to its content within the parent's width, and reuse the design tokens when listed, otherwise the spacing, radii, colors and font sizes ${parentName} already uses.`;
+  return `- The reference above may be a whole demo screen. Adapt only its core piece as one compact component that sits inside ${parentName} as one of its children, sized to fit a single row of ${parentName}: a single row or a small control group, such as one expandable row, one toggle row or a short row of buttons. Do not stack cards or lists, and render one group only: no several sections, headers or repeated items, no FlatList, ScrollView or SectionList, and no taller than about 120 points at rest, so ${parentName} stays about as tall as before. It is not a full-screen page or phone mockup, so no flex: 1, no screen-sized width or height, no SafeAreaView, status bar, navigation bar or device frame, and no page title or background. Let it size to its content within the parent's width, and reuse the design tokens when listed, otherwise the spacing, radii, colors and font sizes ${parentName} already uses.`;
 }
 
 export function buildInsertPrompt(input: InsertPromptInput): string {
