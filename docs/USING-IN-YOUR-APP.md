@@ -555,11 +555,27 @@ In an Expo Router app, Swipe can generate a new route screen.
 1. Open **Scope** in the pill, tap **Whole app**, then **New screen**.
 2. Enter a route slug (lowercase letters, digits and dashes, like `promo`; the default is `new-screen`) and describe the screen, then tap **Send**.
 3. Four screens come back. The chosen one is shown full-screen inside Swipe's own overlay, with a fixed strip at the bottom: arrows to move between versions, **Keep** and **Discard**.
-4. **Keep** writes `app/<route>.tsx` (or `src/app/<route>.tsx` when your router lives in `src/app`), and shows the route path (`/<route>`) and the diff. Open that path in the app to see the new screen. **Discard** writes nothing.
+4. **Keep** writes `app/<route>.tsx` (or `src/app/<route>.tsx` when your router lives in `src/app`) and adds a link to it on the home screen, `app/index.tsx`, when it can (see **Home screen link** below). The kept card says `Linked from app/index.tsx` or `Not linked: <reason>`, and **View diff** shows every file Keep wrote. **Open /<route>** closes the panel and opens the new screen. **Discard** writes nothing.
 
 **What Swipe expects.** The app has `app/_layout.tsx` or `src/app/_layout.tsx`. Each screen is one self-contained file that exports a default component with no props, and imports only `react`, `react-native` and the packages your root layout already imports. The preview uses the modules your root layout has loaded, so a screen that imports anything else is dropped before it is shown. The layout that `new` creates imports `react-native-safe-area-context`, so New screens in a generated app can use its `SafeAreaView` and `useSafeAreaInsets`; because that layout hides the Stack header, each new screen draws its own title and back control.
 
-**Conflicts and limits.** If the route file already exists, Send is refused with a message; if it appears between generation and **Keep**, Keep answers `409` and writes nothing. React Navigation and other apps without Expo Router get a clear message from the server and no file is written; they are not supported in this version. Swipe does not add the new route to your tabs or menus, so open it by its path.
+**Home screen link.** On **Keep**, Swipe reads `app/index.tsx` (or `src/app/index.tsx`) as it is at that moment, so edits you made to it while the versions were generating are kept, not refused. If the home screen already renders a text link such as `<Link href="/stats" style={styles.link}>Stats →</Link>`, Swipe copies it right after that link with `href="/<route>"` and a label made from the slug (`weekly` becomes `Weekly →`, `weekly-report` becomes `Weekly report →`), so the new link keeps the same style. Otherwise it adds `<Link href="/<route>">…</Link>` as the last child of the home screen's root element. It adds `import { Link } from 'expo-router';` only when `Link` is not imported yet. The route file and the home file are written together (both or neither), shown in one diff and, in pull request mode, recorded in one commit.
+
+Swipe skips the link, writes only the route file and gives the reason on the kept card when:
+
+- there is no `index.tsx` in the router folder (for example the home screen is `app/(tabs)/index.tsx` or `app/index.js`);
+- the home screen returns `<Redirect>`, `<Text>`, a navigator or outlet (`<Stack>`, `<Tabs>`, `<Slot>`, `<Drawer>`), an element that takes no children (such as `<Image>` or `<FlatList>`) or any self-closing element (such as `<View />`);
+- it has more than one return or a conditional root;
+- it already links to `/<route>`;
+- `Link` is imported from another module or declared in the file, or the file does not parse.
+
+In those cases add the link where you want it yourself; **Open /<route>** still works. A skip never blocks **Keep**.
+
+**Open /<route>** uses the `router` from the `expo-router` import in your root layout; Swipe does not import `expo-router` itself. When the layout has no such import, the card shows `Open /<route> in the app` instead, and you open that path yourself (in Expo Go on the simulator, `xcrun simctl openurl booted 'exp://127.0.0.1:8081/--/<route>'`). If you tap **Open** before Fast Refresh has picked up the new file (usually within a second), Expo Router shows its unmatched-route screen; go back and tap again.
+
+With Expo Router typed routes on, `href="/<route>"` can fail `tsc` until the route types are regenerated on the next Metro start or file change.
+
+**Conflicts and limits.** If the route file already exists, Send is refused with a message; if it appears between generation and **Keep**, Keep answers `409` and writes nothing, the home screen included. React Navigation and other apps without Expo Router get a clear message from the server and no file is written; they are not supported in this version. Apart from the home screen link, Swipe does not add the new route to your tabs or menus.
 
 Add a component and New screen are covered by unit and route tests with fake Nexus replies. They have not yet been checked on a simulator or a phone. Please open an issue if a step fails.
 

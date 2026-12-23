@@ -14,6 +14,8 @@ export type ScreenRequest = {
   image?: NexusImage;
   referenceNotes?: string;
   inspiration?: PromptInspiration;
+  // Keep adds a <Link> to the new route on the home screen unless this is false.
+  link?: boolean;
 };
 
 export type ScreenJobRequest = ScreenRequest & {
@@ -59,7 +61,7 @@ export function screenAllowedImports(layoutSource: string): string[] {
   return Array.from(allowed);
 }
 
-function defaultExportName(program: t.Program): string | null {
+export function defaultExportName(program: t.Program): string | null {
   for (const statement of program.body) {
     if (statement.type === 'ExportDefaultDeclaration') {
       const declaration = statement.declaration;

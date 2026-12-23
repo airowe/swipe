@@ -27,12 +27,16 @@ export type PullRequestResult =
   | { ok: true; number: number; url: string; branch: string }
   | { ok: false; error: string };
 
+// New screen's Keep: whether the home screen now links to the new route.
+export type HomeLinkResult = { file: string; ok: boolean; reason?: string };
+
 export type KeepResult = {
   file: string;
   files?: string[];
   diff: string;
   tokenUsage?: { fromTheme: number; total: number };
   pullRequest?: PullRequestResult;
+  link?: HomeLinkResult;
 };
 
 export type PoolStatus = {

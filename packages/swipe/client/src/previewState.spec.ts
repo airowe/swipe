@@ -263,3 +263,20 @@ describe('kept pull request line', () => {
     });
   });
 });
+
+describe('kept home link', () => {
+  it.each([
+    { file: 'app/index.tsx', ok: true },
+    { file: 'app/index.tsx', ok: false, reason: 'no app/index.tsx home route' },
+  ])('keeps the link outcome %j on the kept result', (link) => {
+    let state = previewReducer(initialState, { type: 'start' });
+    state = previewReducer(state, { type: 'keepDone', file: 'app/weekly.tsx', diff: '', link });
+    expect(state.kept?.link).toEqual(link);
+  });
+
+  it('leaves link off when the server sent none', () => {
+    let state = previewReducer(initialState, { type: 'start' });
+    state = previewReducer(state, { type: 'keepDone', file: 'app/weekly.tsx', diff: '' });
+    expect(state.kept).toEqual({ file: 'app/weekly.tsx', diff: '' });
+  });
+});

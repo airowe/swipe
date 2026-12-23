@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import { hookSignature } from '../../shared/hookSignature';
 import { checkModuleContract, parseProgram } from './extract';
-import { componentNameForFile, insertComponentIntoParent, relativeImportPath } from './insertComponent';
+import {
+  componentNameForFile,
+  insertComponentIntoParent,
+  insertJsxIntoComponent,
+  relativeImportPath,
+} from './insertComponent';
 
 const CHILD = 'PromoBanner';
 const IMPORT_PATH = './PromoBanner';
@@ -137,6 +142,80 @@ export default function Card({ title }: CardProps) {
     expect(checkModuleContract(parseProgram(result), parseProgram(source), 'Card')).toBeNull();
     expect(hookSignature(result)).toBe(hookSignature(source));
     expect(result).toContain('export const CARD_HEIGHT = 120;');
+  });
+});
+
+describe('insertComponentIntoParent leaf roots', () => {
+  it.each([
+    ['<Image source={hero} />', 'Image'],
+    ['<TextInput value={text} />', 'TextInput'],
+    ['<Switch value />', 'Switch'],
+    ['<ActivityIndicator />', 'ActivityIndicator'],
+    ['<FlatList data={rows} renderItem={renderRow} />', 'FlatList'],
+    ['<Animated.Image source={hero} />', 'Animated.Image'],
+    ['<Image source={hero}></Image>', 'Image'],
+  ])('rejects a root %s, which cannot hold children', (root, tag) => {
+    const source = `export function Card() {\n  return ${root};\n}\n`;
+    expect(reasonOf(source)).toBe(`Card returns <${tag}>, which cannot hold children; insert needs a container root such as <View>`);
+  });
+
+  it.each(['<View style={{ flex: 1 }} />', '<ImageBackground source={hero} />', '<Pressable onPress={go} />'])(
+    'still expands a self-closing container root %s',
+    (root) => {
+      const source = `export function Card() {\n  return ${root};\n}\n`;
+      expect(inserted(source)).toContain('<PromoBanner /></');
+    },
+  );
+});
+
+describe('insertJsxIntoComponent', () => {
+  it('appends JSX with attributes and text children and imports its binding', () => {
+    const source = `import { Text, View } from 'react-native';
+
+export default function Home() {
+  return (
+    <View>
+      <Text>Home</Text>
+    </View>
+  );
+}
+`;
+    const result = insertJsxIntoComponent({
+      source,
+      componentName: 'Home',
+      jsx: '<Link href="/weekly" style={{ padding: 4 }}>Weekly →</Link>',
+      importName: 'Link',
+      importSource: 'expo-router',
+    });
+    expect(result).toEqual({
+      ok: true,
+      source: `import { Text, View } from 'react-native';
+import { Link } from 'expo-router';
+
+export default function Home() {
+  return (
+    <View>
+      <Text>Home</Text>
+      <Link href="/weekly" style={{ padding: 4 }}>Weekly →</Link>
+    </View>
+  );
+}
+`,
+    });
+  });
+
+  it('refuses to expand a self-closing root when asked not to', () => {
+    const source = `export default function Home() {\n  return <View />;\n}\n`;
+    expect(
+      insertJsxIntoComponent({
+        source,
+        componentName: 'Home',
+        jsx: '<Link href="/weekly">Weekly →</Link>',
+        importName: 'Link',
+        importSource: 'expo-router',
+        expandSelfClosing: false,
+      }),
+    ).toEqual({ ok: false, reason: 'Home returns a self-closing <View />; there is no child list to add to' });
   });
 });
 
