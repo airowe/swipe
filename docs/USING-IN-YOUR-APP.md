@@ -113,7 +113,7 @@ Needed only for the features that use them:
 - `cloudflared` (`brew install cloudflared`) for remote mode (`--remote`)
 - `FIGMA_TOKEN` (or `--figma-token-file`) for Figma frame links
 - A [Mobbin](https://mobbin.com) account on a Pro, Team or Enterprise plan for [Mobbin inspiration](#mobbin-inspiration-optional) (no extra package to install; connect with `npx expo-swipe mobbin login`)
-- Network access from the Mac to `raw.githubusercontent.com` to [start from an Open UI snippet](#start-from-an-open-ui-snippet) (no account or token)
+- Network access from the Mac to `raw.githubusercontent.com` to [start from an Open UI snippet](#start-from-an-open-ui-snippet) or [use one in Ask](#open-ui-in-ask) (no account or token)
 - Network access from the Mac to `raw.githubusercontent.com` to [start from a React Native Reusables component](#start-from-a-react-native-reusables-component) (no account or token)
 - Network access from the Mac to `luceui.dev` to [start from a Luce component](#start-from-a-luce-component) (no account or token)
 - An iPhone on the same Wi-Fi as the Mac with Expo Go for SDK 58, for LAN mode on a real phone (see the main [README](../README.md#requirements))
@@ -489,6 +489,22 @@ The plan and version prompts name the app and its Mobbin link as data and tell t
 
 Not yet verified on a simulator or phone with a live Mobbin account. The steps above describe the implementation; the login, search, image download, routes and error messages are covered by unit and route tests with stubbed Mobbin responses. Please open an issue if a step fails.
 
+## Open UI in Ask
+
+The Ask input row has an **Open UI** icon that searches the same [Open UI](https://github.com/21ar/open-ui) snippets as [Add component](#start-from-an-open-ui-snippet). Use it to redesign the selected component after an interaction pattern from a real app. It is always on: no flag, account or token.
+
+1. Select a component and tap **Ask**.
+2. Tap the **Open UI** icon at the end of the input row. Search titles, apps, categories and tags, or leave the box empty to browse the first 24 snippets.
+3. Tap a result. The search closes and a chip reads `Open UI: <title> — <app>`. Type your request and send it as usual. The chip stays for follow-up requests until you tap **×** on it; after that, requests go without it.
+
+**What goes to the model.** The app sends only `openUi: { id }` with `POST /redesign`. The server looks the snippet up as for Add component. The plan prompt gets an attribution line (title, app and link) and the snippet's short description; the version prompts also get its guide (up to 12,000 characters) and Swift source (up to 24,000 characters), all marked as data. A rule tells the model to apply the pattern's layout, hierarchy, interaction and motion to the existing component as inspiration, keep the component's own content, data and behavior, and not copy the pattern's branding, copy, logos, exact visuals or Swift names. Every Ask rule still applies: the same hooks in the same order, the same exports and props, and only the allowed imports.
+
+**Images.** The snippet's largest image is attached only when your request has no image of its own. A photo, link screenshot or Mobbin screen you attached is sent instead, and the prompt then leaves out the line describing the snippet's image. The snippet's image is never added to your app with **Add**.
+
+**Errors.** If the snippet is no longer in the catalog, the request answers `400` `unknown Open UI snippet`; pick another. When GitHub cannot be reached the request answers `502`, and when the lookup takes more than 30 seconds it answers `504`. No versions are started in either case. Network, cache, licensing and privacy are as described in [Start from an Open UI snippet](#start-from-an-open-ui-snippet).
+
+Covered by unit and route tests with stubbed GitHub and model responses; not yet run on a simulator or phone. If a step fails for you, open an issue.
+
 ## Add a component
 
 With a component selected, Swipe can generate a new component and place it inside the selected one.
@@ -536,7 +552,7 @@ If the name matches a file that already exists, the server answers `400`; edit t
 
 **Routes.** `POST /openui/search` sits behind the same token check as every other route and returns 12 results by default, up to 24 with `limit`.
 
-**Limits.** The catalog download gives up after 30 seconds, a guide or image after 15 seconds each, and the whole lookup on **Send** after 30 seconds; the lookup runs before the versions start. Images must be PNG or JPEG and at most 4 MB. Only snippets are used, not shots, storyboards, motion, app sites or videos. It works in Add component and [New screen](#new-screen-expo-router), not in Ask.
+**Limits.** The catalog download gives up after 30 seconds, a guide or image after 15 seconds each, and the whole lookup on **Send** after 30 seconds; the lookup runs before the versions start. Images must be PNG or JPEG and at most 4 MB. Only snippets are used, not shots, storyboards, motion, app sites or videos. It works in Add component, [Ask](#open-ui-in-ask) and [New screen](#new-screen-expo-router).
 
 **Licensing and attribution.** The Open UI repository has no license file. Swipe does not vendor or copy it into this repository, the package or your app; it is fetched at run time and cached in your home folder. The Swift is reference data only, the kept component is new React Native code, and each prompt credits Open UI and the source app.
 

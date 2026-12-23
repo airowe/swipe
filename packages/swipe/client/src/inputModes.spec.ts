@@ -2,8 +2,8 @@ import { describe, expect, it } from 'bun:test';
 import { INPUT_MODES, modeAfterTranscription } from './inputModes';
 
 describe('INPUT_MODES', () => {
-  it('lists the six inputs in order', () => {
-    expect(INPUT_MODES).toEqual(['Keyboard', 'Microphone', 'Photo', 'Camera', 'Link', 'Inspiration']);
+  it('lists the seven inputs in order', () => {
+    expect(INPUT_MODES).toEqual(['Keyboard', 'Microphone', 'Photo', 'Camera', 'Link', 'Inspiration', 'OpenUi']);
   });
 });
 

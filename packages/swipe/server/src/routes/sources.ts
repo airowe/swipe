@@ -149,7 +149,7 @@ function openUiErrorStatus(code: OpenUiErrorCode): number {
   }
 }
 
-// An unknown snippet id is a bad request to /insert or /generate/screen, not a missing route.
+// An unknown snippet id is a bad request to /insert, /generate/screen or /redesign, not a missing route.
 export function openUiInsertFailure(error: OpenUiError): { status: number; error: string } {
   if (error.code === 'not-found') return { status: 400, error: 'unknown Open UI snippet' };
   return { status: openUiErrorStatus(error.code), error: error.message };

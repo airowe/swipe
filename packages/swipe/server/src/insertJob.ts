@@ -48,7 +48,7 @@ export type InsertRequest = {
 export type InsertJobRequest = InsertRequest & { componentFile: string };
 
 // The poster only stands in for an image the user did not send. Shared by
-// Add component and New screen requests.
+// Add component, New screen and Ask requests.
 export function applyOpenUiReference<T extends { image?: NexusImage; openUi?: PromptOpenUi }>(
   request: T,
   reference: OpenUiReference,
