@@ -1,10 +1,12 @@
 import { posix } from 'node:path';
 import type { CandidateFile } from '../../shared/app';
 import { FENCE } from './extract';
+import { repairDuplicateImports } from './importRepair';
 
 export type { CandidateFile } from '../../shared/app';
 
 const FILE_MARKER = /^\s*\/\/\s*file:\s*(\S+)\s*$/;
+const CODE_FILE = /\.(tsx?|jsx?)$/;
 
 function normalizeRelative(path: string): string | null {
   let trimmed = path.trim().replace(/\\/g, '/');
@@ -24,7 +26,17 @@ function markerIn(text: string): string | null {
   return found;
 }
 
+function withRepairedImports(file: CandidateFile): CandidateFile {
+  return CODE_FILE.test(file.relativeFile) ? { ...file, source: repairDuplicateImports(file.source) } : file;
+}
+
+// The files of a model reply, with duplicated imports merged in each code file.
 export function parseCandidateFiles(reply: string, defaultRelativeFile: string): CandidateFile[] | string {
+  const files = splitCandidateFiles(reply, defaultRelativeFile);
+  return typeof files === 'string' ? files : files.map(withRepairedImports);
+}
+
+function splitCandidateFiles(reply: string, defaultRelativeFile: string): CandidateFile[] | string {
   const blocks: Array<{ path: string | null; source: string }> = [];
   let previousEnd = 0;
   for (const match of reply.matchAll(FENCE)) {

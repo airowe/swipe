@@ -5,13 +5,14 @@ import presetReact from '@babel/preset-react';
 import presetTypescript from '@babel/preset-typescript';
 import type * as t from '@babel/types';
 import { hookSignature } from '../../shared/hookSignature';
+import { repairDuplicateImports } from './importRepair';
 import { unknownTokenReference, type TokenContext } from './tokens';
 
 // An opening fence may carry an info string: a language, then optional
 // attributes after a space or colon (```tsx title="a.tsx", ```tsx:a.tsx).
 export const FENCE = /```(?:[\w+.-]+(?:[ \t:][^`\r\n]*)?)?[ \t]*\r?\n([\s\S]*?)(?:```|$)/g;
 
-export function extractCode(reply: string): string {
+function pickCodeBlock(reply: string): string {
   const blocks: string[] = [];
   for (const match of reply.matchAll(FENCE)) {
     blocks.push(match[1].trim());
@@ -20,6 +21,11 @@ export function extractCode(reply: string): string {
   const withExport = blocks.find((block) => /\bexport\b/.test(block));
   if (withExport) return withExport;
   return blocks.reduce((longest, block) => (block.length > longest.length ? block : longest), '');
+}
+
+// The code of a model reply, with duplicated imports merged.
+export function extractCode(reply: string): string {
+  return repairDuplicateImports(pickCodeBlock(reply));
 }
 
 export type ValidateInput = {

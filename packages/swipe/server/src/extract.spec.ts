@@ -87,6 +87,19 @@ describe('extractCode', () => {
     ].join('\n');
     expect(extractCode(reply)).toBe(CARD_SOURCE);
   });
+
+  it('merges a duplicated import in the extracted code', () => {
+    const reply = [
+      '```tsx',
+      "import { View } from 'react-native';",
+      "import { Text, View } from 'react-native';",
+      'export function Card() { return <View><Text>hi</Text></View>; }',
+      '```',
+    ].join('\n');
+    expect(extractCode(reply)).toBe(
+      "import { View, Text } from 'react-native';\nexport function Card() { return <View><Text>hi</Text></View>; }",
+    );
+  });
 });
 
 describe('validateVersion', () => {

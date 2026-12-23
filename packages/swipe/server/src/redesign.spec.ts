@@ -140,6 +140,34 @@ describe('startRedesignJob', () => {
     expect(job.snapshot().done).toBe(true);
   });
 
+  it('keeps a version whose reply imports a name twice, with the imports merged', async () => {
+    const duplicated = `import { View } from 'react-native';
+import { Text, View } from 'react-native';
+export function Card() { return <View><Text>hi</Text></View>; }`;
+    const prompts: string[] = [];
+    const drops: string[] = [];
+    const job = startRedesignJob({
+      source: 'export function Card() {}',
+      request,
+      directions: ['A'],
+      ask: (_prompt, direction) => {
+        if (direction === 'plan') return Promise.resolve('{"type":"plan","text":"Plan"}');
+        prompts.push(direction);
+        return Promise.resolve(duplicated);
+      },
+      onDrop: (reason) => drops.push(reason),
+    });
+    await job.finished;
+    expect(drops).toEqual([]);
+    expect(prompts).toEqual(['A']);
+    expect(job.snapshot().dropped).toBe(0);
+    const [version] = job.snapshot().versions;
+    expect(version.source).toBe(
+      "import { View, Text } from 'react-native';\nexport function Card() { return <View><Text>hi</Text></View>; }",
+    );
+    expect(version.code).toContain('exports.Card');
+  });
+
   it('drops a version that changes the module contract before it is offered', async () => {
     const original = `import { View, Text } from 'react-native';
 export default function Card() { return <View><Text>hi</Text></View>; }`;

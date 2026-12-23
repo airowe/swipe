@@ -350,6 +350,27 @@ describe('startInsertJob', () => {
     expect(drops[0]).toMatch(expected);
   });
 
+  it('merges a duplicated react import into a version without asking again', async () => {
+    const duplicated = COMPONENT.replace(
+      "import { useState } from 'react';",
+      "import { useCallback } from 'react';\nimport { useCallback, useState } from 'react';",
+    ).replace('onPress={() => setShown(!shown)}', 'onPress={useCallback(() => setShown(!shown), [shown])}');
+    const merged = duplicated.replace(
+      "import { useCallback } from 'react';\nimport { useCallback, useState } from 'react';",
+      "import { useCallback, useState } from 'react';",
+    );
+    const { snapshot, prompts, drops } = await runJob((direction) => (direction === 'Two' ? duplicated : COMPONENT));
+    expect(drops).toEqual([]);
+    expect(snapshot.dropped).toBe(0);
+    expect(prompts).toHaveLength(DIRECTIONS.length);
+    expect(snapshot.versions).toHaveLength(DIRECTIONS.length);
+    const two = snapshot.versions.find((version) => version.direction === 'Two');
+    expect(two?.added.source).toBe(merged.trim());
+    expect(two?.added.code).toContain('exports.PromoBanner');
+    expect(two?.added.code).toContain('useCallback');
+    expect(two?.signature).toBe(REQUEST.signature);
+  });
+
   it('re-asks a rejected direction once with the reason and keeps the corrected reply', async () => {
     const bad = `import { Image } from 'expo-image';\n${COMPONENT}`;
     const reason = `${COMPONENT_FILE}: import not allowed: expo-image`;
