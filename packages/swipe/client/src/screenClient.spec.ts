@@ -18,6 +18,9 @@ import type { SwipeMeta } from './types';
 
 const SERVER = 'http://127.0.0.1:4318';
 const PAYLOAD: ScreenStartPayload = { prompt: 'a promo page with three feature rows', route: 'promo' };
+const REFERENCE_IMAGE = { base64: 'aGVsbG8=', mimeType: 'image/png' };
+const REFERENCE_NOTES = 'FRAME "Promo" 390x844';
+const INSPIRATION = { appName: 'Airbnb', mobbinUrl: 'https://mobbin.com/screens/abc' };
 const NOT_EXPO_ROUTER =
   'New screen needs an Expo Router app (app/_layout.tsx or src/app/_layout.tsx). This project has neither, so no screen was generated; React Navigation apps are not supported yet.';
 
@@ -86,6 +89,45 @@ describe('startScreen', () => {
     expect(calls[0].init?.method).toBe('POST');
     expect(calls[0].init?.headers).toEqual({ 'content-type': 'application/json', 'x-swipe-token': 'tok' });
     expect(JSON.parse(String(calls[0].init?.body))).toEqual(PAYLOAD);
+  });
+
+  it('sends the reference image, notes and Mobbin inspiration with the request', async () => {
+    let sent: unknown;
+    const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body));
+      return jsonResponse({ jobId: 'job-screen' });
+    }) as unknown as typeof fetch;
+    const reference = {
+      image: REFERENCE_IMAGE,
+      referenceNotes: REFERENCE_NOTES,
+      inspiration: INSPIRATION,
+    };
+    await startScreen(SERVER, { ...PAYLOAD, ...reference }, fetchFn);
+    expect(sent).toEqual({ ...PAYLOAD, ...reference });
+  });
+
+  it('sends only the image when the reference has no notes or inspiration', async () => {
+    let sent: unknown;
+    const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body));
+      return jsonResponse({ jobId: 'job-screen' });
+    }) as unknown as typeof fetch;
+    await startScreen(SERVER, { ...PAYLOAD, image: REFERENCE_IMAGE }, fetchFn);
+    expect(sent).toEqual({ ...PAYLOAD, image: REFERENCE_IMAGE });
+  });
+
+  it('does not forward the stream-only server url or token in the body', async () => {
+    let sent: unknown;
+    const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        sent = JSON.parse(String(init.body));
+        return jsonResponse({ jobId: 'job-screen' });
+      }
+      return jsonResponse({ versions: [], dropped: 0, done: true, plan: null, question: null });
+    }) as unknown as typeof fetch;
+    const input = { ...PAYLOAD, image: REFERENCE_IMAGE, serverUrl: SERVER, token: 'tok' };
+    for await (const event of streamScreen(input, { fetchFn })) void event;
+    expect(sent).toEqual({ ...PAYLOAD, image: REFERENCE_IMAGE });
   });
 
   it('omits the token header when no token is given', async () => {

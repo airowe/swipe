@@ -604,6 +604,7 @@ export function SwipeProvider({
             metroOrigin={metroOrigin}
             onDismiss={closeAppAction}
             onKeptChange={setPanelKept}
+            pickImage={pickImage}
           />
         ) : null}
         {enabled && appAction && appAction !== 'Screen' && appFiles ? (

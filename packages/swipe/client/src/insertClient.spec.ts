@@ -147,6 +147,32 @@ describe('startInsert', () => {
     expect(sent).toEqual({ ...request, luce: { slug: 'stream-text' } });
   });
 
+  it('sends the reference image, notes and Mobbin inspiration with the request', async () => {
+    let sent: unknown;
+    const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body));
+      return jsonResponse({ jobId: 'job-insert' });
+    }) as unknown as typeof fetch;
+    const reference = {
+      image: { base64: 'aGVsbG8=', mimeType: 'image/png' },
+      referenceNotes: 'FRAME "Card" 320x200',
+      inspiration: { appName: 'Airbnb', mobbinUrl: 'https://mobbin.com/screens/abc' },
+    };
+    await startInsert(SERVER, { ...request, ...reference }, fetchFn);
+    expect(sent).toEqual({ ...request, ...reference });
+  });
+
+  it('sends a reference image alongside an Open UI selection', async () => {
+    let sent: unknown;
+    const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body));
+      return jsonResponse({ jobId: 'job-insert' });
+    }) as unknown as typeof fetch;
+    const image = { base64: 'aGVsbG8=', mimeType: 'image/jpeg' };
+    await startInsert(SERVER, { ...request, openUi: { id: '119' }, image }, fetchFn);
+    expect(sent).toEqual({ ...request, openUi: { id: '119' }, image });
+  });
+
   it('omits the token header when no token is given', async () => {
     let headers: unknown;
     const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
