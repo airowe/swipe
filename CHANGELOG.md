@@ -4,6 +4,10 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+### Added
+
+- **Open UI in New screen.** The New screen form gains the **Open UI** icon (`screen-openui-toggle`) from Add component: it opens the same inline search, and picking a snippet shows a removable chip `Open UI: <title> — <app>` (`screen-selection-chip`, `screen-selection-remove`) and fills the description only when it is empty or still holds an earlier pick's text, so typed text is never replaced. The app sends only `openUi: { id }` with `POST /generate/screen`, which validates the id as `/insert` does and answers `400 unknown Open UI snippet` for a snippet that is not in the catalog, `502` when GitHub fails and `504` on a timeout. The server adds the snippet's attribution line, description, `DESIGN.md` guide and Swift source to the Expo Router and React Navigation screen prompts as reference data, with a rule to use the pattern only for the screen's layout, interaction and motion and not to copy its branding, copy, logos or exact visuals; all other New screen rules are unchanged. The snippet's largest image is attached only when the request has no image of its own, so a **Photo**, **Link** or **Inspiration** image wins. Covered by unit and route tests; not yet run on a simulator or phone.
+
 ## [0.9.0] - 2026-12-23
 
 ### Added

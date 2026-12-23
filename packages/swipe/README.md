@@ -231,6 +231,7 @@ In **Add component**, the **Open UI** icon searches [Open UI](https://github.com
 - No flag, account or token. The Mac fetches from `raw.githubusercontent.com` at run time and caches under `~/.swipe/openui/` (`SWIPE_OPENUI_CACHE_DIR` overrides the folder). The catalog refreshes after 24 hours, and the older copy is used when GitHub cannot be reached.
 - The Open UI repository has no license file, so nothing from it is included in the package or written to your app. The Swift is reference data only, the prompt credits the snippet, its source app and the guide link, and the kept component is new React Native code.
 - Your search text is not sent to GitHub. The chosen snippet's short description, guide, Swift source and image go to the model with your description.
+- **New screen** has the same **Open UI** icon. The snippet is used as inspiration for the whole screen's layout, interaction and motion, not its branding, copy, logos or exact visuals; its image is sent only when you have not attached your own. Covered by unit and route tests; not yet run on a simulator or phone.
 
 Covered by unit and route tests with stubbed GitHub responses; not yet checked on a simulator or phone. Steps and limits: [Start from an Open UI snippet](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md#start-from-an-open-ui-snippet).
 

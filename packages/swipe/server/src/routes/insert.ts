@@ -39,25 +39,15 @@ import {
   MAX_SIGNATURE_CHARS,
   parseImage,
   parseInspiration,
+  parseOpenUiSelection,
 } from './fields';
 import { luceInsertFailure, openUiInsertFailure, reusablesInsertFailure } from './sources';
 
-const OPENUI_SNIPPET_ID = /^\d{3}$/;
 const REUSABLES_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_REUSABLES_NAME_CHARS = 40;
 const LUCE_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_LUCE_SLUG_CHARS = 40;
 const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]*$/;
-
-function parseOpenUiSelection(value: unknown): { id: string } | { error: string } | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== 'object' || Array.isArray(value)) return { error: 'openUi must be an object' };
-  const { id } = value as Record<string, unknown>;
-  if (typeof id !== 'string' || !OPENUI_SNIPPET_ID.test(id)) {
-    return { error: 'openUi.id must be a three-digit Open UI snippet id (for example 119)' };
-  }
-  return { id };
-}
 
 function parseReusablesSelection(value: unknown): { name: string } | { error: string } | null {
   if (value === undefined || value === null) return null;
