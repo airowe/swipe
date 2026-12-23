@@ -2,6 +2,12 @@
 
 All notable changes to `expo-swipe` are recorded here. Releases are also published on the [GitHub releases page](https://github.com/airowe/swipe/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- New screen's **Keep** shows the kept card on a running Expo Router app. Writing the route file makes Expo Router rebuild its routes and remount the app, which closed the panel before the card with the link note and the **Open** button appeared. The card now comes back after the remount and stays until **Close** or **Open**.
+
 ## [0.8.0] - 2026-12-23
 
 ### Added
