@@ -7,7 +7,9 @@ import type * as t from '@babel/types';
 import { hookSignature } from '../../shared/hookSignature';
 import { unknownTokenReference, type TokenContext } from './tokens';
 
-const FENCE = /```[a-zA-Z0-9_-]*[ \t]*\r?\n([\s\S]*?)(?:```|$)/g;
+// An opening fence may carry an info string: a language, then optional
+// attributes after a space or colon (```tsx title="a.tsx", ```tsx:a.tsx).
+export const FENCE = /```(?:[\w+.-]+(?:[ \t:][^`\r\n]*)?)?[ \t]*\r?\n([\s\S]*?)(?:```|$)/g;
 
 export function extractCode(reply: string): string {
   const blocks: string[] = [];

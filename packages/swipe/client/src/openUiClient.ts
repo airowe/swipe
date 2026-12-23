@@ -13,12 +13,15 @@ export type OpenUiSearchEntry = {
 };
 
 export const MAX_COMPONENT_NAME_CHARS = 40;
+export const MAX_DERIVED_NAME_CHARS = 24;
+export const MAX_DERIVED_NAME_WORDS = 4;
 export const FALLBACK_COMPONENT_NAME = 'OpenUiComponent';
 
 const SEARCH_FAILED = 'Swipe: Open UI search failed';
 const PREVIEW_MIME_TYPES = ['image/png', 'image/jpeg'];
 const NON_ALPHANUMERIC = /[^A-Za-z0-9]+/;
 const STARTS_WITH_DIGIT = /^[0-9]/;
+const ALL_DIGITS = /^[0-9]+$/;
 const DIGIT_PREFIX = 'Ui';
 
 type UnknownRecord = Record<string, unknown>;
@@ -103,13 +106,17 @@ export function componentNameFromTitle(title: string): string {
   const pieces = title.split(NON_ALPHANUMERIC).filter(Boolean).map(capitalise);
   if (pieces.length === 0) return FALLBACK_COMPONENT_NAME;
   const prefix = STARTS_WITH_DIGIT.test(pieces[0]) ? DIGIT_PREFIX : '';
-  if ((prefix + pieces[0]).length > MAX_COMPONENT_NAME_CHARS) {
-    return (prefix + pieces[0]).slice(0, MAX_COMPONENT_NAME_CHARS);
+  const first = prefix + pieces[0];
+  if (first.length > MAX_DERIVED_NAME_CHARS) return first.slice(0, MAX_DERIVED_NAME_CHARS);
+  const kept = [pieces[0]];
+  let length = first.length;
+  for (const piece of pieces.slice(1, MAX_DERIVED_NAME_WORDS)) {
+    if (length + piece.length > MAX_DERIVED_NAME_CHARS) break;
+    kept.push(piece);
+    length += piece.length;
   }
-  let name = prefix;
-  for (const piece of pieces) {
-    if ((name + piece).length > MAX_COMPONENT_NAME_CHARS) break;
-    name += piece;
+  if (kept.length < pieces.length) {
+    while (kept.length > 1 && ALL_DIGITS.test(kept[kept.length - 1])) kept.pop();
   }
-  return name;
+  return prefix + kept.join('');
 }

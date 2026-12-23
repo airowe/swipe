@@ -656,12 +656,16 @@ describe('runCli new', () => {
     expect(f.calls.at(-1)).toEqual({ cmd: 'git', args: ['commit', '-q', '-m', 'feat: generate initial app'] });
   });
 
-  it('says file, not files, when one file is generated', async () => {
+  it('new --prompt exits 1 when no reply has a component under src/components/', async () => {
     const f = newFixture();
-    withAsk(f.deps, REPLY.split('\n').slice(0, 5).join('\n'));
-    const { rt, stdout } = newRuntime(f.deps);
-    await runCli(['new', 'my-app', '--prompt', PROMPT, '--no-install'], rt);
-    expect(stdout).toContain('Generated 1 file:');
+    const prompts = withAsk(f.deps, REPLY.split('\n').slice(0, 5).join('\n'));
+    const { rt, stderr } = newRuntime(f.deps);
+    const code = await runCli(['new', 'my-app', '--prompt', PROMPT, '--no-install'], rt);
+    expect(code).toBe(1);
+    expect(prompts).toHaveLength(2);
+    expect(stderr).toEqual([
+      'Could not generate the app: reply must include at least one component file under src/components/; the reply returned app/index.tsx. The scaffold in /work/my-app is intact; to try again, run npx expo-swipe new with --prompt in a new folder.',
+    ]);
   });
 
   it('new --prompt exits 1 and prints the generation error', async () => {

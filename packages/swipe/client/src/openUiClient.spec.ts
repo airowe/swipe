@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { isComponentName } from './insertClient';
 import {
   FALLBACK_COMPONENT_NAME,
-  MAX_COMPONENT_NAME_CHARS,
+  MAX_DERIVED_NAME_CHARS,
+  MAX_DERIVED_NAME_WORDS,
   componentNameFromTitle,
   searchOpenUi,
 } from './openUiClient';
@@ -142,7 +143,14 @@ describe('searchOpenUi', () => {
 
 describe('componentNameFromTitle', () => {
   it.each([
-    ['Drag plus into list create row', 'DragPlusIntoListCreateRow'],
+    ['Drag plus into list create row', 'DragPlusIntoList'],
+    ['List Item Accordion Expand Interaction', 'ListItemAccordionExpand'],
+    ['Segmented Control Navigation Tabs', 'SegmentedControl'],
+    ['Onboarding Carousel 3 Pagination Dots', 'OnboardingCarousel'],
+    ['Habit Streak Chart 2 Weekly', 'HabitStreakChart'],
+    ['#1 Habit Streak Counter Widget', 'Ui1HabitStreakCounter'],
+    ['...!!! Fancy Toggle', 'FancyToggle'],
+    ['1 2 3 4 5', 'Ui1'],
     ['dark mode switch', 'DarkModeSwitch'],
     ['iOS style toggle', 'IOSStyleToggle'],
     ['Card (hover) -- expanded!', 'CardHoverExpanded'],
@@ -159,28 +167,48 @@ describe('componentNameFromTitle', () => {
     expect(componentNameFromTitle(title)).toBe(expected);
   });
 
-  it('cuts a long title at a word boundary', () => {
+  it('keeps only the first words of a long title', () => {
     const name = componentNameFromTitle('alpha bravo charlie delta echo foxtrot golf hotel india');
-    expect(name).toBe('AlphaBravoCharlieDeltaEchoFoxtrotGolf');
-    expect(name.length).toBeLessThanOrEqual(MAX_COMPONENT_NAME_CHARS);
+    expect(name).toBe('AlphaBravoCharlieDelta');
+    expect(name.length).toBeLessThanOrEqual(MAX_DERIVED_NAME_CHARS);
+  });
+
+  it('keeps a title of exactly the word cap whole', () => {
+    const words = Array.from({ length: MAX_DERIVED_NAME_WORDS }, (_, index) => `w${index}`);
+    expect(componentNameFromTitle(words.join(' '))).toBe(words.map((word) => `W${word.slice(1)}`).join(''));
+    expect(componentNameFromTitle([...words, 'extra'].join(' '))).toBe(words.map((word) => `W${word.slice(1)}`).join(''));
+  });
+
+  it('keeps trailing digits of a title it did not cut', () => {
+    expect(componentNameFromTitle('Step 2 Of 3')).toBe('Step2Of3');
   });
 
   it('allows a name of exactly the cap', () => {
-    const word = 'a'.repeat(MAX_COMPONENT_NAME_CHARS - 1);
+    const word = 'a'.repeat(MAX_DERIVED_NAME_CHARS - 1);
     const name = componentNameFromTitle(`${word} b c`);
-    expect(name).toBe(`A${'a'.repeat(MAX_COMPONENT_NAME_CHARS - 2)}B`);
-    expect(name).toHaveLength(MAX_COMPONENT_NAME_CHARS);
+    expect(name).toBe(`A${'a'.repeat(MAX_DERIVED_NAME_CHARS - 2)}B`);
+    expect(name).toHaveLength(MAX_DERIVED_NAME_CHARS);
   });
 
   it('counts the digit prefix toward the cap', () => {
     const name = componentNameFromTitle(`1${'a'.repeat(60)}`);
-    expect(name).toHaveLength(MAX_COMPONENT_NAME_CHARS);
+    expect(name).toHaveLength(MAX_DERIVED_NAME_CHARS);
     expect(name.startsWith('Ui1')).toBe(true);
+  });
+
+  it('does not count the digit prefix as a word', () => {
+    expect(componentNameFromTitle('3 Step Progress Ring Large')).toBe('Ui3StepProgressRing');
   });
 
   it('hard-cuts a single word over the cap', () => {
     const name = componentNameFromTitle('x'.repeat(100));
-    expect(name).toBe(`X${'x'.repeat(MAX_COMPONENT_NAME_CHARS - 1)}`);
+    expect(name).toBe(`X${'x'.repeat(MAX_DERIVED_NAME_CHARS - 1)}`);
+  });
+
+  it('names two titles that share their first words the same', () => {
+    expect(componentNameFromTitle('List Item Accordion Expand Interaction')).toBe(
+      componentNameFromTitle('List Item Accordion Expand Collapse'),
+    );
   });
 
   it.each([
@@ -190,10 +218,13 @@ describe('componentNameFromTitle', () => {
     'x'.repeat(100),
     '9'.repeat(100),
     'a-b_c d',
+    '1 2 3 4 5',
+    '#1 Habit Streak Counter Widget',
+    'List Item Accordion Expand Interaction',
     '',
   ])('always produces a valid component name for %p', (title) => {
     const name = componentNameFromTitle(title);
     expect(isComponentName(name)).toBe(true);
-    expect(name.length).toBeLessThanOrEqual(MAX_COMPONENT_NAME_CHARS);
+    expect(name.length).toBeLessThanOrEqual(MAX_DERIVED_NAME_CHARS);
   });
 });
