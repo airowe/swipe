@@ -32,7 +32,13 @@ export type IconName =
   | 'dock-top'
   | 'dock-bottom'
   | 'collapse'
-  | 'hide';
+  | 'hide'
+  | 'openui'
+  | 'reusables'
+  | 'luce'
+  | 'sliders'
+  | 'placement-start'
+  | 'placement-end';
 
 type IconProps = {
   name: IconName;
@@ -304,6 +310,62 @@ function Glyph({ name, color }: { name: IconName; color: string }) {
         <>
           <View style={box({ left: 18, top: 4, width: 2.4, height: 16, borderRadius: 1.2, backgroundColor: color })} />
           <View style={box({ left: 7, top: 8, width: 8, height: 8, borderRightWidth: 2.4, borderTopWidth: 2.4, borderColor: color, transform: [{ rotate: '45deg' }] })} />
+        </>
+      );
+    case 'openui':
+      return (
+        <>
+          <View style={box({ left: 2.5, top: 4, width: 19, height: 16, borderWidth: 2, borderColor: color, borderRadius: 3 })} />
+          <View style={box({ left: 2.5, top: 4, width: 19, height: 5.5, backgroundColor: color, borderTopLeftRadius: 3, borderTopRightRadius: 3 })} />
+          <View style={box({ left: 6, top: 12, width: 12, height: 2, borderRadius: 1, backgroundColor: color })} />
+          <View style={box({ left: 6, top: 15.5, width: 7, height: 2, borderRadius: 1, backgroundColor: color })} />
+        </>
+      );
+    case 'reusables':
+      return (
+        <>
+          <View style={box({ left: 3, top: 3, width: 8, height: 8, borderRadius: 2, backgroundColor: color })} />
+          <View style={box({ left: 13, top: 3, width: 8, height: 8, borderRadius: 2, backgroundColor: color })} />
+          <View style={box({ left: 3, top: 13, width: 8, height: 8, borderRadius: 2, backgroundColor: color })} />
+          <View style={box({ left: 13, top: 13, width: 8, height: 8, borderRadius: 2, borderWidth: 2, borderColor: color })} />
+        </>
+      );
+    case 'luce':
+      return (
+        <>
+          <View style={box({ left: 5.5, top: 2, width: 13, height: 13, borderRadius: 6.5, borderWidth: 2, borderColor: color })} />
+          <View style={box({ left: 10, top: 6.5, width: 4, height: 4, borderRadius: 2, backgroundColor: color })} />
+          <View style={box({ left: 9, top: 16.5, width: 6, height: 2, borderRadius: 1, backgroundColor: color })} />
+          <View style={box({ left: 10, top: 19.5, width: 4, height: 2, borderRadius: 1, backgroundColor: color })} />
+        </>
+      );
+    case 'sliders':
+      return (
+        <>
+          <View style={box({ left: 3, top: 6, width: 18, height: 2, borderRadius: 1, backgroundColor: color })} />
+          <View style={box({ left: 3, top: 11, width: 18, height: 2, borderRadius: 1, backgroundColor: color })} />
+          <View style={box({ left: 3, top: 16, width: 18, height: 2, borderRadius: 1, backgroundColor: color })} />
+          <View style={box({ left: 5, top: 3.5, width: 6, height: 6, borderRadius: 3, borderWidth: 2, borderColor: color, backgroundColor: PANEL_BG })} />
+          <View style={box({ left: 13, top: 8.5, width: 6, height: 6, borderRadius: 3, borderWidth: 2, borderColor: color, backgroundColor: PANEL_BG })} />
+          <View style={box({ left: 8, top: 13.5, width: 6, height: 6, borderRadius: 3, borderWidth: 2, borderColor: color, backgroundColor: PANEL_BG })} />
+        </>
+      );
+    case 'placement-start':
+      return (
+        <>
+          <View style={box({ left: 3, top: 3, width: 18, height: 18, borderWidth: 2, borderColor: color, borderRadius: 3 })} />
+          <View style={box({ left: 6, top: 6, width: 12, height: 4, borderRadius: 1, backgroundColor: color })} />
+          <View style={box({ left: 6, top: 12.5, width: 12, height: 1.8, borderRadius: 0.9, backgroundColor: color, opacity: 0.5 })} />
+          <View style={box({ left: 6, top: 15.5, width: 12, height: 1.8, borderRadius: 0.9, backgroundColor: color, opacity: 0.5 })} />
+        </>
+      );
+    case 'placement-end':
+      return (
+        <>
+          <View style={box({ left: 3, top: 3, width: 18, height: 18, borderWidth: 2, borderColor: color, borderRadius: 3 })} />
+          <View style={box({ left: 6, top: 6.7, width: 12, height: 1.8, borderRadius: 0.9, backgroundColor: color, opacity: 0.5 })} />
+          <View style={box({ left: 6, top: 9.7, width: 12, height: 1.8, borderRadius: 0.9, backgroundColor: color, opacity: 0.5 })} />
+          <View style={box({ left: 6, top: 14, width: 12, height: 4, borderRadius: 1, backgroundColor: color })} />
         </>
       );
   }
