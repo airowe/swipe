@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { silenceRenderErrorDialog } from './errorDialog';
+import { Icon } from './Icon';
 import { keptScreenFrom, keptScreenStore, type KeptScreen } from './keptScreen';
 import { panelReferencePayload, type PanelReference, type PanelReferenceSheet } from './panelReference';
 import { errorMessage } from './panelText';
@@ -32,6 +33,7 @@ import {
   screenRoutePath,
   streamScreen,
 } from './screenClient';
+import { screenNoteOpen } from './screenForm';
 import type { SwipeImpl, SwipeMeta } from './types';
 
 type ScreenPanelProps = {
@@ -84,6 +86,7 @@ export function ScreenPanel({
   const [renderError, setRenderError] = useState<string | null>(null);
   const [failed, setFailed] = useState<ReadonlySet<number>>(new Set());
   const [diffOpen, setDiffOpen] = useState(false);
+  const [noteToggled, setNoteToggled] = useState<boolean | null>(null);
   const [preview, dispatch] = useReducer(previewReducer, initialState);
   const stateRef = useRef<PreviewState>(preview);
   stateRef.current = preview;
@@ -281,10 +284,36 @@ export function ScreenPanel({
       preview.error ??
       renderError ??
       (slug.length > 0 && !slugValid ? 'Use lowercase letters, digits and dashes, like promo.' : null);
+    const noteOpen = screenNoteOpen(layoutMeta, noteToggled);
     return (
       <View style={styles.formChrome} testID="screen-panel">
         <View style={styles.card} testID="screen-form">
-          <Text style={styles.title}>New screen</Text>
+          <View style={styles.header}>
+            <Text style={styles.title} numberOfLines={1}>
+              New screen
+            </Text>
+            <Pressable
+              testID="screen-options"
+              accessibilityRole="button"
+              accessibilityLabel="Options"
+              accessibilityState={{ expanded: noteOpen }}
+              hitSlop={6}
+              style={[styles.headerButton, noteOpen && styles.headerButtonActive]}
+              onPress={() => setNoteToggled(!noteOpen)}
+            >
+              <Icon name="more" size={18} color="#FFFFFF" />
+            </Pressable>
+            <Pressable
+              testID="screen-cancel"
+              accessibilityRole="button"
+              accessibilityLabel="Cancel"
+              hitSlop={6}
+              style={styles.headerButton}
+              onPress={onDismiss}
+            >
+              <Icon name="close" size={18} color="#FFFFFF" />
+            </Pressable>
+          </View>
           <View style={styles.routeRow}>
             <Text style={styles.routePrefix}>/</Text>
             <TextInput
@@ -298,15 +327,30 @@ export function ScreenPanel({
               autoCorrect={false}
             />
           </View>
-          <TextInput
-            testID="screen-prompt"
-            style={styles.input}
-            value={prompt}
-            onChangeText={setPrompt}
-            placeholder="Describe the new screen…"
-            placeholderTextColor="#9CA3AF"
-            multiline
-          />
+          <View style={styles.composer}>
+            <TextInput
+              testID="screen-prompt"
+              style={[styles.input, styles.promptInput]}
+              value={prompt}
+              onChangeText={setPrompt}
+              placeholder="Describe the new screen…"
+              placeholderTextColor="#9CA3AF"
+              multiline
+            />
+            <Pressable
+              testID="screen-send"
+              accessibilityRole="button"
+              accessibilityLabel="Send"
+              accessibilityState={{ disabled: !canSend }}
+              style={[styles.sendButton, !canSend && styles.disabled]}
+              disabled={!canSend}
+              onPress={() => {
+                void send();
+              }}
+            >
+              <Icon name="send" size={20} color="#FFFFFF" />
+            </Pressable>
+          </View>
           <ReferenceInputs
             testIDPrefix="screen"
             serverUrl={serverUrl}
@@ -318,7 +362,11 @@ export function ScreenPanel({
             sheet={referenceSheet}
             onSheetChange={setReferenceSheet}
           />
-          <Text style={styles.note}>{screenKeepNote(layoutMeta, slug)}</Text>
+          {noteOpen ? (
+            <Text style={styles.note} testID="screen-note" numberOfLines={2}>
+              {screenKeepNote(layoutMeta, slug)}
+            </Text>
+          ) : null}
           {preview.status === 'ready' && readyCount === 0 ? (
             <Text style={styles.status} testID="screen-status">
               No usable screens came back. Try again or change the description.
@@ -329,30 +377,6 @@ export function ScreenPanel({
               {error}
             </Text>
           ) : null}
-          <View style={styles.row}>
-            <Pressable
-              testID="screen-cancel"
-              accessibilityRole="button"
-              accessibilityLabel="Cancel"
-              style={[styles.button, styles.secondary]}
-              onPress={onDismiss}
-            >
-              <Text style={styles.buttonText}>Cancel</Text>
-            </Pressable>
-            <Pressable
-              testID="screen-send"
-              accessibilityRole="button"
-              accessibilityLabel="Send"
-              accessibilityState={{ disabled: !canSend }}
-              style={[styles.button, styles.primary, !canSend && styles.disabled]}
-              disabled={!canSend}
-              onPress={() => {
-                void send();
-              }}
-            >
-              <Text style={styles.buttonText}>Send</Text>
-            </Pressable>
-          </View>
         </View>
       </View>
     );
@@ -513,10 +537,43 @@ const styles = StyleSheet.create({
     backgroundColor: PANEL,
     gap: 8,
   },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   title: {
+    flex: 1,
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '800',
+  },
+  headerButton: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 16,
+    backgroundColor: '#1F2937',
+  },
+  headerButtonActive: {
+    backgroundColor: '#374151',
+  },
+  composer: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+  },
+  promptInput: {
+    flex: 1,
+  },
+  sendButton: {
+    width: ROW_HEIGHT,
+    height: ROW_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: ROW_HEIGHT / 2,
+    backgroundColor: '#FF5A1F',
   },
   routeRow: {
     flexDirection: 'row',
