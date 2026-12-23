@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -28,8 +27,9 @@ import {
   type InsertRequest,
 } from './insertJob';
 import { homeFileFor, planHomeLink } from './homeLink';
+import { navigationScreenFile, planNavigationRegistration } from './navigationRegister';
 import {
-  findRouterRoot,
+  findScreenTarget,
   ROUTE_SLUG,
   screenAllowedImports,
   screenComponentName,
@@ -37,6 +37,7 @@ import {
   type ScreenJob,
   type ScreenJobRequest,
   type ScreenRequest,
+  type ScreenTarget,
 } from './screenJob';
 import { analyzeComponent, applyChanges, buildAdjustPrompt, describeChange } from './adjust';
 import { findUsageFile, removeComponentUsages } from './deleteUsage';
@@ -256,7 +257,10 @@ type ScreenJobEntry = {
   kind: 'screen';
   job: ScreenJob;
   request: ScreenJobRequest;
+  screenTarget: ScreenTarget;
   target: string;
+  // The file Keep links or registers the new screen in: the Expo Router home
+  // route, or the React Navigation layout.
   homeFile: string;
   homeTarget: string | null;
 };
@@ -992,7 +996,7 @@ async function readAppName(root: string): Promise<string> {
 }
 
 const NOT_EXPO_ROUTER =
-  'New screen needs an Expo Router app (app/_layout.tsx or src/app/_layout.tsx). This project has neither, so no screen was generated; React Navigation apps are not supported yet.';
+  'New screen needs an Expo Router app (app/_layout.tsx or src/app/_layout.tsx) or a React Navigation root layout that renders a navigator such as <Stack.Navigator>. This project has neither, so no screen was generated.';
 
 export function createSwipeServer(options: SwipeServerOptions): Server {
   const { root } = options;
@@ -1292,16 +1296,20 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       sendJson(res, 400, { error: parsed });
       return;
     }
-    const router = findRouterRoot(root, existsSync);
-    if (!router) {
+    const screenTarget = await findScreenTarget(root);
+    if (!screenTarget) {
       sendJson(res, 400, { error: NOT_EXPO_ROUTER });
       return;
     }
-    const relativeFile = `${router.dir}/${parsed.route}.tsx`;
-    const homeFile = homeFileFor(router.dir);
+    const componentName = screenComponentName(parsed.route);
+    const relativeFile =
+      screenTarget.kind === 'expo-router'
+        ? `${screenTarget.dir}/${parsed.route}.tsx`
+        : navigationScreenFile(componentName);
+    const homeFile = screenTarget.kind === 'expo-router' ? homeFileFor(screenTarget.dir) : screenTarget.layoutFile;
     const pathIssue = generatedPathProblem(relativeFile);
     const target = pathIssue ? null : await resolveInsideRoot(root, relativeFile);
-    const layoutTarget = await resolveInsideRoot(root, router.layoutFile);
+    const layoutTarget = await resolveInsideRoot(root, screenTarget.layoutFile);
     if (!target || !layoutTarget) {
       sendJson(res, 400, { error: `${relativeFile} must be inside the project root` });
       return;
@@ -1314,13 +1322,13 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     try {
       layoutSource = await readFile(layoutTarget, 'utf8');
     } catch {
-      sendJson(res, 404, { error: `source file not found: ${router.layoutFile}` });
+      sendJson(res, 404, { error: `source file not found: ${screenTarget.layoutFile}` });
       return;
     }
     const request: ScreenJobRequest = {
       ...parsed,
       relativeFile,
-      componentName: screenComponentName(parsed.route),
+      componentName,
       allowedImports: screenAllowedImports(layoutSource),
     };
     const jobId = randomUUID();
@@ -1330,10 +1338,12 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         appName: await readAppName(root),
         layoutSource,
         request,
+        target: screenTarget,
         ask,
         onDrop: (reason) => log(`[swipe] screen candidate dropped: ${reason}`),
       }),
       request,
+      screenTarget,
       target,
       homeFile,
       homeTarget: await resolveInsideRoot(root, homeFile),
@@ -1341,21 +1351,30 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     sendJson(res, 200, { jobId });
   };
 
-  // The link is planned from the home file as it is now, so edits made to it
-  // while the versions were generating are kept rather than refused.
+  // The link (or React Navigation registration) is planned from the file as it
+  // is now, so edits made to it while the versions were generating are kept
+  // rather than refused.
   const planScreenHomeLink = async (
     entry: ScreenJobEntry,
   ): Promise<{ outcome: HomeLinkOutcome; content?: string }> => {
     const { homeFile, homeTarget } = entry;
     const skip = (reason: string) => ({ outcome: { file: homeFile, ok: false as const, reason } });
     if (!homeTarget) return skip(`${homeFile} must be inside the project root`);
+    const navigation = entry.screenTarget.kind === 'react-navigation';
     let homeSource: string;
     try {
       homeSource = await readFile(homeTarget, 'utf8');
     } catch {
-      return skip(`no ${homeFile} home route`);
+      return skip(navigation ? `${homeFile} could not be read` : `no ${homeFile} home route`);
     }
-    const plan = planHomeLink({ homeFile, homeSource, route: entry.request.route });
+    const plan = navigation
+      ? planNavigationRegistration({
+          layoutFile: homeFile,
+          layoutSource: homeSource,
+          screenName: entry.request.componentName,
+          route: entry.request.route,
+        })
+      : planHomeLink({ homeFile, homeSource, route: entry.request.route });
     if (!plan.ok) return skip(plan.reason);
     return { outcome: { file: homeFile, ok: true }, content: withTrailingNewline(plan.source) };
   };

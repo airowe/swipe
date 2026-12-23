@@ -1,9 +1,12 @@
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type * as t from '@babel/types';
+import { findLayoutFile, type FoundLayout } from './appFiles';
 import { parseCandidateFiles } from './candidateFiles';
 import { findComponentNode, parseProgram } from './extract';
 import { validateGeneratedFiles } from './generateValidation';
 import { createJobRunner, runDirections, type Candidate, type VersionJob } from './jobRunner';
+import { reactNavigationNavigator } from './navigationRegister';
 import type { NexusImage } from './nexus';
 import { buildScreenPrompt, DIRECTIONS, screenNameForRoute, type PromptInspiration } from './prompt';
 import type { AskFn, VersionEvent } from './redesign';
@@ -38,6 +41,31 @@ export function findRouterRoot(root: string, exists: (path: string) => boolean):
     if (exists(join(root, layoutFile))) return { dir, layoutFile };
   }
   return null;
+}
+
+export type ScreenTarget =
+  | { kind: 'expo-router'; dir: RouterRoot['dir']; layoutFile: string }
+  | { kind: 'react-navigation'; layoutFile: string; navigator: string };
+
+export type ScreenTargetDeps = {
+  exists: (path: string) => boolean;
+  findLayout: (root: string) => Promise<FoundLayout | null>;
+};
+
+const DEFAULT_TARGET_DEPS: ScreenTargetDeps = { exists: existsSync, findLayout: findLayoutFile };
+
+// Expo Router wins when both are present; otherwise the app's root layout must
+// render a React Navigation <X.Navigator> for Keep to register the screen in.
+export async function findScreenTarget(
+  root: string,
+  deps: ScreenTargetDeps = DEFAULT_TARGET_DEPS,
+): Promise<ScreenTarget | null> {
+  const router = findRouterRoot(root, deps.exists);
+  if (router) return { kind: 'expo-router', ...router };
+  const layout = await deps.findLayout(root);
+  const navigator = layout ? reactNavigationNavigator(layout.source) : null;
+  if (!layout || !navigator) return null;
+  return { kind: 'react-navigation', layoutFile: layout.relativeFile, navigator };
 }
 
 export const screenComponentName = screenNameForRoute;
@@ -125,6 +153,7 @@ export function startScreenJob(input: {
   appName: string;
   layoutSource: string;
   request: ScreenJobRequest;
+  target?: ScreenTarget;
   ask: AskFn;
   directions?: readonly string[];
   onDrop?: (reason: string, direction: string) => void;
@@ -143,6 +172,7 @@ export function startScreenJob(input: {
           allowedImports: request.allowedImports,
           route: request.route,
           routerDir,
+          ...(input.target?.kind === 'react-navigation' ? { navigation: { file: request.relativeFile } } : {}),
           prompt: request.prompt,
           direction,
           componentName: request.componentName,

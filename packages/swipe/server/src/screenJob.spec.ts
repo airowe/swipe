@@ -4,6 +4,7 @@ import { scaffoldAppFiles } from './newAppTemplate';
 import { buildScreenPrompt } from './prompt';
 import {
   findRouterRoot,
+  findScreenTarget,
   screenAllowedImports,
   screenComponentName,
   startScreenJob,
@@ -63,6 +64,49 @@ describe('findRouterRoot', () => {
     it(`detects ${label}`, () => {
       const present = new Set(files.map((file) => join(ROOT, file)));
       expect(findRouterRoot(ROOT, (path) => present.has(path))).toEqual(expected);
+    });
+  }
+});
+
+describe('findScreenTarget', () => {
+  const RN_LAYOUT = `import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+const Tab = createBottomTabNavigator();
+export function RootLayout() {
+  return <Tab.Navigator><Tab.Screen name="Shop" component={Shop} /></Tab.Navigator>;
+}
+`;
+  const NO_NAVIGATOR = `export default function App() {\n  return <NavigationContainer />;\n}\n`;
+  type Layout = { relativeFile: string; source: string; name: string } | null;
+  const cases: Array<[string, string[], Layout, Awaited<ReturnType<typeof findScreenTarget>>]> = [
+    [
+      'Expo Router before any other layout',
+      ['app/_layout.tsx'],
+      { relativeFile: 'src/RootLayout.tsx', source: RN_LAYOUT, name: 'RootLayout' },
+      { kind: 'expo-router', dir: 'app', layoutFile: 'app/_layout.tsx' },
+    ],
+    [
+      'Expo Router under src/app',
+      ['src/app/_layout.tsx'],
+      null,
+      { kind: 'expo-router', dir: 'src/app', layoutFile: 'src/app/_layout.tsx' },
+    ],
+    [
+      'a React Navigation layout that renders a navigator',
+      [],
+      { relativeFile: 'src/RootLayout.tsx', source: RN_LAYOUT, name: 'RootLayout' },
+      { kind: 'react-navigation', layoutFile: 'src/RootLayout.tsx', navigator: 'Tab' },
+    ],
+    ['a layout without a navigator', [], { relativeFile: 'App.tsx', source: NO_NAVIGATOR, name: 'App' }, null],
+    ['no layout at all', [], null, null],
+  ];
+  for (const [label, files, found, expected] of cases) {
+    it(`finds ${label}`, async () => {
+      const present = new Set(files.map((file) => join(ROOT, file)));
+      const target = await findScreenTarget(ROOT, {
+        exists: (path) => present.has(path),
+        findLayout: async () => found,
+      });
+      expect(target).toEqual(expected);
     });
   }
 });
@@ -198,6 +242,83 @@ describe('buildScreenPrompt', () => {
     });
     expect(nested).toContain('(file: src/app/promo.tsx)');
   });
+
+  describe('for a React Navigation app', () => {
+    const RN_LAYOUT = `import { NavigationContainer } from '@react-navigation/native';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { ShopScreen } from './screens/ShopScreen';
+
+const Tab = createBottomTabNavigator();
+
+export function RootLayout() {
+  return (
+    <NavigationContainer>
+      <Tab.Navigator>
+        <Tab.Screen name="Shop" component={ShopScreen} />
+      </Tab.Navigator>
+    </NavigationContainer>
+  );
+}
+`;
+    const HIDDEN_RN_LAYOUT = RN_LAYOUT.replace('<Tab.Navigator>', '<Tab.Navigator screenOptions={{ headerShown: false }}>');
+    const build = (layoutSource: string, allowedImports = screenAllowedImports(layoutSource)) =>
+      buildScreenPrompt({
+        appName: 'Shop',
+        layoutSource,
+        allowedImports,
+        route: 'weekly-plan',
+        prompt: 'a weekly plan',
+        direction: 'Warm',
+        navigation: { file: 'src/screens/WeeklyPlanScreen.tsx' },
+      });
+    const shown = build(RN_LAYOUT);
+    const hidden = build(HIDDEN_RN_LAYOUT);
+
+    const required: Array<[string, string]> = [
+      ['the React Navigation framing', 'Create one new screen for this React Navigation app.'],
+      ['the screen file', 'Screen: WeeklyPlanScreen, registered as "WeeklyPlan" (file: src/screens/WeeklyPlanScreen.tsx)'],
+      ['the default export rule', '`export default function WeeklyPlanScreen()` with no props'],
+      [
+        'the layout imports, navigation packages included',
+        'Only import from these modules: react, react-native, @react-navigation/native, @react-navigation/bottom-tabs.',
+      ],
+      ['the no-navigation-hooks rule', 'Do not call useNavigation or useRoute'],
+      ['the layout source', RN_LAYOUT],
+    ];
+    for (const [label, text] of required) {
+      it(`includes ${label}`, () => {
+        expect(shown).toContain(text);
+      });
+    }
+
+    it('does not mention Expo Router routes or the expo-router back control', () => {
+      for (const prompt of [shown, hidden]) {
+        expect(prompt).not.toContain('Expo Router');
+        expect(prompt).not.toContain('Route: /');
+        expect(prompt).not.toContain('router.back()');
+      }
+    });
+
+    it('relies on the navigator header when the layout shows it', () => {
+      expect(shown).toContain("The navigator draws this screen's header and title; do not repeat the title");
+      expect(shown).not.toContain('so this screen has no native header or back button');
+    });
+
+    it('requires a guarded back control and its own title when the layout hides the header', () => {
+      expect(hidden).toContain('so this screen has no native header or back button');
+      expect(hidden).toContain('a Pressable with the text "Back" and accessibilityRole="button"');
+      expect(hidden).toContain('useContext(NavigationContext) from @react-navigation/native');
+      expect(hidden).toContain('navigation?.canGoBack()');
+      expect(hidden).toContain("Draw the screen's own title below it.");
+      expect(hidden).not.toContain("The navigator draws this screen's header");
+    });
+
+    it('asks only for an own title when the header is hidden and @react-navigation/native is not allowed', () => {
+      const prompt = build(HIDDEN_RN_LAYOUT, ['react', 'react-native', '@react-navigation/bottom-tabs']);
+      expect(prompt).toContain("so this screen has no native header. Draw the screen's own title at the top.");
+      expect(prompt).not.toContain('NavigationContext');
+    });
+  });
 });
 
 describe('startScreenJob', () => {
@@ -260,6 +381,26 @@ describe('startScreenJob', () => {
       expect(drops[0]).toMatch(reason);
     });
   }
+
+  it('asks with the React Navigation prompt for a React Navigation target', async () => {
+    const prompts: string[] = [];
+    const relativeFile = 'src/screens/PromoScreen.tsx';
+    const job = startScreenJob({
+      appName: 'Shop',
+      layoutSource: LAYOUT,
+      request: request({ relativeFile }),
+      target: { kind: 'react-navigation', layoutFile: 'src/RootLayout.tsx', navigator: 'Tab' },
+      directions: ['Bold'],
+      ask: (prompt) => {
+        prompts.push(prompt);
+        return Promise.resolve(SCREEN);
+      },
+    });
+    await job.finished;
+    expect(prompts[0]).toContain('Create one new screen for this React Navigation app.');
+    expect(prompts[0]).toContain(`(file: ${relativeFile})`);
+    expect(job.snapshot().versions).toHaveLength(1);
+  });
 
   it('counts a failed ask as dropped and keeps the other versions', async () => {
     const job = startScreenJob({

@@ -591,7 +591,7 @@ Not yet verified on a simulator or phone. The steps above describe the implement
 
 ## New screen (Expo Router)
 
-In an Expo Router app, Swipe can generate a new route screen.
+In an Expo Router app, Swipe can generate a new route screen. React Navigation apps are supported with one navigator in the root layout; see **React Navigation apps** below.
 
 1. Open **Scope** in the pill, tap **Whole app**, then **New screen**.
 2. Enter a route slug (lowercase letters, digits and dashes, like `promo`; the default is `new-screen`) and describe the screen. Optionally attach a [reference image](#attach-a-reference-image-optional) with **Photo**, **Link** or **Inspiration**. Then tap **Send**.
@@ -616,7 +616,18 @@ In those cases add the link where you want it yourself; **Open /<route>** still 
 
 With Expo Router typed routes on, `href="/<route>"` can fail `tsc` until the route types are regenerated on the next Metro start or file change.
 
-**Conflicts and limits.** If the route file already exists, Send is refused with a message; if it appears between generation and **Keep**, Keep answers `409` and writes nothing, the home screen included. React Navigation and other apps without Expo Router get a clear message from the server and no file is written; they are not supported in this version. Apart from the home screen link, Swipe does not add the new route to your tabs or menus.
+**Conflicts and limits.** If the route file already exists, Send is refused with a message; if it appears between generation and **Keep**, Keep answers `409` and writes nothing, the home screen included. Apps with neither Expo Router nor a React Navigation root layout (below) get a clear message from the server and no file is written. Apart from the home screen link, Swipe does not add the new route to your tabs or menus.
+
+**React Navigation apps.** Without `app/_layout.tsx` or `src/app/_layout.tsx`, New screen works when the app's root layout (the file Swipe uses for **Navigation**, such as `src/RootLayout.tsx` or `App.tsx`) renders a React Navigation navigator such as `<Tab.Navigator>`. The slug names the screen: `weekly-plan` becomes `WeeklyPlanScreen`, written to `src/screens/WeeklyPlanScreen.tsx` with a default export and no props. The screen may import `react`, `react-native` and the packages the layout imports, including `@react-navigation/*`; it does not call `useNavigation` or `useRoute`, because the preview runs outside the navigator. When the layout hides the header (`headerShown: false`), the screen draws its own title and a **Back** control that reads the navigation object from `NavigationContext` and goes back when it can.
+
+On **Keep**, Swipe reads the layout as it is at that moment and registers the screen in it: it adds `<Tab.Screen name="WeeklyPlan" component={WeeklyPlanScreen} />` right after the navigator's last `<Tab.Screen>` and `import WeeklyPlanScreen from './screens/WeeklyPlanScreen';` after the last import. The screen file and the layout are written together (both or neither), in one diff. The kept card says `Linked from src/RootLayout.tsx` or `Not linked: <reason>`. Swipe skips the registration, writes only the screen file and gives the reason when the layout:
+
+- renders no navigator, more than one, or one nested in another;
+- renders a navigator not created in the same file with `createNativeStackNavigator`, `createBottomTabNavigator` or `createDrawerNavigator`;
+- has no `<X.Screen>` element in the navigator (an empty or self-closing navigator), or builds its screens in code (for example with `.map`);
+- already imports or declares the screen's name, already has a screen with that route name, or does not parse.
+
+Then add the screen to your navigator yourself.
 
 Add component and New screen are covered by unit and route tests with fake Nexus replies. On 2026-12-23 they were checked through the UI on the iOS simulator with an app built from `expo-swipe` 0.7.0: Ask and Add component from Reusables, Luce and Open UI, New screen previews and Keep with its home-screen link. They have not yet been checked on a physical phone. Please open an issue if a step fails.
 

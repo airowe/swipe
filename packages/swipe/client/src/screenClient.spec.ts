@@ -314,8 +314,18 @@ describe('screenKeepNote', () => {
     ['src/app/_layout.tsx', 'weekly', 'Keep writes src/app/weekly.tsx and adds a link on the home screen when it can.'],
     ['app/_layout.tsx', 'Not A Slug', 'Keep writes app/<route>.tsx and adds a link on the home screen when it can.'],
     [null, 'weekly', 'Keep writes app/weekly.tsx and adds a link on the home screen when it can.'],
+    [
+      'src/RootLayout.tsx',
+      'weekly-plan',
+      'Keep writes src/screens/WeeklyPlanScreen.tsx and registers it in src/RootLayout.tsx when it can.',
+    ],
+    [
+      'App.tsx',
+      'Not A Slug',
+      'Keep writes src/screens/<Name>Screen.tsx and registers it in App.tsx when it can.',
+    ],
   ])('with the layout at %s and route %j', (layoutFile, route, expected) => {
     const meta = layoutFile ? { ...layoutMeta, relativeFile: layoutFile } : null;
-    expect(screenKeepNote(meta, route)).toBe(`Expo Router apps only. ${expected}`);
+    expect(screenKeepNote(meta, route)).toBe(expected);
   });
 });

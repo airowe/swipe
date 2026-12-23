@@ -1,3 +1,4 @@
+import { screenNameForRoute } from '../../shared/screenName';
 import { buildRequireMap, evaluateComponent, type ModuleMap } from './evaluate';
 import { notifyPairingRejected } from './pairing';
 import {
@@ -34,13 +35,21 @@ export function routerFrom(layoutMeta: SwipeMeta | null): ScreenRouter | null {
   return typeof (router as { push?: unknown }).push === 'function' ? (router as ScreenRouter) : null;
 }
 
+const EXPO_ROUTER_LAYOUT = /(^|\/)_layout\.[jt]sx?$/;
+
 function routerDir(layoutMeta: SwipeMeta | null): string {
   return layoutMeta?.relativeFile.replace(/\/?_layout\.[jt]sx?$/, '') || 'app';
 }
 
+// Without an Expo Router _layout file, the server registers the screen in the
+// app's React Navigation root layout instead of linking a route.
 export function screenKeepNote(layoutMeta: SwipeMeta | null, route: string): string {
+  if (layoutMeta && !EXPO_ROUTER_LAYOUT.test(layoutMeta.relativeFile)) {
+    const name = isRouteSlug(route) ? screenNameForRoute(route) : '<Name>Screen';
+    return `Keep writes src/screens/${name}.tsx and registers it in ${layoutMeta.relativeFile} when it can.`;
+  }
   const file = `${routerDir(layoutMeta)}/${isRouteSlug(route) ? route : '<route>'}.tsx`;
-  return `Expo Router apps only. Keep writes ${file} and adds a link on the home screen when it can.`;
+  return `Keep writes ${file} and adds a link on the home screen when it can.`;
 }
 
 export function screenLinkText(link: HomeLinkResult | undefined): string | null {
