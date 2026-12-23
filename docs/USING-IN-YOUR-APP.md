@@ -148,7 +148,7 @@ npm install --save-dev ./expo-swipe-<version>.tgz
 npx expo install expo-ai
 ```
 
-Replace `<version>` with the version `npm pack` printed (for example `expo-swipe-0.6.2.tgz`). `npm pack` runs the package's `prepack` build. Delete the tarball after installing.
+Replace `<version>` with the version `npm pack` printed (for example `expo-swipe-0.7.0.tgz`). `npm pack` runs the package's `prepack` build. Delete the tarball after installing.
 
 </details>
 

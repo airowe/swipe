@@ -2,7 +2,7 @@
 
 All notable changes to `expo-swipe` are recorded here. Releases are also published on the [GitHub releases page](https://github.com/airowe/swipe/releases).
 
-## [Unreleased]
+## [0.7.0] - 2026-12-22
 
 ### Added
 
