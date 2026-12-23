@@ -494,8 +494,8 @@ Not yet verified on a simulator or phone with a live Mobbin account. The steps a
 With a component selected, Swipe can generate a new component and place it inside the selected one.
 
 1. Select the component, open **Scope** in the pill and tap **Add component**.
-2. Enter a name for the new component (a capitalized name with letters and digits, like `PromoBanner`) and describe it. The panel shows the file it will write: `src/components/<Name>.tsx` when the selected component lives under `src/` (the server also uses `src/` when your project has a `src` folder), otherwise `components/<Name>.tsx` at the project root. Swipe never picks a path under `app/` for you, because Expo Router treats every file there as a route. Type a different path in the optional file field to override it; the file name must still be `<Name>.tsx`. Optionally attach a [reference image](#attach-a-reference-image-optional) with **Photo**, **Link** or **Inspiration**.
-3. Optionally choose where it goes and what it receives. **Add at end** (the default) or **Add at start** places it as the last or first child of the selected component's root element. **Props** takes one `name=value` per line, such as `label=Today`, `count=3` or `enabled=true`: numbers and `true`/`false` are passed as such, anything else as a string (quote a value, as in `code="42"`, to keep it a string). Names must be JavaScript identifiers (not `key`, `ref` or a reserved word), with at most 12 props; an invalid line shows its error under the field and disables **Send**.
+2. Describe the new component, and set its name in the small name line under the description (prefilled `NewComponent`; a capitalized name with letters and digits, like `PromoBanner`). Open **Options** to see the file it will write, shown as the **File** field placeholder: `src/components/<Name>.tsx` when the selected component lives under `src/` (the server also uses `src/` when your project has a `src` folder), otherwise `components/<Name>.tsx` at the project root. Swipe never picks a path under `app/` for you, because Expo Router treats every file there as a route. Type a different path in the optional file field to override it; the file name must still be `<Name>.tsx`. Optionally attach a [reference image](#attach-a-reference-image-optional) with **Photo**, **Link** or **Inspiration**.
+3. Optionally choose where it goes and what it receives. The **Insert at end** (the default) or **Insert at start** icon places it as the last or first child of the selected component's root element. Open **Options** and use **Props**, which takes one `name=value` per line, such as `label=Today`, `count=3` or `enabled=true`: numbers and `true`/`false` are passed as such, anything else as a string (quote a value, as in `code="42"`, to keep it a string). Names must be JavaScript identifiers (not `key`, `ref` or a reserved word), with at most 12 props; an invalid line shows its error under the field and disables **Send**.
 4. Tap **Send**. Four versions come back and appear live inside the selected component. Swipe adds `<Name />` (with your props, for example `<Name label="Today" count={3} enabled />`) at the chosen end of the selected component's root JSX element, and the matching import at the top of its file. Swipe makes this edit itself; the model only writes the new component.
 5. Swipe through the versions with the arrows, then tap **Keep** or **Discard**.
 
@@ -524,7 +524,7 @@ Not yet verified on a simulator or phone. The request fields and the panel helpe
 [Open UI](https://github.com/21ar/open-ui) is a public library of SwiftUI interaction snippets from real apps (169 snippets on 2026-12-22). Each has a guide, SwiftUI source and images. Swipe uses them as a starting point: the component you get is written fresh in React Native.
 
 1. Select the component, open **Scope** and tap **Add component**.
-2. Tap **Browse Open UI**. Search titles, apps, categories and tags, or leave the box empty to browse the first 24 snippets. Each row shows a thumbnail, the title, the app and its tags.
+2. Tap the **Open UI** icon. Search titles, apps, categories and tags, or leave the box empty to browse the first 24 snippets. Each row shows a thumbnail, the title, the app and its tags.
 3. Tap a result. The name is filled from the title in PascalCase unless you already typed one (`List Item Accordion Expand Interaction` becomes `ListItemAccordionExpand`; names keep the first 4 words and at most 24 characters, cut at a word boundary, with `OpenUiComponent` as the fallback). The description is filled when it is empty; text you typed is never replaced. A chip reads `Open UI: <title> — <app>`; remove it to go back to a plain Add component.
 4. Tap **Send**. Preview, **Keep** and **Discard** work as described above, with the same import rules.
 
@@ -549,7 +549,7 @@ Not yet verified on a simulator or phone. The steps above describe the implement
 [React Native Reusables](https://github.com/founded-labs/react-native-reusables) (RNU) is an MIT-licensed registry of copy-paste React Native components (37 pickable items on 2026-12-22). Swipe uses an item as a starting point: the component you get is adapted fresh, not a copy of the upstream file.
 
 1. Select the component, open **Scope** and tap **Add component**.
-2. Tap **Browse Reusables**. Search by name, title or description, or leave the box empty to browse, and use the Components/Blocks filter to narrow the list. Each row shows the title, the kind and the description.
+2. Tap the **Reusables** icon. Search by name, title or description, or leave the box empty to browse, and use the Components/Blocks filter to narrow the list. Each row shows the title, the kind and the description.
 3. Tap a result. The name is filled from the title in PascalCase unless you already typed one (`Sign In Form` becomes `SignInForm`). Names keep the first 4 words and at most 24 characters. An `Example` suffix is added when the name would collide with a parent import or a React Native primitive, and `OpenUiComponent` is the fallback. The description is filled when it is empty; text you typed is never replaced. A chip reads `Reusables: <title> — <component|block>`; remove it to go back to a plain Add component.
 4. Tap **Send**. Preview, **Keep** and **Discard** work as described above, with the same import rules.
 
@@ -572,7 +572,7 @@ Not yet verified on a simulator or phone. The steps above describe the implement
 [Luce](https://luceui.dev) is a set of MIT-licensed animated components for AI-app states (8 components on 2026-12-22). Swipe uses one as a starting point: the component you get is adapted fresh with React Native's built-in `Animated`, not the Skia original.
 
 1. Select the component, open **Scope** and tap **Add component**.
-2. Tap **Browse Luce**. Search by name or description, or leave the box empty to browse. Each row shows the name, the package and the description.
+2. Tap the **Luce** icon. Search by name or description, or leave the box empty to browse. Each row shows the name, the package and the description.
 3. Tap a result. The name is filled from the title in PascalCase unless you already typed one. Names keep the first 4 words and at most 24 characters, and an `Example` suffix is added when the name would collide with a parent import or a React Native primitive. The description is filled when it is empty; text you typed is never replaced. A chip reads `Luce: <name> — @luce-ui/<slug>`; remove it to go back to a plain Add component.
 4. Tap **Send**. Preview, **Keep** and **Discard** work as described above, with the same import rules.
 
@@ -733,14 +733,14 @@ Keeping `expo-swipe` in `devDependencies` makes it harder to ship by accident.
 | `unknown Mobbin screen` when picking a result | The search is more than 10 minutes old or the server restarted. Search again |
 | `Mobbin did not answer in time` or `Could not reach Mobbin` | Mobbin took more than 30 seconds or could not be reached from the Mac. The saved login is kept; search again |
 | `Mobbin returned screens in an unexpected format` | Mobbin changed the shape of its search results. Update `expo-swipe`, or open an issue if you are on the latest version |
-| **Browse Open UI** shows an error and no results | The Mac could not reach `raw.githubusercontent.com` within 30 seconds and has no cached catalog. Check the connection and retry; Add component still works without a snippet. |
+| **Open UI** shows an error and no results | The Mac could not reach `raw.githubusercontent.com` within 30 seconds and has no cached catalog. Check the connection and retry; Add component still works without a snippet. |
 | **Send** answers `unknown Open UI snippet` | The snippet is no longer in the refreshed catalog. Search again and pick another. |
 | **Send** fails with a network error or timeout after you picked a snippet | The Mac could not download the Open UI catalog and has no cached copy. A guide or image that does not arrive never fails **Send**; the versions are made without it. Check the connection to `raw.githubusercontent.com` and retry. |
-| **Browse Reusables** shows an error and no results | The Mac could not reach `raw.githubusercontent.com` within 15 seconds and has no cached catalog. Check the connection and retry; Add component still works without an item. |
+| **Reusables** shows an error and no results | The Mac could not reach `raw.githubusercontent.com` within 15 seconds and has no cached catalog. Check the connection and retry; Add component still works without an item. |
 | **Send** answers `unknown React Native Reusables component` | The item is no longer in the refreshed catalog. Search again and pick another. |
 | **Send** answers `choose one reference: openUi, reusables or luce` | More than one reference is selected (Open UI, Reusables or Luce). Remove the extra chips. |
 | **Send** fails with a network error or timeout after you picked a Reusables item | The item could not be downloaded and there is no cached copy. Check the connection to `raw.githubusercontent.com` and retry. |
-| **Browse Luce** shows an error and no results | The Mac could not reach `luceui.dev` within 10 seconds and has no cached catalog. Check the connection and retry; Add component still works without a component. |
+| **Luce** shows an error and no results | The Mac could not reach `luceui.dev` within 10 seconds and has no cached catalog. Check the connection and retry; Add component still works without a component. |
 | **Send** answers `unknown Luce component` | The component is no longer in the refreshed catalog. Search again and pick another. |
 | **Send** fails with a network error or timeout after you picked a Luce component | The catalog could not be downloaded and there is no cached copy. Check the connection to `luceui.dev` and retry. |
 
