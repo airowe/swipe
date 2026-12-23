@@ -4,6 +4,10 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+### Added
+
+- **Open UI in Ask.** The Ask input row gains an **Open UI** icon (`mode-openui`, label `Open UI reference`) that opens the same Open UI search as Add component. Picking a snippet shows a chip reading `Open UI: <title> — <app>` (`openui-chip`) with a remove button (`openui-remove`, label `Remove Open UI reference`). Every request sent while the chip is shown, follow-ups included, carries `openUi: { id }` with `POST /redesign`; removing the chip leaves the field out. The server resolves the snippet as `/insert` does and answers the same way when it cannot (`400` `unknown Open UI snippet`, `502` when GitHub fails, `504` on a timeout). The plan prompt gets the attribution line and the snippet's summary; the version prompts also get its `DESIGN.md` guide and Swift source, all marked as reference data, with a rule to apply the pattern's layout, hierarchy, interaction and motion to the existing component without copying its branding, copy, logos or exact visuals. The snippet's largest image is attached only when the request has no image of its own: a photo, link screenshot or Mobbin screen wins, and the snippet image is never written into the app by **Add**. The hook signature, export, allowed-import, history and versions rules are unchanged. `INPUT_MODES` gains `'OpenUi'`. Covered by unit and route tests; not yet run on a simulator or phone.
+
 ## [0.9.0] - 2026-12-23
 
 ### Added

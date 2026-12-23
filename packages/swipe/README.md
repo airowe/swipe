@@ -29,7 +29,7 @@ Needed only for the features that use them:
 - `cloudflared` (`brew install cloudflared`) for remote mode (`--remote`), which tunnels the server and a credential-protected Metro proxy
 - `FIGMA_TOKEN` (or `--figma-token-file`) for Figma frame links
 - A [Mobbin](https://mobbin.com) account on a Pro, Team or Enterprise plan for Mobbin inspiration (no extra package to install; connect with `npx expo-swipe mobbin login`)
-- Network access from the Mac to `raw.githubusercontent.com` for Open UI in Add component (no account or token; downloads are cached under `~/.swipe/openui/`)
+- Network access from the Mac to `raw.githubusercontent.com` for Open UI in Add component and Ask (no account or token; downloads are cached under `~/.swipe/openui/`)
 - Network access from the Mac to `raw.githubusercontent.com` for React Native Reusables in Add component (no account or token; downloads are cached under `~/.swipe/reusables/`)
 - Network access from the Mac to `luceui.dev` for Luce in Add component (no account or token; downloads are cached under `~/.swipe/luce/`)
 - An iPhone on the same Wi-Fi as the Mac with Expo Go, for LAN mode on a real phone
@@ -231,6 +231,7 @@ In **Add component**, the **Open UI** icon searches [Open UI](https://github.com
 - No flag, account or token. The Mac fetches from `raw.githubusercontent.com` at run time and caches under `~/.swipe/openui/` (`SWIPE_OPENUI_CACHE_DIR` overrides the folder). The catalog refreshes after 24 hours, and the older copy is used when GitHub cannot be reached.
 - The Open UI repository has no license file, so nothing from it is included in the package or written to your app. The Swift is reference data only, the prompt credits the snippet, its source app and the guide link, and the kept component is new React Native code.
 - Your search text is not sent to GitHub. The chosen snippet's short description, guide, Swift source and image go to the model with your description.
+- **Ask** has the same **Open UI** icon in its input row. The picked snippet shows as a removable chip and goes with every request as `openUi: { id }` on `POST /redesign`, as a reference for redesigning the selected component: its layout, hierarchy, interaction and motion, not its branding, copy, logos or exact visuals. Its image is attached only when you have not attached one yourself.
 
 Covered by unit and route tests with stubbed GitHub responses; not yet checked on a simulator or phone. Steps and limits: [Start from an Open UI snippet](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md#start-from-an-open-ui-snippet).
 

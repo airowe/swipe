@@ -251,3 +251,13 @@ Remaining blockers, not verified: a physical-phone pass on a real iPhone; a live
 121. Stop Metro and the Swipe server with Ctrl+C. Confirm nothing is left on the ports with `lsof -ti:4318` and `lsof -ti:8081`.
 122. Close Expo Go on the simulator. Delete the scratch app folder and the pack folder (`rm -r <scratch>/habit-proto <scratch>/pack`).
 123. Optional: delete `~/.swipe/openui`, `~/.swipe/reusables` and `~/.swipe/luce` to make the next run test cold downloads. They are safe to delete.
+
+## Ask with an Open UI reference
+
+Not yet run on a simulator or phone; covered by unit and route tests only. Run these in `example/` with the server and the app started as in steps 1–3 (or `npm run server` and `npx expo start --ios` on the simulator).
+
+124. Select a product card and tap **Ask** (`tool-ask`). Confirm the input row (`input-modes`) ends with an **Open UI** icon (`mode-openui`, label `Open UI reference`), with and without `--mobbin`.
+125. Tap it. Confirm the Open UI search opens under the row (`openui-search-panel`). Search `list` (`openui-query`, then `openui-search`) and tap a result (`openui-result-<id>`). Confirm the search closes, the keyboard input comes back, and a chip above the input reads `Open UI: <title> — <app>` (`openui-chip`).
+126. Type `make it feel like this` and send (`redesign-send`). Confirm a one-line plan appears and 4 versions stream. Each version should keep the product card's content and props and borrow the snippet's layout, hierarchy or interaction, not its branding, copy or logos. Send a follow-up such as `like 2 but calmer` with the chip still shown and confirm versions stream again.
+127. With the chip still shown, attach a photo (`mode-photo`), pick a focus if asked, and send. Confirm versions stream (the photo is sent instead of the snippet's image). Remove the photo (`remove-image`).
+128. Tap **×** on the chip (`openui-remove`, label `Remove Open UI reference`). Confirm the chip disappears and the next request still streams versions. Discard, or restore with `git checkout example/src/components/ProductCard.tsx` if you kept one.
