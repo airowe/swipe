@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'bun:test';
+import { scaffoldAppFiles } from './newAppTemplate';
 import { buildScreenPrompt } from './prompt';
 import {
   findRouterRoot,
@@ -116,14 +117,74 @@ describe('buildScreenPrompt', () => {
     ['the layout source', LAYOUT],
     ['the deprecated SafeAreaView rule', 'Never import SafeAreaView from react-native'],
     ['the safe-area-context hint', 'use its SafeAreaView or useSafeAreaInsets'],
-    ['the hidden-header rule', 'hides the navigator header (headerShown: false)'],
-    ['the guarded back control', 'router.back() when router.canGoBack()'],
+    ['the header rule', 'If the root layout below hides the navigator header'],
+    ['the header fallback', "rely on the header's back button and title"],
   ];
   for (const [label, text] of expected) {
     it(`includes ${label}`, () => {
       expect(prompt).toContain(text);
     });
   }
+
+  it('does not force a back control when the layout shows the header', () => {
+    expect(prompt).not.toContain('so this screen has no native header or back button');
+  });
+
+  describe('when the root layout hides the header', () => {
+    const scaffoldLayout = scaffoldAppFiles({ name: 'Habits', slug: 'habits', swipeVersion: '0.8.0' }).find(
+      (file) => file.relativeFile === 'app/_layout.tsx',
+    );
+    const layouts: Array<[string, string]> = [
+      ['the New app scaffold layout', scaffoldLayout?.source ?? ''],
+      ['a layout with spaced options', LAYOUT.replace('<Stack />', '<Stack screenOptions={{ headerShown : false }} />')],
+    ];
+    const required: Array<[string, string]> = [
+      ['the reason', 'so this screen has no native header or back button'],
+      ['the visible Back control', 'a Pressable with the text "Back" and accessibilityRole="button"'],
+      ['its placement', 'at the top of the screen, above the title'],
+      ['the back navigation', 'router.back()'],
+      ['the home fallback', "router.replace('/')"],
+      ['the always-rendered rule', 'Always render it; never hide it when router.canGoBack() is false.'],
+      ['the router hook', 'useRouter from expo-router'],
+      ['the own-title rule', "Draw the screen's own title"],
+    ];
+    for (const [layoutLabel, layoutSource] of layouts) {
+      const hidden = buildScreenPrompt({
+        appName: 'Habits',
+        layoutSource,
+        allowedImports: screenAllowedImports(layoutSource),
+        route: 'weekly-summary',
+        prompt: 'a weekly summary of habit streaks with a bar per day',
+        direction: 'Warm',
+      });
+      for (const [label, text] of required) {
+        it(`requires ${label} for ${layoutLabel}`, () => {
+          expect(hidden).toContain(text);
+        });
+      }
+      it(`drops the conditional header wording for ${layoutLabel}`, () => {
+        expect(hidden).not.toContain('If the root layout below hides the navigator header');
+      });
+      it(`keeps the no-props and import rules for ${layoutLabel}`, () => {
+        expect(hidden).toContain('`export default function WeeklySummaryScreen()` with no props');
+        expect(hidden).toContain(`Only import from these modules: ${screenAllowedImports(layoutSource).join(', ')}.`);
+        expect(screenAllowedImports(layoutSource)).toContain('expo-router');
+      });
+    }
+
+    it('keeps the conditional rule when expo-router is not an allowed import', () => {
+      const withoutRouter = buildScreenPrompt({
+        appName: 'Habits',
+        layoutSource: layouts[0][1],
+        allowedImports: ['react', 'react-native'],
+        route: 'weekly-summary',
+        prompt: 'x',
+        direction: 'Warm',
+      });
+      expect(withoutRouter).not.toContain('so this screen has no native header or back button');
+      expect(withoutRouter).toContain('If the root layout below hides the navigator header');
+    });
+  });
 
   it('puts the screen under src/app when the router lives there', () => {
     const nested = buildScreenPrompt({
