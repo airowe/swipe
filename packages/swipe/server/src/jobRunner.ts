@@ -116,13 +116,27 @@ export type Candidate<V extends { index: number }> =
   | { ok: true; version: Omit<V, 'index'> }
   | { ok: false; reason: string };
 
-// One ask per direction, in parallel. Each reply is accepted as a version or
-// dropped with a reason; a failed ask is dropped too.
+// Set when a direction is asked again because its first reply was rejected.
+export type Retry = { reason: string };
+
+export function withRetryNote(prompt: string, retry?: Retry): string {
+  if (!retry) return prompt;
+  return [
+    prompt,
+    '',
+    `Your previous reply was rejected: ${retry.reason}`,
+    'Return the complete corrected file again in the same format, following every rule above.',
+  ].join('\n');
+}
+
+// One ask per direction, in parallel. A rejected reply is asked for once more
+// with its reason; a reply still rejected is dropped with the last reason. A
+// failed ask is dropped at once: it may already have waited the full timeout.
 export function runDirections<V extends { index: number }>(
   runner: JobRunner<V>,
   input: {
     directions: readonly string[];
-    ask: (direction: string) => Promise<string>;
+    ask: (direction: string, retry?: Retry) => Promise<string>;
     accept: (reply: string, direction: string) => Candidate<V> | Promise<Candidate<V>>;
     onDrop?: (reason: string, direction: string) => void;
   },
@@ -131,14 +145,14 @@ export function runDirections<V extends { index: number }>(
     runner.drop();
     input.onDrop?.(reason, direction);
   };
+  const attempt = async (direction: string, retry?: Retry): Promise<void> => {
+    const candidate = await input.accept(await input.ask(direction, retry), direction);
+    if (candidate.ok) runner.addVersion(candidate.version);
+    else if (retry || runner.job.snapshot().question !== null) drop(candidate.reason, direction);
+    else await attempt(direction, { reason: candidate.reason });
+  };
   for (const direction of input.directions) {
-    input
-      .ask(direction)
-      .then(async (reply) => {
-        const candidate = await input.accept(reply, direction);
-        if (candidate.ok) runner.addVersion(candidate.version);
-        else drop(candidate.reason, direction);
-      })
+    attempt(direction)
       .catch((error: unknown) => {
         drop(`ask failed: ${(error as Error)?.message ?? String(error)}`, direction);
       })

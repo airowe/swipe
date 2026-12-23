@@ -5,7 +5,7 @@ import { findLayoutFile, type FoundLayout } from './appFiles';
 import { parseCandidateFiles } from './candidateFiles';
 import { findComponentNode, parseProgram } from './extract';
 import { validateGeneratedFiles } from './generateValidation';
-import { createJobRunner, runDirections, type Candidate, type VersionJob } from './jobRunner';
+import { createJobRunner, runDirections, withRetryNote, type Candidate, type VersionJob } from './jobRunner';
 import { reactNavigationNavigator } from './navigationRegister';
 import type { NexusImage } from './nexus';
 import { buildScreenPrompt, DIRECTIONS, screenNameForRoute, type PromptInspiration } from './prompt';
@@ -164,9 +164,9 @@ export function startScreenJob(input: {
   const runner = createJobRunner<VersionEvent>(directions.length);
   runDirections(runner, {
     directions,
-    ask: (direction) =>
+    ask: (direction, retry) =>
       input.ask(
-        buildScreenPrompt({
+        withRetryNote(buildScreenPrompt({
           appName: input.appName,
           layoutSource: input.layoutSource,
           allowedImports: request.allowedImports,
@@ -178,7 +178,7 @@ export function startScreenJob(input: {
           componentName: request.componentName,
           ...(request.referenceNotes ? { referenceNotes: request.referenceNotes } : {}),
           ...(request.inspiration ? { inspiration: request.inspiration } : {}),
-        }),
+        }), retry),
         direction,
         request.image,
       ),

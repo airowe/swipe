@@ -9,7 +9,7 @@ import { parseCandidateFiles } from './candidateFiles';
 import { describeModuleExports, findComponentNode, parseProgram } from './extract';
 import { loadedModules, validateGeneratedFiles } from './generateValidation';
 import { insertComponentIntoParent, relativeImportPath } from './insertComponent';
-import { createJobRunner, runDirections, type Candidate, type JobSnapshot, type VersionJob } from './jobRunner';
+import { createJobRunner, runDirections, withRetryNote, type Candidate, type JobSnapshot, type VersionJob } from './jobRunner';
 import type { LuceReference } from './luce';
 import type { NexusImage } from './nexus';
 import type { OpenUiReference } from './openUi';
@@ -281,9 +281,9 @@ export function startInsertJob(input: {
   const runner = createJobRunner<InsertVersionEvent>(directions.length);
   runDirections(runner, {
     directions,
-    ask: (direction) =>
+    ask: (direction, retry) =>
       input.ask(
-        buildInsertPrompt({
+        withRetryNote(buildInsertPrompt({
           parentName: request.name,
           parentSource: input.parentSource,
           componentName: request.componentName,
@@ -299,7 +299,7 @@ export function startInsertJob(input: {
           ...(request.luce ? { luce: request.luce } : {}),
           ...(request.placement ? { placement: request.placement } : {}),
           ...(request.props ? { props: request.props } : {}),
-        }),
+        }), retry),
         direction,
         request.image,
       ),

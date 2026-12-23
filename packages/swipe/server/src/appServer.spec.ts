@@ -288,6 +288,34 @@ describe('app theme job', () => {
     expect(snapshot.dropped).toBe(1);
   });
 
+  it('re-asks a rejected theme once and logs only the directions that stay rejected', async () => {
+    const root = makeRepo();
+    const wrongShape = `export const theme = { colors: { background: '#FFFFFF' } };\n`;
+    const asks = new Map<string, number>();
+    const { base } = await start(root, (_prompt, direction) => {
+      const attempt = (asks.get(direction) ?? 0) + 1;
+      asks.set(direction, attempt);
+      const stillWrong = direction === 'Soft pastel' || (direction === 'Light and warm' && attempt === 1);
+      return Promise.resolve(stillWrong ? wrongShape : themeReply(direction));
+    });
+    const lines: string[] = [];
+    const log = spyOn(console, 'log').mockImplementation((line: string) => lines.push(line));
+    cleanup.push(() => log.mockRestore());
+    const { jobId } = (await (await post(base, '/app/theme', { relativeFile: 'src/theme.ts' })).json()) as {
+      jobId: string;
+    };
+    const snapshot = await waitJob(base, jobId);
+    expect(snapshot.versions).toHaveLength(3);
+    expect(snapshot.versions.map((version) => version.direction)).toContain('Light and warm');
+    expect(snapshot.dropped).toBe(1);
+    expect(asks.get('Soft pastel')).toBe(2);
+    expect(asks.get('Light and warm')).toBe(2);
+    expect(asks.get('Bold and vivid')).toBe(1);
+    const drops = lines.filter((line) => line.includes('app candidate dropped'));
+    expect(drops).toHaveLength(1);
+    expect(drops[0]).toMatch(/\[swipe\] app candidate dropped: \S/);
+  });
+
   it('rejects missing or unsafe theme paths', async () => {
     const root = makeRepo();
     const { base } = await start(root, () => Promise.resolve(''));

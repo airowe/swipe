@@ -126,12 +126,13 @@ describe('startRedesignJob', () => {
       `import { useState } from 'react'; import { View } from 'react-native'; export function Card() { useState(0); return <View />; }`,
       VALID,
     ];
-    let call = 0;
+    const directions = ['A', 'B', 'C', 'D'];
     const job = startRedesignJob({
       source: 'x',
       request,
+      directions,
       ask: (_prompt, direction) =>
-        Promise.resolve(direction === 'plan' ? '{"type":"plan","text":"Plan"}' : replies[call++]),
+        Promise.resolve(direction === 'plan' ? '{"type":"plan","text":"Plan"}' : replies[directions.indexOf(direction)]),
     });
     await job.finished;
     expect(job.snapshot().versions).toHaveLength(1);
@@ -147,12 +148,13 @@ export function Card() { return <View><Text>hi</Text></View>; }`;
     const keepsDefault = `import { View, Text } from 'react-native';
 export default function Card() { return <View><Text>hi</Text></View>; }`;
     const replies = [namedOnly, keepsDefault, namedOnly, keepsDefault];
-    let call = 0;
+    const directions = ['A', 'B', 'C', 'D'];
     const job = startRedesignJob({
       source: original,
       request: { ...request, name: 'Card', allowedImports: ['react-native'] },
+      directions,
       ask: (_prompt, direction) =>
-        Promise.resolve(direction === 'plan' ? '{"type":"plan","text":"Plan"}' : replies[call++]),
+        Promise.resolve(direction === 'plan' ? '{"type":"plan","text":"Plan"}' : replies[directions.indexOf(direction)]),
     });
     await job.finished;
     expect(job.snapshot().versions).toHaveLength(2);
@@ -182,6 +184,33 @@ export default function Card() { return <View><Text>hi</Text></View>; }`;
       { reason: 'ask failed: network down', direction: 'Bold' },
       { reason: 'import not allowed: lodash', direction: 'Warm' },
     ]);
+  });
+
+  it('re-asks a rejected direction once with the reason, but never the plan', async () => {
+    const calls: Array<{ prompt: string; direction: string }> = [];
+    const drops: string[] = [];
+    const job = startRedesignJob({
+      source: 'x',
+      request,
+      directions: ['Warm', 'Bold'],
+      ask: (prompt, direction) => {
+        calls.push({ prompt, direction });
+        if (direction === 'plan') return Promise.resolve('{"type":"plan","text":"Plan"}');
+        const attempt = calls.filter((call) => call.direction === direction).length;
+        return Promise.resolve(direction === 'Warm' && attempt === 1 ? LODASH_REPLY : VALID);
+      },
+      onDrop: (reason) => drops.push(reason),
+    });
+    await job.finished;
+    expect(calls.filter((call) => call.direction === 'plan')).toHaveLength(1);
+    expect(calls.filter((call) => call.direction === 'Bold')).toHaveLength(1);
+    const [first, retry] = calls.filter((call) => call.direction === 'Warm');
+    expect(retry.prompt).toBe(
+      `${first.prompt}\n\nYour previous reply was rejected: import not allowed: lodash\nReturn the complete corrected file again in the same format, following every rule above.`,
+    );
+    expect(drops).toEqual([]);
+    expect(job.snapshot().dropped).toBe(0);
+    expect(job.snapshot().versions.map((version) => version.index)).toEqual([0, 1]);
   });
 
   it('does not report kept versions as dropped', async () => {

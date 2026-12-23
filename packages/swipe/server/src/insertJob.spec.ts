@@ -341,12 +341,37 @@ describe('startInsertJob', () => {
     ],
     ['an empty reply', '   ', /empty/],
   ])('drops and counts a reply with %s', async (_label, bad, expected) => {
-    const { snapshot, drops } = await runJob((direction) => (direction === 'Two' ? bad : COMPONENT));
+    const { snapshot, drops, prompts } = await runJob((direction) => (direction === 'Two' ? bad : COMPONENT));
+    expect(prompts.filter((entry) => entry.direction === 'Two')).toHaveLength(2);
     expect(snapshot.versions).toHaveLength(DIRECTIONS.length - 1);
     expect(snapshot.dropped).toBe(1);
     expect(snapshot.versions.map((version) => version.direction)).not.toContain('Two');
     expect(drops).toHaveLength(1);
     expect(drops[0]).toMatch(expected);
+  });
+
+  it('re-asks a rejected direction once with the reason and keeps the corrected reply', async () => {
+    const bad = `import { Image } from 'expo-image';\n${COMPONENT}`;
+    const reason = `${COMPONENT_FILE}: import not allowed: expo-image`;
+    let twoAsks = 0;
+    const { snapshot, prompts, drops } = await runJob((direction) => {
+      if (direction !== 'Two') return COMPONENT;
+      twoAsks += 1;
+      return twoAsks === 1 ? bad : COMPONENT;
+    });
+    expect(drops).toEqual([]);
+    expect(snapshot.dropped).toBe(0);
+    expect(snapshot.versions).toHaveLength(DIRECTIONS.length);
+    expect(snapshot.versions.map((version) => version.index)).toEqual([0, 1, 2, 3]);
+    expect(prompts).toHaveLength(DIRECTIONS.length + 1);
+    const [first, retry] = prompts.filter((entry) => entry.direction === 'Two');
+    expect(first.prompt).not.toContain('Your previous reply was rejected');
+    expect(retry.prompt).toBe(
+      `${first.prompt}\n\nYour previous reply was rejected: ${reason}\nReturn the complete corrected file again in the same format, following every rule above.`,
+    );
+    for (const entry of prompts.filter((entry) => entry.direction !== 'Two')) {
+      expect(entry.prompt).not.toContain('Your previous reply was rejected');
+    }
   });
 
   it('passes the Open UI reference and poster into every direction prompt', async () => {
@@ -404,14 +429,19 @@ describe('startInsertJob', () => {
     }
   });
 
-  it('counts a failed ask as dropped', async () => {
+  it('counts a failed ask as dropped without asking again', async () => {
+    const asked: string[] = [];
     const job = startInsertJob({
       parentSource: PARENT,
       request: REQUEST,
       directions: DIRECTIONS,
-      ask: (_prompt, direction) => (direction === 'One' ? Promise.reject(new Error('offline')) : Promise.resolve(COMPONENT)),
+      ask: (_prompt, direction) => {
+        asked.push(direction);
+        return direction === 'One' ? Promise.reject(new Error('offline')) : Promise.resolve(COMPONENT);
+      },
     });
     await job.finished;
+    expect(asked.filter((direction) => direction === 'One')).toHaveLength(1);
     expect(job.snapshot().dropped).toBe(1);
     expect(job.snapshot().versions).toHaveLength(3);
   });

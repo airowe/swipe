@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { createJobRunner, runDirections, type Candidate } from './jobRunner';
+import { createJobRunner, runDirections, withRetryNote, type Candidate, type Retry } from './jobRunner';
 
 type Version = { index: number; direction: string; text: string };
 
@@ -106,5 +106,110 @@ describe('runDirections', () => {
       ['bad reply', 'one'],
       ['ask failed: offline', 'three'],
     ]);
+  });
+});
+
+describe('runDirections retry', () => {
+  type Ask = { direction: string; retry?: Retry };
+
+  const accept = (reply: string, direction: string): Candidate<Version> =>
+    reply.startsWith('bad') ? { ok: false, reason: `${reply} reason` } : { ok: true, version: { direction, text: reply } };
+
+  function run(
+    reply: (direction: string, attempt: number) => Promise<string>,
+    options: { directions?: readonly string[]; question?: string } = {},
+  ) {
+    const directions = options.directions ?? DIRECTIONS;
+    const asks: Ask[] = [];
+    const drops: Array<[string, string]> = [];
+    const runner = createJobRunner<Version>(directions.length);
+    if (options.question) runner.setQuestion(options.question);
+    runDirections(runner, {
+      directions,
+      ask: (direction, retry) => {
+        asks.push(retry ? { direction, retry } : { direction });
+        return reply(direction, asks.filter((ask) => ask.direction === direction).length);
+      },
+      accept,
+      onDrop: (reason, direction) => drops.push([reason, direction]),
+    });
+    return { runner, asks, drops };
+  }
+
+  it('re-asks a rejected direction once with the rejection reason and keeps the corrected reply', async () => {
+    const { runner, asks, drops } = run((direction, attempt) =>
+      Promise.resolve(direction === 'two' && attempt === 1 ? 'bad first' : `${direction} ok`),
+    );
+    await runner.job.finished;
+    expect(asks.filter((ask) => ask.direction === 'two')).toEqual([
+      { direction: 'two' },
+      { direction: 'two', retry: { reason: 'bad first reason' } },
+    ]);
+    expect(asks.filter((ask) => ask.retry)).toHaveLength(1);
+    expect(drops).toEqual([]);
+    const snapshot = runner.job.snapshot();
+    expect(snapshot.dropped).toBe(0);
+    expect(snapshot.done).toBe(true);
+    expect(snapshot.versions.map((version) => version.index)).toEqual([0, 1, 2]);
+    expect(snapshot.versions.find((version) => version.direction === 'two')?.text).toBe('two ok');
+  });
+
+  it('counts one drop with the final reason when the retry is rejected too', async () => {
+    const { runner, asks, drops } = run((direction, attempt) =>
+      Promise.resolve(direction === 'one' ? `bad attempt ${attempt}` : `${direction} ok`),
+    );
+    await runner.job.finished;
+    expect(asks.filter((ask) => ask.direction === 'one')).toEqual([
+      { direction: 'one' },
+      { direction: 'one', retry: { reason: 'bad attempt 1 reason' } },
+    ]);
+    expect(drops).toEqual([['bad attempt 2 reason', 'one']]);
+    expect(runner.job.snapshot()).toMatchObject({ dropped: 1, done: true });
+    expect(runner.job.snapshot().versions.map((version) => version.index)).toEqual([0, 1]);
+  });
+
+  it('does not retry an ask that throws or times out', async () => {
+    const { runner, asks, drops } = run((direction) =>
+      direction === 'three' ? Promise.reject(new Error('timed out after 60000ms')) : Promise.resolve(`${direction} ok`),
+    );
+    await runner.job.finished;
+    expect(asks.filter((ask) => ask.direction === 'three')).toEqual([{ direction: 'three' }]);
+    expect(drops).toEqual([['ask failed: timed out after 60000ms', 'three']]);
+    expect(runner.job.snapshot()).toMatchObject({ dropped: 1, done: true });
+  });
+
+  it('drops with the ask failure when the retry ask throws', async () => {
+    const { runner, asks, drops } = run((direction, attempt) => {
+      if (direction !== 'one') return Promise.resolve(`${direction} ok`);
+      return attempt === 1 ? Promise.resolve('bad first') : Promise.reject(new Error('offline'));
+    });
+    await runner.job.finished;
+    expect(asks.filter((ask) => ask.direction === 'one')).toHaveLength(2);
+    expect(drops).toEqual([['ask failed: offline', 'one']]);
+    expect(runner.job.snapshot()).toMatchObject({ dropped: 1, done: true });
+  });
+
+  it('does not retry once a question has replaced the versions', async () => {
+    const question = 'Which part should change?';
+    const { runner, asks, drops } = run(() => Promise.resolve('bad reply'), { directions: ['one'], question });
+    await runner.job.finished;
+    expect(asks).toEqual([{ direction: 'one' }]);
+    expect(drops).toEqual([['bad reply reason', 'one']]);
+    expect(runner.job.snapshot()).toMatchObject({ versions: [], dropped: 0, question, done: true });
+  });
+});
+
+describe('withRetryNote', () => {
+  const PROMPT = 'Build the card.';
+
+  it('leaves a first ask unchanged', () => {
+    expect(withRetryNote(PROMPT)).toBe(PROMPT);
+  });
+
+  it('appends the exact rejection reason and asks for the corrected file in the same format', () => {
+    const reason = 'compile: Duplicate declaration "useRef"';
+    expect(withRetryNote(PROMPT, { reason })).toBe(
+      `${PROMPT}\n\nYour previous reply was rejected: ${reason}\nReturn the complete corrected file again in the same format, following every rule above.`,
+    );
   });
 });
