@@ -4,6 +4,7 @@ import {
   type OpenUiSearchEntry,
   type OpenUiSearchInput,
 } from './openUiClient';
+import type { LuceSearchEntry, LuceSearchInput } from './luceClient';
 import type { ReusablesKind, ReusablesSearchEntry, ReusablesSearchInput } from './reusablesClient';
 
 export const DEFAULT_COMPONENT_NAME = 'NewComponent';
@@ -37,7 +38,8 @@ const TAG_SEPARATOR = ' · ';
 
 export type OpenUiSelection = { source: 'openUi'; id: string; title: string; app: string };
 export type ReusablesSelection = { source: 'reusables'; name: string; title: string; kind: ReusablesKind };
-export type InsertSelection = OpenUiSelection | ReusablesSelection;
+export type LuceSelection = { source: 'luce'; slug: string; name: string; packageName: string };
+export type InsertSelection = OpenUiSelection | ReusablesSelection | LuceSelection;
 
 export type InsertFormState = {
   componentName: string;
@@ -52,9 +54,10 @@ export type InsertFormAction =
   | { type: 'editDescription'; value: string }
   | { type: 'chooseOpenUi'; entry: OpenUiSearchEntry }
   | { type: 'chooseReusables'; entry: ReusablesSearchEntry; takenNames: readonly string[] }
+  | { type: 'chooseLuce'; entry: LuceSearchEntry; takenNames: readonly string[] }
   | { type: 'clearSelection' };
 
-export type InsertPayload = { openUi?: { id: string }; reusables?: { name: string } };
+export type InsertPayload = { openUi?: { id: string }; reusables?: { name: string }; luce?: { slug: string } };
 
 export const initialInsertForm: InsertFormState = {
   componentName: DEFAULT_COMPONENT_NAME,
@@ -80,6 +83,13 @@ export function openUiDescription(entry: Pick<OpenUiSearchEntry, 'title' | 'desc
   return joined.trim().slice(0, MAX_AUTO_DESCRIPTION_CHARS);
 }
 
+export function luceDescription(entry: Pick<LuceSearchEntry, 'name' | 'description'>): string {
+  const name = entry.name.trim();
+  const description = entry.description.trim();
+  const joined = description ? `${name}: ${description}` : name;
+  return joined.trim().slice(0, MAX_AUTO_DESCRIPTION_CHARS);
+}
+
 export function openUiChipLabel(selection: OpenUiSelection): string {
   return `Open UI: ${selection.title} — ${selection.app}`;
 }
@@ -88,8 +98,19 @@ export function reusablesChipLabel(selection: ReusablesSelection): string {
   return `Reusables: ${selection.title} — ${selection.kind}`;
 }
 
+export function luceChipLabel(selection: LuceSelection): string {
+  return `Luce: ${selection.name} — ${selection.packageName}`;
+}
+
 export function selectionChipLabel(selection: InsertSelection): string {
-  return selection.source === 'openUi' ? openUiChipLabel(selection) : reusablesChipLabel(selection);
+  switch (selection.source) {
+    case 'openUi':
+      return openUiChipLabel(selection);
+    case 'reusables':
+      return reusablesChipLabel(selection);
+    case 'luce':
+      return luceChipLabel(selection);
+  }
 }
 
 export function openUiTagsText(tags: string[]): string {
@@ -116,11 +137,21 @@ export function reusablesSearchInput(query: string, kind: ReusablesKind | null):
   };
 }
 
+export function luceSearchInput(query: string): LuceSearchInput {
+  const trimmed = query.trim();
+  return trimmed ? { query: trimmed } : {};
+}
+
 export function insertPayload(selection: InsertSelection | null): InsertPayload {
   if (!selection) return {};
-  return selection.source === 'openUi'
-    ? { openUi: { id: selection.id } }
-    : { reusables: { name: selection.name } };
+  switch (selection.source) {
+    case 'openUi':
+      return { openUi: { id: selection.id } };
+    case 'reusables':
+      return { reusables: { name: selection.name } };
+    case 'luce':
+      return { luce: { slug: selection.slug } };
+  }
 }
 
 function isUnavailable(name: string, takenNames: readonly string[]): boolean {
@@ -133,7 +164,7 @@ function withSuffix(stem: string, suffix: string): string {
     : stem.slice(0, MAX_COMPONENT_NAME_CHARS - suffix.length) + suffix;
 }
 
-export function reusablesNameFromTitle(title: string, takenNames: readonly string[]): string {
+export function componentNameForPick(title: string, takenNames: readonly string[]): string {
   const base = componentNameFromTitle(title);
   if (!isUnavailable(base, takenNames)) return base;
   const example = withSuffix(base, EXAMPLE_SUFFIX);
@@ -142,6 +173,10 @@ export function reusablesNameFromTitle(title: string, takenNames: readonly strin
     candidate = withSuffix(example, String(attempt));
   }
   return candidate;
+}
+
+export function reusablesNameFromTitle(title: string, takenNames: readonly string[]): string {
+  return componentNameForPick(title, takenNames);
 }
 
 function autofill(
@@ -183,6 +218,19 @@ function chooseReusablesEntry(
   });
 }
 
+function chooseLuceEntry(
+  state: InsertFormState,
+  entry: LuceSearchEntry,
+  takenNames: readonly string[],
+): InsertFormState {
+  return autofill(state, componentNameForPick(entry.name, takenNames), luceDescription(entry), {
+    source: 'luce',
+    slug: entry.slug,
+    name: entry.name,
+    packageName: entry.packageName,
+  });
+}
+
 function clearSelection(state: InsertFormState): InsertFormState {
   const resetName = state.autoName !== null && state.componentName === state.autoName;
   const resetDescription = state.autoDescription !== null && state.description === state.autoDescription;
@@ -205,6 +253,8 @@ export function insertFormReducer(state: InsertFormState, action: InsertFormActi
       return chooseOpenUiEntry(state, action.entry);
     case 'chooseReusables':
       return chooseReusablesEntry(state, action.entry, action.takenNames);
+    case 'chooseLuce':
+      return chooseLuceEntry(state, action.entry, action.takenNames);
     case 'clearSelection':
       return clearSelection(state);
   }

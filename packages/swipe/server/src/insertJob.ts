@@ -6,16 +6,19 @@ import { defaultComponentFile } from '../../shared/componentFile';
 import { writeFileAtomic, type AtomicWriteFs } from './atomicWrite';
 import { parseCandidateFiles } from './candidateFiles';
 import { describeModuleExports, findComponentNode, parseProgram } from './extract';
-import { validateGeneratedFiles } from './generateValidation';
+import { loadedModules, validateGeneratedFiles } from './generateValidation';
 import { insertComponentIntoParent, relativeImportPath } from './insertComponent';
 import { createJobRunner, runDirections, type Candidate, type JobSnapshot, type VersionJob } from './jobRunner';
+import type { LuceReference } from './luce';
 import type { NexusImage } from './nexus';
 import type { OpenUiReference } from './openUi';
 import {
   buildInsertPrompt,
   DIRECTIONS,
+  withLuceHeader,
   withReusablesHeader,
   type PromptInspiration,
+  type PromptLuce,
   type PromptOpenUi,
   type PromptReusables,
 } from './prompt';
@@ -36,6 +39,7 @@ export type InsertRequest = {
   inspiration?: PromptInspiration;
   openUi?: PromptOpenUi;
   reusables?: PromptReusables;
+  luce?: PromptLuce;
 };
 
 export type InsertJobRequest = InsertRequest & { componentFile: string };
@@ -70,6 +74,21 @@ export function applyReusablesReference(request: InsertJobRequest, reference: Re
       source: reference.source,
       ...(reference.dependencySources.length > 0 ? { dependencySources: reference.dependencySources } : {}),
       ...(reference.packages.length > 0 ? { packages: reference.packages } : {}),
+    },
+  };
+}
+
+export function applyLuceReference(request: InsertJobRequest, reference: LuceReference): InsertJobRequest {
+  return {
+    ...request,
+    luce: {
+      name: reference.name,
+      slug: reference.slug,
+      packageName: reference.packageName,
+      docsUrl: reference.docsUrl,
+      ...(reference.description ? { description: reference.description } : {}),
+      ...(reference.prompt ? { prompt: reference.prompt } : {}),
+      ...(reference.motion ? { motion: reference.motion } : {}),
     },
   };
 }
@@ -119,6 +138,35 @@ function moduleSourcesOf(source: string): string[] {
   }
 }
 
+// Swipe's preview cannot run worklets, so a Luce adaptation may not use them even when the parent does.
+const WORKLET_PACKAGES = ['react-native-reanimated', 'react-native-worklets'];
+
+// The Luce prompt tells the model not to import these, so a Luce request never offers them even when the parent does.
+const LUCE_FORBIDDEN_PACKAGES = ['@shopify/react-native-skia', 'lucide-react-native', ...WORKLET_PACKAGES];
+const LUCE_PACKAGE_SCOPE = '@luce-ui/';
+
+function isPackageOrSubpath(module: string, name: string): boolean {
+  return module === name || module.startsWith(`${name}/`);
+}
+
+function importsWorklets(source: string): boolean {
+  return loadedModules(source).some((module) => WORKLET_PACKAGES.some((name) => isPackageOrSubpath(module, name)));
+}
+
+function isLuceForbidden(module: string): boolean {
+  return module.startsWith(LUCE_PACKAGE_SCOPE) || LUCE_FORBIDDEN_PACKAGES.some((name) => isPackageOrSubpath(module, name));
+}
+
+function withoutLuceForbiddenImports(imports: readonly string[]): string[] {
+  return imports.filter((module) => !isLuceForbidden(module));
+}
+
+function withAttribution(source: string, request: InsertJobRequest): string {
+  if (request.reusables) return withReusablesHeader(source, request.reusables);
+  if (request.luce) return withLuceHeader(source, request.luce);
+  return source;
+}
+
 function takesProps(source: string, name: string): boolean {
   const node = findComponentNode(parseProgram(source), name);
   const fn = node as t.Node | null;
@@ -143,9 +191,10 @@ function buildInsertCandidate(input: {
   if (files.length !== 1 || files[0].relativeFile !== request.componentFile) {
     return fail(`reply must contain only ${request.componentFile}`);
   }
-  const component = request.reusables
-    ? { ...files[0], source: withReusablesHeader(files[0].source, request.reusables) }
-    : files[0];
+  if (request.luce && importsWorklets(files[0].source)) {
+    return fail('Luce components must not import react-native-reanimated');
+  }
+  const component = { ...files[0], source: withAttribution(files[0].source, request) };
   const componentCheck = validateGeneratedFiles({
     files: [component],
     mainFile: request.componentFile,
@@ -210,12 +259,13 @@ export function startInsertJob(input: {
 }): InsertJob {
   const directions = input.directions ?? DIRECTIONS;
   const { request } = input;
-  const componentImports = componentAllowedImports({
+  const allowedImports = componentAllowedImports({
     parentFile: request.relativeFile,
     componentFile: request.componentFile,
     parentImports: request.allowedImports,
     tokenImportPath: input.tokens?.importPath,
   });
+  const componentImports = request.luce ? withoutLuceForbiddenImports(allowedImports) : allowedImports;
   const tokenLines = input.tokens ? tokenPromptLines(input.tokens) : undefined;
   const runner = createJobRunner<InsertVersionEvent>(directions.length);
   runDirections(runner, {
@@ -235,6 +285,7 @@ export function startInsertJob(input: {
           ...(request.inspiration ? { inspiration: request.inspiration } : {}),
           ...(request.openUi ? { openUi: request.openUi } : {}),
           ...(request.reusables ? { reusables: request.reusables } : {}),
+          ...(request.luce ? { luce: request.luce } : {}),
         }),
         direction,
         request.image,

@@ -32,6 +32,7 @@ Needed only for the features that use them:
 - A [Mobbin](https://mobbin.com) account on a Pro, Team or Enterprise plan for Mobbin inspiration (no extra package to install; connect with `npx expo-swipe mobbin login`)
 - Network access from the Mac to `raw.githubusercontent.com` for Open UI in Add component (no account or token; downloads are cached under `~/.swipe/openui/`)
 - Network access from the Mac to `raw.githubusercontent.com` for React Native Reusables in Add component (no account or token; downloads are cached under `~/.swipe/reusables/`)
+- Network access from the Mac to `luceui.dev` for Luce in Add component (no account or token; downloads are cached under `~/.swipe/luce/`)
 - An iPhone on the same Wi-Fi as the Mac with Expo Go, for LAN mode on a real phone
 
 ## Install
@@ -243,6 +244,16 @@ In **Add component**, **Browse Reusables** searches [React Native Reusables](htt
 - No flag, account or token. The Mac fetches from `raw.githubusercontent.com` at run time and caches under `~/.swipe/reusables/` (`SWIPE_REUSABLES_CACHE_DIR` overrides the folder). The cache refreshes after 24 hours, and the older copy is used when GitHub cannot be reached.
 
 Covered by unit and route tests with stubbed GitHub responses; not yet checked on a simulator or phone. Steps and limits: [Start from a React Native Reusables component](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md#start-from-a-react-native-reusables-component).
+
+## Luce in Add component
+
+In **Add component**, **Browse Luce** searches [Luce](https://luceui.dev), a set of MIT-licensed animated components for AI-app states (8 components on 2026-12-22). Picking one asks Nexus for four fresh React Native components adapted from its prompt and motion guidance. You preview and keep them like any added component. The result is an adaptation built with React Native's built-in `Animated`, not the Skia original; Reanimated and Skia are not used. To get the real component, run `npx expo install @luce-ui/<slug>`.
+
+- Picking a component fills the name and, when it is empty, the description. Text you typed is never replaced. A removable `Luce: <name> — @luce-ui/<slug>` chip shows the choice, and the app sends only the slug.
+- A kept file starts with a one-line MIT header comment crediting the component (`MIT License, Copyright (c) 2026 Arcangelo Fiore`).
+- No flag, account or token. The Mac fetches from `luceui.dev` at run time and caches under `~/.swipe/luce/` (`SWIPE_LUCE_CACHE_DIR` overrides the folder). The cache refreshes after 24 hours, and the older copy is used when luceui.dev cannot be reached.
+
+Covered by unit and route tests with stubbed responses; not yet checked on a simulator or phone. Steps and limits: [Start from a Luce component](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md#start-from-a-luce-component).
 
 ## Optional props
 

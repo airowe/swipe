@@ -40,6 +40,7 @@ describe('errorMessage', () => {
       'Swipe: Reusables search failed: React Native Reusables did not answer in time',
       'React Native Reusables did not answer in time',
     ],
+    ['Swipe: Luce search failed: Luce did not answer in time', 'Luce did not answer in time'],
   ])('strips the Mobbin prefix from %p', (raw, expected) => {
     expect(errorMessage(new Error(raw), SERVER)).toBe(expected);
   });

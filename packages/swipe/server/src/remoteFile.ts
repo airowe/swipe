@@ -11,6 +11,7 @@ export type RemoteFileMessages = {
   broken: string;
   timeout: string;
   tooLarge: string;
+  wrongType?: string;
 };
 export type FetchCappedBytesInput = {
   fetchFn: typeof fetch;
@@ -20,6 +21,7 @@ export type FetchCappedBytesInput = {
   parent?: AbortSignal;
   makeError: RemoteFileErrorFactory;
   messages: RemoteFileMessages;
+  contentTypes?: readonly string[];
 };
 
 // Errors made here pass through unchanged; any other failure while reading the body means it broke.
@@ -71,6 +73,16 @@ async function readCappedBody(input: FetchCappedBytesInput, response: Response, 
   return Buffer.concat(chunks);
 }
 
+function normalizeMediaType(value: string): string {
+  return (value.split(';')[0] ?? '').trim().toLowerCase();
+}
+
+// Compares the media type only, so parameters such as charset never decide the match.
+function isAllowedMediaType(header: string | null, allowed: readonly string[]): boolean {
+  const type = normalizeMediaType(header ?? '');
+  return type !== '' && allowed.some((entry) => normalizeMediaType(entry) === type);
+}
+
 async function requestBytes(input: FetchCappedBytesInput, signal: AbortSignal): Promise<Buffer> {
   const { fetchFn, url, maxBytes, messages } = input;
   if (signal.aborted) throw fail(input, 'timeout', messages.timeout);
@@ -83,6 +95,10 @@ async function requestBytes(input: FetchCappedBytesInput, signal: AbortSignal): 
   if (response.status !== 200) {
     await discardBody(response);
     throw fail(input, 'network', messages.http(response.status));
+  }
+  if (input.contentTypes && !isAllowedMediaType(response.headers.get('content-type'), input.contentTypes)) {
+    await discardBody(response);
+    throw fail(input, 'invalid', messages.wrongType ?? messages.tooLarge);
   }
   const declaredLength = Number(response.headers.get('content-length') ?? Number.NaN);
   if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {

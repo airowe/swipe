@@ -191,6 +191,70 @@ describe('fetchCappedBytes', () => {
     expect(fake.calls[0]!.init?.signal?.aborted).toBe(true);
     expect(state.cancelled).toBe(true);
   });
+
+  describe('with allowed content types', () => {
+    const ALLOWED_TYPES = ['text/plain', 'text/markdown'] as const;
+    const WRONG_TYPE_MESSAGES: RemoteFileMessages = { ...MESSAGES, wrongType: 'wrong type' };
+    const BODY = new Uint8Array([1, 2, 3]);
+
+    function typedResponse(contentType: string): Response {
+      return new Response(BODY, { headers: { 'content-type': contentType } });
+    }
+
+    it.each([
+      ['an exact allowed type', 'text/plain'],
+      ['the second allowed type with a charset', 'text/markdown; charset=utf-8'],
+      ['an allowed type in another case', 'TEXT/MARKDOWN; charset=utf-8'],
+      ['an allowed type with surrounding whitespace', '  text/plain  ;charset=utf-8'],
+    ])('returns the bytes of a response with %s', async (_label, contentType) => {
+      const fake = recordingFetch(() => typedResponse(contentType));
+      const bytes = await fetchCappedBytes(input(fake.fetchFn, { contentTypes: ALLOWED_TYPES }));
+      expect([...bytes]).toEqual([...BODY]);
+    });
+
+    it('matches allowed types given in another case or with whitespace', async () => {
+      const fake = recordingFetch(() => typedResponse('text/markdown; charset=utf-8'));
+      const bytes = await fetchCappedBytes(input(fake.fetchFn, { contentTypes: [' Text/Markdown '] }));
+      expect([...bytes]).toEqual([...BODY]);
+    });
+
+    it.each([
+      ['a type outside the list', 'text/html; charset=utf-8'],
+      ['a type that only starts with an allowed type', 'text/plainfoo'],
+      ['a type that only starts with an allowed type before parameters', 'text/markdownx; charset=utf-8'],
+      ['an empty type', ''],
+    ])('discards the body of a response with %s and reports the wrong-type message', async (_label, contentType) => {
+      const { stream, state } = trackedStream([BODY], { stall: true });
+      const fake = recordingFetch(() => new Response(stream, { headers: { 'content-type': contentType } }));
+      const message = await rejectionMessage(
+        fetchCappedBytes(input(fake.fetchFn, { contentTypes: ALLOWED_TYPES, messages: WRONG_TYPE_MESSAGES })),
+      );
+      expect(message).toBe(`invalid:${WRONG_TYPE_MESSAGES.wrongType}`);
+      expect(state.cancelled).toBe(true);
+    });
+
+    it('rejects a response with no content-type header', async () => {
+      const response = new Response(BODY);
+      response.headers.delete('content-type');
+      const fake = recordingFetch(() => response);
+      const message = await rejectionMessage(
+        fetchCappedBytes(input(fake.fetchFn, { contentTypes: ALLOWED_TYPES, messages: WRONG_TYPE_MESSAGES })),
+      );
+      expect(message).toBe(`invalid:${WRONG_TYPE_MESSAGES.wrongType}`);
+    });
+
+    it('falls back to the too-large message when no wrong-type message is given', async () => {
+      const fake = recordingFetch(() => typedResponse('text/html'));
+      const message = await rejectionMessage(fetchCappedBytes(input(fake.fetchFn, { contentTypes: ALLOWED_TYPES })));
+      expect(message).toBe(`invalid:${MESSAGES.tooLarge}`);
+    });
+
+    it('does not check the type when no list is given', async () => {
+      const fake = recordingFetch(() => typedResponse('text/html'));
+      const bytes = await fetchCappedBytes(input(fake.fetchFn));
+      expect([...bytes]).toEqual([...BODY]);
+    });
+  });
 });
 
 describe('readCached', () => {

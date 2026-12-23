@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { insertDestination, isComponentName, streamInsert } from './insertClient';
+import { LuceSearch } from './LuceSearch';
+import { searchLuce, type LuceSearchEntry, type LuceSearchInput } from './luceClient';
 import { OpenUiSearch } from './OpenUiSearch';
 import { searchOpenUi, type OpenUiSearchEntry, type OpenUiSearchInput } from './openUiClient';
 import {
@@ -50,6 +52,7 @@ export function InsertPanel({
   const { componentName, description, selection } = form;
   const [browsingOpenUi, setBrowsingOpenUi] = useState(false);
   const [browsingReusables, setBrowsingReusables] = useState(false);
+  const [browsingLuce, setBrowsingLuce] = useState(false);
   const [fileOverride, setFileOverride] = useState('');
   const [renderError, setRenderError] = useState<string | null>(null);
   const [preview, dispatch] = useReducer(previewReducer, initialState);
@@ -170,6 +173,7 @@ export function InsertPanel({
     dispatchForm({ type: 'chooseOpenUi', entry });
     setBrowsingOpenUi(false);
     setBrowsingReusables(false);
+    setBrowsingLuce(false);
   }, []);
 
   const searchReusablesEntries = useCallback(
@@ -188,19 +192,49 @@ export function InsertPanel({
     (entry: ReusablesSearchEntry) => {
       const takenNames = [metaRef.current.name, ...metaRef.current.imports.flatMap((item) => Object.keys(item.module))];
       dispatchForm({ type: 'chooseReusables', entry, takenNames });
+      setBrowsingOpenUi(false);
       setBrowsingReusables(false);
+      setBrowsingLuce(false);
     },
     [],
   );
 
+  const searchLuceEntries = useCallback(
+    async (input: LuceSearchInput): Promise<LuceSearchEntry[]> => {
+      try {
+        const token = await fetchSwipeToken(metroOrigin);
+        return await searchLuce(serverUrl, input, fetch, token ?? undefined);
+      } catch (error) {
+        throw new Error(errorMessage(error, serverUrl));
+      }
+    },
+    [metroOrigin, serverUrl],
+  );
+
+  const chooseLuceEntry = useCallback((entry: LuceSearchEntry) => {
+    const takenNames = [metaRef.current.name, ...metaRef.current.imports.flatMap((item) => Object.keys(item.module))];
+    dispatchForm({ type: 'chooseLuce', entry, takenNames });
+    setBrowsingOpenUi(false);
+    setBrowsingReusables(false);
+    setBrowsingLuce(false);
+  }, []);
+
   const toggleOpenUi = useCallback(() => {
     setBrowsingOpenUi((open) => !open);
     setBrowsingReusables(false);
+    setBrowsingLuce(false);
   }, []);
 
   const toggleReusables = useCallback(() => {
     setBrowsingReusables((open) => !open);
     setBrowsingOpenUi(false);
+    setBrowsingLuce(false);
+  }, []);
+
+  const toggleLuce = useCallback(() => {
+    setBrowsingLuce((open) => !open);
+    setBrowsingOpenUi(false);
+    setBrowsingReusables(false);
   }, []);
 
   const move = useCallback(
@@ -347,6 +381,16 @@ export function InsertPanel({
           {browsingReusables ? (
             <ReusablesSearch onSearch={searchReusablesEntries} onChoose={chooseReusablesEntry} />
           ) : null}
+          <Pressable
+            testID="insert-luce-toggle"
+            accessibilityRole="button"
+            accessibilityLabel={browsingLuce ? 'Hide Luce' : 'Browse Luce'}
+            style={[styles.button, styles.secondary]}
+            onPress={toggleLuce}
+          >
+            <Text style={styles.buttonText}>{browsingLuce ? 'Hide Luce' : 'Browse Luce'}</Text>
+          </Pressable>
+          {browsingLuce ? <LuceSearch onSearch={searchLuceEntries} onChoose={chooseLuceEntry} /> : null}
           <TextInput
             testID="insert-file"
             style={styles.input}

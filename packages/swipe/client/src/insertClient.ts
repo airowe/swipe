@@ -29,6 +29,7 @@ export type InsertStartInput = {
   inspiration?: MobbinInspiration;
   openUi?: { id: string };
   reusables?: { name: string };
+  luce?: { slug: string };
 };
 
 export type InsertStreamInput = InsertStartInput & { serverUrl: string; token?: string };

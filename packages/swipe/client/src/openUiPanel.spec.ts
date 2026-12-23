@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { isComponentName } from './insertClient';
 import { MAX_COMPONENT_NAME_CHARS } from './openUiClient';
+import type { LuceSearchEntry } from './luceClient';
 import type { OpenUiSearchEntry } from './openUiClient';
 import {
   DEFAULT_COMPONENT_NAME,
@@ -9,9 +10,13 @@ import {
   MAX_REUSABLES_RESULTS,
   MAX_TAGS_SHOWN,
   REUSABLES_RESERVED_NAMES,
+  componentNameForPick,
   initialInsertForm,
   insertFormReducer,
   insertPayload,
+  luceChipLabel,
+  luceDescription,
+  luceSearchInput,
   openUiChipLabel,
   openUiDescription,
   openUiMoreHint,
@@ -24,6 +29,7 @@ import {
   shouldAutofillDescription,
   shouldAutofillName,
   type InsertFormState,
+  type LuceSelection,
   type OpenUiSelection,
   type ReusablesSelection,
 } from './openUiPanel';
@@ -84,6 +90,38 @@ const RNU_OTHER_SELECTION: ReusablesSelection = {
   name: RNU_OTHER.name,
   title: RNU_OTHER.title,
   kind: RNU_OTHER.kind,
+};
+
+const LUCE_ENTRY: LuceSearchEntry = {
+  slug: 'shimmer-text',
+  name: 'ShimmerText',
+  packageName: '@luce/shimmer-text',
+  description: 'Text with a moving highlight.',
+  docsUrl: 'https://luce.example/docs/shimmer-text',
+};
+const LUCE_NAME = 'ShimmerText';
+const LUCE_DESCRIPTION = 'ShimmerText: Text with a moving highlight.';
+const LUCE_SELECTION: LuceSelection = {
+  source: 'luce',
+  slug: LUCE_ENTRY.slug,
+  name: LUCE_ENTRY.name,
+  packageName: LUCE_ENTRY.packageName,
+};
+
+const LUCE_OTHER: LuceSearchEntry = {
+  slug: 'stream-text',
+  name: 'StreamText',
+  packageName: '@luce/stream-text',
+  description: 'Streams text in word by word.',
+  docsUrl: '',
+};
+const LUCE_OTHER_NAME = 'StreamText';
+const LUCE_OTHER_DESCRIPTION = 'StreamText: Streams text in word by word.';
+const LUCE_OTHER_SELECTION: LuceSelection = {
+  source: 'luce',
+  slug: LUCE_OTHER.slug,
+  name: LUCE_OTHER.name,
+  packageName: LUCE_OTHER.packageName,
 };
 
 const NO_TAKEN_NAMES: readonly string[] = [];
@@ -212,6 +250,18 @@ describe('insertPayload', () => {
     expect(insertPayload(RNU_SELECTION)).toEqual({ reusables: { name: 'sign-in-form' } });
   });
 
+  it('sends only the Luce slug', () => {
+    expect(insertPayload(LUCE_SELECTION)).toEqual({ luce: { slug: 'shimmer-text' } });
+  });
+
+  it.each([
+    ['Open UI', OPEN_UI_SELECTION],
+    ['Reusables', RNU_SELECTION],
+    ['Luce', LUCE_SELECTION],
+  ] as const)('sends exactly one reference for %s', (_label, selection) => {
+    expect(Object.keys(insertPayload(selection))).toHaveLength(1);
+  });
+
   it('is empty without a selection', () => {
     expect(insertPayload(null)).toEqual({});
   });
@@ -225,6 +275,47 @@ describe('reusablesChipLabel and selectionChipLabel', () => {
   it('dispatches on the selection source', () => {
     expect(selectionChipLabel(RNU_SELECTION)).toBe('Reusables: Sign In Form — block');
     expect(selectionChipLabel(OPEN_UI_SELECTION)).toBe('Open UI: Drag Plus Into List Create Row — Things 3');
+    expect(selectionChipLabel(LUCE_SELECTION)).toBe('Luce: ShimmerText — @luce/shimmer-text');
+  });
+});
+
+describe('luceChipLabel', () => {
+  it('shows the name and package', () => {
+    expect(luceChipLabel(LUCE_SELECTION)).toBe('Luce: ShimmerText — @luce/shimmer-text');
+  });
+});
+
+describe('luceDescription', () => {
+  it('joins the name and description', () => {
+    expect(luceDescription(LUCE_ENTRY)).toBe(LUCE_DESCRIPTION);
+  });
+
+  it('trims surrounding whitespace', () => {
+    expect(luceDescription({ name: '  Name  ', description: '  Body text.\n' })).toBe('Name: Body text.');
+  });
+
+  it('is the name alone when the description is blank', () => {
+    expect(luceDescription({ name: 'Name', description: ' \n ' })).toBe('Name');
+  });
+
+  it('is empty when both parts are blank', () => {
+    expect(luceDescription({ name: ' ', description: '' })).toBe('');
+  });
+
+  it('cuts to the character cap', () => {
+    const out = luceDescription({ name: 'N', description: 'x'.repeat(MAX_AUTO_DESCRIPTION_CHARS * 2) });
+    expect(out).toHaveLength(MAX_AUTO_DESCRIPTION_CHARS);
+    expect(out.startsWith('N: xxx')).toBe(true);
+  });
+});
+
+describe('luceSearchInput', () => {
+  it('trims the query', () => {
+    expect(luceSearchInput('  shimmer ')).toEqual({ query: 'shimmer' });
+  });
+
+  it.each(['', '   '])('is empty for the blank query %p', (query) => {
+    expect(luceSearchInput(query)).toEqual({});
   });
 });
 
@@ -323,6 +414,53 @@ describe('reusablesNameFromTitle', () => {
     expect(name.length).toBeLessThanOrEqual(MAX_COMPONENT_NAME_CHARS);
     expect(taken).not.toContain(name);
     expect(REUSABLES_RESERVED_NAMES.has(name)).toBe(false);
+  });
+});
+
+describe('componentNameForPick', () => {
+  const longBase = `A${'a'.repeat(MAX_COMPONENT_NAME_CHARS - 1)}`;
+  const longExample = `${longBase.slice(0, MAX_COMPONENT_NAME_CHARS - 'Example'.length)}Example`;
+  const cases: Array<{ label: string; title: string; taken: string[]; expected: string }> = [
+    { label: 'a free name is kept', title: 'Button', taken: [], expected: 'Button' },
+    { label: 'a taken name gets Example', title: 'Button', taken: ['Button'], expected: 'ButtonExample' },
+    { label: 'a reserved name gets Example', title: 'Text', taken: [], expected: 'TextExample' },
+    {
+      label: 'a taken Example name gets 2',
+      title: 'Button',
+      taken: ['Button', 'ButtonExample'],
+      expected: 'ButtonExample2',
+    },
+    { label: 'a title at the cap is kept', title: longBase, taken: [], expected: longBase },
+    { label: 'a title at the cap is trimmed to fit Example', title: longBase, taken: [longBase], expected: longExample },
+    { label: 'a digit prefix is kept valid', title: '3D Card', taken: [], expected: 'Ui3DCard' },
+    { label: 'a Luce name is kept', title: 'ShimmerText', taken: [], expected: 'ShimmerText' },
+    { label: 'a taken Luce name gets Example', title: 'ShimmerText', taken: ['ShimmerText'], expected: 'ShimmerTextExample' },
+  ];
+  for (const { label, title, taken, expected } of cases) {
+    it(`${label}: ${JSON.stringify(title.slice(0, 12))} -> ${expected}`, () => {
+      expect(componentNameForPick(title, taken)).toBe(expected);
+    });
+  }
+
+  it.each([
+    ['Button', []],
+    ['Text', ['TextExample', 'TextExample2']],
+    ['3D Card', ['Ui3DCard']],
+    ['x'.repeat(100), [`X${'x'.repeat(MAX_COMPONENT_NAME_CHARS - 1)}`]],
+    ['', ['OpenUiComponent', 'OpenUiComponentExample']],
+    ['日本語', ['OpenUiComponent']],
+  ] as Array<[string, string[]]>)('always yields a valid, free, unreserved name for %p', (title, taken) => {
+    const name = componentNameForPick(title, taken);
+    expect(isComponentName(name)).toBe(true);
+    expect(name.length).toBeLessThanOrEqual(MAX_COMPONENT_NAME_CHARS);
+    expect(taken).not.toContain(name);
+    expect(REUSABLES_RESERVED_NAMES.has(name)).toBe(false);
+  });
+
+  it('is what reusablesNameFromTitle returns', () => {
+    for (const [title, taken] of [['Button', ['Button']], ['View', []], ['Card', ['Other']]] as Array<[string, string[]]>) {
+      expect(reusablesNameFromTitle(title, taken)).toBe(componentNameForPick(title, taken));
+    }
   });
 });
 
@@ -618,6 +756,159 @@ describe('insertFormReducer', () => {
       { type: 'editName', value: TYPED_NAME },
       { type: 'editDescription', value: TYPED_DESCRIPTION },
       { type: 'chooseReusables', entry: RNU_ENTRY, takenNames: NO_TAKEN_NAMES },
+      { type: 'clearSelection' },
+    );
+    expect(state).toEqual({
+      componentName: TYPED_NAME,
+      description: TYPED_DESCRIPTION,
+      autoName: null,
+      autoDescription: null,
+      selection: null,
+    });
+  });
+
+  it('fills an untouched form from a Luce entry', () => {
+    expect(apply(initialInsertForm, { type: 'chooseLuce', entry: LUCE_ENTRY, takenNames: NO_TAKEN_NAMES })).toEqual({
+      componentName: LUCE_NAME,
+      description: LUCE_DESCRIPTION,
+      autoName: LUCE_NAME,
+      autoDescription: LUCE_DESCRIPTION,
+      selection: LUCE_SELECTION,
+    });
+  });
+
+  it('names a Luce pick away from taken and reserved names', () => {
+    const taken = apply(initialInsertForm, { type: 'chooseLuce', entry: LUCE_ENTRY, takenNames: [LUCE_NAME] });
+    expect(taken.componentName).toBe('ShimmerTextExample');
+    expect(taken.autoName).toBe('ShimmerTextExample');
+    const reserved = apply(initialInsertForm, {
+      type: 'chooseLuce',
+      entry: { ...LUCE_OTHER, name: 'Text' },
+      takenNames: NO_TAKEN_NAMES,
+    });
+    expect(reserved.componentName).toBe('TextExample');
+    expect(isComponentName(reserved.componentName)).toBe(true);
+  });
+
+  it('never overwrites a typed name and description with a Luce entry', () => {
+    const typed = apply(
+      initialInsertForm,
+      { type: 'editName', value: TYPED_NAME },
+      { type: 'editDescription', value: TYPED_DESCRIPTION },
+    );
+    expect(apply(typed, { type: 'chooseLuce', entry: LUCE_ENTRY, takenNames: NO_TAKEN_NAMES })).toEqual({
+      componentName: TYPED_NAME,
+      description: TYPED_DESCRIPTION,
+      autoName: null,
+      autoDescription: null,
+      selection: LUCE_SELECTION,
+    });
+  });
+
+  it('fills only the untouched field from a Luce entry', () => {
+    const nameTyped = apply(
+      initialInsertForm,
+      { type: 'editName', value: TYPED_NAME },
+      { type: 'chooseLuce', entry: LUCE_ENTRY, takenNames: NO_TAKEN_NAMES },
+    );
+    expect(nameTyped.componentName).toBe(TYPED_NAME);
+    expect(nameTyped.autoName).toBeNull();
+    expect(nameTyped.description).toBe(LUCE_DESCRIPTION);
+    const descriptionTyped = apply(
+      initialInsertForm,
+      { type: 'editDescription', value: TYPED_DESCRIPTION },
+      { type: 'chooseLuce', entry: LUCE_ENTRY, takenNames: NO_TAKEN_NAMES },
+    );
+    expect(descriptionTyped.componentName).toBe(LUCE_NAME);
+    expect(descriptionTyped.description).toBe(TYPED_DESCRIPTION);
+    expect(descriptionTyped.autoDescription).toBeNull();
+  });
+
+  it('replaces auto-filled fields when another Luce entry is picked', () => {
+    const state = apply(
+      initialInsertForm,
+      { type: 'chooseLuce', entry: LUCE_ENTRY, takenNames: NO_TAKEN_NAMES },
+      { type: 'chooseLuce', entry: LUCE_OTHER, takenNames: NO_TAKEN_NAMES },
+    );
+    expect(state).toEqual({
+      componentName: LUCE_OTHER_NAME,
+      description: LUCE_OTHER_DESCRIPTION,
+      autoName: LUCE_OTHER_NAME,
+      autoDescription: LUCE_OTHER_DESCRIPTION,
+      selection: LUCE_OTHER_SELECTION,
+    });
+  });
+
+  it('keeps edits made after a Luce auto-fill when another entry is picked', () => {
+    const state = apply(
+      initialInsertForm,
+      { type: 'chooseLuce', entry: LUCE_ENTRY, takenNames: NO_TAKEN_NAMES },
+      { type: 'editName', value: TYPED_NAME },
+      { type: 'editDescription', value: TYPED_DESCRIPTION },
+      { type: 'chooseLuce', entry: LUCE_OTHER, takenNames: NO_TAKEN_NAMES },
+    );
+    expect(state.componentName).toBe(TYPED_NAME);
+    expect(state.description).toBe(TYPED_DESCRIPTION);
+    expect(state.autoName).toBeNull();
+    expect(state.autoDescription).toBeNull();
+    expect(state.selection).toEqual(LUCE_OTHER_SELECTION);
+  });
+
+  it.each([
+    ['Open UI', { type: 'chooseOpenUi', entry: ENTRY }],
+    ['Reusables', { type: 'chooseReusables', entry: RNU_ENTRY, takenNames: NO_TAKEN_NAMES }],
+  ] as const)('replaces a %s selection when a Luce entry is picked', (_label, first) => {
+    const state = apply(initialInsertForm, first, {
+      type: 'chooseLuce',
+      entry: LUCE_ENTRY,
+      takenNames: NO_TAKEN_NAMES,
+    });
+    expect(state.selection).toEqual(LUCE_SELECTION);
+    expect(state.componentName).toBe(LUCE_NAME);
+    expect(state.description).toBe(LUCE_DESCRIPTION);
+    expect(insertPayload(state.selection)).toEqual({ luce: { slug: LUCE_ENTRY.slug } });
+  });
+
+  it.each([
+    ['Open UI', { type: 'chooseOpenUi', entry: ENTRY }, ENTRY_NAME, { openUi: { id: ENTRY.id } }],
+    [
+      'Reusables',
+      { type: 'chooseReusables', entry: RNU_ENTRY, takenNames: NO_TAKEN_NAMES },
+      RNU_NAME,
+      { reusables: { name: RNU_ENTRY.name } },
+    ],
+  ] as const)('replaces a Luce selection when a %s entry is picked', (_label, next, name, payload) => {
+    const state = apply(initialInsertForm, { type: 'chooseLuce', entry: LUCE_ENTRY, takenNames: NO_TAKEN_NAMES }, next);
+    expect(state.componentName).toBe(name);
+    expect(insertPayload(state.selection)).toEqual(payload);
+  });
+
+  it('keeps a typed name when switching from Luce to another source', () => {
+    const state = apply(
+      initialInsertForm,
+      { type: 'editName', value: TYPED_NAME },
+      { type: 'chooseLuce', entry: LUCE_ENTRY, takenNames: NO_TAKEN_NAMES },
+      { type: 'chooseOpenUi', entry: ENTRY },
+    );
+    expect(state.componentName).toBe(TYPED_NAME);
+    expect(state.autoName).toBeNull();
+  });
+
+  it('clears a Luce selection and resets untouched auto-filled fields', () => {
+    const state = apply(
+      initialInsertForm,
+      { type: 'chooseLuce', entry: LUCE_ENTRY, takenNames: NO_TAKEN_NAMES },
+      { type: 'clearSelection' },
+    );
+    expect(state).toEqual(initialInsertForm);
+  });
+
+  it('clears a Luce selection but keeps typed fields', () => {
+    const state = apply(
+      initialInsertForm,
+      { type: 'editName', value: TYPED_NAME },
+      { type: 'editDescription', value: TYPED_DESCRIPTION },
+      { type: 'chooseLuce', entry: LUCE_ENTRY, takenNames: NO_TAKEN_NAMES },
       { type: 'clearSelection' },
     );
     expect(state).toEqual({
