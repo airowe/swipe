@@ -9,6 +9,7 @@ import {
   parsePlanResponse,
   type PromptHistoryEntry,
   type PromptInspiration,
+  type PromptOpenUi,
   type PromptVersion,
 } from './prompt';
 
@@ -29,6 +30,7 @@ export type RedesignRequest = {
   addImage?: boolean;
   referenceNotes?: string;
   inspiration?: PromptInspiration;
+  openUi?: PromptOpenUi;
 };
 
 export type VersionEvent = {
@@ -90,6 +92,7 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
     versions: input.request.versions,
     referenceNotes: input.request.referenceNotes,
     inspiration: input.request.inspiration,
+    openUi: input.request.openUi,
     tokenLines: input.tokens ? tokenPromptLines(input.tokens) : undefined,
   });
   input
@@ -122,6 +125,7 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
           assetRequire: input.request.asset?.requirePath,
           referenceNotes: input.request.referenceNotes,
           inspiration: input.request.inspiration,
+          openUi: input.request.openUi,
           tokenLines,
         }),
         direction,

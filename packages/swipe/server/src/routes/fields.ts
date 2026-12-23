@@ -14,6 +14,19 @@ export const MAX_ALLOWED_IMPORTS = 200;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
+const OPENUI_SNIPPET_ID = /^\d{3}$/;
+
+// Only the id crosses the wire; the server resolves everything else from Open UI.
+export function parseOpenUiSelection(value: unknown): { id: string } | { error: string } | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) return { error: 'openUi must be an object' };
+  const { id } = value as Record<string, unknown>;
+  if (typeof id !== 'string' || !OPENUI_SNIPPET_ID.test(id)) {
+    return { error: 'openUi.id must be a three-digit Open UI snippet id (for example 119)' };
+  }
+  return { id };
+}
+
 export function parseInspiration(value: unknown): PromptInspiration | null | string {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'object' || Array.isArray(value)) return 'inspiration must be an object';

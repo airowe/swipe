@@ -10,6 +10,8 @@ import {
   type ComponentJobEntry,
   type ServerContext,
 } from '../http';
+import { applyOpenUiReference } from '../insertJob';
+import { OpenUiError } from '../openUi';
 import { startRedesignJob, type RedesignRequest } from '../redesign';
 import { writeFileAtomic } from '../atomicWrite';
 import { resolveInsideRoot } from '../security';
@@ -24,10 +26,12 @@ import {
   MAX_SOURCE_CHARS,
   parseImage,
   parseInspiration,
+  parseOpenUiSelection,
 } from './fields';
 import { keepApp } from './app';
 import { keepInsert } from './insert';
 import { keepScreen } from './screen';
+import { openUiInsertFailure } from './sources';
 
 const MAX_HISTORY_ENTRIES = 50;
 const MAX_HISTORY_TEXT_CHARS = 4000;
@@ -45,7 +49,9 @@ function parseKeepRequest(body: unknown): { jobId: string; versionIndex: number 
   return { jobId: record.jobId, versionIndex: record.versionIndex };
 }
 
-function parseRequest(body: unknown): RedesignRequest | string {
+type ParsedRedesignRequest = Omit<RedesignRequest, 'openUi'> & { openUiId?: string };
+
+function parseRequest(body: unknown): ParsedRedesignRequest | string {
   if (typeof body !== 'object' || body === null) return 'body must be a JSON object';
   const record = body as Record<string, unknown>;
   const strings = ['componentId', 'relativeFile', 'name', 'signature', 'complaint'] as const;
@@ -100,6 +106,8 @@ function parseRequest(body: unknown): RedesignRequest | string {
   if (typeof inspiration === 'string') return inspiration;
   if (inspiration && !image) return 'inspiration requires an image';
   if (inspiration && record.addImage === true) return 'inspiration cannot be combined with addImage';
+  const openUi = parseOpenUiSelection(record.openUi);
+  if (openUi && 'error' in openUi) return openUi.error;
   return {
     componentId: record.componentId as string,
     relativeFile: record.relativeFile as string,
@@ -114,6 +122,7 @@ function parseRequest(body: unknown): RedesignRequest | string {
     ...(record.addImage === true ? { addImage: true } : {}),
     ...(referenceNotes ? { referenceNotes } : {}),
     ...(inspiration ? { inspiration } : {}),
+    ...(openUi ? { openUiId: openUi.id } : {}),
   };
 }
 
@@ -160,11 +169,12 @@ async function handleRedesign(ctx: ServerContext, req: IncomingMessage, res: Ser
   const read = await readJsonRequest(req, res);
   if (!read.ok) return;
   const body = read.body;
-  const request = parseRequest(body);
-  if (typeof request === 'string') {
-    sendJson(res, 400, { error: request });
+  const parsed = parseRequest(body);
+  if (typeof parsed === 'string') {
+    sendJson(res, 400, { error: parsed });
     return;
   }
+  const { openUiId, ...request } = parsed;
   const target = await resolveInsideRoot(root, request.relativeFile);
   if (!target) {
     sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
@@ -178,7 +188,7 @@ async function handleRedesign(ctx: ServerContext, req: IncomingMessage, res: Ser
     return;
   }
   const jobId = randomUUID();
-  let effectiveRequest = request;
+  let effectiveRequest: RedesignRequest = request;
   if (request.addImage && request.image) {
     const assetName = `swipe-image-${jobId.slice(0, 8)}.jpg`;
     const assetPath = resolve(root, 'assets', assetName);
@@ -189,6 +199,17 @@ async function handleRedesign(ctx: ServerContext, req: IncomingMessage, res: Ser
       allowedImports: [...request.allowedImports, requirePath],
       asset: { relativePath: `assets/${assetName}`, requirePath },
     };
+  }
+  // Applied after the asset is chosen, so the poster is never written into the app as a photo.
+  if (openUiId) {
+    try {
+      effectiveRequest = applyOpenUiReference(effectiveRequest, await ctx.openUi.reference(openUiId));
+    } catch (error) {
+      if (!(error instanceof OpenUiError)) throw error;
+      const failure = openUiInsertFailure(error);
+      sendJson(res, failure.status, { error: failure.error });
+      return;
+    }
   }
   const tokenContext = await ctx.tokenContextFor(request.relativeFile);
   ctx.jobs.set(jobId, {
