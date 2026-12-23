@@ -27,6 +27,7 @@ import {
   type InsertJobRequest,
   type InsertRequest,
 } from './insertJob';
+import { homeFileFor, planHomeLink } from './homeLink';
 import {
   findRouterRoot,
   ROUTE_SLUG,
@@ -256,7 +257,11 @@ type ScreenJobEntry = {
   job: ScreenJob;
   request: ScreenJobRequest;
   target: string;
+  homeFile: string;
+  homeTarget: string | null;
 };
+
+type HomeLinkOutcome = { file: string; ok: true } | { file: string; ok: false; reason: string };
 
 type JobEntry = ComponentJobEntry | AppJobEntry | InsertJobEntry | ScreenJobEntry;
 
@@ -959,12 +964,14 @@ function parseScreenRequest(body: unknown): ScreenRequest | string {
   }
   const inspiration = parseInspiration(record.inspiration);
   if (typeof inspiration === 'string') return inspiration;
+  if (record.link !== undefined && typeof record.link !== 'boolean') return 'link must be true or false';
   return {
     prompt,
     route: record.route,
     ...(image ? { image } : {}),
     ...(referenceNotes ? { referenceNotes } : {}),
     ...(inspiration ? { inspiration } : {}),
+    ...(record.link === false ? { link: false } : {}),
   };
 }
 
@@ -1290,6 +1297,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       return;
     }
     const relativeFile = `${router.dir}/${parsed.route}.tsx`;
+    const homeFile = homeFileFor(router.dir);
     const pathIssue = generatedPathProblem(relativeFile);
     const target = pathIssue ? null : await resolveInsideRoot(root, relativeFile);
     const layoutTarget = await resolveInsideRoot(root, router.layoutFile);
@@ -1326,8 +1334,29 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       }),
       request,
       target,
+      homeFile,
+      homeTarget: await resolveInsideRoot(root, homeFile),
     });
     sendJson(res, 200, { jobId });
+  };
+
+  // The link is planned from the home file as it is now, so edits made to it
+  // while the versions were generating are kept rather than refused.
+  const planScreenHomeLink = async (
+    entry: ScreenJobEntry,
+  ): Promise<{ outcome: HomeLinkOutcome; content?: string }> => {
+    const { homeFile, homeTarget } = entry;
+    const skip = (reason: string) => ({ outcome: { file: homeFile, ok: false as const, reason } });
+    if (!homeTarget) return skip(`${homeFile} must be inside the project root`);
+    let homeSource: string;
+    try {
+      homeSource = await readFile(homeTarget, 'utf8');
+    } catch {
+      return skip(`no ${homeFile} home route`);
+    }
+    const plan = planHomeLink({ homeFile, homeSource, route: entry.request.route });
+    if (!plan.ok) return skip(plan.reason);
+    return { outcome: { file: homeFile, ok: true }, content: withTrailingNewline(plan.source) };
   };
 
   const handleScreenKeep = async (
@@ -1346,25 +1375,44 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       sendJson(res, 409, { error: `${relativeFile} already exists` });
       return;
     }
-    const prClean = await checkPrClean([relativeFile]);
     const content = withTrailingNewline(version.source);
-    const created = await createNewFile(entry.target, content);
+    const home = entry.request.link === false ? null : await planScreenHomeLink(entry);
+    const homeContent = home?.content;
+    const written: Array<{ relativeFile: string; content: string }> = [{ relativeFile, content }];
+    if (homeContent !== undefined) written.push({ relativeFile: entry.homeFile, content: homeContent });
+    const files = written.map((file) => file.relativeFile);
+    const prClean = await checkPrClean(files);
+    const created =
+      homeContent !== undefined && entry.homeTarget
+        ? await keepInsertFiles({
+            componentTarget: entry.target,
+            componentContent: content,
+            parentTarget: entry.homeTarget,
+            parentContent: homeContent,
+          })
+        : await createNewFile(entry.target, content);
     if (!created.ok) {
       if (created.conflict) sendJson(res, 409, { error: `${relativeFile} already exists` });
-      else sendJson(res, 500, { error: `writing ${relativeFile} failed: ${created.error}` });
+      else sendJson(res, 500, { error: `writing ${files.join(' and ')} failed: ${created.error}` });
       return;
     }
-    const diff = await gitDiff(root, relativeFile);
+    const diff = await gitDiff(root, files);
     if (diff) console.log(diff);
     const pr = await recordPr(prClean, {
       kind: 'app',
       component: entry.request.componentName,
       request: `New screen /${entry.request.route}: ${entry.request.prompt}`,
       style: version.direction,
-      files: [{ relativeFile, content }],
+      files: written,
       ...(deviceFor(req) ? { device: deviceFor(req) } : {}),
     });
-    sendJson(res, 200, { file: relativeFile, diff, ...(pr ? { pullRequest: pr } : {}) });
+    sendJson(res, 200, {
+      file: relativeFile,
+      files,
+      diff,
+      ...(home ? { link: home.outcome } : {}),
+      ...(pr ? { pullRequest: pr } : {}),
+    });
   };
 
   const handleKeep = async (req: IncomingMessage, res: ServerResponse) => {

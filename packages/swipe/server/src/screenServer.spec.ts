@@ -20,6 +20,17 @@ export default function Index() {
   return <Text>Home</Text>;
 }
 `;
+const INDEX_VIEW = `import { Text, View } from 'react-native';
+
+export default function Index() {
+  return (
+    <View>
+      <Text>Home</Text>
+    </View>
+  );
+}
+`;
+const HOME = 'app/index.tsx';
 const SCREEN = `import { Text, View } from 'react-native';
 import { Link } from 'expo-router';
 
@@ -68,6 +79,15 @@ function makeRepo(files: Record<string, string>): string {
 }
 
 const routerRepo = () => makeRepo({ 'app/_layout.tsx': LAYOUT, 'app/index.tsx': INDEX });
+const linkRepo = () => makeRepo({ 'app/_layout.tsx': LAYOUT, 'app/index.tsx': INDEX_VIEW });
+
+type KeepBody = {
+  file: string;
+  files: string[];
+  diff: string;
+  link?: { file: string; ok: boolean; reason?: string };
+  pullRequest?: unknown;
+};
 
 async function start(root: string, ask: AskFn, options: Partial<SwipeServerOptions> = {}) {
   const server = createSwipeServer({
@@ -264,7 +284,7 @@ describe('POST /generate/screen', () => {
   });
 
   it('returns 409 if the route file appeared before Keep', async () => {
-    const root = routerRepo();
+    const root = linkRepo();
     const base = await start(root, () => Promise.resolve(SCREEN));
     const { jobId } = await startScreen(base);
     const theirs = 'export default function Mine() { return null; }\n';
@@ -273,6 +293,112 @@ describe('POST /generate/screen', () => {
     expect(response.status).toBe(409);
     expect(((await response.json()) as { error: string }).error).toMatch(/app\/promo\.tsx already exists/);
     expect(readFileSync(join(root, TARGET), 'utf8')).toBe(theirs);
+    expect(readFileSync(join(root, HOME), 'utf8')).toBe(INDEX_VIEW);
     expect(listFiles(root).filter((file) => file.includes('swipe-tmp'))).toEqual([]);
+  });
+});
+
+describe('POST /keep for a new screen links it from the home screen', () => {
+  async function keep(root: string, overrides: Record<string, unknown> = {}, options: Partial<SwipeServerOptions> = {}) {
+    quietLog();
+    const base = await start(root, () => Promise.resolve(SCREEN), options);
+    const { jobId } = await startScreen(base, overrides);
+    return { base, jobId };
+  }
+
+  async function keepBody(base: string, jobId: string): Promise<KeepBody> {
+    const response = await post(base, '/keep', { jobId, versionIndex: 0 });
+    expect(response.status).toBe(200);
+    return (await response.json()) as KeepBody;
+  }
+
+  it('writes the route and a Link on app/index.tsx, with one combined diff and pull request', async () => {
+    const root = linkRepo();
+    const recorded: KeepRecordInput[] = [];
+    const pullRequest: PullRequestManager = {
+      baseBranch: 'main',
+      branch: 'swipe/test',
+      checkClean: async () => ({ clean: true }),
+      recordKeep: async (input) => {
+        recorded.push(input);
+        return { ok: true, number: 9, url: 'https://example.com/pr/9', branch: 'swipe/test' };
+      },
+    };
+    const { base, jobId } = await keep(root, {}, { pullRequest });
+    const body = await keepBody(base, jobId);
+    expect(body.file).toBe(TARGET);
+    expect(body.files).toEqual([TARGET, HOME]);
+    expect(body.link).toEqual({ file: HOME, ok: true });
+    expect(body.diff).toContain(`+++ b/${TARGET}`);
+    expect(body.diff).toContain(`+++ b/${HOME}`);
+    expect(body.diff).toContain('+      <Link href="/promo">Promo →</Link>');
+    expect(body.diff).toContain("+import { Link } from 'expo-router';");
+    const home = readFileSync(join(root, HOME), 'utf8');
+    expect(home).toContain('      <Text>Home</Text>\n      <Link href="/promo">Promo →</Link>\n    </View>');
+    expect(recorded[0]?.files.map((file) => file.relativeFile)).toEqual([TARGET, HOME]);
+    expect(recorded[0]?.files[1]?.content).toBe(home);
+    expect(git(root, 'status', '--porcelain')).toContain(` M ${HOME}`);
+    expect(listFiles(root).filter((file) => file.includes('swipe-tmp'))).toEqual([]);
+  });
+
+  it('writes only the route and says why when the home root is <Text>', async () => {
+    const root = routerRepo();
+    const { base, jobId } = await keep(root);
+    const body = await keepBody(base, jobId);
+    expect(body.files).toEqual([TARGET]);
+    expect(body.link).toEqual({
+      file: HOME,
+      ok: false,
+      reason: 'the home screen returns <Text>; add a link where you want it',
+    });
+    expect(body.diff).not.toContain(`+++ b/${HOME}`);
+    expect(readFileSync(join(root, HOME), 'utf8')).toBe(INDEX);
+    expect(existsSync(join(root, TARGET))).toBe(true);
+  });
+
+  it('writes only the route when there is no app/index.tsx', async () => {
+    const root = makeRepo({ 'app/_layout.tsx': LAYOUT });
+    const { base, jobId } = await keep(root);
+    const body = await keepBody(base, jobId);
+    expect(body.files).toEqual([TARGET]);
+    expect(body.link).toEqual({ file: HOME, ok: false, reason: 'no app/index.tsx home route' });
+    expect(existsSync(join(root, HOME))).toBe(false);
+  });
+
+  it('links src/app/index.tsx when the router lives under src/app', async () => {
+    const root = makeRepo({ 'src/app/_layout.tsx': LAYOUT, 'src/app/index.tsx': INDEX_VIEW });
+    const { base, jobId } = await keep(root);
+    const body = await keepBody(base, jobId);
+    expect(body.files).toEqual(['src/app/promo.tsx', 'src/app/index.tsx']);
+    expect(body.link).toEqual({ file: 'src/app/index.tsx', ok: true });
+    expect(readFileSync(join(root, 'src/app/index.tsx'), 'utf8')).toContain('<Link href="/promo">Promo →</Link>');
+  });
+
+  it('leaves the home screen alone when link is false', async () => {
+    const root = linkRepo();
+    const { base, jobId } = await keep(root, { link: false });
+    const body = await keepBody(base, jobId);
+    expect(body.files).toEqual([TARGET]);
+    expect(body.link).toBeUndefined();
+    expect(readFileSync(join(root, HOME), 'utf8')).toBe(INDEX_VIEW);
+  });
+
+  it('rejects a link flag that is not a boolean', async () => {
+    const root = linkRepo();
+    const base = await start(root, () => Promise.resolve(SCREEN));
+    const response = await post(base, '/generate/screen', screenBody({ link: 'yes' }));
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { error: string }).error).toBe('link must be true or false');
+  });
+
+  it('links the home screen as it is at Keep, not as it was at Send', async () => {
+    const root = linkRepo();
+    const { base, jobId } = await keep(root);
+    const edited = INDEX_VIEW.replace('<Text>Home</Text>', '<Text>Home, edited</Text>');
+    writeFileSync(join(root, HOME), edited);
+    const body = await keepBody(base, jobId);
+    expect(body.link).toEqual({ file: HOME, ok: true });
+    const home = readFileSync(join(root, HOME), 'utf8');
+    expect(home).toContain('<Text>Home, edited</Text>\n      <Link href="/promo">Promo →</Link>');
   });
 });
