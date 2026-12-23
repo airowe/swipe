@@ -490,12 +490,17 @@ type ExportObject = {
 
 function exportedObjectLiterals(program: t.Program): ExportObject[] {
   const bindings = new Map<string, t.ObjectExpression>();
-  for (const statement of program.body) {
-    if (statement.type !== 'VariableDeclaration') continue;
-    for (const declarator of statement.declarations) {
+  const recordBindings = (declaration: t.VariableDeclaration): void => {
+    for (const declarator of declaration.declarations) {
       if (declarator.id.type !== 'Identifier') continue;
       const init = unwrapExpression(declarator.init);
       if (init?.type === 'ObjectExpression') bindings.set(declarator.id.name, init);
+    }
+  };
+  for (const statement of program.body) {
+    if (statement.type === 'VariableDeclaration') recordBindings(statement);
+    else if (statement.type === 'ExportNamedDeclaration' && statement.declaration?.type === 'VariableDeclaration') {
+      recordBindings(statement.declaration);
     }
   }
   const exports: ExportObject[] = [];
@@ -529,7 +534,10 @@ function exportedObjectLiterals(program: t.Program): ExportObject[] {
       }
     }
   }
-  return exports;
+  const defaultNodes = new Set(
+    exports.filter((entry) => entry.exportKind === 'default').map((entry) => entry.node),
+  );
+  return exports.filter((entry) => entry.exportKind === 'default' || !defaultNodes.has(entry.node));
 }
 
 function classifyThemeLeaf(
@@ -818,15 +826,16 @@ export function buildTokenContext(
   const importsByKey = new Map<string, TokenImport>();
   const module: Record<string, unknown> = {};
   for (const token of model.tokens) {
-    const key = `${token.exportKind}:${token.exportName}`;
-    if (!importsByKey.has(key)) {
-      importsByKey.set(key, {
-        source: importPath,
-        kind: token.exportKind,
-        imported: token.exportKind === 'default' ? 'default' : token.exportName,
-        local: token.root,
-        canonicalRoot: token.root,
-      });
+    const entry: TokenImport = {
+      source: importPath,
+      kind: token.exportKind,
+      imported: token.exportKind === 'default' ? 'default' : token.exportName,
+      local: token.root,
+      canonicalRoot: token.root,
+    };
+    const existing = importsByKey.get(token.root);
+    if (!existing || (existing.kind === 'named' && token.exportKind === 'default')) {
+      importsByKey.set(token.root, entry);
     }
     if (token.exportKind === 'default') {
       if (typeof module.default !== 'object' || module.default === null) module.default = {};
@@ -936,7 +945,7 @@ function tokenBindings(program: t.Program, context: TokenContext): Map<string, s
     for (const specifier of statement.specifiers) {
       if (specifier.type === 'ImportDefaultSpecifier') {
         const expected = context.imports.find((entry) => entry.kind === 'default');
-        bindings.set(specifier.local.name, expected?.canonicalRoot ?? 'tokens');
+        if (expected) bindings.set(specifier.local.name, expected.canonicalRoot);
       } else if (specifier.type === 'ImportSpecifier') {
         const imported = specifier.imported.type === 'Identifier' ? specifier.imported.name : specifier.imported.value;
         bindings.set(specifier.local.name, imported);

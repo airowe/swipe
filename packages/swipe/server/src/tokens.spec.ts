@@ -350,6 +350,9 @@ export function Card() { return <View style={{ backgroundColor: t.colors.accent 
     const otherModule = `import { colors } from './other';
 export function Card() { return <View style={{ backgroundColor: colors.missing }} />; }`;
     expect(unknownTokenReference(otherModule, context)).toBeNull();
+    const defaultImport = `import theme from '../theme';
+export function Card() { return <View style={{ backgroundColor: theme.colors.accent }} />; }`;
+    expect(unknownTokenReference(defaultImport, context)).toBeNull();
   });
 
   it('adds the token import only when it is missing', () => {
@@ -368,6 +371,60 @@ const styles = StyleSheet.create({
   title: { color: '#111827', fontSize: 17, fontWeight: '700' },
 });`;
     expect(countTokenUsage(source, context)).toEqual({ fromTheme: 1, total: 6 });
+  });
+});
+
+const THEME_WITH_DEFAULT_SOURCE = `export const theme = {
+  colors: { accent: '#2563EB', background: '#FFFFFF' },
+  spacing: { sm: 8, md: 16 },
+  radius: { card: 12 },
+};
+
+export default theme;
+`;
+
+describe('theme module with a default export alias', () => {
+  const model = parseThemeModule(THEME_WITH_DEFAULT_SOURCE, '/app/src/theme.ts');
+  const context = buildTokenContext(model, 'src/components/Card.tsx', '/app')!;
+
+  it('reads the exported object through its default export', () => {
+    const byExpr = new Map(model.tokens.map((token) => [token.expression, token]));
+    expect(byExpr.get('theme.spacing.sm')).toMatchObject({ kind: 'spacing', value: 8, exportKind: 'default' });
+    expect(byExpr.get('theme.colors.accent')).toMatchObject({ kind: 'color', value: '#2563EB' });
+  });
+
+  it('maps a default import to the canonical root and checks its tokens', () => {
+    const good = `import theme from '../theme';
+export function Card() { return <View style={{ gap: theme.spacing.sm }} />; }`;
+    expect(unknownTokenReference(good, context)).toBeNull();
+    const bad = `import theme from '../theme';
+export function Card() { return <View style={{ gap: theme.spacing.xl }} />; }`;
+    expect(unknownTokenReference(bad, context)).toBe('theme.spacing.xl');
+    const named = `import { theme } from '../theme';
+export function Card() { return <View style={{ gap: theme.spacing.md }} />; }`;
+    expect(unknownTokenReference(named, context)).toBeNull();
+  });
+
+  it('adds one default import line and lists each token once', () => {
+    const source = `import { View } from 'react-native';\nexport function Card() { return <View />; }`;
+    expect(ensureTokenImports(source, ['theme.spacing.sm'], context)).toBe(`import theme from '../theme';\n${source}`);
+    const block = tokenPromptLines(context).join('\n');
+    expect(block.split('theme.spacing.sm = 8')).toHaveLength(2);
+    expect(block.split("from '../theme'")).toHaveLength(2);
+  });
+
+  it('accepts a generated version that imports the theme by default', () => {
+    const result = validateVersion({
+      name: 'Card',
+      allowedImports: ['react-native', '../theme'],
+      expectedSignature: '',
+      filename: 'src/components/Card.tsx',
+      tokenContext: context,
+      code: `import { View } from 'react-native';
+import theme from '../theme';
+export function Card() { return <View style={{ gap: theme.spacing.sm }} />; }`,
+    });
+    expect(result.ok).toBe(true);
   });
 });
 
