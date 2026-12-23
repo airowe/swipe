@@ -2,6 +2,12 @@
 
 All notable changes to `expo-swipe` are recorded here. Releases are also published on the [GitHub releases page](https://github.com/airowe/swipe/releases).
 
+## [Unreleased]
+
+### Added
+
+- **Reference images in Add component and New screen.** Both panels gain the Ask composer's reference inputs under the description: **Photo** (the photo library, shown when the app passes `pickImage`), **Link** (a Chrome screenshot of a URL, or a Figma frame, through `POST /screenshot`) and **Inspiration** (Mobbin search, shown only when the server runs with `--mobbin`). A chip with a thumbnail shows the attached image (`Photo · <w>×<h>`, `Screenshot of <host>` or `Inspiration: <App> (Mobbin)`) and **×** removes it. The image goes with `POST /insert` or `POST /generate/screen` as `image`, with `referenceNotes` and `inspiration` when the source sends them; both routes already accepted these fields, and the New screen client now sends them. In Add component an image combines with an Open UI, Reusables or Luce pick, and replaces the Open UI snippet's own image. New test IDs: `insert-image`, `insert-url`, `insert-inspiration`, `insert-url-input`, `insert-url-send`, `insert-image-chip`, `insert-image-remove`, `insert-image-error`, and the same with `screen-`.
+
 ## [0.7.0] - 2026-12-22
 
 ### Added

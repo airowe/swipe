@@ -207,7 +207,7 @@ That is enough for tap-to-select, typed requests, four live versions, and Keep.
 
 | Prop | What it enables | Starting point |
 | --- | --- | --- |
-| `pickImage` | Photo and camera references | Copy [`example/src/attachImage.ts`](../example/src/attachImage.ts); needs `expo-image-picker` and `expo-image-manipulator` |
+| `pickImage` | Photo and camera references in Ask, and the **Photo** reference in Add component and New screen | Copy [`example/src/attachImage.ts`](../example/src/attachImage.ts); needs `expo-image-picker` and `expo-image-manipulator` |
 | `voice` | Spoken requests | Copy [`example/src/voiceRecorder.ts`](../example/src/voiceRecorder.ts); needs `expo-audio` and `expo-file-system`, plus `whisper-cli` on the Mac |
 | `applyTheme` | Live preview of app-wide themes | See [`example/src/themeRuntime.ts`](../example/src/themeRuntime.ts): a function that receives the candidate theme module's exports (or `null` to reset) and makes your app re-render with them |
 | `onDevice` | Set to `false` to turn off on-device request suggestions and transcript cleanup | Defaults to `true` |
@@ -444,7 +444,7 @@ Verified on 2026-12-19 on the iPhone 18 Pro simulator (iOS 27.2, Expo Go 58.0.9)
    ```
 
    or set `SWIPE_MOBBIN=1`. It combines with `--lan`, `--remote` and `--pr`. `npx expo-swipe doctor --mobbin` checks that a Mobbin login is saved (it does not contact Mobbin), and the server prints the same one-line fix at startup when it is not. `init` has no `--mobbin` option: nothing in your app changes.
-3. **Search and pick one screen.** In **Ask**, tap the sparkles icon (**Inspiration**). It appears only when the server was started with `--mobbin`. Choose **iOS** or **Web**, type what you are looking for (for example `checkout summary`) and search; screens come back as thumbnails with the app name. Tap one and the Swipe server downloads the full-size screen from Mobbin and attaches it as the reference image, labelled `Inspiration: <App> (Mobbin)`. Then type your request and send it as usual. A Mobbin screen is always a reference: it cannot be switched to **Add to component**.
+3. **Search and pick one screen.** In **Ask**, tap the sparkles icon (**Inspiration**). It appears only when the server was started with `--mobbin`. Choose **iOS** or **Web**, type what you are looking for (for example `checkout summary`) and search; screens come back as thumbnails with the app name. Tap one and the Swipe server downloads the full-size screen from Mobbin and attaches it as the reference image, labelled `Inspiration: <App> (Mobbin)`. Then type your request and send it as usual. A Mobbin screen is always a reference: it cannot be switched to **Add to component**. [Add a component](#add-a-component) and [New screen](#new-screen-expo-router) have the same **Inspiration** button among their [reference inputs](#attach-a-reference-image-optional).
 
 The plan and version prompts name the app and its Mobbin link as data and tell the model to use the screen only for layout, hierarchy and interaction patterns, and not to copy its branding, copy, logos or exact visuals.
 
@@ -467,7 +467,7 @@ Not yet verified on a simulator or phone with a live Mobbin account. The steps a
 With a component selected, Swipe can generate a new component and place it inside the selected one.
 
 1. Select the component, open **Scope** in the pill and tap **Add component**.
-2. Enter a name for the new component (a capitalized name with letters and digits, like `PromoBanner`) and describe it. The panel shows the file it will write: `src/components/<Name>.tsx` when the selected component lives under `src/` (the server also uses `src/` when your project has a `src` folder), otherwise `components/<Name>.tsx` at the project root. Swipe never picks a path under `app/` for you, because Expo Router treats every file there as a route. Type a different path in the optional file field to override it; the file name must still be `<Name>.tsx`.
+2. Enter a name for the new component (a capitalized name with letters and digits, like `PromoBanner`) and describe it. The panel shows the file it will write: `src/components/<Name>.tsx` when the selected component lives under `src/` (the server also uses `src/` when your project has a `src` folder), otherwise `components/<Name>.tsx` at the project root. Swipe never picks a path under `app/` for you, because Expo Router treats every file there as a route. Type a different path in the optional file field to override it; the file name must still be `<Name>.tsx`. Optionally attach a [reference image](#attach-a-reference-image-optional) with **Photo**, **Link** or **Inspiration**.
 3. Tap **Send**. Four versions come back and appear live inside the selected component. Swipe adds `<Name />` as the last child of the selected component's root JSX element and the matching import at the top of its file. Swipe makes this edit itself; the model only writes the new component.
 4. Swipe through the versions with the arrows, then tap **Keep** or **Discard**.
 
@@ -476,6 +476,20 @@ With a component selected, Swipe can generate a new component and place it insid
 **What the selected component must look like.** It is exported from its file and has a single `return` of JSX (an element or a fragment). A component with several returns, a conditional root (`cond ? <A /> : <B />`) or a root that is not JSX is refused with a message, and its file is not touched.
 
 **Keep and Discard.** **Discard** writes nothing. **Keep** writes the new component file and the edited parent file together, and returns one `git diff` for both. It answers `409` and writes neither file if the parent file changed since the versions were made or the new file appeared in the meantime. If writing the parent fails after the new file was written, the new file is removed and the parent is left as it was. In [pull request mode](#pull-request-mode-hand-off) both files go into the same commit.
+
+### Attach a reference image (optional)
+
+Under the description, Add component and New screen offer the reference inputs of the Ask composer, so the model can follow a picture as well as your words. One image can be attached at a time; a new one replaces the old one.
+
+- **Photo** opens the photo library through your app's [`pickImage`](#optional-props) prop. It is shown only when the app passes `pickImage`.
+- **Link** opens a field for a URL (with `https://`). Tap the send arrow and the Swipe server screenshots the page in Google Chrome on the Mac, or fetches the frame of a [Figma link](#figma-links), and attaches it.
+- **Inspiration** opens the [Mobbin](#mobbin-inspiration-optional) search. It is shown only when the server runs with `--mobbin`. The screen you tap is attached with its app name and Mobbin link.
+
+A chip with a thumbnail shows what is attached (for example `Photo · 1280×960`, `Screenshot of example.com` or `Inspiration: Airbnb (Mobbin)`); tap **×** to remove it. Errors from the picker, the screenshot or Mobbin show under the buttons, and the panel still sends without an image. The app sends the image with `POST /insert` or `POST /generate/screen` as `image` (`base64` and `mimeType`), with `referenceNotes` when the screenshot came with notes (Figma frames do) and `inspiration` (`appName`, `mobbinUrl`) for a Mobbin screen; the prompt names a Mobbin screen as data and asks for its layout and patterns only, as in Ask. In Add component an image can be combined with an Open UI, Reusables or Luce pick; with Open UI, your image is sent instead of the snippet's own image.
+
+The controls have the test IDs `insert-image`, `insert-url`, `insert-inspiration`, `insert-url-input`, `insert-url-send`, `insert-image-chip`, `insert-image-remove` and `insert-image-error`, and the same with `screen-` in New screen.
+
+Not yet verified on a simulator or phone. The request fields and the panel helpers are covered by unit tests, and the server routes already accepted these fields. Please open an issue if a step fails.
 
 ### Start from an Open UI snippet
 
@@ -553,7 +567,7 @@ Not yet verified on a simulator or phone. The steps above describe the implement
 In an Expo Router app, Swipe can generate a new route screen.
 
 1. Open **Scope** in the pill, tap **Whole app**, then **New screen**.
-2. Enter a route slug (lowercase letters, digits and dashes, like `promo`; the default is `new-screen`) and describe the screen, then tap **Send**.
+2. Enter a route slug (lowercase letters, digits and dashes, like `promo`; the default is `new-screen`) and describe the screen. Optionally attach a [reference image](#attach-a-reference-image-optional) with **Photo**, **Link** or **Inspiration**. Then tap **Send**.
 3. Four screens come back. The chosen one is shown full-screen inside Swipe's own overlay, with a fixed strip at the bottom: arrows to move between versions, **Keep** and **Discard**.
 4. **Keep** writes `app/<route>.tsx` (or `src/app/<route>.tsx` when your router lives in `src/app`) and adds a link to it on the home screen, `app/index.tsx`, when it can (see **Home screen link** below). The kept card says `Linked from app/index.tsx` or `Not linked: <reason>`, and **View diff** shows every file Keep wrote. **Open /<route>** closes the panel and opens the new screen. **Discard** writes nothing.
 
