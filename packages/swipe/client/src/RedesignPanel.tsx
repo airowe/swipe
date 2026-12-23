@@ -50,6 +50,7 @@ import { fetchMobbinImage, searchMobbin, type MobbinPlatform, type MobbinSearchS
 import { MobbinSearch } from './MobbinSearch';
 import type { OnDeviceAssistant } from './onDevice';
 import { OpacitySlider } from './OpacitySlider';
+import { readyStatusText, voiceHint } from './panelChrome';
 import {
   bottomOffset,
   cleanTranscript,
@@ -1438,13 +1439,8 @@ export function RedesignPanel({
         </View>
       ) : null}
       {preview.status === 'ready' ? (
-        <Text testID="redesign-status" style={styles.status}>
-          {readyCount > 0
-            ? `${readyCount} version${readyCount === 1 ? '' : 's'} ready`
-            : preview.question
-              ? 'Reply above to continue'
-              : 'No usable versions came back. Try again or reword the request.'}
-          {firstReadyMs !== null ? ` · first in ${(firstReadyMs / 1000).toFixed(1)}s` : ''}
+        <Text testID="redesign-status" style={styles.status} numberOfLines={1}>
+          {readyStatusText(readyCount, Boolean(preview.question))}
         </Text>
       ) : null}
       {keeping ? (
@@ -1493,8 +1489,8 @@ export function RedesignPanel({
       {focusNeeded ? (
         <View style={styles.focusBlock} testID="image-focus">
           <View style={styles.row}>
-            <Text style={styles.focusQuestion}>
-              This image has a different shape from {meta.name}. What should I take from it?
+            <Text style={styles.focusQuestion} numberOfLines={1}>
+              Take what from this image?
             </Text>
             <Pressable
               testID="remove-image"
@@ -1525,17 +1521,17 @@ export function RedesignPanel({
                 </Pressable>
               );
             })}
+            <Pressable
+              testID="match-this"
+              accessibilityRole="button"
+              accessibilityLabel="Match this"
+              style={[styles.matchButton, matchDisabled && styles.sendDisabled]}
+              disabled={matchDisabled}
+              onPress={matchThis}
+            >
+              <Text style={styles.matchText}>Match this</Text>
+            </Pressable>
           </View>
-          <Pressable
-            testID="match-this"
-            accessibilityRole="button"
-            accessibilityLabel="Match this"
-            style={[styles.matchButton, matchDisabled && styles.sendDisabled]}
-            disabled={matchDisabled}
-            onPress={matchThis}
-          >
-            <Text style={styles.matchText}>Match this</Text>
-          </Pressable>
         </View>
       ) : (
         <View style={styles.overlayControls}>
@@ -1695,6 +1691,7 @@ export function RedesignPanel({
     </View>
   );
 
+  const voiceText = voiceHint(Boolean(voice), recording);
   const modeExtra =
     inputMode === 'Microphone' ? (
       <View style={styles.row}>
@@ -1717,12 +1714,10 @@ export function RedesignPanel({
               <Icon name={recording ? 'close' : 'mic'} size={20} color="#FFFFFF" />
             )}
           </Pressable>
-        ) : (
-          <Text style={styles.modeHint}>Voice input is not available in this app.</Text>
-        )}
-        {voice ? (
+        ) : null}
+        {voiceText ? (
           <Text style={styles.modeHint} numberOfLines={1}>
-            {recording ? 'Recording… tap to stop and transcribe.' : 'Tap to record, then stop to transcribe.'}
+            {voiceText}
           </Text>
         ) : null}
       </View>
@@ -1740,7 +1735,7 @@ export function RedesignPanel({
         style={[styles.imageSwitchButton, activeImageMode === 'reference' && styles.imageSwitchActive]}
         onPress={() => setImageMode('reference')}
       >
-        <Text style={styles.imageSwitchText}>Use as reference</Text>
+        <Text style={styles.imageSwitchText}>Reference</Text>
       </Pressable>
       <Pressable
         testID="image-mode-add"
@@ -1750,7 +1745,7 @@ export function RedesignPanel({
         style={[styles.imageSwitchButton, activeImageMode === 'add' && styles.imageSwitchActive]}
         onPress={() => setImageMode('add')}
       >
-        <Text style={styles.imageSwitchText}>Add to component</Text>
+        <Text style={styles.imageSwitchText}>Add</Text>
       </Pressable>
     </View>
   ) : null;
@@ -1881,6 +1876,19 @@ export function RedesignPanel({
     <View style={styles.toolContent} testID="scope-content" pointerEvents="box-none">
       <View style={styles.row}>
         <Text style={styles.scopeInfo}>All {instanceCount}</Text>
+        {!scopeWhole && !insertOpen ? (
+          <Pressable
+            testID="scope-add-component"
+            accessibilityRole="button"
+            accessibilityLabel="Add component"
+            accessibilityState={{ disabled: adjustChanges.length > 0 }}
+            style={[styles.addComponentButton, adjustChanges.length > 0 && styles.sendDisabled]}
+            disabled={adjustChanges.length > 0}
+            onPress={() => setInsertOpen(true)}
+          >
+            <Text style={styles.addComponentText}>Add component</Text>
+          </Pressable>
+        ) : null}
         <Pressable
           testID="scope-whole-app"
           accessibilityRole="button"
@@ -1895,19 +1903,6 @@ export function RedesignPanel({
           <Icon name="scope" size={20} color="#FFFFFF" />
         </Pressable>
       </View>
-      {!scopeWhole && !insertOpen ? (
-        <Pressable
-          testID="scope-add-component"
-          accessibilityRole="button"
-          accessibilityLabel="Add component"
-          accessibilityState={{ disabled: adjustChanges.length > 0 }}
-          style={[styles.addComponentButton, adjustChanges.length > 0 && styles.sendDisabled]}
-          disabled={adjustChanges.length > 0}
-          onPress={() => setInsertOpen(true)}
-        >
-          <Text style={styles.addComponentText}>Add component</Text>
-        </Pressable>
-      ) : null}
       {!scopeWhole && insertOpen ? (
         <InsertPanel
           meta={meta}
@@ -1942,20 +1937,18 @@ export function RedesignPanel({
           >
             <Icon name="navigation" size={20} color="#FFFFFF" />
           </Pressable>
+          <Pressable
+            testID="app-action-screen"
+            accessibilityRole="button"
+            accessibilityLabel={APP_ACTION_LABELS.Screen}
+            style={[styles.addComponentButton, appLoading && styles.sendDisabled]}
+            disabled={appLoading}
+            onPress={() => onAppAction?.('Screen')}
+          >
+            <Text style={styles.addComponentText}>{APP_ACTION_LABELS.Screen}</Text>
+          </Pressable>
           {appLoading ? <ActivityIndicator size="small" color="#A7F3D0" testID="app-loading" /> : null}
         </View>
-      ) : null}
-      {scopeWhole ? (
-        <Pressable
-          testID="app-action-screen"
-          accessibilityRole="button"
-          accessibilityLabel={APP_ACTION_LABELS.Screen}
-          style={[styles.addComponentButton, appLoading && styles.sendDisabled]}
-          disabled={appLoading}
-          onPress={() => onAppAction?.('Screen')}
-        >
-          <Text style={styles.addComponentText}>{APP_ACTION_LABELS.Screen}</Text>
-        </Pressable>
       ) : null}
       {appError ? (
         <Text style={styles.error} testID="app-error">
@@ -2311,9 +2304,29 @@ export function RedesignPanel({
 
       {kept && preview.kept && !diffOpen ? (
         <View style={[styles.keptCard, { bottom: bottomOffset(keyboardHeight) }]} testID="swipe-kept">
-          <Text style={styles.keptTitle} numberOfLines={1} testID="kept-title">
-            Kept {preview.kept.file}
-          </Text>
+          <View style={styles.keptActions}>
+            <Text style={styles.keptTitle} numberOfLines={1} testID="kept-title">
+              Kept {preview.kept.file}
+            </Text>
+            <Pressable
+              testID="view-diff"
+              accessibilityRole="button"
+              accessibilityLabel="View diff"
+              style={styles.viewDiffButton}
+              onPress={() => setDiffOpen(true)}
+            >
+              <Icon name="view" size={20} color="#A7F3D0" />
+            </Pressable>
+            <Pressable
+              testID="swipe-done"
+              accessibilityRole="button"
+              accessibilityLabel="Done"
+              style={styles.doneButton}
+              onPress={onDismiss}
+            >
+              <Icon name="keep" size={20} color="#FFFFFF" />
+            </Pressable>
+          </View>
           {preview.kept.tokenUsage && preview.kept.tokenUsage.total > 0 ? (
             <Text style={styles.keptTokens} numberOfLines={1} testID="kept-token-usage">
               {preview.kept.tokenUsage.fromTheme} of {preview.kept.tokenUsage.total} values from your theme
@@ -2330,26 +2343,6 @@ export function RedesignPanel({
                 : preview.kept.pullRequest.error}
             </Text>
           ) : null}
-          <View style={styles.keptActions}>
-            <Pressable
-              testID="view-diff"
-              accessibilityRole="button"
-              accessibilityLabel="View diff"
-              style={styles.viewDiffButton}
-              onPress={() => setDiffOpen(true)}
-            >
-              <Text style={styles.viewDiffText}>View diff</Text>
-            </Pressable>
-            <Pressable
-              testID="swipe-done"
-              accessibilityRole="button"
-              accessibilityLabel="Done"
-              style={styles.doneButton}
-              onPress={onDismiss}
-            >
-              <Text style={styles.doneText}>Done</Text>
-            </Pressable>
-          </View>
         </View>
       ) : null}
 
@@ -2366,7 +2359,7 @@ export function RedesignPanel({
               style={styles.doneButton}
               onPress={() => setDiffOpen(false)}
             >
-              <Text style={styles.doneText}>Close</Text>
+              <Icon name="close" size={20} color="#FFFFFF" />
             </Pressable>
           </View>
           <ScrollView style={styles.diffScroll} contentContainerStyle={styles.diffContent}>
@@ -2644,6 +2637,7 @@ const styles = StyleSheet.create({
   focusRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    alignItems: 'center',
     gap: 6,
   },
   focusChip: {
@@ -2699,12 +2693,13 @@ const styles = StyleSheet.create({
     height: 44,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 12,
     borderRadius: 12,
     backgroundColor: '#1F2937',
   },
   addComponentText: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '700',
   },
   scopeInfo: {
@@ -2832,10 +2827,11 @@ const styles = StyleSheet.create({
     left: 10,
     right: 10,
     zIndex: 30,
-    padding: 14,
+    padding: 8,
+    paddingLeft: 14,
     borderRadius: 16,
     backgroundColor: PANEL,
-    gap: 10,
+    gap: 4,
   },
   keptTokens: {
     color: '#A7F3D0',
@@ -2848,39 +2844,31 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   keptTitle: {
+    flex: 1,
     color: '#A7F3D0',
     fontSize: 14,
     fontWeight: '800',
   },
   keptActions: {
     flexDirection: 'row',
-    gap: 10,
+    alignItems: 'center',
+    gap: 8,
   },
   viewDiffButton: {
-    flex: 1,
-    minHeight: 44,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 12,
     backgroundColor: '#1F2937',
   },
-  viewDiffText: {
-    color: '#A7F3D0',
-    fontSize: 14,
-    fontWeight: '700',
-  },
   doneButton: {
-    minHeight: 44,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 16,
     borderRadius: 12,
     backgroundColor: '#FF5A1F',
-  },
-  doneText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
   },
   diffSheet: {
     position: 'absolute',

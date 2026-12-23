@@ -11,6 +11,8 @@ import {
 import type { AppAction, AppFilesInspection } from '../../shared/app';
 import { streamAppJob, type AppStartPayload } from './appClient';
 import { buildRequireMap, evaluateModule } from './evaluate';
+import { Icon } from './Icon';
+import { appStatusText, showNavigationNote } from './panelChrome';
 import { errorMessage } from './panelText';
 import {
   currentVersion,
@@ -257,19 +259,13 @@ export function AppPanel({
 
   const readyCount = preview.versions.length;
   const keeping = preview.status === 'keeping';
-  const busy = preview.status === 'streaming';
   const error = preview.error ?? renderError;
-  const statusText = keeping
-    ? `Writing ${preview.kept?.file ?? files.layout?.relativeFile ?? files.theme?.relativeFile ?? ''}…`
-    : busy
-      ? kind === 'Theme'
-        ? 'Asking for four themes…'
-        : 'Asking for four layouts…'
-      : preview.status === 'ready'
-        ? readyCount > 0
-          ? `${readyCount} version${readyCount === 1 ? '' : 's'} ready`
-          : 'No usable versions came back. Try again or discard.'
-        : '';
+  const statusText = appStatusText({
+    kind,
+    status: preview.status,
+    readyCount,
+    keepingFile: preview.kept?.file ?? files.layout?.relativeFile ?? files.theme?.relativeFile ?? '',
+  });
   const keptTitle = preview.kept
     ? preview.kept.files && preview.kept.files.length > 1
       ? `Kept ${preview.kept.files.length} files`
@@ -285,20 +281,20 @@ export function AppPanel({
               <Text style={styles.title} testID="app-title">
                 {kind}
               </Text>
+              {statusText ? (
+                <Text testID="app-status" style={styles.status} numberOfLines={1}>
+                  {statusText}
+                </Text>
+              ) : null}
               {readyCount > 0 ? (
                 <Text testID="app-counter" style={styles.counter}>
                   {readyCount} ready{preview.dropped > 0 ? ` · ${preview.dropped} dropped` : ''}
                 </Text>
               ) : null}
             </View>
-            {statusText ? (
-              <Text testID="app-status" style={styles.status}>
-                {statusText}
-              </Text>
-            ) : null}
-            {kind === 'Navigation' ? (
-              <Text testID="app-note" style={styles.note}>
-                Screen state resets when the navigator changes.
+            {showNavigationNote(kind, readyCount) ? (
+              <Text testID="app-note" style={styles.note} numberOfLines={1}>
+                Swiping resets screen state.
               </Text>
             ) : null}
             {error ? (
@@ -322,9 +318,6 @@ export function AppPanel({
                 <Text testID="swipe-label" style={styles.stripLabel} numberOfLines={1}>
                   {stripLabel(preview)}
                 </Text>
-                <Text style={styles.stripSub} numberOfLines={1}>
-                  {busy && readyCount === 0 ? 'Waiting for the first version…' : ' '}
-                </Text>
               </View>
               <Pressable
                 testID="swipe-next"
@@ -345,7 +338,7 @@ export function AppPanel({
                 disabled={keeping}
                 onPress={discard}
               >
-                <Text style={styles.discardText}>Discard</Text>
+                <Icon name="close" size={20} color="#FFFFFF" />
               </Pressable>
               <Pressable
                 testID="swipe-keep"
@@ -364,7 +357,7 @@ export function AppPanel({
                 {keeping ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.keepText}>Keep</Text>
+                  <Icon name="keep" size={20} color="#FFFFFF" />
                 )}
               </Pressable>
             </View>
@@ -377,26 +370,24 @@ export function AppPanel({
           <Text style={styles.keptTitle} numberOfLines={1} testID="kept-title">
             {keptTitle}
           </Text>
-          <View style={styles.keptActions}>
-            <Pressable
-              testID="view-diff"
-              accessibilityRole="button"
-              accessibilityLabel="View diff"
-              style={styles.viewDiffButton}
-              onPress={() => setDiffOpen(true)}
-            >
-              <Text style={styles.viewDiffText}>View diff</Text>
-            </Pressable>
-            <Pressable
-              testID="swipe-done"
-              accessibilityRole="button"
-              accessibilityLabel="Done"
-              style={styles.doneButton}
-              onPress={onDismiss}
-            >
-              <Text style={styles.doneText}>Done</Text>
-            </Pressable>
-          </View>
+          <Pressable
+            testID="view-diff"
+            accessibilityRole="button"
+            accessibilityLabel="View diff"
+            style={styles.viewDiffButton}
+            onPress={() => setDiffOpen(true)}
+          >
+            <Icon name="view" size={20} color="#A7F3D0" />
+          </Pressable>
+          <Pressable
+            testID="swipe-done"
+            accessibilityRole="button"
+            accessibilityLabel="Done"
+            style={styles.doneButton}
+            onPress={onDismiss}
+          >
+            <Icon name="keep" size={20} color="#FFFFFF" />
+          </Pressable>
         </View>
       ) : null}
 
@@ -413,7 +404,7 @@ export function AppPanel({
               style={styles.doneButton}
               onPress={() => setDiffOpen(false)}
             >
-              <Text style={styles.doneText}>Close</Text>
+              <Icon name="close" size={20} color="#FFFFFF" />
             </Pressable>
           </View>
           <ScrollView style={styles.diffScroll} contentContainerStyle={styles.diffContent}>
@@ -447,7 +438,6 @@ const styles = StyleSheet.create({
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: 8,
   },
   title: {
@@ -456,11 +446,13 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   counter: {
+    marginLeft: 'auto',
     color: '#A7F3D0',
     fontSize: 13,
     fontWeight: '700',
   },
   status: {
+    flexShrink: 1,
     color: '#D1D5DB',
     fontSize: 12,
   },
@@ -504,18 +496,11 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 1,
   },
   stripLabel: {
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '800',
-  },
-  stripSub: {
-    height: 14,
-    color: '#9CA3AF',
-    fontSize: 11,
-    fontWeight: '600',
   },
   stripActions: {
     height: STRIP_ROW_HEIGHT,
@@ -538,54 +523,36 @@ const styles = StyleSheet.create({
   disabled: {
     opacity: 0.5,
   },
-  discardText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  keepText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
-  },
   keptCard: {
-    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 8,
+    paddingLeft: 14,
     borderRadius: 16,
     backgroundColor: PANEL,
-    gap: 10,
+    gap: 8,
   },
   keptTitle: {
+    flex: 1,
     color: '#A7F3D0',
     fontSize: 14,
     fontWeight: '800',
   },
-  keptActions: {
-    flexDirection: 'row',
-    gap: 10,
-  },
   viewDiffButton: {
-    flex: 1,
-    minHeight: 44,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 12,
     backgroundColor: '#1F2937',
   },
-  viewDiffText: {
-    color: '#A7F3D0',
-    fontSize: 14,
-    fontWeight: '700',
-  },
   doneButton: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 10,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
     backgroundColor: '#FF5A1F',
-  },
-  doneText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
   },
   diffSheet: {
     position: 'absolute',
