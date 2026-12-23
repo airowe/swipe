@@ -76,7 +76,7 @@ export function buildNewAppPrompt(input: NewAppPromptInput): string {
     '- Every app/<route>.tsx file must default-export a React component that renders without props, navigation props or route params.',
     '- The root Stack hides its header (headerShown: false). Every screen draws its own title and keeps it clear of the status bar with SafeAreaView (edges top) or useSafeAreaInsets from react-native-safe-area-context.',
     '- Never import SafeAreaView from react-native; it is deprecated.',
-    `- Every route other than ${MAIN_FILE} shows a back control that calls router.back() when router.canGoBack() (useRouter from expo-router).`,
+    `- Every route other than ${MAIN_FILE} always shows a visible back control at the top of the screen: a Pressable with the text "Back" and accessibilityRole="button" whose onPress calls router.back() when router.canGoBack() and otherwise router.replace('/') (useRouter from expo-router). Never hide it when router.canGoBack() is false. Draw the screen's own title below it.`,
     `- Put each screen's repeated UI piece (for example the list row or card it renders) in its own component file under ${COMPONENTS_DIR} and import it from the screen. The reply must contain at least one ${COMPONENTS_DIR}<Name>.tsx file.`,
     '- Put other shared helpers under src/, not under app/.',
     `- Allowed imports: ${input.allowedImports.join(', ')}.`,

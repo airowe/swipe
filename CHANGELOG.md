@@ -9,6 +9,9 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - New screen's **Keep** shows the kept card on a running Expo Router app. Writing the route file makes Expo Router rebuild its routes and remount the app, which closed the panel before the card with the link note and the **Open** button appeared. The card now comes back after the remount and stays until **Close** or **Open**.
 - Add component names picked from Open UI, React Native Reusables and Luce keep the first 4 words of the title and at most 24 characters, so a long title such as `List Item Accordion Expand Interaction` becomes `ListItemAccordionExpand` instead of a 34-character name.
 - A component adapted from an Open UI, Reusables or Luce reference is built as a compact piece that fits inside its parent, not as a full-screen demo that pushes the rest of the screen away.
+- `new --prompt` now requires at least one component file under `src/components/` and asks the model to put each screen's repeated UI piece there, so a generated app always has a component to select. A reply without one is rejected and asked once more with that reason; a reply that still has none fails with the reason instead of writing an app with nothing to select.
+- Generated screens always show a visible **Back** control at the top when the root layout hides the header. The New screen prompt detects `headerShown: false` in the layout itself and asks for a Pressable labelled **Back** (`router.back()`, otherwise `router.replace('/')`), never hidden when `router.canGoBack()` is false; the `new --prompt` rule says the same. Open UI picks whose name is already used in the parent now get the `Example` suffix, like Reusables and Luce picks.
+- Link screenshots and Figma frame lookups no longer follow a redirect to a private, loopback or link-local address; a public page that embeds one fails as a whole instead of fetching it. See `SECURITY.md`.
 
 ## [0.8.0] - 2026-12-23
 

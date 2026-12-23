@@ -52,7 +52,7 @@ export type InsertFormState = {
 export type InsertFormAction =
   | { type: 'editName'; value: string }
   | { type: 'editDescription'; value: string }
-  | { type: 'chooseOpenUi'; entry: OpenUiSearchEntry }
+  | { type: 'chooseOpenUi'; entry: OpenUiSearchEntry; takenNames: readonly string[] }
   | { type: 'chooseReusables'; entry: ReusablesSearchEntry; takenNames: readonly string[] }
   | { type: 'chooseLuce'; entry: LuceSearchEntry; takenNames: readonly string[] }
   | { type: 'clearSelection' };
@@ -196,8 +196,12 @@ function autofill(
   };
 }
 
-function chooseOpenUiEntry(state: InsertFormState, entry: OpenUiSearchEntry): InsertFormState {
-  return autofill(state, componentNameFromTitle(entry.title), openUiDescription(entry), {
+function chooseOpenUiEntry(
+  state: InsertFormState,
+  entry: OpenUiSearchEntry,
+  takenNames: readonly string[],
+): InsertFormState {
+  return autofill(state, componentNameForPick(entry.title, takenNames), openUiDescription(entry), {
     source: 'openUi',
     id: entry.id,
     title: entry.title,
@@ -250,7 +254,7 @@ export function insertFormReducer(state: InsertFormState, action: InsertFormActi
     case 'editDescription':
       return { ...state, description: action.value };
     case 'chooseOpenUi':
-      return chooseOpenUiEntry(state, action.entry);
+      return chooseOpenUiEntry(state, action.entry, action.takenNames);
     case 'chooseReusables':
       return chooseReusablesEntry(state, action.entry, action.takenNames);
     case 'chooseLuce':
