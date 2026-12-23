@@ -64,16 +64,16 @@ Then, in order:
 
 1. `npm install` runs in the new folder (skip it with `--no-install`).
 2. The scaffold is committed to a new git repository (`chore: scaffold my-app`). If the new folder is inside an existing git repository, nothing is committed and `new` tells you to commit the files yourself.
-3. With `--prompt`, your description is sent to Nexus in a `claude` call (so `claude` must be on your `PATH` and Nexus set up as in [What you need](#what-you-need); each call can take a few minutes and gives up after five). The prompt includes your description, labelled as data, and the scaffold's `app/_layout.tsx` and `src/theme.ts`, and asks for the first screens, theme and components. The first screen you describe goes in `app/index.tsx`.
+3. With `--prompt`, your description is sent to the model in a `claude` call (so `claude` must be on your `PATH` and set up as in [What you need](#what-you-need); each call can take a few minutes and gives up after five). The prompt includes your description, labelled as data, and the scaffold's `app/_layout.tsx` and `src/theme.ts`, and asks for the first screens, theme and components. The first screen you describe goes in `app/index.tsx`.
 4. The reply is checked before anything is written. It may only create or change `app/index.tsx`, other `app/<route>.tsx` routes one level deep, and files under `src/`; `package.json`, `app.json`, `babel.config.js`, `tsconfig.json`, `.gitignore` and `app/_layout.tsx` cannot be changed. `app/index.tsx` is required, every route must default-export a component, imports must be `react`, `react-native`, packages in `package.json` other than the web-only `react-dom` and `react-native-web`, or relative paths to the generated files or the scaffold's `src/theme.ts`, and every file must parse and compile (at most 12 files and 256 KB). Files that pass are written together, with any earlier write undone if a later one fails, and committed (`feat: generate initial app`). If the reply fails a check, `new` prints the reason and asks once more, with the reason and the file paths it returned in the prompt.
 
 Flags:
 
 | Flag | What it does |
 | --- | --- |
-| `--prompt <text>` | Generate the first screens, theme and components with Nexus after scaffolding. Without it you get the scaffold with its placeholder screen |
+| `--prompt <text>` | Generate the first screens, theme and components after scaffolding. Without it you get the scaffold with its placeholder screen |
 | `--no-install` | Skip `npm install`; it is added to the printed next steps. Generation still works, because the checks read `package.json`, not `node_modules` |
-| `--dry-run` | Print the files and the commands `new` would write and run (including the Nexus call when `--prompt` is given); writes nothing, runs nothing and does not call Nexus (with `--prompt` it still checks that `claude` is on your `PATH`) |
+| `--dry-run` | Print the files and the commands `new` would write and run (including the model call when `--prompt` is given); writes nothing, runs nothing and does not call Nexus (with `--prompt` it still checks that `claude` is on your `PATH`) |
 | `--force` | Write the scaffold files into a folder that is not empty; other files in it are kept and only the scaffold files (and `package-lock.json`) are committed. Without it, `new` refuses a non-empty folder |
 
 When it finishes, `new` prints the files it wrote, what it ran (install ran or was skipped, git committed or why not) and the next steps:
@@ -101,10 +101,9 @@ Required:
 - macOS with Xcode and an iOS simulator, and an iOS app that runs on it:
   - an Expo app on SDK 58 (React 19, React Native 0.80 or newer) running in Expo Go or a development build on the simulator, or
   - a bare React Native app (tested with React Native 0.89.1, new architecture) built with Xcode
-- Node.js 22 or newer (the Nexus CLI needs it) and npm
+- Node.js 22 or newer and npm
 - git, with your app in a git repository, so every kept change is a reviewable diff (`init --write` also checks the git status of the files it edits)
-- [Claude Code](https://code.claude.com/docs/en/setup) CLI (`claude` on your `PATH`): install with `curl -fsSL https://claude.ai/install.sh | bash` (see https://code.claude.com/docs/en/setup)
-- Nexus CLI (`nexus` on your `PATH`), signed in to Fireworks Nexus: install with `curl -fsSL https://nexus.fireworks.ai/install.sh | bash` (see https://docs.fireworks.ai/nexus/quickstart; needs Node.js 22 or later), then run `nexus login` and `nexus claude on`. `nexus claude status` should report `Connection: on`, `Provider: Fireworks` and `Model: auto`
+- [Claude Code](https://code.claude.com/docs/en/setup) CLI (`claude` on your `PATH`): install with `curl -fsSL https://claude.ai/install.sh | bash` (see https://code.claude.com/docs/en/setup), then run `claude` once to sign in. An API key or a local model works too: see [Choose a model](#choose-a-model)
 
 Needed only for the features that use them:
 
@@ -225,11 +224,38 @@ From your app's folder:
 npx expo-swipe
 ```
 
-Wait for `Nexus pool ready (8 workers)`, then start your app as usual (`npx expo start`; add `--clear` the first time after adding the Babel plugin). Turn Swipe on from the **Swipe** button, tap a component, and the Swipe pill appears at the bottom of the screen (above your tab bar or bottom safe area). Tap **Ask** to open the composer and describe the change. Versions arrive above a fixed-height strip with **Keep** and **Discard**; **Keep** writes the file on disk and the app hot-reloads while keeping its state.
+Wait for the line ending in `ready (8 workers)`, then start your app as usual (`npx expo start`; add `--clear` the first time after adding the Babel plugin). Turn Swipe on from the **Swipe** button, tap a component, and the Swipe pill appears at the bottom of the screen (above your tab bar or bottom safe area). Tap **Ask** to open the composer and describe the change. Versions arrive above a fixed-height strip with **Keep** and **Discard**; **Keep** writes the file on disk and the app hot-reloads while keeping its state.
 
-`expo-swipe` serves the current directory by default, so run it from the folder you passed as `root` to the Babel plugin. If `claude` is not on your `PATH`, it exits with a one-line message saying Swipe needs Claude Code (routed through Fireworks Nexus) installed.
+`expo-swipe` serves the current directory by default, so run it from the folder you passed as `root` to the Babel plugin. If `claude` is not on your `PATH`, it exits with a one-line message saying how to install Claude Code.
 
-Flags (a flag wins over its environment variable):
+### Choose a model
+
+The server prints the model it uses when it starts. With no `--model`, it uses Nexus when `nexus claude status` reports `Connection: on`, and otherwise Haiku through Claude Code.
+
+| Option | Start Swipe with | Cost |
+| --- | --- | --- |
+| Your Claude Code login | `npx expo-swipe` | Counts towards your Claude plan |
+| Your Anthropic API key | `ANTHROPIC_API_KEY` set in the terminal, then `npx expo-swipe` | About $0.01 per redesign with `haiku`, about $0.20 with `sonnet` |
+| Another provider with an Anthropic-compatible API, such as [OpenRouter](https://openrouter.ai/docs/cookbook/coding-agents/claude-code-integration) | `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` set as that provider describes, then `npx expo-swipe --model <its model name>` | That provider's price |
+| A local model through [Ollama](https://docs.ollama.com/api/anthropic-compatibility) | `ANTHROPIC_BASE_URL=http://localhost:11434 ANTHROPIC_AUTH_TOKEN=ollama npx expo-swipe --model <model> --pool-size 1` | Free |
+| Fireworks Nexus | `nexus login`, `nexus claude on`, then `npx expo-swipe` | Your Nexus plan |
+| Apple's on-device model (experimental) | `npx expo-swipe --model apple` | Free |
+
+- Swipe never reads, stores or logs your key. The `claude` command picks it up from the environment.
+- Settings in `~/.claude/settings.json` win over the terminal's environment. Nexus writes its connection there, so run `nexus claude off` before using your own key.
+- The cost figures come from one 75-line component on 23 December 2026. They cover a plan, four versions and the workers warmed to replace the ones used. Each worker also makes one short call when the server starts; lower `--pool-size` to make fewer.
+- OpenRouter and Ollama are untested with real models. The key, address and model name were checked against a stand-in server.
+
+**Apple's on-device model** needs an Apple silicon Mac with Apple Intelligence on, macOS 26 or later and Xcode 26 or later. Nothing leaves the Mac, and no key or `claude` is needed. The first start compiles a small helper into `~/Library/Caches/expo-swipe`. Expect less from it:
+
+- It is slow. On an M1 Pro, a 75-line component took 18 seconds for the first version and 71 seconds for all four; Haiku took 4.5 and 4.9 seconds.
+- Most versions change colours and spacing and leave the layout alone. Swipe dropped two of those four because they used design tokens that do not exist.
+- It only fits small components. The model reads and writes 4,096 tokens in total, and the server terminal says when a component is too long.
+- It cannot read images or generate an app with `new --prompt`.
+
+### Flags
+
+A flag wins over its environment variable:
 
 | Flag | Environment variable | Default | What it does |
 | --- | --- | --- | --- |
@@ -237,7 +263,8 @@ Flags (a flag wins over its environment variable):
 | `--port <n>` | `SWIPE_PORT` | `4318` | Port to listen on |
 | `--lan` | `SWIPE_LAN=1` | off | Listen on all network interfaces for a phone on the same Wi-Fi |
 | `--token-file <path>` | `SWIPE_TOKEN_FILE` | `.swipe-token` | Where to write the LAN token |
-| `--pool-size <n>` | `SWIPE_POOL_SIZE` | `8` | Number of warm Nexus workers |
+| `--model <name>` | `SWIPE_MODEL` | `auto` with Nexus connected, otherwise `haiku` | Model that writes the versions; see [Choose a model](#choose-a-model) |
+| `--pool-size <n>` | `SWIPE_POOL_SIZE` | `8` | Number of warm model workers |
 | `--pr` | `SWIPE_PR=1` | off | Record every Keep on a session branch and one pull request (needs git, a remote and signed-in `gh`) |
 | `--remote` | `SWIPE_REMOTE=1` | off | Expose the server through a `cloudflared` quick tunnel with QR/link pairing; always requires a token |
 | `--pair-scheme <name>` | `SWIPE_PAIR_SCHEME` | `expo.scheme` in `app.json` | App URL scheme used in the pairing link |
@@ -252,10 +279,10 @@ If you change the port, pass the same address to `SwipeProvider` with the `serve
 Subcommands, recognised only as the first argument:
 
 ```sh
-npx expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--mobbin] [--json]
+npx expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--mobbin] [--model <name>] [--json]
 npx expo-swipe init [--root <dir>] [--lan] [--remote] [--pr] [--write] [--force]
 npx expo-swipe mobbin login|status|logout [--json]
-npx expo-swipe new <dir> [--prompt <text>] [--no-install] [--dry-run] [--force]
+npx expo-swipe new <dir> [--prompt <text>] [--model <name>] [--no-install] [--dry-run] [--force]
 ```
 
 `new` creates a new app instead of editing one; see [Create a new app from scratch](#create-a-new-app-from-scratch).
@@ -369,7 +396,7 @@ Start the server from your app's folder, exactly as for an Expo app:
 npx expo-swipe
 ```
 
-Wait for `Nexus pool ready (8 workers)`. Build and run the app on the simulator as usual (the first native build takes a few minutes):
+Wait for the line ending in `ready (8 workers)`. Build and run the app on the simulator as usual (the first native build takes a few minutes):
 
 ```sh
 npx react-native run-ios
@@ -661,7 +688,7 @@ Keeping `expo-swipe` in `devDependencies` makes it harder to ship by accident.
 | Image says `Images are not available in this app.` | Pass `pickImage` to `SwipeProvider` |
 | Theme shows four themes but your app does not change | Pass `applyTheme` to `SwipeProvider` |
 | Requests return 401 on a phone | The `/swipe-token` Metro route is missing, or `--token-file` does not match the path Metro reads |
-| Versions never arrive | `nexus claude status` does not report `Connection: on`, or the pool has not finished warming |
+| Versions never arrive | The workers have not finished warming, or the model refused. The server terminal prints the reason, for example `the API rejected your key or login`. With Nexus, check that `nexus claude status` reports `Connection: on` |
 | Keep is refused | The file changed on disk after the versions were generated. Send the request again |
 | Fewer than four versions appear, or a version is missing | Swipe dropped a reply that would not fit the file: wrong syntax, an import the file does not allow, different hooks, or a changed module contract (`export default` vs named export, or another export of the file removed or renamed). The server terminal prints one `[swipe] <kind> candidate dropped: <reason>` line for each dropped reply (`redesign` for Ask). Send the request again |
 | No request chips in a bare React Native app | Expected: on-device suggestions need Expo (`expo-swipe/expo` with `expo-ai`) |

@@ -840,13 +840,13 @@ export function RedesignPanel({
           }
           setAdjustNotice(
             result.unsupported.length > 0
-              ? 'Previewed the literal values. Keep will ask Nexus for the rest.'
+              ? 'Previewed the literal values. Keep will ask the model for the rest.'
               : null,
           );
         } else {
           const reason = result.unsupported[0]?.reason ?? 'the change cannot be previewed';
           setAdjustNotice(
-            `Live preview isn't available: ${reason} Keep will ask Nexus for the exact values.`,
+            `Live preview isn't available: ${reason} Keep will ask the model for the exact values.`,
           );
         }
       } catch (error) {

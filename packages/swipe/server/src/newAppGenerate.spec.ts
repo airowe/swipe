@@ -32,7 +32,7 @@ const STATS_SOURCE = "import { Text } from 'react-native';\nexport default funct
 const NAMED_ROUTES_REPLY = [block('app/today.tsx', TODAY_SOURCE), block('app/stats.tsx', STATS_SOURCE)].join('\n');
 const NAMED_ROUTES_REASON = 'candidate must include app/index.tsx; the reply returned app/today.tsx, app/stats.tsx';
 const WEB_ONLY_PACKAGES = ['react-dom', 'react-native-web'];
-const RETRY_LOG = /^Nexus reply failed a check \(.+\); asking once more\.\.\.$/;
+const RETRY_LOG = /^The reply failed a check \(.+\); asking once more\.\.\.$/;
 
 function fakeDeps(options: { files?: Record<string, string> } = {}) {
   const files: Record<string, string> =
@@ -244,7 +244,7 @@ describe('generateNewApp', () => {
     expect(a.calls[1].prompt).not.toContain(TODAY_SOURCE);
     expect(f.writes.sort()).toEqual([`${DIR}/app/index.tsx`, `${DIR}/src/components/Stat.tsx`]);
     expect(`${DIR}/app/today.tsx` in f.files).toBe(false);
-    expect(f.logs).toEqual([`Nexus reply failed a check (${NAMED_ROUTES_REASON}); asking once more...`]);
+    expect(f.logs).toEqual([`The reply failed a check (${NAMED_ROUTES_REASON}); asking once more...`]);
   });
 
   it('reports the last reason when the retry is rejected too and writes nothing', async () => {

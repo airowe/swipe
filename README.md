@@ -29,7 +29,7 @@ More screenshots from each build stage are in [`docs/`](docs).
 - **Movable pill menu.** Drag to dock at the bottom or top, collapse to an edge bubble, hide behind a slim edge tab; every state is also available from **More** with accessible labels.
 - **Expo and bare React Native.** The main `expo-swipe` entry has no Expo dependency; the `expo-swipe/expo` entry adds optional on-device request chips and transcript cleanup.
 - **Pull request mode (hand-off).** `--lan --pr` records every Keep as one commit on a session branch and one pull request for the developer to review, while still keeping the change live in the app. See [docs/HANDOFF.md](docs/HANDOFF.md).
-- **New app from a prompt.** `npx expo-swipe new my-app --prompt "..."` scaffolds an Expo Router app with Swipe already set up, installs it, and generates the first screens with Nexus, checked before they are written. See [Create a new app from scratch](#create-a-new-app-from-scratch).
+- **New app from a prompt.** `npx expo-swipe new my-app --prompt "..."` scaffolds an Expo Router app with Swipe already set up, installs it, and generates the first screens, checked before they are written. See [Create a new app from scratch](#create-a-new-app-from-scratch).
 - **Works on simulator and phone.** Local server on your Mac, Expo Go or a development build on the iPhone simulator, and LAN mode with a token for a real iPhone on the same Wi-Fi.
 
 ## Documentation
@@ -80,13 +80,13 @@ npx expo-swipe new my-app --prompt "a habit tracker with today and stats screens
 
 `new` creates `my-app` as a minimal Expo SDK 58 Expo Router app: `package.json` (with `expo-swipe` as a dev dependency), `app.json`, `babel.config.js` with the Swipe Babel plugin, `tsconfig.json`, `.gitignore`, `app/_layout.tsx` with `SwipeProvider` behind `__DEV__` inside a `SafeAreaProvider` and the Stack header hidden, a placeholder `app/index.tsx` and a `src/theme.ts` theme module. It runs `npm install` in the new folder by default and commits the scaffold to a new git repository (`chore: scaffold my-app`).
 
-With `--prompt`, `new` then sends your description to Nexus in a `claude` call (so `claude` and Nexus must be set up as in [Requirements](#requirements); each call can take a few minutes and gives up after five) and asks for the first screens, theme and components. The reply is checked before anything is written: it may only create or change `app/index.tsx`, other `app/<route>.tsx` routes one level deep and files under `src/`; the scaffold's config files and `app/_layout.tsx` cannot be changed; every route must default-export a component; imports must be `react`, `react-native`, packages in `package.json` other than the web-only `react-dom` and `react-native-web`, or relative paths to the generated files or the scaffold's `src/theme.ts`; and every file must parse and compile (at most 12 files and 256 KB). Files that pass are written together, with any earlier write undone if a later one fails, and committed (`feat: generate initial app`). If the reply fails a check, `new` prints the reason and asks once more, with the reason and the returned file paths in the prompt. If that reply fails too, nothing from either is written, `new` prints the file and the last reason and exits 1, and the scaffold stays in place and runnable. A failed or timed-out `claude` call is not retried. Without `--prompt` you get the scaffold with its placeholder screen.
+With `--prompt`, `new` then sends your description to the model in a `claude` call (so `claude` must be set up as in [Requirements](#requirements); each call can take a few minutes and gives up after five) and asks for the first screens, theme and components. The reply is checked before anything is written: it may only create or change `app/index.tsx`, other `app/<route>.tsx` routes one level deep and files under `src/`; the scaffold's config files and `app/_layout.tsx` cannot be changed; every route must default-export a component; imports must be `react`, `react-native`, packages in `package.json` other than the web-only `react-dom` and `react-native-web`, or relative paths to the generated files or the scaffold's `src/theme.ts`; and every file must parse and compile (at most 12 files and 256 KB). Files that pass are written together, with any earlier write undone if a later one fails, and committed (`feat: generate initial app`). If the reply fails a check, `new` prints the reason and asks once more, with the reason and the returned file paths in the prompt. If that reply fails too, nothing from either is written, `new` prints the file and the last reason and exits 1, and the scaffold stays in place and runnable. A failed or timed-out `claude` call is not retried. Without `--prompt` you get the scaffold with its placeholder screen.
 
 | Flag | What it does |
 | --- | --- |
-| `--prompt <text>` | Generate the first screens, theme and components with Nexus after scaffolding |
+| `--prompt <text>` | Generate the first screens, theme and components after scaffolding |
 | `--no-install` | Skip `npm install`; it is added to the printed next steps |
-| `--dry-run` | Print the files and commands `new` would write and run; writes nothing, runs nothing and does not call Nexus |
+| `--dry-run` | Print the files and commands `new` would write and run; writes nothing, runs nothing and does not call the model |
 | `--force` | Write the scaffold files into a folder that is not empty; other files in it are kept. Without it, `new` refuses a non-empty folder |
 
 When it finishes, `new` prints what it ran and the next steps:
@@ -106,10 +106,9 @@ The new app needs no `init`: Swipe is already wired, so the in-app flows work as
 Required:
 
 - macOS with Xcode and an iOS simulator (built and tested on an iPhone 18 Pro simulator, iOS 27.2)
-- Node.js 22 or newer (the Nexus CLI needs it) and npm (tested with Node 26.0.0, npm 11.12.1)
+- Node.js 22 or newer and npm (tested with Node 26.0.0, npm 11.12.1)
 - git, with your app in a git repository (so every kept change is a reviewable diff; `init --write` also checks the git status of the files it edits)
-- [Claude Code](https://code.claude.com/docs/en/setup) CLI (`claude` on your `PATH`): install with `curl -fsSL https://claude.ai/install.sh | bash` (see https://code.claude.com/docs/en/setup)
-- Nexus CLI (`nexus` on your `PATH`), signed in to Fireworks Nexus: install with `curl -fsSL https://nexus.fireworks.ai/install.sh | bash` (see https://docs.fireworks.ai/nexus/quickstart; needs Node.js 22 or later), then run `nexus login` and `nexus claude on`. `nexus claude status` should report `Connection: on`, `Provider: Fireworks` and `Model: auto`
+- [Claude Code](https://code.claude.com/docs/en/setup) CLI (`claude` on your `PATH`): install with `curl -fsSL https://claude.ai/install.sh | bash` (see https://code.claude.com/docs/en/setup), then run `claude` once to sign in. An API key or a local model works too: see [Choose a model](docs/USING-IN-YOUR-APP.md#choose-a-model)
 - An Expo SDK 58 app (React 19, React Native 0.80 or newer) running in Expo Go or a development build on the simulator, or a bare React Native app built with Xcode (tested with React Native 0.89.1, new architecture). Expo Go on the iOS simulator is installed by Expo CLI the first time.
 
 Needed only for the features that use them:
@@ -136,7 +135,7 @@ Needed only for the features that use them:
    npm install
    ```
 
-2. Connect Claude Code to Nexus. `nexus login` signs in to Fireworks once per machine; `nexus claude on` routes the `claude` CLI through Fireworks. Check it:
+2. Run `claude` once and sign in. To use Fireworks Nexus instead, connect it: `nexus login` signs in to Fireworks once per machine; `nexus claude on` routes the `claude` CLI through Fireworks. Check it:
 
    ```sh
    nexus login
@@ -146,13 +145,13 @@ Needed only for the features that use them:
 
    `nexus claude status` should report `Connection: on`, `Provider: Fireworks` and `Model: auto`.
 
-3. Start the Swipe server in one terminal. It listens on `127.0.0.1:4318` only and warms eight Nexus workers:
+3. Start the Swipe server in one terminal. It listens on `127.0.0.1:4318` only and warms eight model workers:
 
    ```sh
    npm run server
    ```
 
-   Wait for `Nexus pool ready (8 workers)`. Warming takes roughly 5–13 seconds.
+   Wait for the line ending in `ready (8 workers)`. Warming takes roughly 5–13 seconds.
 
 4. Start the example app in a second terminal. This opens the Swipe Shop in Expo Go on the iOS simulator:
 
@@ -474,7 +473,7 @@ First version median 4.6 s (4.5–4.9 s); all four median 9.1 s (5.9–9.7 s). 1
 - **Link screenshots only check the URL you paste.** Private and local addresses are blocked before Chrome loads the page, but a public page that redirects to a private or local address is not detected.
 - **Voice needs `whisper-cli` and a model.** Voice input requires `whisper-cli` on the server's `PATH` and a `ggml-small.en.bin` or `ggml-medium.en.bin` model in `~/.cache/hyperframes/whisper/models` (or the env overrides above); without them the panel shows a clear error. Uploads are capped at 10 MB; transcription times out after 60 s. Only WAV, FLAC, MP3 and OGG uploads are accepted.
 - **Reference images are downscaled.** The phone sends at most 1280 px on the longest side, JPEG, under 1.5 MB; the server refuses images over 4 MB decoded (image/jpeg, png, webp or gif). The chat keeps the last messages in memory only; closing the panel starts a fresh chat.
-- **Requires `claude` and `nexus` on your `PATH`** with Nexus connected; the server shells out to `claude` for every version. Scripts use POSIX `VAR=value` syntax, so Windows is untested.
+- **Requires `claude` on your `PATH`** unless you use `--model apple`; the server shells out to `claude` for every version. Scripts use POSIX `VAR=value` syntax, so Windows is untested.
 - **Nexus latency is variable.** First versions are usually 2–4 s, but one session saw 23–30 s while Nexus itself was slow, and Nexus Auto sometimes picks `glm-5p3-flash` instead of `deepseek-v4p1-flash-1214-ultrafast`; those calls took 5–57 s.
 - **Style and direct manipulation edit the component's own stylesheet.** Controls target the style referenced by the root element (`style={styles.<name>}`) in the same file's `StyleSheet.create`; inline root styles or styles imported from another file show "Size and spacing aren't supported here" and hide the handles. Width, height, border width and `boxShadow` are added to the root style when absent; shadow uses a fixed `boxShadow` preset. Fill uses `backgroundColor`, text uses `color` and border colour uses `borderColor`; other colour properties are not listed. The old padding and gap sliders and the Size/Reorder tabs are gone: width and height are changed with the eight handles on the outline, and reorder is a drag on the component itself (equal thirds of the component's frame map to its static children; children rendered from data show an unsupported message).
 - **Adjust values that are not literals are not previewed unless they are design tokens.** Design-token expressions (for example `theme.colors.accent`) are rewritten whole by the deterministic AST edit and the detected token module is the only added import; other non-literal values (for example `colors.brand` when no token model exists) cannot be edited deterministically, so live preview skips them and Keep sends Nexus one request with the exact values, validated with the same checks as versions (a failing reply is not written). Resize and reorder edit only the component's source, not its parent's layout. **Delete** removes the component's JSX usages from the first parent file that imports and renders it (`POST /delete`); inside a list callback the usage is replaced with `null`, so every item disappears, and the component file itself is left in place. **Add to component** copies the picked image to `assets/swipe-image-<id>.jpg` on Keep and relies on Nexus writing `require('../../assets/swipe-image-<id>.jpg')`; the preview resolves that require to the picked image in memory.

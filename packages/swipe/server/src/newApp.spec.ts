@@ -432,7 +432,7 @@ describe('createNewApp prompt', () => {
         'git init -q',
         'git add -A',
         "git commit -q -m 'chore: scaffold my-app'",
-        `ask Nexus to generate the app from: "${PROMPT}"`,
+        `ask the model to generate the app from: "${PROMPT}"`,
         'git add -A',
         "git commit -q -m 'feat: generate initial app'",
       ],
@@ -470,13 +470,13 @@ describe('createNewApp prompt', () => {
     expect(scaffoldBeforeAsk).toEqual(EXPECTED_SCAFFOLD);
   });
 
-  it('reports generation progress before asking Nexus', async () => {
+  it('reports generation progress before asking the model', async () => {
     const f = fakeDeps();
     withAsk(f);
     const lines: string[] = [];
     f.deps.log = (line) => lines.push(line);
     await create(f.deps, { prompt: PROMPT, install: false });
-    expect(lines).toEqual(['Generating the app with Nexus (this can take a few minutes)...']);
+    expect(lines).toEqual(['Generating the app (this can take a few minutes)...']);
   });
 
   it('still generates with --no-install, validating imports against package.json', async () => {
@@ -521,7 +521,7 @@ describe('createNewApp prompt', () => {
       'git init -q',
       'git add -A',
       "git commit -q -m 'chore: scaffold my-app'",
-      `ask Nexus to generate the app from: "${PROMPT}"`,
+      `ask the model to generate the app from: "${PROMPT}"`,
       'git add -A',
       "git commit -q -m 'feat: generate initial app'",
     ]);
@@ -537,7 +537,7 @@ describe('createNewApp prompt', () => {
     const result = await create(f.deps, { prompt: PROMPT, dryRun });
     expect(result).toEqual({
       ok: false,
-      error: 'Generating an app from --prompt needs Nexus. Run it from the command line: npx expo-swipe new <dir> --prompt <text>.',
+      error: 'Generating an app from --prompt needs a model. Run it from the command line: npx expo-swipe new <dir> --prompt <text>.',
     });
     expect(f.writes).toEqual([]);
     expect(f.calls).toEqual([]);
@@ -603,7 +603,7 @@ describe('createNewApp prompt', () => {
 });
 
 describe('createNewAppAsk', () => {
-  it('asks Nexus once with claude in print mode from the new app folder', async () => {
+  it('asks once with claude in print mode from the new app folder', async () => {
     const calls: Array<{ command: string; args: string[]; options: { cwd?: string } }> = [];
     const spawnFn = ((command: string, args: string[], options: { cwd?: string }) => {
       calls.push({ command, args, options });
@@ -618,11 +618,11 @@ describe('createNewAppAsk', () => {
       });
       return child;
     }) as unknown as typeof import('node:child_process').spawn;
-    const ask = createNewAppAsk(DIR, spawnFn);
+    const ask = createNewAppAsk(DIR, 'haiku', spawnFn);
     expect(await ask('make an app', 'new-app')).toBe('reply');
     expect(calls).toHaveLength(1);
     expect(calls[0].command).toBe('claude');
-    expect(calls[0].args).toEqual(nexusArgs('make an app'));
+    expect(calls[0].args).toEqual(nexusArgs('make an app', 'haiku'));
     expect(calls[0].options.cwd).toBe(DIR);
   });
 });

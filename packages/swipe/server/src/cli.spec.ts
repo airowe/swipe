@@ -57,7 +57,7 @@ describe('runCli', () => {
     expect(stdout).toEqual([]);
     expect(stderr).toEqual([CLAUDE_MISSING_MESSAGE]);
     expect(CLAUDE_MISSING_MESSAGE).toContain('Claude Code');
-    expect(CLAUDE_MISSING_MESSAGE).toContain('Fireworks Nexus');
+    expect(CLAUDE_MISSING_MESSAGE).toContain('--model apple');
     expect(CLAUDE_MISSING_MESSAGE).not.toContain('\n');
     expect(started).toEqual([]);
   });
@@ -586,15 +586,15 @@ describe('runCli new', () => {
     const { rt, stdout } = newRuntime(f.deps);
     const code = await runCli(['new', '--help'], rt);
     expect(code).toBe(0);
-    expect(stdout.join('\n')).toContain('expo-swipe new <dir> [--prompt <text>] [--no-install] [--dry-run] [--force]');
-    expect(stdout.join('\n')).toContain('--prompt <text> then asks Nexus for the first screens and commits them');
+    expect(stdout.join('\n')).toContain('expo-swipe new <dir> [--prompt <text>] [--model <name>] [--no-install] [--dry-run] [--force]');
+    expect(stdout.join('\n')).toContain('--prompt <text> then asks the model for the first screens and commits them');
     expect(f.files).toEqual({});
   });
 
   it('lists new in the top-level help', () => {
     const { rt, stdout } = runtime();
     expect(runCli(['--help'], rt)).toBe(0);
-    expect(stdout.join('\n')).toContain('expo-swipe new <dir> [--prompt <text>] [--no-install] [--dry-run] [--force]');
+    expect(stdout.join('\n')).toContain('expo-swipe new <dir> [--prompt <text>] [--model <name>] [--no-install] [--dry-run] [--force]');
   });
 
   it('uses the folder name as the app name', async () => {
@@ -649,19 +649,19 @@ describe('runCli new', () => {
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain(PROMPT);
     const out = stdout.join('\n');
-    expect(out).toContain('Generated 2 files with Nexus:\n  app/index.tsx\n  src/components/Streak.tsx');
+    expect(out).toContain('Generated 2 files:\n  app/index.tsx\n  src/components/Streak.tsx');
     expect(out).toContain('Committed the generated files (feat: generate initial app).');
     expect(out).toContain('Next steps:\n  cd /work/my-app\n  npx expo start --ios\n  npx expo-swipe (in a second terminal)');
     expect(f.files['/work/my-app/src/components/Streak.tsx']).toContain('Streak');
     expect(f.calls.at(-1)).toEqual({ cmd: 'git', args: ['commit', '-q', '-m', 'feat: generate initial app'] });
   });
 
-  it('says file, not files, when Nexus generates one file', async () => {
+  it('says file, not files, when one file is generated', async () => {
     const f = newFixture();
     withAsk(f.deps, REPLY.split('\n').slice(0, 5).join('\n'));
     const { rt, stdout } = newRuntime(f.deps);
     await runCli(['new', 'my-app', '--prompt', PROMPT, '--no-install'], rt);
-    expect(stdout).toContain('Generated 1 file with Nexus:');
+    expect(stdout).toContain('Generated 1 file:');
   });
 
   it('new --prompt exits 1 and prints the generation error', async () => {
@@ -682,7 +682,7 @@ describe('runCli new', () => {
     const { rt, stdout } = newRuntime(f.deps);
     const code = await runCli(['new', 'my-app', '--prompt', PROMPT, '--dry-run'], rt);
     expect(code).toBe(0);
-    expect(stdout.join('\n')).toContain(`Would run:\n  npm install\n  git init -q\n  git add -A\n  git commit -q -m 'chore: scaffold my-app'\n  ask Nexus to generate the app from: "${PROMPT}"`);
+    expect(stdout.join('\n')).toContain(`Would run:\n  npm install\n  git init -q\n  git add -A\n  git commit -q -m 'chore: scaffold my-app'\n  ask the model to generate the app from: "${PROMPT}"`);
     expect(prompts).toEqual([]);
     expect(f.files).toEqual({});
     expect(f.calls).toEqual([]);
@@ -702,7 +702,7 @@ describe('runCli new', () => {
     },
   );
 
-  it('new --prompt uses Nexus through claude when it is on PATH', async () => {
+  it('new --prompt uses claude when it is on PATH', async () => {
     const f = newFixture();
     const { rt, stderr } = runtime({
       cwd: CWD,
@@ -714,6 +714,21 @@ describe('runCli new', () => {
     const code = await runCli(['new', 'my-app', '--prompt', PROMPT, '--dry-run'], rt);
     expect(code).toBe(0);
     expect(stderr).toEqual([]);
+  });
+
+  it('new --prompt refuses the on-device model, which cannot fit a whole app', async () => {
+    const f = newFixture();
+    const { rt, stderr } = runtime({ cwd: CWD, newDeps: f.deps });
+    expect(await runCli(['new', 'my-app', '--prompt', PROMPT, '--model', 'apple'], rt)).toBe(1);
+    expect(stderr.join('\n')).toContain('cannot generate a whole app');
+    expect(f.files).toEqual({});
+  });
+
+  it('passes the model to the server and does not need claude for the on-device model', () => {
+    const { rt, started, stderr } = runtime({ isExecutable: () => false });
+    expect(runCli(['--model', 'apple'], rt)).toBe(0);
+    expect(stderr).toEqual([]);
+    expect(started[0].model).toBe('apple');
   });
 
   it('recognises new only as the first argument', () => {

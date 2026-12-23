@@ -20,7 +20,7 @@ export function firstReadyText(ms: number | null): string | null {
 }
 
 export function warmingText(warm: number, total: number): string {
-  return `Warming up Nexus… ${warm} of ${total} workers ready`;
+  return `Warming up the model… ${warm} of ${total} workers ready`;
 }
 
 const SOUND_ANNOTATION = /[\[(][^\])]*[\])]/g;

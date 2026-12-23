@@ -8,6 +8,7 @@ import {
   type MobbinSubcommandOptions,
   type NewSubcommandOptions,
 } from './cliArgs';
+import { APPLE_MODEL, resolveModel } from './model';
 import { startServer, type StartServerOptions } from './main';
 import {
   createNodeDoctorDeps,
@@ -32,7 +33,9 @@ import { MobbinError } from './mobbinMcp';
 import { createNewApp, createNewAppAsk, createNodeNewAppDeps, type NewAppDeps } from './newApp';
 
 export const CLAUDE_MISSING_MESSAGE =
-  "Swipe needs Claude Code (routed through Fireworks Nexus) installed: 'claude' was not found on PATH. Install Claude Code, then run 'nexus login' and 'nexus claude on'.";
+  "Swipe needs Claude Code: 'claude' was not found on PATH. Install it from https://code.claude.com/docs/en/setup and run 'claude' once to sign in, or use --model apple to run on this Mac.";
+const APPLE_NEW_APP_MESSAGE =
+  "Apple's on-device model cannot generate a whole app: its context is too small. Use another --model with --prompt.";
 
 export type MobbinCliDeps = {
   tokenPath: string;
@@ -85,7 +88,7 @@ export function runCli(argv: readonly string[], runtime: CliRuntime): number | P
     return 0;
   }
   const isExecutable = runtime.isExecutable ?? executableFile;
-  if (!findOnPath('claude', runtime.env.PATH, isExecutable)) {
+  if (parsed.options.model !== APPLE_MODEL && !findOnPath('claude', runtime.env.PATH, isExecutable)) {
     runtime.stderr(CLAUDE_MISSING_MESSAGE);
     return 1;
   }
@@ -104,6 +107,7 @@ export function runCli(argv: readonly string[], runtime: CliRuntime): number | P
     root: parsed.options.root,
     port: parsed.options.port,
     poolSize: parsed.options.poolSize,
+    model: parsed.options.model,
     lan: parsed.options.lan,
     tokenFile: parsed.options.tokenFile,
     figmaToken,
@@ -143,6 +147,7 @@ async function runSubcommand(argv: readonly string[], runtime: CliRuntime): Prom
         remote: options.remote,
         pr: options.pr,
         mobbin: options.mobbin,
+        model: options.model,
         metroPort: options.metroPort,
       },
       deps,
@@ -238,12 +243,17 @@ async function runNew(options: NewSubcommandOptions, runtime: CliRuntime): Promi
   const name = basename(options.dir);
   const base = runtime.newDeps ?? createNodeNewAppDeps();
   let ask = base.ask;
+  if (options.prompt !== undefined && options.model === APPLE_MODEL) {
+    runtime.stderr(APPLE_NEW_APP_MESSAGE);
+    return 1;
+  }
   if (options.prompt !== undefined && ask === undefined) {
     if (!findOnPath('claude', runtime.env.PATH, runtime.isExecutable ?? executableFile)) {
       runtime.stderr(CLAUDE_MISSING_MESSAGE);
       return 1;
     }
-    ask = createNewAppAsk(options.dir);
+    const model = await resolveModel({ requested: options.model, cwd: runtime.cwd, run: base.run });
+    ask = createNewAppAsk(options.dir, model);
   }
   const result = await createNewApp({
     dir: options.dir,
@@ -267,7 +277,7 @@ async function runNew(options: NewSubcommandOptions, runtime: CliRuntime): Promi
   }
   for (const file of result.files) runtime.stdout(`  ${file}`);
   if (result.generated.length > 0) {
-    runtime.stdout(`Generated ${result.generated.length} ${result.generated.length === 1 ? 'file' : 'files'} with Nexus:`);
+    runtime.stdout(`Generated ${result.generated.length} ${result.generated.length === 1 ? 'file' : 'files'}:`);
     for (const file of result.generated) runtime.stdout(`  ${file}`);
   }
   if (result.dryRun) {

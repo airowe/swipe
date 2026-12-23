@@ -339,7 +339,7 @@ export function ScreenPanel({ layoutMeta, serverUrl, metroOrigin, onDismiss, onK
     : streaming
       ? readyCount > 0
         ? `${readyCount} ready · waiting for more…`
-        : `Asking Nexus for four ${screenRoutePath(slug)} screens…`
+        : `Asking for four ${screenRoutePath(slug)} screens…`
       : '';
 
   return (
@@ -387,7 +387,7 @@ export function ScreenPanel({ layoutMeta, serverUrl, metroOrigin, onDismiss, onK
               <Text style={styles.arrowText}>‹</Text>
             </Pressable>
             <Text testID="screen-label" style={styles.label} numberOfLines={1}>
-              {readyCount > 0 ? stripLabel(preview) : 'Waiting for Nexus…'}
+              {readyCount > 0 ? stripLabel(preview) : 'Waiting for the first version…'}
             </Text>
             <Pressable
               testID="screen-next"
