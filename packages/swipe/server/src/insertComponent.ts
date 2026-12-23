@@ -12,8 +12,6 @@ export type InsertComponentInput = {
 
 export type InsertComponentResult = { ok: true; source: string } | { ok: false; reason: string };
 
-type Edit = { at: number; end: number; text: string };
-
 const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]*$/;
 
 export function relativeImportPath(fromFile: string, toFile: string): string {
@@ -120,91 +118,175 @@ function lineStart(source: string, position: number): number {
   return source.lastIndexOf('\n', position - 1) + 1;
 }
 
-function indentBefore(source: string, position: number): string | null {
+export function indentBefore(source: string, position: number): string | null {
   const prefix = source.slice(lineStart(source, position), position);
   return /^[ \t]*$/.test(prefix) ? prefix : null;
 }
 
-function childEdit(source: string, root: t.JSXElement | t.JSXFragment, childName: string): Edit {
-  const child = `<${childName} />`;
+
+export type JsxRoot = t.JSXElement | t.JSXFragment;
+
+export type Edit = { at: number; end: number; text: string };
+
+export type InsertJsxInput = {
+  source: string;
+  componentName: string;
+  jsx: string;
+  importName: string;
+  importSource: string;
+  // Add component turns `<View />` into `<View>…</View>`; the home link does not.
+  expandSelfClosing?: boolean;
+  fileLabel?: string;
+};
+
+// React Native elements that render no children: adding one inside them is
+// ignored at best and a runtime error at worst. ImageBackground, Pressable and
+// friends do take children and are not listed.
+const LEAF_ELEMENTS: ReadonlySet<string> = new Set([
+  'ActivityIndicator',
+  'Button',
+  'FlatList',
+  'Image',
+  'RefreshControl',
+  'SectionList',
+  'Slider',
+  'StatusBar',
+  'Switch',
+  'TextInput',
+  'VirtualizedList',
+]);
+
+export function jsxTagName(source: string, element: t.JSXElement): string {
+  const name = element.openingElement.name;
+  return source.slice(name.start!, name.end!);
+}
+
+function leafRootProblem(source: string, root: JsxRoot, componentName: string): string | null {
+  if (root.type !== 'JSXElement') return null;
+  const tag = jsxTagName(source, root);
+  const lastSegment = tag.split('.').pop() ?? tag;
+  if (!LEAF_ELEMENTS.has(lastSegment)) return null;
+  return `${componentName} returns <${tag}>, which cannot hold children; insert needs a container root such as <View>`;
+}
+
+export function componentRootJsx(program: t.Program, componentName: string): JsxRoot | string {
+  const node = findComponentNode(program, componentName);
+  if (!node) return `component ${componentName} is not exported from its file`;
+  const fn = componentFunction(program, node);
+  if (typeof fn === 'string') return `${componentName}: ${fn}`;
+  return rootJsx(fn, componentName);
+}
+
+function childEdit(
+  source: string,
+  root: JsxRoot,
+  jsx: string,
+  componentName: string,
+  expandSelfClosing: boolean,
+): Edit | string {
   if (root.type === 'JSXElement' && root.openingElement.selfClosing) {
     const opening = root.openingElement;
+    const tagName = jsxTagName(source, root);
+    if (!expandSelfClosing) {
+      return `${componentName} returns a self-closing <${tagName} />; there is no child list to add to`;
+    }
     const openingText = source.slice(opening.start!, opening.end!).replace(/\s*\/>$/, '>');
-    const tagName = source.slice(opening.name.start!, opening.name.end!);
-    return { at: opening.start!, end: opening.end!, text: `${openingText}${child}</${tagName}>` };
+    return { at: opening.start!, end: opening.end!, text: `${openingText}${jsx}</${tagName}>` };
   }
   const closing = root.type === 'JSXElement' ? root.closingElement : root.closingFragment;
   const closingStart = closing!.start!;
   const closingIndent = indentBefore(source, closingStart);
-  if (closingIndent === null) return { at: closingStart, end: closingStart, text: child };
+  if (closingIndent === null) return { at: closingStart, end: closingStart, text: jsx };
   const lastChild = [...root.children]
     .reverse()
     .find((node) => node.type !== 'JSXText' || node.value.trim() !== '');
   const lastIndent = lastChild ? indentBefore(source, lastChild.start!) : null;
   const indent = lastIndent ?? `${closingIndent}  `;
   const at = lineStart(source, closingStart);
-  return { at, end: at, text: `${indent}${child}\n` };
+  return { at, end: at, text: `${indent}${jsx}\n` };
 }
 
-function importEdit(program: t.Program, input: InsertComponentInput): Edit | null | string {
+// Returns null when the same binding is already imported.
+export function importEdit(
+  program: t.Program,
+  binding: { name: string; source: string },
+  fileLabel = 'the parent file',
+): Edit | null | string {
   for (const statement of program.body) {
     if (statement.type !== 'ImportDeclaration') continue;
     for (const specifier of statement.specifiers) {
-      if (specifier.local.name !== input.childName) continue;
+      if (specifier.local.name !== binding.name) continue;
       const importedName =
         specifier.type === 'ImportSpecifier'
           ? specifier.imported.type === 'Identifier'
             ? specifier.imported.name
             : specifier.imported.value
           : null;
-      if (statement.source.value === input.importPath && importedName === input.childName) return null;
-      return `${input.childName} is already imported from ${statement.source.value}`;
+      if (statement.source.value === binding.source && importedName === binding.name) return null;
+      return `${binding.name} is already imported from ${statement.source.value}`;
     }
   }
-  if (topLevelDeclaration(program, input.childName)) return `${input.childName} is already declared in the parent file`;
-  const line = `import { ${input.childName} } from '${input.importPath}';`;
+  if (topLevelDeclaration(program, binding.name)) return `${binding.name} is already declared in ${fileLabel}`;
+  const line = `import { ${binding.name} } from '${binding.source}';`;
   const imports = program.body.filter((statement) => statement.type === 'ImportDeclaration');
   const last = imports[imports.length - 1];
   if (!last) return { at: 0, end: 0, text: `${line}\n` };
   return { at: last.end!, end: last.end!, text: `\n${line}` };
 }
 
-function applyEdits(source: string, edits: Edit[]): string {
+export function applyEdits(source: string, edits: Edit[]): string {
   return [...edits]
     .sort((a, b) => b.at - a.at)
     .reduce((text, edit) => `${text.slice(0, edit.at)}${edit.text}${text.slice(edit.end)}`, source);
 }
 
-export function insertComponentIntoParent(input: InsertComponentInput): InsertComponentResult {
-  const fail = (reason: string): InsertComponentResult => ({ ok: false, reason });
-  if (!COMPONENT_NAME.test(input.childName)) return fail(`invalid component name: ${input.childName}`);
-  let program: t.Program;
-  try {
-    program = parseProgram(input.parentSource);
-  } catch (error) {
-    return fail(`could not parse ${input.parentName}'s file: ${(error as Error).message}`);
-  }
-  const node = findComponentNode(program, input.parentName);
-  if (!node) return fail(`component ${input.parentName} is not exported from its file`);
-  const fn = componentFunction(program, node);
-  if (typeof fn === 'string') return fail(`${input.parentName}: ${fn}`);
-  const root = rootJsx(fn, input.parentName);
-  if (typeof root === 'string') return fail(root);
-  const imported = importEdit(program, input);
-  if (typeof imported === 'string') return fail(imported);
-  const edits = [childEdit(input.parentSource, root, input.childName), ...(imported ? [imported] : [])];
-  const source = applyEdits(input.parentSource, edits);
-
+// The edit may only add JSX and an import: the file must still parse, keep its
+// exports and keep the component's hook calls in the same order.
+export function checkEditedSource(
+  original: { source: string; program: t.Program },
+  edited: string,
+  componentName: string,
+): string | null {
   let result: t.Program;
   try {
-    result = parseProgram(source);
+    result = parseProgram(edited);
   } catch (error) {
-    return fail(`the edited file does not parse: ${(error as Error).message}`);
+    return `the edited file does not parse: ${(error as Error).message}`;
   }
-  const contract = checkModuleContract(result, program, input.parentName);
-  if (contract) return fail(contract);
-  if (hookSignature(source) !== hookSignature(input.parentSource)) {
-    return fail('the edit changed the hook signature');
+  const contract = checkModuleContract(result, original.program, componentName);
+  if (contract) return contract;
+  if (hookSignature(edited) !== hookSignature(original.source)) return 'the edit changed the hook signature';
+  return null;
+}
+
+export function insertJsxIntoComponent(input: InsertJsxInput): InsertComponentResult {
+  const fail = (reason: string): InsertComponentResult => ({ ok: false, reason });
+  let program: t.Program;
+  try {
+    program = parseProgram(input.source);
+  } catch (error) {
+    return fail(`could not parse ${input.componentName}'s file: ${(error as Error).message}`);
   }
-  return { ok: true, source };
+  const root = componentRootJsx(program, input.componentName);
+  if (typeof root === 'string') return fail(root);
+  const leaf = leafRootProblem(input.source, root, input.componentName);
+  if (leaf) return fail(leaf);
+  const imported = importEdit(program, { name: input.importName, source: input.importSource }, input.fileLabel);
+  if (typeof imported === 'string') return fail(imported);
+  const child = childEdit(input.source, root, input.jsx, input.componentName, input.expandSelfClosing ?? true);
+  if (typeof child === 'string') return fail(child);
+  const source = applyEdits(input.source, [child, ...(imported ? [imported] : [])]);
+  const problem = checkEditedSource({ source: input.source, program }, source, input.componentName);
+  return problem ? fail(problem) : { ok: true, source };
+}
+
+export function insertComponentIntoParent(input: InsertComponentInput): InsertComponentResult {
+  if (!COMPONENT_NAME.test(input.childName)) return { ok: false, reason: `invalid component name: ${input.childName}` };
+  return insertJsxIntoComponent({
+    source: input.parentSource,
+    componentName: input.parentName,
+    jsx: `<${input.childName} />`,
+    importName: input.childName,
+    importSource: input.importPath,
+  });
 }
