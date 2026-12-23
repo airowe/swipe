@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AskFn, RedesignJob, RedesignRequest } from './redesign';
 import type { InsertJob, InsertJobRequest } from './insertJob';
-import type { ScreenJob, ScreenJobRequest } from './screenJob';
+import type { ScreenJob, ScreenJobRequest, ScreenTarget } from './screenJob';
 import type { AppJob } from './appJobs';
 import type { AudioFormat, TranscribeResult } from './transcribe';
 import type { LinkScreenshotResult } from './linkScreenshot';
