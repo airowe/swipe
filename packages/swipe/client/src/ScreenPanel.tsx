@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { silenceRenderErrorDialog } from './errorDialog';
+import { keptScreenFrom, keptScreenStore, type KeptScreen } from './keptScreen';
 import { panelReferencePayload, type PanelReference, type PanelReferenceSheet } from './panelReference';
 import { errorMessage } from './panelText';
 import {
@@ -19,7 +20,7 @@ import {
   type PreviewAction,
   type PreviewState,
 } from './previewState';
-import { fetchSwipeToken, keepVersion, type VersionPayload } from './redesignClient';
+import { fetchSwipeToken, keepVersion, type KeepResult, type VersionPayload } from './redesignClient';
 import { ReferenceInputs, useMobbinEnabled, type PickImage } from './ReferenceInputs';
 import { baseModules } from './runtimeModules';
 import {
@@ -37,6 +38,7 @@ type ScreenPanelProps = {
   layoutMeta: SwipeMeta | null;
   serverUrl: string;
   metroOrigin: string | null;
+  kept: KeptScreen | null;
   onDismiss: () => void;
   onKeptChange?: (kept: boolean) => void;
   pickImage?: PickImage;
@@ -69,6 +71,7 @@ export function ScreenPanel({
   layoutMeta,
   serverUrl,
   metroOrigin,
+  kept,
   onDismiss,
   onKeptChange,
   pickImage,
@@ -91,10 +94,10 @@ export function ScreenPanel({
   const onKeptChangeRef = useRef(onKeptChange);
   onKeptChangeRef.current = onKeptChange;
 
-  const kept = preview.status === 'kept';
+  const isKept = kept !== null;
   useEffect(() => {
-    onKeptChangeRef.current?.(kept);
-  }, [kept]);
+    onKeptChangeRef.current?.(isKept);
+  }, [isKept]);
   useEffect(
     () => () => {
       runIdRef.current += 1;
@@ -169,22 +172,21 @@ export function ScreenPanel({
   const keep = useCallback(async () => {
     const state = stateRef.current;
     const version = currentVersion(state);
-    if (!state.jobId || !version || state.status === 'keeping' || state.status === 'kept') return;
+    if (!state.jobId || !version || state.status === 'keeping') return;
     commit({ type: 'keepStart' });
+    let result: KeepResult;
     try {
       const token = await fetchSwipeToken(metroOrigin);
-      const result = await keepVersion(serverUrl, state.jobId, version.index, fetch, token ?? undefined);
-      commit({
-        type: 'keepDone',
-        file: result.file,
-        diff: result.diff,
-        ...(result.pullRequest ? { pullRequest: result.pullRequest } : {}),
-        ...(result.link ? { link: result.link } : {}),
-      });
+      result = await keepVersion(serverUrl, state.jobId, version.index, fetch, token ?? undefined);
     } catch (error) {
       commit({ type: 'keepError', error: errorMessage(error, serverUrl) });
+      return;
     }
-  }, [commit, metroOrigin, serverUrl]);
+    // Recorded even when this panel has already unmounted: the panel that
+    // mounts after Expo Router's remount shows the kept card from the store.
+    keptScreenStore.record(keptScreenFrom({ route: slug, layoutMeta: layoutMetaRef.current, result }));
+    discard();
+  }, [commit, discard, metroOrigin, serverUrl, slug]);
 
   const markFailed = useCallback((index: number) => {
     setFailed((previous) => new Set(previous).add(index));
@@ -192,34 +194,34 @@ export function ScreenPanel({
 
   const chosen: VersionPayload | null = currentVersion(preview);
   const readyCount = preview.versions.length;
-  const previewing = (streaming || keeping || readyCount > 0) && !kept;
+  const previewing = (streaming || keeping || readyCount > 0) && !isKept;
 
   useEffect(() => {
     if (!previewing) return undefined;
     return silenceRenderErrorDialog();
   }, [previewing]);
 
-  if (kept && preview.kept) {
+  if (kept) {
     const router = routerFrom(layoutMeta);
-    const routePath = screenRoutePath(slug);
-    const linkText = screenLinkText(preview.kept.link);
+    const routePath = screenRoutePath(kept.route);
+    const linkText = screenLinkText(kept.result.link);
     return (
       <View style={styles.keptChrome} testID="screen-panel">
         {diffOpen ? (
           <View style={styles.diffSheet} testID="screen-diff">
             <ScrollView style={styles.diffScroll}>
               <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <Text style={styles.diffText}>{preview.kept.diff || '(no diff)'}</Text>
+                <Text style={styles.diffText}>{kept.result.diff || '(no diff)'}</Text>
               </ScrollView>
             </ScrollView>
           </View>
         ) : null}
         <View style={styles.card} testID="screen-kept">
           <Text style={styles.keptTitle} numberOfLines={1}>
-            Kept {preview.kept.file}
+            Kept {kept.result.file}
           </Text>
           {linkText ? (
-            <Text style={preview.kept.link?.ok ? styles.path : styles.status} testID="screen-link">
+            <Text style={kept.result.link?.ok ? styles.path : styles.status} testID="screen-link">
               {linkText}
             </Text>
           ) : null}
@@ -228,8 +230,8 @@ export function ScreenPanel({
               Open {routePath} in the app
             </Text>
           )}
-          {preview.kept.pullRequest && !preview.kept.pullRequest.ok ? (
-            <Text style={styles.error}>{preview.kept.pullRequest.error}</Text>
+          {kept.result.pullRequest && !kept.result.pullRequest.ok ? (
+            <Text style={styles.error}>{kept.result.pullRequest.error}</Text>
           ) : null}
           {router ? (
             <View style={styles.row}>

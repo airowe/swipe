@@ -14,6 +14,7 @@ import { silenceRenderErrorDialog } from './errorDialog';
 import { buildRequireMap, evaluateComponent } from './evaluate';
 import { evaluateInsertVersion } from './insertClient';
 import { inspectAtPoint, type InspectResult } from './inspector';
+import { keptScreenStore, useKeptScreen } from './keptScreen';
 import type { OnDeviceAssistant } from './onDevice';
 import {
   resolveOnDeviceAssistant,
@@ -198,6 +199,10 @@ export function SwipeProvider({
   const [deleteSignal, setDeleteSignal] = useState(0);
   const otherFramesRef = useRef<InstanceRect[]>([]);
   const [panelKept, setPanelKept] = useState(false);
+  const keptScreen = useKeptScreen();
+  useEffect(() => {
+    if (keptScreen) setEnabled(true);
+  }, [keptScreen]);
   const menu = useMenuState();
   const [chrome, setChrome] = useState<ChromeInfo>({
     dock: 'bottom',
@@ -499,6 +504,11 @@ export function SwipeProvider({
     setAppFiles(null);
   }, []);
 
+  const closeScreenPanel = useCallback(() => {
+    keptScreenStore.clear();
+    closeAppAction();
+  }, [closeAppAction]);
+
   const startAppAction = useCallback(
     async (kind: AppAction) => {
       if (appLoading) return;
@@ -597,12 +607,13 @@ export function SwipeProvider({
             onDevice={onDeviceAssistant}
           />
         ) : null}
-        {enabled && appAction === 'Screen' && appFiles ? (
+        {keptScreen || (enabled && appAction === 'Screen' && appFiles) ? (
           <ScreenPanel
-            layoutMeta={layoutMeta}
+            layoutMeta={keptScreen ? keptScreen.layoutMeta : layoutMeta}
             serverUrl={serverUrl}
             metroOrigin={metroOrigin}
-            onDismiss={closeAppAction}
+            kept={keptScreen}
+            onDismiss={closeScreenPanel}
             onKeptChange={setPanelKept}
             pickImage={pickImage}
           />
@@ -646,7 +657,7 @@ export function SwipeProvider({
             </Pressable>
           </View>
         ) : null}
-        {enabled && !appAction && !panelKept ? (
+        {enabled && !appAction && !panelKept && !keptScreen ? (
           <MenuBubble hasSelection={selection !== null} onToggleOff={disableSwipe} />
         ) : null}
       </View>

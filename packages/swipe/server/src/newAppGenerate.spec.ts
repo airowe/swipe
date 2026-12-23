@@ -31,8 +31,10 @@ const TODAY_SOURCE = "import { Text } from 'react-native';\nexport default funct
 const STATS_SOURCE = "import { Text } from 'react-native';\nexport default function Stats() { return <Text>Stats</Text>; }";
 const NAMED_ROUTES_REPLY = [block('app/today.tsx', TODAY_SOURCE), block('app/stats.tsx', STATS_SOURCE)].join('\n');
 const NAMED_ROUTES_REASON = 'candidate must include app/index.tsx; the reply returned app/today.tsx, app/stats.tsx';
+const INDEX_ONLY_REPLY = block('app/index.tsx', INDEX_SOURCE);
+const NO_COMPONENT_REASON = 'reply must include at least one component file under src/components/';
 const WEB_ONLY_PACKAGES = ['react-dom', 'react-native-web'];
-const RETRY_LOG = /^The reply failed a check \(.+\); asking once more\.\.\.$/;
+const RETRY_LOG =/^The reply failed a check \(.+\); asking once more\.\.\.$/;
 
 function fakeDeps(options: { files?: Record<string, string> } = {}) {
   const files: Record<string, string> =
@@ -148,6 +150,11 @@ describe('buildNewAppPrompt', () => {
     ['the deprecated SafeAreaView rule', 'Never import SafeAreaView from react-native'],
     ['the back control', 'router.back()'],
     ['the back guard', 'router.canGoBack()'],
+    [
+      'the component rule',
+      "Put each screen's repeated UI piece (for example the list row or card it renders) in its own component file under src/components/ and import it from the screen.",
+    ],
+    ['the component requirement', 'The reply must contain at least one src/components/<Name>.tsx file.'],
   ])('includes %s', (_label, text) => {
     expect(build()).toContain(text);
   });
@@ -280,6 +287,52 @@ describe('generateNewApp', () => {
     expect(f.logs[0]).toMatch(RETRY_LOG);
   });
 
+  it('asks once more when the reply has no component file and writes only the second reply', async () => {
+    const f = fakeDeps();
+    const a = fakeAsks(INDEX_ONLY_REPLY, VALID_REPLY);
+    const result = await generate(f.deps, a.ask);
+    const reason = `${NO_COMPONENT_REASON}; the reply returned app/index.tsx`;
+    expect(result).toEqual({ ok: true, files: ['app/index.tsx', 'src/components/Stat.tsx'], reply: VALID_REPLY });
+    expect(a.calls).toHaveLength(2);
+    expect(a.calls[0].prompt).not.toContain('previous reply was rejected');
+    expect(a.calls[1].prompt).toContain(`Your previous reply was rejected: ${reason}.`);
+    expect(a.calls[1].prompt).toContain('It returned: app/index.tsx.');
+    expect(f.writes.sort()).toEqual([`${DIR}/app/index.tsx`, `${DIR}/src/components/Stat.tsx`]);
+    expect(f.logs).toEqual([`The reply failed a check (${reason}); asking once more...`]);
+  });
+
+  it('fails naming the missing component file when the retry has none either, and writes nothing', async () => {
+    const f = fakeDeps();
+    const a = fakeAsks(INDEX_ONLY_REPLY, INDEX_ONLY_REPLY);
+    expect(await failureOf(generate(f.deps, a.ask))).toBe(`${NO_COMPONENT_REASON}; the reply returned app/index.tsx`);
+    expect(a.calls).toHaveLength(2);
+    expect(f.writes).toEqual([]);
+  });
+
+  it.each([
+    ['a helper under src/', 'src/format.ts', 'export const format = (n: number) => String(n);'],
+    ['a non-tsx file under src/components/', 'src/components/format.ts', 'export const format = (n: number) => String(n);'],
+    ['a component outside src/components/', 'src/HabitRow.tsx', STAT_SOURCE],
+    ['a second route', 'app/stats.tsx', STATS_SOURCE],
+  ])('does not count %s as a component file', async (_label, path, source) => {
+    const f = fakeDeps();
+    const reply = [INDEX_ONLY_REPLY, block(path, source)].join('\n');
+    expect(await failureOf(generate(f.deps, fakeAsk(reply).ask))).toBe(
+      `${NO_COMPONENT_REASON}; the reply returned app/index.tsx, ${path}`,
+    );
+    expect(f.writes).toEqual([]);
+  });
+
+  it.each(['src/components/Stat.tsx', 'src/components/habits/HabitRow.tsx'])(
+    'accepts %s as the component file',
+    async (path) => {
+      const f = fakeDeps();
+      const result = await generate(f.deps, fakeAsk([INDEX_ONLY_REPLY, block(path, STAT_SOURCE)].join('\n')).ask);
+      expect(result).toMatchObject({ ok: true, files: ['app/index.tsx', path] });
+      expect(f.files[`${DIR}/${path}`]).toBe(STAT_SOURCE);
+    },
+  );
+
   it('allows imports of installed packages, layout imports and existing scaffold files', async () => {
     const index = [
       "import { Link } from 'expo-router';",
@@ -293,7 +346,8 @@ describe('generateNewApp', () => {
     ].join('\n');
     const stats = "import { Text } from 'react-native';\nconst Stats = () => <Text>Stats</Text>;\nexport default Stats;";
     const f = fakeDeps();
-    const result = await generate(f.deps, fakeAsk([block('app/index.tsx', index), block('app/stats.tsx', stats)].join('\n')).ask);
+    const reply = [block('app/index.tsx', index), block('app/stats.tsx', stats), block('src/components/Stat.tsx', STAT_SOURCE)];
+    const result = await generate(f.deps, fakeAsk(reply.join('\n')).ask);
     expect(result.ok).toBe(true);
     expect(f.files[`${DIR}/app/stats.tsx`]).toBe(stats);
   });

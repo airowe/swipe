@@ -3,6 +3,7 @@ import {
   buildInsertPrompt,
   buildPlanPrompt,
   buildPrompt,
+  compactSnippetRule,
   DIRECTIONS,
   luceLines,
   MAX_LUCE_DESCRIPTION_CHARS,
@@ -1064,5 +1065,90 @@ describe('buildInsertPrompt with a Luce reference', () => {
     expect(attribution).toBeGreaterThan(reusablesEnd);
     expect(promptEnd).toBeGreaterThan(attribution);
     expect(rules).toBeGreaterThan(promptEnd);
+  });
+});
+
+describe('buildInsertPrompt keeps a snippet compact for its parent', () => {
+  const insertInput = {
+    parentName: 'HabitCard',
+    parentSource: 'export function HabitCard() { return null; }',
+    componentName: 'ListItemAccordionExpand',
+    componentFile: 'src/components/ListItemAccordionExpand.tsx',
+    complaint: 'an expandable row',
+    allowedImports: ['react', 'react-native'],
+    direction: 'Warm and editorial',
+  };
+  const openUi: PromptOpenUi = {
+    title: 'List Item Accordion Expand Interaction',
+    app: 'Settings',
+    url: 'https://openui.dev/snippets/42',
+    guide: 'Rows expand in place.',
+  };
+  const reusables: PromptReusables = {
+    title: 'Accordion',
+    kind: 'component',
+    docsUrl: 'https://reactnativereusables.com/docs/components/accordion',
+    source: 'export function Accordion() { return null; }',
+  };
+  const luce: PromptLuce = {
+    name: 'Stream Text',
+    slug: 'stream-text',
+    packageName: '@luce-ui/stream-text',
+    docsUrl: 'https://luceui.dev/docs/stream-text',
+    prompt: 'Streams text.',
+  };
+  const rule = compactSnippetRule(insertInput.parentName);
+
+  function rulesSection(prompt: string): string {
+    const start = prompt.indexOf('\nRules:\n');
+    const end = prompt.indexOf(`\nParent component ${insertInput.parentName}`);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    return prompt.slice(start, end);
+  }
+
+  it('asks for a compact component sized for the parent, not a full screen or phone mockup', () => {
+    expect(rule.startsWith('- ')).toBe(true);
+    for (const phrase of [
+      'compact component',
+      `inside ${insertInput.parentName}`,
+      'not a full-screen page',
+      'phone mockup',
+      'flex: 1',
+      'design tokens',
+    ]) {
+      expect(rule).toContain(phrase);
+    }
+  });
+
+  it.each([
+    ['an Open UI snippet', { openUi }],
+    ['a React Native Reusables item', { reusables }],
+    ['a Luce component', { luce }],
+  ] as Array<[string, Partial<Parameters<typeof buildInsertPrompt>[0]>]>)('adds the rule for %s', (_label, snippet) => {
+    const prompt = buildInsertPrompt({ ...insertInput, ...snippet });
+    expect(rulesSection(prompt).split('\n')).toContain(rule);
+  });
+
+  it('adds the rule once when several snippets are given', () => {
+    const prompt = buildInsertPrompt({ ...insertInput, openUi, reusables, luce });
+    expect(prompt.split(rule)).toHaveLength(2);
+  });
+
+  it('leaves the rule out without a snippet', () => {
+    expect(buildInsertPrompt(insertInput)).not.toContain(rule);
+  });
+
+  it('leaves the rule out when the snippet has no usable reference', () => {
+    expect(buildInsertPrompt({ ...insertInput, openUi: { ...openUi, url: '' } })).not.toContain(rule);
+  });
+
+  it('keeps the export, import and parent rules alongside it', () => {
+    const lines = rulesSection(buildInsertPrompt({ ...insertInput, openUi })).split('\n');
+    expect(lines).toContain(
+      `- Export the component as \`export function ${insertInput.componentName}()\` with no props. It must render on its own, without props, context or navigation params.`,
+    );
+    expect(lines).toContain(`- Only import from these modules: ${insertInput.allowedImports.join(', ')}. Do not import anything else.`);
+    expect(lines).toContain(`- Do not return ${insertInput.parentName} or any other file; Swipe inserts the new component into it for you.`);
   });
 });

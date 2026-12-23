@@ -455,7 +455,12 @@ export type InsertPromptInput = {
   direction: string;
 };
 
+export function compactSnippetRule(parentName: string): string {
+  return `- The reference above may be a whole demo screen. Adapt only its core piece as a compact component that sits inside ${parentName} as one of its children: not a full-screen page or phone mockup, so no flex: 1, no screen-sized width or height, no SafeAreaView, status bar, navigation bar or device frame, and no page title or background. Let it size to its content within the parent's width, and reuse the design tokens when listed, otherwise the spacing, radii, colors and font sizes ${parentName} already uses.`;
+}
+
 export function buildInsertPrompt(input: InsertPromptInput): string {
+  const snippetLines = [...openUiLines(input.openUi), ...reusablesLines(input.reusables), ...luceLines(input.luce)];
   return [
     'Create one new React Native component. Return only the complete TSX source of the new component file, with no explanation and no markdown fences.',
     '',
@@ -466,15 +471,14 @@ export function buildInsertPrompt(input: InsertPromptInput): string {
     '',
     ...referenceLines(input.referenceNotes),
     ...inspirationLines(input.inspiration),
-    ...openUiLines(input.openUi),
-    ...reusablesLines(input.reusables),
-    ...luceLines(input.luce),
+    ...snippetLines,
     ...(input.tokenLines && input.tokenLines.length > 0 ? [...input.tokenLines, ''] : []),
     'Rules:',
     `- Export the component as \`export function ${input.componentName}()\` with no props. It must render on its own, without props, context or navigation params.`,
     `- You may use React hooks such as useState inside ${input.componentName}.`,
     `- Only import from these modules: ${input.allowedImports.join(', ')}. Do not import anything else.`,
     '- Stay self-contained in this one file: React Native primitives, the allowed imports above and local constants only.',
+    ...(snippetLines.length > 0 ? [compactSnippetRule(input.parentName)] : []),
     `- Do not return ${input.parentName} or any other file; Swipe inserts the new component into it for you.`,
     '- Keep the code compact, around 40-70 lines, and return only the TSX code.',
     '',
@@ -507,6 +511,21 @@ export function screenNameForRoute(route: string): string {
   return pascal.endsWith('Screen') ? pascal : `${pascal}Screen`;
 }
 
+const HIDDEN_HEADER = /headerShown\s*:\s*false/;
+
+function screenHeaderRule(layoutSource: string, allowedImports: readonly string[]): string {
+  const backControl =
+    'a Pressable with the text "Back" and accessibilityRole="button" whose onPress calls router.back() when router.canGoBack() and otherwise router.replace(\'/\') (useRouter from expo-router)';
+  if (HIDDEN_HEADER.test(layoutSource) && allowedImports.includes('expo-router')) {
+    return [
+      '- The root layout hides the navigator header (headerShown: false), so this screen has no native header or back button.',
+      `Put a visible back control at the top of the screen, above the title: ${backControl}.`,
+      "Always render it; never hide it when router.canGoBack() is false. Draw the screen's own title below it.",
+    ].join(' ');
+  }
+  return `- If the root layout below hides the navigator header (headerShown: false), draw the screen's own title and, above it, ${backControl}. Otherwise rely on the header's back button and title and do not repeat them.`;
+}
+
 export function buildScreenPrompt(input: ScreenPromptInput): string {
   const file = `${input.routerDir ?? 'app'}/${input.route}.tsx`;
   const name = input.componentName ?? screenNameForRoute(input.route);
@@ -526,7 +545,7 @@ export function buildScreenPrompt(input: ScreenPromptInput): string {
     `- You may use React hooks such as useState inside ${name}.`,
     `- Only import from these modules: ${input.allowedImports.join(', ')}. Do not import anything else.`,
     '- Never import SafeAreaView from react-native; it is deprecated. If react-native-safe-area-context is in the allowed modules, use its SafeAreaView or useSafeAreaInsets for the top inset.',
-    "- If the root layout below hides the navigator header (headerShown: false), draw the screen's own title and a back control that calls router.back() when router.canGoBack() (useRouter from expo-router). Otherwise rely on the header and do not repeat its title.",
+    screenHeaderRule(input.layoutSource, input.allowedImports),
     '- Stay self-contained in this one file: React Native primitives, the allowed imports above and local constants and components only.',
     '- Do not return the root layout or any other file.',
     '- Keep the code compact, around 60-120 lines, and return only the TSX code.',
