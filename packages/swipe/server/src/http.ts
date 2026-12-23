@@ -52,7 +52,10 @@ export type ScreenJobEntry = {
   kind: 'screen';
   job: ScreenJob;
   request: ScreenJobRequest;
+  screenTarget: ScreenTarget;
   target: string;
+  // The file Keep links or registers the new screen in: the Expo Router home
+  // route, or the React Navigation layout.
   homeFile: string;
   homeTarget: string | null;
 };

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { hookSignature } from '../../shared/hookSignature';
+import { MAX_INSERT_PROPS } from '../../shared/insertProps';
 import { createSwipeServer, type SwipeServerOptions } from './server';
 import type { NexusImage } from './nexus';
 import { LuceError, type LuceErrorCode, type LuceReference, type LuceService } from './luce';
@@ -376,6 +377,73 @@ function recordingAsk() {
   };
   return { calls, ask };
 }
+
+describe('POST /insert placement and props', () => {
+  const PROPS_COMPONENT = COMPONENT.replace(
+    'PromoBanner()',
+    'PromoBanner({ label = "Today", count = 3 }: { label?: string; count?: number })',
+  );
+
+  function tooManyProps(): Record<string, number> {
+    return Object.fromEntries(Array.from({ length: MAX_INSERT_PROPS + 1 }, (_, index) => [`p${index}`, index]));
+  }
+
+  it.each([
+    ['an unknown placement', { placement: 'middle' }, /placement must be 'start' or 'end'/],
+    ['props that are not an object', { props: ['label'] }, /props must be an object/],
+    ['a prop name that is not an identifier', { props: { 'my-label': 'x' } }, /"my-label" is not a valid prop name/],
+    ['a prop name starting with a digit', { props: { '2fast': true } }, /"2fast" is not a valid prop name/],
+    ['a prop React keeps for itself', { props: { key: 'x' } }, /key cannot be used as a prop name/],
+    ['a prop value that is not a literal', { props: { label: { text: 'x' } } }, /label must be a string, number or boolean/],
+    [`more than ${MAX_INSERT_PROPS} props`, { props: tooManyProps() }, new RegExp(`too many props \\(${MAX_INSERT_PROPS + 1}; max ${MAX_INSERT_PROPS}\\)`)],
+  ])('rejects %s with 400 before asking', async (_label, overrides, message) => {
+    const root = makeRepo();
+    let asked = 0;
+    const base = await start(root, () => {
+      asked += 1;
+      return Promise.resolve(COMPONENT);
+    });
+    const response = await post(base, '/insert', insertBody(overrides));
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { error: string }).error).toMatch(message);
+    expect(asked).toBe(0);
+  });
+
+  it('inserts the child with literal props as the first child and keeps it', async () => {
+    const root = makeRepo();
+    const prompts: string[] = [];
+    const base = await start(root, (prompt) => {
+      prompts.push(prompt);
+      return Promise.resolve(PROPS_COMPONENT);
+    });
+    const { jobId, versions, dropped } = await startInsert(base, {
+      placement: 'start',
+      props: { label: 'Today', count: 3 },
+    });
+    expect(dropped).toBe(0);
+    expect(versions).toHaveLength(4);
+    for (const prompt of prompts) expect(prompt).toContain('<PromoBanner label="Today" count={3} /> as the first child');
+    for (const version of versions) {
+      expect(version.source).toContain('    <View>\n      <PromoBanner label="Today" count={3} />\n      <Text>Card</Text>');
+    }
+    const kept = await post(base, '/keep', { jobId, versionIndex: 0 });
+    expect(kept.status).toBe(200);
+    expect(readFileSync(join(root, PARENT_FILE), 'utf8')).toContain('<PromoBanner label="Today" count={3} />');
+  });
+
+  it('treats an end placement and empty props like a plain insert', async () => {
+    const root = makeRepo();
+    const prompts: string[] = [];
+    const base = await start(root, (prompt) => {
+      prompts.push(prompt);
+      return Promise.resolve(COMPONENT);
+    });
+    const { versions, dropped } = await startInsert(base, { placement: 'end', props: {} });
+    expect(dropped).toBe(0);
+    for (const prompt of prompts) expect(prompt).toContain('<PromoBanner /> with no props, as the last child');
+    for (const version of versions) expect(version.source).toContain('      <PromoBanner />\n    </View>');
+  });
+});
 
 describe('POST /insert with an Open UI reference', () => {
   it('rejects a malformed openUi selection before resolving or asking', async () => {

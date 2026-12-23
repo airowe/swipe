@@ -1,3 +1,4 @@
+import { DEFAULT_PLACEMENT, parseInsertProps, type InsertOptions, type InsertPlacement } from '../../shared/insertProps';
 import {
   MAX_COMPONENT_NAME_CHARS,
   componentNameFromTitle,
@@ -58,6 +59,30 @@ export type InsertFormAction =
   | { type: 'clearSelection' };
 
 export type InsertPayload = { openUi?: { id: string }; reusables?: { name: string }; luce?: { slug: string } };
+
+export type InsertOptionsForm = { placement: InsertPlacement; propsText: string };
+
+export const initialInsertOptions: InsertOptionsForm = { placement: DEFAULT_PLACEMENT, propsText: '' };
+
+export const PLACEMENT_CHOICES: ReadonlyArray<{ placement: InsertPlacement; label: string }> = [
+  { placement: 'start', label: 'Add at start' },
+  { placement: 'end', label: 'Add at end' },
+];
+
+export type InsertOptionsResult = { ok: true; payload: InsertOptions } | { ok: false; error: string };
+
+// The defaults (end, no props) add nothing, so a plain insert sends the same body as before.
+export function insertOptionsPayload(form: InsertOptionsForm): InsertOptionsResult {
+  const parsed = parseInsertProps(form.propsText);
+  if (!parsed.ok) return parsed;
+  return {
+    ok: true,
+    payload: {
+      ...(form.placement === 'start' ? { placement: form.placement } : {}),
+      ...(Object.keys(parsed.props).length > 0 ? { props: parsed.props } : {}),
+    },
+  };
+}
 
 export const initialInsertForm: InsertFormState = {
   componentName: DEFAULT_COMPONENT_NAME,

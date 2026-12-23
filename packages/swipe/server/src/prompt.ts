@@ -1,4 +1,7 @@
+import { insertJsx, insertPropsSignature, type InsertPlacement, type InsertProps } from '../../shared/insertProps';
+import { screenNameForRoute } from '../../shared/screenName';
 import { describeModuleExports } from './extract';
+import { navigationRouteName } from './navigationRegister';
 
 export const DIRECTIONS = [
   'Bold and high-contrast',
@@ -452,29 +455,47 @@ export type InsertPromptInput = {
   openUi?: PromptOpenUi;
   reusables?: PromptReusables;
   luce?: PromptLuce;
+  placement?: InsertPlacement;
+  props?: InsertProps;
   direction: string;
 };
 
+function insertPlacementLines(input: InsertPromptInput): { rendered: string; exportRule: string } {
+  const position = input.placement === 'start' ? 'first' : 'last';
+  const props = input.props && Object.keys(input.props).length > 0 ? input.props : null;
+  if (!props) {
+    return {
+      rendered: `Swipe renders it as <${input.componentName} /> with no props, as the ${position} child of the root element of ${input.parentName}.`,
+      exportRule: `- Export the component as \`export function ${input.componentName}()\` with no props. It must render on its own, without props, context or navigation params.`,
+    };
+  }
+  return {
+    rendered: `Swipe renders it as ${insertJsx(input.componentName, props)} as the ${position} child of the root element of ${input.parentName}.`,
+    exportRule: `- Export the component as \`${insertPropsSignature(input.componentName, props)}\`: it takes exactly these props, all optional with these defaults, and uses them in what it renders. It must also render on its own with the defaults, without context or navigation params.`,
+  };
+}
+
 export function compactSnippetRule(parentName: string): string {
-  return `- The reference above may be a whole demo screen. Adapt only its core piece as a compact component that sits inside ${parentName} as one of its children: not a full-screen page or phone mockup, so no flex: 1, no screen-sized width or height, no SafeAreaView, status bar, navigation bar or device frame, and no page title or background. Let it size to its content within the parent's width, and reuse the design tokens when listed, otherwise the spacing, radii, colors and font sizes ${parentName} already uses.`;
+  return `- The reference above may be a whole demo screen. Adapt only its core piece as one compact component that sits inside ${parentName} as one of its children, sized to fit a single row of ${parentName}: a single row or a small control group, such as one expandable row, one toggle row or a short row of buttons. Do not stack cards or lists, and render one group only: no several sections, headers or repeated items, no FlatList, ScrollView or SectionList, and no taller than about 120 points at rest, so ${parentName} stays about as tall as before. It is not a full-screen page or phone mockup, so no flex: 1, no screen-sized width or height, no SafeAreaView, status bar, navigation bar or device frame, and no page title or background. Let it size to its content within the parent's width, and reuse the design tokens when listed, otherwise the spacing, radii, colors and font sizes ${parentName} already uses.`;
 }
 
 export function buildInsertPrompt(input: InsertPromptInput): string {
   const snippetLines = [...openUiLines(input.openUi), ...reusablesLines(input.reusables), ...luceLines(input.luce)];
+  const placement = insertPlacementLines(input);
   return [
     'Create one new React Native component. Return only the complete TSX source of the new component file, with no explanation and no markdown fences.',
     '',
     `New component: ${input.componentName} (file: ${input.componentFile})`,
     `Design direction: ${input.direction}`,
     `What the user wants: "${input.complaint}"`,
-    `Swipe renders it as <${input.componentName} /> with no props, as the last child of the root element of ${input.parentName}.`,
+    placement.rendered,
     '',
     ...referenceLines(input.referenceNotes),
     ...inspirationLines(input.inspiration),
     ...snippetLines,
     ...(input.tokenLines && input.tokenLines.length > 0 ? [...input.tokenLines, ''] : []),
     'Rules:',
-    `- Export the component as \`export function ${input.componentName}()\` with no props. It must render on its own, without props, context or navigation params.`,
+    placement.exportRule,
     `- You may use React hooks such as useState inside ${input.componentName}.`,
     `- Only import from these modules: ${input.allowedImports.join(', ')}. Do not import anything else.`,
     '- Stay self-contained in this one file: React Native primitives, the allowed imports above and local constants only.',
@@ -493,6 +514,8 @@ export type ScreenPromptInput = {
   allowedImports: readonly string[];
   route: string;
   routerDir?: 'app' | 'src/app';
+  // Set for a React Navigation app: the screen file Swipe will write.
+  navigation?: { file: string };
   prompt: string;
   direction: string;
   componentName?: string;
@@ -501,15 +524,7 @@ export type ScreenPromptInput = {
   inspiration?: PromptInspiration;
 };
 
-export function screenNameForRoute(route: string): string {
-  const pascal = route
-    .split('-')
-    .filter(Boolean)
-    .map((word) => `${word[0].toUpperCase()}${word.slice(1)}`)
-    .join('');
-  if (/^[0-9]/.test(pascal)) return `Route${pascal}Screen`;
-  return pascal.endsWith('Screen') ? pascal : `${pascal}Screen`;
-}
+export { screenNameForRoute };
 
 const HIDDEN_HEADER = /headerShown\s*:\s*false/;
 
@@ -526,7 +541,53 @@ function screenHeaderRule(layoutSource: string, allowedImports: readonly string[
   return `- If the root layout below hides the navigator header (headerShown: false), draw the screen's own title and, above it, ${backControl}. Otherwise rely on the header's back button and title and do not repeat them.`;
 }
 
+// Swipe previews the screen outside the app's navigator, so the screen reads
+// the navigation object from context, where it is undefined in the preview,
+// instead of calling useNavigation, which throws there.
+function navigationHeaderRule(layoutSource: string, allowedImports: readonly string[]): string {
+  if (!HIDDEN_HEADER.test(layoutSource)) {
+    return "- The navigator draws this screen's header and title; do not repeat the title at the top of the screen.";
+  }
+  if (!allowedImports.includes('@react-navigation/native')) {
+    return "- The root layout hides the navigator header (headerShown: false), so this screen has no native header. Draw the screen's own title at the top.";
+  }
+  return [
+    '- The root layout hides the navigator header (headerShown: false), so this screen has no native header or back button.',
+    'Put a visible back control at the top of the screen, above the title: a Pressable with the text "Back" and accessibilityRole="button" whose onPress calls navigation.goBack() when navigation?.canGoBack(), where navigation = useContext(NavigationContext) from @react-navigation/native (it is undefined in Swipe\'s preview, so guard every use).',
+    "Always render it. Draw the screen's own title below it.",
+  ].join(' ');
+}
+
+function buildNavigationScreenPrompt(input: ScreenPromptInput & { navigation: { file: string } }): string {
+  const name = input.componentName ?? screenNameForRoute(input.route);
+  return [
+    'Create one new screen for this React Navigation app. Return only the complete TSX source of the new screen file, with no explanation and no markdown fences.',
+    '',
+    `App: ${toSingleLine(input.appName)}`,
+    `Screen: ${name}, registered as "${navigationRouteName(input.route)}" (file: ${input.navigation.file})`,
+    `Design direction: ${input.direction}`,
+    `What the user wants: "${input.prompt}"`,
+    '',
+    ...referenceLines(input.referenceNotes),
+    ...inspirationLines(input.inspiration),
+    ...(input.tokenLines && input.tokenLines.length > 0 ? [...input.tokenLines, ''] : []),
+    'Rules:',
+    `- Export the screen as \`export default function ${name}()\` with no props, route params or navigation props. It must render on its own.`,
+    `- You may use React hooks such as useState inside ${name}. Do not call useNavigation or useRoute: Swipe previews the screen outside the navigator, where they throw.`,
+    `- Only import from these modules: ${input.allowedImports.join(', ')}. Do not import anything else.`,
+    '- Never import SafeAreaView from react-native; it is deprecated. If react-native-safe-area-context is in the allowed modules, use its SafeAreaView or useSafeAreaInsets for the top inset.',
+    navigationHeaderRule(input.layoutSource, input.allowedImports),
+    '- Stay self-contained in this one file: React Native primitives, the allowed imports above and local constants and components only.',
+    '- Do not return the root layout or any other file; Swipe registers the screen in the navigator for you.',
+    '- Keep the code compact, around 60-120 lines, and return only the TSX code.',
+    '',
+    'Root layout of the app (for context only; do not return it):',
+    input.layoutSource,
+  ].join('\n');
+}
+
 export function buildScreenPrompt(input: ScreenPromptInput): string {
+  if (input.navigation) return buildNavigationScreenPrompt({ ...input, navigation: input.navigation });
   const file = `${input.routerDir ?? 'app'}/${input.route}.tsx`;
   const name = input.componentName ?? screenNameForRoute(input.route);
   return [

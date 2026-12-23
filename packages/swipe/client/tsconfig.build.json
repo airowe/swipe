@@ -22,6 +22,7 @@
     "../shared/adjust.ts",
     "../shared/app.ts",
     "../shared/hookSignature.ts",
+    "../shared/screenName.ts",
     "src/**/*.ts",
     "src/**/*.tsx"
   ],

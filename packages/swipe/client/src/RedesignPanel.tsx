@@ -26,6 +26,15 @@ import { APP_ACTION_LABELS, type AppAction } from '../../shared/app';
 import { StyleControls } from './StyleControls';
 import { fetchAdjustModel, keepAdjust, keepDelete, previewAdjust } from './adjustClient';
 import {
+  emptyChatSession,
+  lastMessageId,
+  lastRequest,
+  recordRequest,
+  sessionVersions,
+  type ChatMessage,
+  type ChatSession,
+} from './chatSession';
+import {
   aspectMatches,
   overlayBox,
   overlayClip,
@@ -128,18 +137,13 @@ type RedesignPanelProps = {
   pickImage?: (source: 'library' | 'camera') => Promise<ReferenceImage | null>;
   voice?: VoiceRecorder;
   onDevice?: OnDeviceAssistant | null;
+  chat?: ChatSession;
+  onChatChange?: (componentId: string, session: ChatSession) => void;
 };
 
 type StatusNotice = {
   kind: 'link' | 'voice' | 'image';
   text: string;
-};
-
-type ChatMessage = {
-  id: number;
-  role: 'user' | 'assistant';
-  text: string;
-  imageUri?: string;
 };
 
 const SWIPE_THRESHOLD = 36;
@@ -178,6 +182,8 @@ export function RedesignPanel({
   pickImage,
   voice,
   onDevice,
+  chat = emptyChatSession,
+  onChatChange,
 }: RedesignPanelProps) {
   const [complaint, setComplaint] = useState('');
   const [suggestions, setSuggestions] = useState<string[] | null>(null);
@@ -191,7 +197,9 @@ export function RedesignPanel({
   const [preview, dispatch] = useReducer(previewReducer, initialState);
   const [firstReadyMs, setFirstReadyMs] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>(chat.messages);
+  const [history, setHistory] = useState<string[]>(chat.history);
+  const [carriedVersions, setCarriedVersions] = useState<VersionPayload[]>(chat.versions);
   const [attached, setAttached] = useState<ReferenceImage | null>(null);
   const [attaching, setAttaching] = useState(false);
   const [overlayVisible, setOverlayVisible] = useState(true);
@@ -232,14 +240,16 @@ export function RedesignPanel({
   poolRef.current = pool;
   const messagesRef = useRef<ChatMessage[]>(messages);
   messagesRef.current = messages;
+  const carriedVersionsRef = useRef<VersionPayload[]>(carriedVersions);
+  carriedVersionsRef.current = carriedVersions;
   const attachedRef = useRef<ReferenceImage | null>(attached);
   attachedRef.current = attached;
   const frameRef = useRef(frame);
   frameRef.current = frame;
   const imageFocusRef = useRef<ImageFocus | null>(imageFocus);
   imageFocusRef.current = imageFocus;
-  const messageIdRef = useRef(0);
-  const lastRequestRef = useRef<string | null>(null);
+  const messageIdRef = useRef(lastMessageId(chat.messages));
+  const lastRequestRef = useRef<string | null>(lastRequest(chat.history));
   const chatRef = useRef<ScrollViewInstance>(null);
   const adjustModeRef = useRef(true);
   const adjustLoadingRef = useRef(false);
@@ -331,6 +341,17 @@ export function RedesignPanel({
     onKeptChangeRef.current?.(kept);
   }, [kept]);
   useEffect(() => () => onKeptChangeRef.current?.(false), []);
+
+  const onChatChangeRef = useRef(onChatChange);
+  onChatChangeRef.current = onChatChange;
+  useEffect(() => {
+    onChatChangeRef.current?.(meta.id, {
+      messages,
+      versions: sessionVersions(preview.versions, carriedVersions),
+      history,
+    });
+  }, [meta.id, messages, preview.versions, carriedVersions, history]);
+
   useEffect(() => {
     const show = Keyboard.addListener('keyboardWillShow', (event) =>
       setKeyboardHeight(event.endCoordinates.height),
@@ -457,7 +478,7 @@ export function RedesignPanel({
       : messagesRef.current.map((message) => ({ role: message.role, text: message.text }));
     const versions = fresh
       ? []
-      : stateRef.current.versions.map((version) => ({
+      : sessionVersions(stateRef.current.versions, carriedVersionsRef.current).map((version) => ({
           direction: version.direction,
           source: version.source,
         }));
@@ -469,6 +490,9 @@ export function RedesignPanel({
         : text.trim();
 
     lastRequestRef.current = text;
+    setHistory((previous) => recordRequest(previous, text));
+    carriedVersionsRef.current = [];
+    setCarriedVersions([]);
     addMessage('user', requestText, imageUri);
     if (clearComplaint) setComplaint('');
 

@@ -145,6 +145,82 @@ export default function Card({ title }: CardProps) {
   });
 });
 
+describe('insertComponentIntoParent placement and props', () => {
+  const PROPS = { label: 'Today', count: 3, enabled: true };
+  const TAG_WITH_PROPS = '<PromoBanner label="Today" count={3} enabled />';
+  const MULTI_LINE = `import { Text, View } from 'react-native';
+
+export function Card() {
+  return (
+    <View style={{ padding: 8 }}>
+      <Text>first</Text>
+      <Text>last</Text>
+    </View>
+  );
+}
+`;
+
+  function insertWith(parentSource: string, options: { placement?: 'start' | 'end'; props?: Record<string, string | number | boolean> }) {
+    const result = insertComponentIntoParent({
+      parentSource,
+      parentName: 'Card',
+      childName: CHILD,
+      importPath: IMPORT_PATH,
+      ...options,
+    });
+    if (!result.ok) throw new Error(`expected insert to succeed: ${result.reason}`);
+    return result.source;
+  }
+
+  it('inserts at the start as the first child, indented like it', () => {
+    expect(insertWith(MULTI_LINE, { placement: 'start' })).toContain(
+      '    <View style={{ padding: 8 }}>\n      <PromoBanner />\n      <Text>first</Text>\n      <Text>last</Text>\n    </View>',
+    );
+  });
+
+  it('treats an explicit end placement like the default', () => {
+    expect(insertWith(MULTI_LINE, { placement: 'end' })).toBe(inserted(MULTI_LINE));
+  });
+
+  it.each([
+    ['end', `      <Text>last</Text>\n      ${TAG_WITH_PROPS}\n    </View>`],
+    ['start', `<View style={{ padding: 8 }}>\n      ${TAG_WITH_PROPS}\n      <Text>first</Text>`],
+  ] as const)('renders literal props on the child at the %s', (placement, expected) => {
+    expect(insertWith(MULTI_LINE, { placement, props: PROPS })).toContain(expected);
+  });
+
+  it('inserts at the start of a single-line root right after the opening tag', () => {
+    const source = `import { Text, View } from 'react-native';\nexport function Card() { return <View><Text>hi</Text></View>; }\n`;
+    expect(insertWith(source, { placement: 'start', props: PROPS })).toContain(
+      `<View>${TAG_WITH_PROPS}<Text>hi</Text></View>`,
+    );
+  });
+
+  it.each(['start', 'end'] as const)('expands a self-closing root with props at the %s', (placement) => {
+    const source = `import { View } from 'react-native';\nexport const Card = () => <View style={{ flex: 1 }} />;\n`;
+    expect(insertWith(source, { placement, props: PROPS })).toContain(
+      `<View style={{ flex: 1 }}>${TAG_WITH_PROPS}</View>`,
+    );
+  });
+
+  it('inserts at the start of a fragment', () => {
+    const fragment = `import { Text } from 'react-native';\nexport function Card() {\n  return (\n    <>\n      <Text>a</Text>\n    </>\n  );\n}\n`;
+    expect(insertWith(fragment, { placement: 'start' })).toContain('    <>\n      <PromoBanner />\n      <Text>a</Text>\n    </>');
+  });
+
+  it('inserts at the start of an empty multi-line root like the end does', () => {
+    const source = `import { View } from 'react-native';\nexport function Card() {\n  return (\n    <View>\n    </View>\n  );\n}\n`;
+    expect(insertWith(source, { placement: 'start' })).toBe(inserted(source));
+  });
+
+  it('writes strings that JSX attributes cannot hold as expressions that still parse', () => {
+    const source = `import { View } from 'react-native';\nexport function Card() { return <View />; }\n`;
+    const result = insertWith(source, { props: { label: 'say "hi" & {bye}' } });
+    expect(result).toContain('<PromoBanner label={"say \\"hi\\" & {bye}"} />');
+    expect(() => parseProgram(result)).not.toThrow();
+  });
+});
+
 describe('insertComponentIntoParent leaf roots', () => {
   it.each([
     ['<Image source={hero} />', 'Image'],

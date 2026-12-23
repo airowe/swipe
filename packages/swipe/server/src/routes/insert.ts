@@ -25,6 +25,7 @@ import {
   type InsertJobRequest,
   type InsertRequest,
 } from '../insertJob';
+import { parseInsertOptions } from '../../../shared/insertProps';
 import { resolveInsideRoot } from '../security';
 import { LuceError } from '../luce';
 import { OpenUiError } from '../openUi';
@@ -134,7 +135,10 @@ function parseInsertRequest(body: unknown): ParsedInsertRequest | string {
   const luce = parseLuceSelection(record.luce);
   if (luce && 'error' in luce) return luce.error;
   if ([openUi, reusables, luce].filter(Boolean).length > 1) return 'choose one reference: openUi, reusables or luce';
+  const options = parseInsertOptions(record);
+  if (typeof options === 'string') return options;
   return {
+    ...options,
     relativeFile: record.relativeFile as string,
     name: record.name as string,
     signature: record.signature as string,
@@ -216,6 +220,8 @@ async function handleInsert(ctx: ServerContext, req: IncomingMessage, res: Serve
     parentName: request.name,
     childName: request.componentName,
     importPath: relativeImportPath(request.relativeFile, request.componentFile),
+    ...(request.placement ? { placement: request.placement } : {}),
+    ...(request.props ? { props: request.props } : {}),
   });
   if (!shape.ok) {
     sendJson(res, 422, { error: `cannot add a component to ${request.name}: ${shape.reason}` });

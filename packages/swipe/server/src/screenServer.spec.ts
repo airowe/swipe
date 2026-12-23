@@ -52,6 +52,40 @@ export default function App() {
 `;
 const TARGET = 'app/promo.tsx';
 const VERSION_COUNT = 4;
+const RN_LAYOUT_FILE = 'src/RootLayout.tsx';
+const RN_SCREEN_FILE = 'src/screens/PromoScreen.tsx';
+const RN_LAYOUT = `import { NavigationContainer } from '@react-navigation/native';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { ShopScreen } from './screens/ShopScreen';
+
+const Tab = createBottomTabNavigator();
+
+export function RootLayout() {
+  return (
+    <NavigationContainer>
+      <Tab.Navigator>
+        <Tab.Screen name="Shop" component={ShopScreen} />
+      </Tab.Navigator>
+    </NavigationContainer>
+  );
+}
+`;
+const RN_SHOP = `import { Text } from 'react-native';
+
+export function ShopScreen() {
+  return <Text>Shop</Text>;
+}
+`;
+const RN_SCREEN = `import { Text, View } from 'react-native';
+
+export default function PromoScreen() {
+  return (
+    <View>
+      <Text>Summer sale</Text>
+    </View>
+  );
+}
+`;
 
 const cleanup: Array<() => void> = [];
 
@@ -79,6 +113,8 @@ function makeRepo(files: Record<string, string>): string {
   return root;
 }
 
+const navigationRepo = (layout = RN_LAYOUT) =>
+  makeRepo({ [RN_LAYOUT_FILE]: layout, 'src/screens/ShopScreen.tsx': RN_SHOP });
 const routerRepo = () => makeRepo({ 'app/_layout.tsx': LAYOUT, 'app/index.tsx': INDEX });
 const linkRepo = () => makeRepo({ 'app/_layout.tsx': LAYOUT, 'app/index.tsx': INDEX_VIEW });
 
@@ -423,5 +459,132 @@ describe('POST /keep for a new screen links it from the home screen', () => {
     expect(body.link).toEqual({ file: HOME, ok: true });
     const home = readFileSync(join(root, HOME), 'utf8');
     expect(home).toContain('<Text>Home, edited</Text>\n      <Link href="/promo">Promo →</Link>');
+  });
+});
+
+describe('New screen in a React Navigation app', () => {
+  async function generate(root: string, overrides: Record<string, unknown> = {}) {
+    quietLog();
+    const prompts: string[] = [];
+    const base = await start(root, (prompt) => {
+      prompts.push(prompt);
+      return Promise.resolve(RN_SCREEN);
+    });
+    const job = await startScreen(base, overrides);
+    return { base, prompts, ...job };
+  }
+
+  async function keepBody(base: string, jobId: string): Promise<KeepBody> {
+    const response = await post(base, '/keep', { jobId, versionIndex: 0 });
+    expect(response.status).toBe(200);
+    return (await response.json()) as KeepBody;
+  }
+
+  it('generates the screen under src/screens with the React Navigation prompt and the layout imports', async () => {
+    const root = navigationRepo();
+    const { prompts, versions } = await generate(root);
+    expect(versions).toHaveLength(VERSION_COUNT);
+    for (const prompt of prompts) {
+      expect(prompt).toContain('Create one new screen for this React Navigation app.');
+      expect(prompt).toContain(`(file: ${RN_SCREEN_FILE})`);
+      expect(prompt).toContain(
+        'Only import from these modules: react, react-native, @react-navigation/native, @react-navigation/bottom-tabs.',
+      );
+      expect(prompt).toContain(RN_LAYOUT);
+    }
+    expect(existsSync(join(root, RN_SCREEN_FILE))).toBe(false);
+  });
+
+  it('writes the screen and registers it in the navigator, with one combined diff and pull request', async () => {
+    const root = navigationRepo();
+    const recorded: KeepRecordInput[] = [];
+    const pullRequest: PullRequestManager = {
+      baseBranch: 'main',
+      branch: 'swipe/test',
+      checkClean: async () => ({ clean: true }),
+      recordKeep: async (input) => {
+        recorded.push(input);
+        return { ok: true, number: 9, url: 'https://example.com/pr/9', branch: 'swipe/test' };
+      },
+    };
+    quietLog();
+    const base = await start(root, () => Promise.resolve(RN_SCREEN), { pullRequest });
+    const { jobId } = await startScreen(base);
+    const body = await keepBody(base, jobId);
+    expect(body.file).toBe(RN_SCREEN_FILE);
+    expect(body.files).toEqual([RN_SCREEN_FILE, RN_LAYOUT_FILE]);
+    expect(body.link).toEqual({ file: RN_LAYOUT_FILE, ok: true });
+    expect(body.diff).toContain(`+++ b/${RN_SCREEN_FILE}`);
+    expect(body.diff).toContain('+        <Tab.Screen name="Promo" component={PromoScreen} />');
+    expect(body.diff).toContain("+import PromoScreen from './screens/PromoScreen';");
+    expect(readFileSync(join(root, RN_SCREEN_FILE), 'utf8')).toBe(RN_SCREEN);
+    const layout = readFileSync(join(root, RN_LAYOUT_FILE), 'utf8');
+    expect(layout).toContain(
+      '<Tab.Screen name="Shop" component={ShopScreen} />\n        <Tab.Screen name="Promo" component={PromoScreen} />\n      </Tab.Navigator>',
+    );
+    expect(recorded[0]?.files.map((file) => file.relativeFile)).toEqual([RN_SCREEN_FILE, RN_LAYOUT_FILE]);
+    expect(recorded[0]?.files[1]?.content).toBe(layout);
+    expect(listFiles(root).filter((file) => file.includes('swipe-tmp'))).toEqual([]);
+  });
+
+  it('writes only the screen and says why when the layout renders two navigators', async () => {
+    const twoNavigators = RN_LAYOUT.replace(
+      "const Tab = createBottomTabNavigator();",
+      "const Tab = createBottomTabNavigator();\nconst Other = createBottomTabNavigator();",
+    ).replace(
+      '      </Tab.Navigator>\n',
+      '      </Tab.Navigator>\n      <Other.Navigator>\n        <Other.Screen name="Shop" component={ShopScreen} />\n      </Other.Navigator>\n',
+    );
+    const root = navigationRepo(twoNavigators);
+    const { base, jobId } = await generate(root);
+    const body = await keepBody(base, jobId);
+    expect(body.files).toEqual([RN_SCREEN_FILE]);
+    expect(body.link).toEqual({
+      file: RN_LAYOUT_FILE,
+      ok: false,
+      reason: 'src/RootLayout.tsx renders 2 navigators; register PromoScreen in the one you want',
+    });
+    expect(readFileSync(join(root, RN_LAYOUT_FILE), 'utf8')).toBe(twoNavigators);
+    expect(existsSync(join(root, RN_SCREEN_FILE))).toBe(true);
+  });
+
+  it('registers in the layout as it is at Keep, not as it was at Send', async () => {
+    const root = navigationRepo();
+    const { base, jobId } = await generate(root);
+    const edited = RN_LAYOUT.replace('<Tab.Navigator>', '<Tab.Navigator initialRouteName="Shop">');
+    writeFileSync(join(root, RN_LAYOUT_FILE), edited);
+    const body = await keepBody(base, jobId);
+    expect(body.link).toEqual({ file: RN_LAYOUT_FILE, ok: true });
+    const layout = readFileSync(join(root, RN_LAYOUT_FILE), 'utf8');
+    expect(layout).toContain('<Tab.Navigator initialRouteName="Shop">');
+    expect(layout).toContain('<Tab.Screen name="Promo" component={PromoScreen} />');
+  });
+
+  it('leaves the layout alone when link is false', async () => {
+    const root = navigationRepo();
+    const { base, jobId } = await generate(root, { link: false });
+    const body = await keepBody(base, jobId);
+    expect(body.files).toEqual([RN_SCREEN_FILE]);
+    expect(body.link).toBeUndefined();
+    expect(readFileSync(join(root, RN_LAYOUT_FILE), 'utf8')).toBe(RN_LAYOUT);
+  });
+
+  it('rejects a route whose screen file already exists', async () => {
+    const root = navigationRepo();
+    const base = await start(root, () => Promise.resolve(RN_SCREEN));
+    const response = await post(base, '/generate/screen', screenBody({ route: 'shop' }));
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { error: string }).error).toMatch(/src\/screens\/ShopScreen\.tsx already exists/);
+  });
+
+  it('returns 409 and leaves the layout alone if the screen file appeared before Keep', async () => {
+    const root = navigationRepo();
+    const { base, jobId } = await generate(root);
+    const theirs = 'export default function Mine() { return null; }\n';
+    writeFileSync(join(root, RN_SCREEN_FILE), theirs);
+    const response = await post(base, '/keep', { jobId, versionIndex: 0 });
+    expect(response.status).toBe(409);
+    expect(readFileSync(join(root, RN_SCREEN_FILE), 'utf8')).toBe(theirs);
+    expect(readFileSync(join(root, RN_LAYOUT_FILE), 'utf8')).toBe(RN_LAYOUT);
   });
 });
