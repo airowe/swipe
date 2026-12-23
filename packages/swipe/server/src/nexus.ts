@@ -1,18 +1,20 @@
 import { spawn } from 'node:child_process';
+import { NEXUS_MODEL } from './model';
 
 export type NexusOptions = {
   cwd: string;
   timeoutMs?: number;
   spawnFn?: typeof spawn;
+  model?: string;
 };
 
 const DEFAULT_TIMEOUT_MS = 90_000;
 
-export function nexusArgs(prompt: string): string[] {
+export function nexusArgs(prompt: string, model: string = NEXUS_MODEL): string[] {
   return [
     '-p',
     '--model',
-    'auto',
+    model,
     '--tools',
     '',
     '--strict-mcp-config',
@@ -24,11 +26,11 @@ export function nexusArgs(prompt: string): string[] {
   ];
 }
 
-export function nexusStreamArgs(): string[] {
+export function nexusStreamArgs(model: string = NEXUS_MODEL): string[] {
   return [
     '-p',
     '--model',
-    'auto',
+    model,
     '--tools',
     '',
     '--strict-mcp-config',
@@ -59,9 +61,11 @@ type Worker = {
 };
 
 const WORKER_TIMEOUT_MS = 60_000;
+const FIRST_RETRY_MS = 500;
+const MAX_RETRY_MS = 30_000;
 
-function createWorker(options: { cwd: string; spawnFn: typeof spawn }): Worker {
-  const child = options.spawnFn('claude', nexusStreamArgs(), {
+function createWorker(options: { cwd: string; spawnFn: typeof spawn; model: string }): Worker {
+  const child = options.spawnFn('claude', nexusStreamArgs(options.model), {
     cwd: options.cwd,
     stdio: ['pipe', 'pipe', 'pipe'],
     env: process.env,
@@ -91,6 +95,9 @@ function createWorker(options: { cwd: string; spawnFn: typeof spawn }): Worker {
       buffer = buffer.slice(index + 1);
       let event: {
         type?: string;
+        subtype?: string;
+        error_status?: number | null;
+        error?: unknown;
         result?: unknown;
         is_error?: boolean;
         message?: { model?: unknown };
@@ -102,6 +109,10 @@ function createWorker(options: { cwd: string; spawnFn: typeof spawn }): Worker {
       }
       if (event.type === 'assistant' && typeof event.message?.model === 'string') {
         model = event.message.model;
+      }
+      if (event.subtype === 'api_retry' && (event.error_status === 401 || event.error_status === 403)) {
+        settle(new Error(`the API rejected your key or login (${event.error_status} ${String(event.error)})`));
+        continue;
       }
       if (event.type !== 'result') continue;
       if (event.is_error) {
@@ -170,11 +181,14 @@ export type NexusPoolOptions = {
   warmupPrompt?: string;
   log?: (line: string) => void;
   now?: () => number;
+  model?: string;
+  retry?: (fn: () => void, ms: number) => void;
 };
 
 type Slot = {
   worker: Worker | null;
   state: 'warming' | 'idle' | 'busy' | 'dead';
+  failures: number;
   firstReady: Promise<void>;
   markReady: () => void;
 };
@@ -185,6 +199,9 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
   const warmupPrompt = options.warmupPrompt ?? 'Reply with OK';
   const log = options.log ?? ((line: string) => console.log(line));
   const now = options.now ?? Date.now;
+  const model = options.model ?? NEXUS_MODEL;
+  const retry = options.retry ?? ((fn: () => void, ms: number) => void setTimeout(fn, ms));
+  let lastFailure: string | null = null;
   const waiters: Array<(slot: Slot) => void> = [];
   let closed = false;
 
@@ -198,7 +215,7 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
 
   const warmSlot = (slot: Slot) => {
     if (closed) return;
-    const worker = createWorker({ cwd: options.cwd, spawnFn });
+    const worker = createWorker({ cwd: options.cwd, spawnFn, model });
     slot.worker = worker;
     slot.state = 'warming';
     const startedAt = now();
@@ -208,16 +225,25 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
         (result) => {
           if (closed || slot.worker !== worker) return;
           slot.state = 'idle';
+          slot.failures = 0;
+          lastFailure = null;
           log(`[swipe] worker warm: warmup=${now() - startedAt}ms model=${result.model ?? 'unknown'}`);
           slot.markReady();
           serveWaiters(slot);
         },
-        () => {
+        (error: Error) => {
           if (closed || slot.worker !== worker) return;
           worker.kill();
           slot.worker = null;
           slot.state = 'dead';
-          setTimeout(() => warmSlot(slot), 500);
+          const failure = error.message.slice(0, 300);
+          if (failure !== lastFailure) {
+            lastFailure = failure;
+            log(`[swipe] a model worker could not start, retrying: ${failure}`);
+          }
+          const delay = Math.min(FIRST_RETRY_MS * 2 ** slot.failures, MAX_RETRY_MS);
+          slot.failures += 1;
+          retry(() => warmSlot(slot), delay);
         },
       );
   };
@@ -228,7 +254,7 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
     const firstReady = new Promise<void>((resolve) => {
       markReady = resolve;
     });
-    const slot: Slot = { worker: null, state: 'dead', firstReady, markReady };
+    const slot: Slot = { worker: null, state: 'dead', failures: 0, firstReady, markReady };
     slots.push(slot);
     warmSlot(slot);
   }
@@ -262,7 +288,7 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
         const result = await worker.run(prompt, image);
         const finishedAt = now();
         log(
-          `[swipe] nexus${label ? ` ${label}` : ''}: wait=${acquiredAt - startedAt}ms response=${finishedAt - acquiredAt}ms model=${result.model ?? 'unknown'}`,
+          `[swipe] ${model === NEXUS_MODEL ? 'nexus' : model}${label ? ` ${label}` : ''}: wait=${acquiredAt - startedAt}ms response=${finishedAt - acquiredAt}ms model=${result.model ?? 'unknown'}`,
         );
         return result.text;
       } finally {
@@ -290,7 +316,7 @@ export function askNexus(prompt: string, options: NexusOptions): Promise<string>
   const spawnFn = options.spawnFn ?? spawn;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
-    const child = spawnFn('claude', nexusArgs(prompt), {
+    const child = spawnFn('claude', nexusArgs(prompt, options.model), {
       cwd: options.cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
       env: process.env,
@@ -318,7 +344,11 @@ export function askNexus(prompt: string, options: NexusOptions): Promise<string>
     child.on('error', (error) => finish(error));
     child.on('close', (code) => {
       if (code === 0) finish(null, stdout.trim());
-      else finish(new Error(`claude exited with code ${code}: ${stderr.trim().slice(-600)}`));
+      else {
+        // claude prints the reason on stdout; stderr often holds unrelated plugin warnings.
+        const detail = [stdout, stderr].map((text) => text.trim().slice(-600)).filter(Boolean).join('\n');
+        finish(new Error(`claude exited with code ${code}: ${detail}`));
+      }
     });
   });
 }

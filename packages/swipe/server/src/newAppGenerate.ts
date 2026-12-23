@@ -204,7 +204,7 @@ export async function generateNewApp(input: GenerateNewAppInput): Promise<Genera
     if (!checked.ok) {
       if (attempt >= MAX_NEW_APP_ASKS) return fail(checked.reason);
       rejection = { reason: checked.reason, files: checked.files };
-      input.deps.log?.(`Nexus reply failed a check (${checked.reason}); asking once more...`);
+      input.deps.log?.(`The reply failed a check (${checked.reason}); asking once more...`);
       continue;
     }
 

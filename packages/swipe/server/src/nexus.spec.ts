@@ -46,6 +46,25 @@ describe('nexusArgs', () => {
   });
 });
 
+describe('model choice', () => {
+  it('passes another model through and keeps auto as the default', () => {
+    const args = nexusArgs('do it', 'haiku');
+    expect(args[args.indexOf('--model') + 1]).toBe('haiku');
+    expect(nexusArgs('do it', 'auto')).toEqual(nexusArgs('do it'));
+  });
+
+  it('asks with the chosen model', async () => {
+    const { spawnFn, calls } = fakeSpawn({ code: 0, stdout: 'ok' });
+    await askNexus('prompt', { cwd: '/project', spawnFn, model: 'qwen3-coder' });
+    expect(calls[0].args).toEqual(nexusArgs('prompt', 'qwen3-coder'));
+  });
+
+  it('reports the reason claude prints on stdout, not only stderr warnings', async () => {
+    const { spawnFn } = fakeSpawn({ code: 1, stdout: 'Not logged in', stderr: 'plugin warning' });
+    await expect(askNexus('prompt', { cwd: '/project', spawnFn })).rejects.toThrow('Not logged in');
+  });
+});
+
 describe('askNexus', () => {
   it('returns trimmed stdout on success', async () => {
     const { spawnFn, calls } = fakeSpawn({ code: 0, stdout: '  hello  \n' });

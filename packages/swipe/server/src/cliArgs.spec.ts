@@ -432,3 +432,29 @@ describe('parseSubcommandArgs new', () => {
     }
   });
 });
+
+describe('--model', () => {
+  it('reads --model, then SWIPE_MODEL, and leaves it unset otherwise', () => {
+    const model = (argv: string[], env = {}) => {
+      const parsed = parseCliArgs(argv, env, '/app');
+      if (!parsed.ok) throw new Error(parsed.error);
+      return parsed.options.model;
+    };
+    expect(model([])).toBeUndefined();
+    expect(model([], { SWIPE_MODEL: 'sonnet' })).toBe('sonnet');
+    expect(model(['--model', 'haiku'], { SWIPE_MODEL: 'sonnet' })).toBe('haiku');
+    expect(model(['--model=qwen/qwen3-coder'])).toBe('qwen/qwen3-coder');
+  });
+
+  it('rejects a value that could be read as a claude flag', () => {
+    expect(parseCliArgs(['--model', '-p'], {}, '/app')).toEqual({ ok: false, error: 'Invalid --model: -p' });
+    expect(parseCliArgs([], { SWIPE_MODEL: '-p' }, '/app')).toEqual({ ok: false, error: 'Invalid SWIPE_MODEL: -p' });
+  });
+
+  it('works for doctor and new, but not init', () => {
+    expect(parseSubcommandArgs(['doctor', '--model', 'haiku'], {}, '/app')).toMatchObject({ ok: true, options: { model: 'haiku' } });
+    expect(parseSubcommandArgs(['new', 'shop', '--model', 'haiku'], {}, '/app')).toMatchObject({ ok: true, options: { model: 'haiku' } });
+    expect(parseSubcommandArgs(['new', 'shop'], { SWIPE_MODEL: 'haiku' }, '/app')).toMatchObject({ ok: true, options: { model: 'haiku' } });
+    expect(parseSubcommandArgs(['init', '--model', 'haiku'], {}, '/app')).toEqual({ ok: false, error: 'Unknown option: --model' });
+  });
+});

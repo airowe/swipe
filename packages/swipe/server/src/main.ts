@@ -1,6 +1,8 @@
 import { writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { createNexusPool } from './nexus';
+import { createAppleModelPool } from './appleModel';
+import { APPLE_MODEL, modelLabel, resolveModel } from './model';
 import { createSwipeServer } from './server';
 import { DEFAULT_METRO_PORT, parseCliArgs } from './cliArgs';
 import { preflightPullRequest, type Runner } from './prMode';
@@ -28,6 +30,7 @@ export type StartServerOptions = {
   root: string;
   port: number;
   poolSize: number;
+  model?: string;
   lan: boolean;
   tokenFile: string;
   figmaToken?: string;
@@ -118,11 +121,16 @@ export async function startServer(options: StartServerOptions): Promise<void> {
   if (token) writeFileSync(tokenFile, `${token}\n`, 'utf8');
   const devices = options.remote ? createDeviceStore({ label: options.deviceLabel }) : undefined;
 
-  const pool = createNexusPool({
+  const model = await resolveModel({
+    requested: options.model,
     cwd: root,
-    size: poolSize,
-    log: (line) => console.log(`${new Date().toISOString()} ${line}`),
+    run: (options.doctorDeps ?? createNodeDoctorDeps()).run,
   });
+  const log = (line: string) => console.log(`${new Date().toISOString()} ${line}`);
+  const pool =
+    model === APPLE_MODEL
+      ? createAppleModelPool({ log })
+      : createNexusPool({ cwd: root, size: poolSize, model, log });
   const server = createSwipeServer({
     root,
     ask: (prompt, direction, image) => pool.ask(prompt, direction, image),
@@ -146,7 +154,14 @@ export async function startServer(options: StartServerOptions): Promise<void> {
       for (const address of lanAddresses()) console.log(`  reachable at http://${address}:${port}`);
     }
     if (token) console.log(`[swipe] token: ${token}`);
-    void pool.ready().then(() => console.log(`Nexus pool ready (${poolSize} workers)`));
+    console.log(`[swipe] model: ${modelLabel(model)}`);
+    pool.ready().then(
+      () => {
+        const { total } = pool.status();
+        console.log(`${modelLabel(model)} ready (${total} ${total === 1 ? 'worker' : 'workers'})`);
+      },
+      (error: Error) => console.error(`[swipe] ${error.message}`),
+    );
     if (options.remote && token && devices) {
       void (async () => {
         const scheme = (await readPairScheme(root, options.pairScheme)) ?? 'expo-swipe';

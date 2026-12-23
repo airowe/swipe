@@ -183,7 +183,8 @@ describe('runDoctor', () => {
       makeDeps(baseFixture()),
     );
     expect(report.ok).toBe(true);
-    expect(report.checks.every((c) => c.status === 'pass')).toBe(true);
+    const notPassed = report.checks.filter((c) => c.status !== 'pass').map((c) => c.id);
+    expect(notPassed).toEqual(['apple-model']);
   });
 
   describe('package check', () => {
@@ -358,23 +359,23 @@ module.exports = function (api) {
   });
 
   describe('nexus check', () => {
-    it('fails when nexus is missing', async () => {
+    it('fails when nexus is missing and --model auto needs it', async () => {
       const fixture = baseFixture();
       fixture.executables = ['claude'];
-      const check = await checkById('nexus', fixture);
+      const check = await checkById('nexus', fixture, { model: 'auto' });
       expect(check.status).toBe('fail');
       expect(check.fix).toContain('curl -fsSL https://nexus.fireworks.ai/install.sh | bash');
       expect(check.fix).toContain('https://docs.fireworks.ai/nexus/quickstart');
       expect(check.fix).toContain('nexus claude on');
     });
 
-    it('fails when Connection is not on', async () => {
+    it('fails when Connection is not on and --model auto needs it', async () => {
       const fixture = baseFixture();
       fixture.run = (cmd, args) =>
         cmd === 'nexus'
           ? { code: 0, stdout: 'Connection: off\nModel: auto\n', stderr: '' }
           : defaultRun(cmd, args);
-      const check = await checkById('nexus', fixture);
+      const check = await checkById('nexus', fixture, { model: 'auto' });
       expect(check.status).toBe('fail');
       expect(check.fix).toContain('nexus claude on');
     });
@@ -403,6 +404,41 @@ module.exports = function (api) {
         cmd === 'nexus' ? { code: 0, stdout: 'something else\n', stderr: '' } : defaultRun(cmd, args);
       const check = await checkById('nexus', fixture);
       expect(check.status).toBe('unknown');
+    });
+  
+    it.each([
+      ['missing', ['claude'], undefined],
+      ['off', ['claude', 'nexus'], 'Connection: off\n'],
+    ])('passes when no model is chosen and Nexus is %s, naming the model used instead', async (_name, executables, stdout) => {
+      const fixture = baseFixture();
+      fixture.executables = executables;
+      if (stdout) {
+        fixture.run = (cmd, args) => (cmd === 'nexus' ? { code: 0, stdout, stderr: '' } : defaultRun(cmd, args));
+      }
+      const check = await checkById('nexus', fixture);
+      expect(check.status).toBe('pass');
+      expect(check.detail).toContain('Claude Code with haiku');
+    });
+
+    it('is skipped for another model', async () => {
+      const fixture = baseFixture();
+      fixture.executables = ['claude'];
+      expect((await checkById('nexus', fixture, { model: 'sonnet' })).status).toBe('skip');
+    });
+  });
+
+  describe('on-device model', () => {
+    it('needs xcrun instead of claude and nexus', async () => {
+      const fixture = baseFixture();
+      fixture.executables = ['xcrun'];
+      expect((await checkById('claude', fixture, { model: 'apple' })).status).toBe('skip');
+      expect((await checkById('nexus', fixture, { model: 'apple' })).status).toBe('skip');
+      expect((await checkById('apple-model', fixture, { model: 'apple' })).status).toBe('pass');
+      fixture.executables = [];
+      const missing = await checkById('apple-model', fixture, { model: 'apple' });
+      expect(missing.status).toBe('fail');
+      expect(missing.fix).toContain('Xcode');
+      expect((await checkById('apple-model', fixture)).status).toBe('skip');
     });
   });
 
@@ -614,7 +650,7 @@ describe('negative control', () => {
       },
     },
     { id: 'claude', mutate: (f) => { f.executables = f.executables.filter((e) => e !== 'claude'); } },
-    { id: 'nexus', mutate: (f) => { f.executables = f.executables.filter((e) => e !== 'nexus'); } },
+    { id: 'nexus', opts: { model: 'auto' }, mutate: (f) => { f.executables = f.executables.filter((e) => e !== 'nexus'); } },
     { id: 'metro-token', opts: { lan: true }, mutate: (f) => { f.files[`${ROOT}/metro.config.js`] = 'module.exports = {};\n'; } },
     { id: 'token-gitignore', opts: { lan: true }, mutate: (f) => { f.files[`${ROOT}/.gitignore`] = 'node_modules\n'; } },
     { id: 'scheme', opts: { remote: true }, mutate: (f) => { f.files[`${ROOT}/app.json`] = '{"expo":{"slug":"shop"}}'; } },

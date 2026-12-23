@@ -263,8 +263,8 @@ export function AppPanel({
     ? `Writing ${preview.kept?.file ?? files.layout?.relativeFile ?? files.theme?.relativeFile ?? ''}…`
     : busy
       ? kind === 'Theme'
-        ? 'Asking Nexus for four themes…'
-        : 'Asking Nexus for four layouts…'
+        ? 'Asking for four themes…'
+        : 'Asking for four layouts…'
       : preview.status === 'ready'
         ? readyCount > 0
           ? `${readyCount} version${readyCount === 1 ? '' : 's'} ready`
@@ -323,7 +323,7 @@ export function AppPanel({
                   {stripLabel(preview)}
                 </Text>
                 <Text style={styles.stripSub} numberOfLines={1}>
-                  {busy && readyCount === 0 ? 'Waiting for Nexus…' : ' '}
+                  {busy && readyCount === 0 ? 'Waiting for the first version…' : ' '}
                 </Text>
               </View>
               <Pressable
