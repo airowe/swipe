@@ -117,10 +117,7 @@ async function handleAppTheme(ctx: ServerContext, req: IncomingMessage, res: Ser
     buildPrompt: (direction) =>
       buildThemePrompt({ source, direction, filename: parsed.relativeFile }),
     validate: async (reply): Promise<CandidateValidation> => {
-      const fail = (reason: string): CandidateValidation => {
-        console.log(`[swipe] app candidate dropped: ${reason}`);
-        return { ok: false, reason };
-      };
+      const fail = (reason: string): CandidateValidation => ({ ok: false, reason });
       const files = parseCandidateFiles(reply, parsed.relativeFile);
       if (typeof files === 'string') return fail(files);
       for (const file of files) {
@@ -153,6 +150,7 @@ async function handleAppTheme(ctx: ServerContext, req: IncomingMessage, res: Ser
       }
       return { ok: true, code: check.compiled, source: main.source, files: await captureBaseSources(root, files) };
     },
+    onDrop: (reason) => ctx.log(`[swipe] app candidate dropped: ${reason}`),
   });
   const jobId = randomUUID();
   ctx.jobs.set(jobId, {
@@ -204,10 +202,7 @@ async function handleAppNavigation(ctx: ServerContext, req: IncomingMessage, res
         installed,
       }),
     validate: async (reply): Promise<CandidateValidation> => {
-      const fail = (reason: string): CandidateValidation => {
-        console.log(`[swipe] app candidate dropped: ${reason}`);
-        return { ok: false, reason };
-      };
+      const fail = (reason: string): CandidateValidation => ({ ok: false, reason });
       const files = parseCandidateFiles(reply, parsed.relativeFile);
       if (typeof files === 'string') return fail(files);
       for (const file of files) {
@@ -245,6 +240,7 @@ async function handleAppNavigation(ctx: ServerContext, req: IncomingMessage, res
       }
       return { ok: true, code: check.compiled, source: main.source, files: await captureBaseSources(root, files) };
     },
+    onDrop: (reason) => ctx.log(`[swipe] app candidate dropped: ${reason}`),
   });
   const jobId = randomUUID();
   ctx.jobs.set(jobId, {

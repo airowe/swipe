@@ -1,6 +1,6 @@
 import { extractCode, validateVersion } from './extract';
 import { tokenPromptLines, type TokenContext } from './tokens';
-import { createJobRunner, runDirections, type Candidate, type JobSnapshot as RunnerSnapshot, type VersionJob } from './jobRunner';
+import { createJobRunner, runDirections, withRetryNote, type Candidate, type JobSnapshot as RunnerSnapshot, type VersionJob } from './jobRunner';
 import type { NexusImage } from './nexus';
 import {
   buildPlanPrompt,
@@ -107,9 +107,9 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
   const tokenLines = input.tokens ? tokenPromptLines(input.tokens) : undefined;
   runDirections(runner, {
     directions,
-    ask: (direction) =>
+    ask: (direction, retry) =>
       input.ask(
-        buildPrompt({
+        withRetryNote(buildPrompt({
           name: input.request.name,
           source: input.source,
           complaint: input.request.complaint,
@@ -123,7 +123,7 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
           referenceNotes: input.request.referenceNotes,
           inspiration: input.request.inspiration,
           tokenLines,
-        }),
+        }), retry),
         direction,
         input.request.image,
       ),

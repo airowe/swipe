@@ -318,6 +318,9 @@ describe('startAppJob', () => {
     resolvers[0]('bad');
     resolvers[1]('reply B');
     resolvers[3]('reply D');
+    while (resolvers.length < 5) await Promise.resolve();
+    expect(prompts[4]).toStartWith('A: prompt for A\n\nYour previous reply was rejected: nope\n');
+    resolvers[4]('bad');
     await job.finished;
     const final = job.snapshot();
     expect(final.done).toBe(true);
@@ -325,6 +328,38 @@ describe('startAppJob', () => {
     expect(final.versions.map((version) => version.direction)).toEqual(['C', 'B', 'D']);
     expect(final.plan).toBeNull();
     expect(final.question).toBeNull();
+  });
+
+  it('re-asks a rejected direction once with the reason and reports only the final drop', async () => {
+    const prompts: Array<{ direction: string; prompt: string }> = [];
+    const drops: Array<[string, string]> = [];
+    const job = startAppJob({
+      name: 'theme',
+      directions: ['Fixed', 'Broken'],
+      ask: (prompt, direction) => {
+        prompts.push({ direction, prompt });
+        const attempt = prompts.filter((entry) => entry.direction === direction).length;
+        return Promise.resolve(attempt === 1 || direction === 'Broken' ? `bad ${attempt}` : 'good');
+      },
+      buildPrompt: (direction) => `prompt for ${direction}`,
+      validate: (reply) =>
+        Promise.resolve(
+          reply.startsWith('bad')
+            ? { ok: false, reason: `${reply} keys differ` }
+            : validation([{ relativeFile: 'src/theme.ts', source: reply }]),
+        ),
+      onDrop: (reason, direction) => drops.push([reason, direction]),
+    });
+    await job.finished;
+    const note = 'Return the complete corrected file again in the same format, following every rule above.';
+    expect(prompts.filter((entry) => entry.direction === 'Fixed').map((entry) => entry.prompt)).toEqual([
+      'prompt for Fixed',
+      `prompt for Fixed\n\nYour previous reply was rejected: bad 1 keys differ\n${note}`,
+    ]);
+    expect(prompts.filter((entry) => entry.direction === 'Broken')).toHaveLength(2);
+    expect(drops).toEqual([['bad 2 keys differ', 'Broken']]);
+    expect(job.snapshot()).toMatchObject({ dropped: 1, done: true });
+    expect(job.snapshot().versions.map((version) => [version.index, version.direction])).toEqual([[0, 'Fixed']]);
   });
 });
 

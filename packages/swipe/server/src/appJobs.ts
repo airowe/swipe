@@ -7,7 +7,7 @@ import {
   exportsComponent,
   parseProgram,
 } from './extract';
-import { createJobRunner, runDirections, type Candidate, type JobSnapshot, type VersionJob } from './jobRunner';
+import { createJobRunner, runDirections, withRetryNote, type Candidate, type JobSnapshot, type VersionJob } from './jobRunner';
 import type { AskFn } from './redesign';
 import type { CandidateFileBase } from '../../shared/app';
 
@@ -408,11 +408,12 @@ export function startAppJob(input: {
   ask: AskFn;
   buildPrompt: (direction: string) => string;
   validate: (reply: string) => Promise<CandidateValidation>;
+  onDrop?: (reason: string, direction: string) => void;
 }): AppJob {
   const runner = createJobRunner<AppVersionEvent>(input.directions.length);
   runDirections(runner, {
     directions: input.directions,
-    ask: (direction) => input.ask(input.buildPrompt(direction), direction),
+    ask: (direction, retry) => input.ask(withRetryNote(input.buildPrompt(direction), retry), direction),
     accept: async (reply, direction): Promise<Candidate<AppVersionEvent>> => {
       const result = await input.validate(reply);
       if (!result.ok) return result;
@@ -428,6 +429,7 @@ export function startAppJob(input: {
         },
       };
     },
+    ...(input.onDrop ? { onDrop: input.onDrop } : {}),
   });
   return runner.job;
 }
