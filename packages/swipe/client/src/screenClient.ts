@@ -11,7 +11,7 @@ import {
 } from './redesignClient';
 import type { SwipeImpl, SwipeMeta } from './types';
 
-export type ScreenStartPayload = { prompt: string; route: string } & ReferencePayload;
+export type ScreenStartPayload = { prompt: string; route: string; openUi?: { id: string } } & ReferencePayload;
 
 export type ScreenStreamInput = ScreenStartPayload & { serverUrl: string; token?: string };
 
@@ -87,6 +87,7 @@ export async function startScreen(
       ...(payload.image ? { image: payload.image } : {}),
       ...(payload.referenceNotes ? { referenceNotes: payload.referenceNotes } : {}),
       ...(payload.inspiration ? { inspiration: payload.inspiration } : {}),
+      ...(payload.openUi ? { openUi: { id: payload.openUi.id } } : {}),
     }),
   });
   if (!response.ok) {

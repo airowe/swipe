@@ -4,6 +4,10 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+### Added
+
+- **Open UI in New screen.** The New screen form gains the **Open UI** icon (`screen-openui-toggle`) from Add component: it opens the same inline search, and picking a snippet shows a removable chip `Open UI: <title> — <app>` (`screen-selection-chip`, `screen-selection-remove`) and fills the description only when it is empty or still holds an earlier pick's text, so typed text is never replaced. The app sends only `openUi: { id }` with `POST /generate/screen`, which validates the id as `/insert` does and answers `400 unknown Open UI snippet` for a snippet that is not in the catalog, `502` when GitHub fails and `504` on a timeout. The server adds the snippet's attribution line, description, `DESIGN.md` guide and Swift source to the Expo Router and React Navigation screen prompts as reference data, with a rule to use the pattern only for the screen's layout, interaction and motion and not to copy its branding, copy, logos or exact visuals; all other New screen rules are unchanged. The snippet's largest image is attached only when the request has no image of its own, so a **Photo**, **Link** or **Inspiration** image wins. Covered by unit and route tests; not yet run on a simulator or phone.
+
 ### Changed
 
 - **A rejected version is asked for once more.** When a reply fails the version checks (for example a compile error such as `Duplicate declaration "useRef"`, an import the file does not allow, or different hooks), Swipe asks for that direction once more with the exact reason and the instruction to return the complete corrected file in the same format. A corrected reply becomes a version as usual and is not counted as dropped; a reply that fails again is dropped with its last reason. A request that fails or times out is not asked again, and neither is the plan call or a clarifying question. This applies to Ask, Add component, New screen, Theme and Navigation, and a direction that is asked again can take up to twice as long. Covered by tests; not yet measured on a live run.

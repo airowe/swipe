@@ -47,8 +47,12 @@ export type InsertRequest = {
 
 export type InsertJobRequest = InsertRequest & { componentFile: string };
 
-// The poster only stands in for an image the user did not send.
-export function applyOpenUiReference(request: InsertJobRequest, reference: OpenUiReference): InsertJobRequest {
+// The poster only stands in for an image the user did not send. Shared by
+// Add component and New screen requests.
+export function applyOpenUiReference<T extends { image?: NexusImage; openUi?: PromptOpenUi }>(
+  request: T,
+  reference: OpenUiReference,
+): T {
   const image = request.image ?? reference.poster;
   const posterImage = image !== undefined && image === reference.poster;
   return {
