@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { createSwipeServer, type SwipeServerOptions } from './server';
 import type { AskFn } from './redesign';
 import type { KeepRecordInput, PullRequestManager } from './prMode';
+import { scaffoldAppFiles } from './newAppTemplate';
 
 const LAYOUT = `import { Stack } from 'expo-router';
 
@@ -208,6 +209,28 @@ describe('POST /generate/screen', () => {
       expect(version.code).toContain('exports.default = PromoScreen');
     }
     expect(existsSync(join(root, TARGET))).toBe(false);
+  });
+
+  it('offers the scaffold layout imports, including react-native-safe-area-context, to a generated app', async () => {
+    const scaffoldLayout = scaffoldAppFiles({ name: 'shop', slug: 'shop', swipeVersion: '0.6.2' }).find(
+      (file) => file.relativeFile === 'app/_layout.tsx',
+    );
+    if (!scaffoldLayout) throw new Error('missing scaffold layout');
+    const root = makeRepo({ 'app/_layout.tsx': scaffoldLayout.source, 'app/index.tsx': INDEX });
+    const prompts: string[] = [];
+    const base = await start(root, (prompt) => {
+      prompts.push(prompt);
+      return Promise.resolve(SCREEN);
+    });
+    const { versions } = await startScreen(base);
+    expect(versions).toHaveLength(VERSION_COUNT);
+    expect(prompts).toHaveLength(VERSION_COUNT);
+    for (const prompt of prompts) {
+      expect(prompt).toContain(
+        'Only import from these modules: react, react-native, expo-router, react-native-safe-area-context, expo-swipe.',
+      );
+      expect(prompt).toContain('headerShown: false');
+    }
   });
 
   it('generates under src/app when the router lives there', async () => {

@@ -5,6 +5,7 @@ import { exportsComponent, parseProgram } from './extract';
 import { validateGeneratedFiles, type GeneratedFile } from './generateValidation';
 import { scaffoldAppFiles, slugifyAppName } from './newAppTemplate';
 import { analyzeRootComponent } from './rootComponent';
+import { screenAllowedImports } from './screenJob';
 
 const SWIPE_VERSION = '0.6.2';
 const APP_NAME = 'My Shop';
@@ -154,15 +155,37 @@ describe('scaffoldAppFiles', () => {
       'expo-router': '~58.1.1',
       'expo-status-bar': '~58.0.6',
       react: '19.3.0',
+      'react-dom': '19.3.0',
       'react-native': '0.88.2',
       'react-native-safe-area-context': '~5.11.1',
       'react-native-screens': '~4.31.0',
+      'react-native-web': '~0.21.4',
     });
     expect(pkg.devDependencies).toEqual({
       '@types/react': '~19.3.0',
       'expo-swipe': `^${SWIPE_VERSION}`,
       typescript: '~6.0.3',
     });
+  });
+
+  it('pins react-dom to exactly the react version, as expo-router peers require', () => {
+    const { dependencies } = JSON.parse(fileSource(scaffold(), 'package.json'));
+    expect(dependencies.react).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(dependencies['react-dom']).toBe(dependencies.react);
+  });
+
+  it('hides the Stack header for every route', () => {
+    expect(fileSource(scaffold(), 'app/_layout.tsx')).toContain('<Stack screenOptions={{ headerShown: false }} />');
+  });
+
+  it('gives New screen react-native-safe-area-context through the layout imports', () => {
+    expect(screenAllowedImports(fileSource(scaffold(), 'app/_layout.tsx'))).toEqual([
+      'react',
+      'react-native',
+      'expo-router',
+      'react-native-safe-area-context',
+      'expo-swipe',
+    ]);
   });
 
   it('configures app.json with the name, slug and scheme and no asset paths', () => {
