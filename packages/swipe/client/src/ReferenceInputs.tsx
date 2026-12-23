@@ -169,7 +169,7 @@ export function ReferenceInputs({
             hitSlop={8}
             onPress={() => onReferenceChange(null)}
           >
-            <Text style={styles.chipRemove}>×</Text>
+            <Icon name="close" size={14} color="#D1D5DB" />
           </Pressable>
         </View>
       ) : null}
@@ -208,7 +208,7 @@ export function ReferenceInputs({
             style={[styles.input, styles.linkInput]}
             value={linkInput}
             onChangeText={setLinkInput}
-            placeholder="Paste a link to screenshot…"
+            placeholder="Paste a link…"
             placeholderTextColor="#9CA3AF"
             autoCapitalize="none"
             autoCorrect={false}
@@ -316,11 +316,6 @@ const styles = StyleSheet.create({
     flex: 1,
     color: '#FFFFFF',
     fontSize: 12,
-    fontWeight: '700',
-  },
-  chipRemove: {
-    color: '#D1D5DB',
-    fontSize: 18,
     fontWeight: '700',
   },
   error: {
