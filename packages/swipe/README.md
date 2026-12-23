@@ -225,7 +225,7 @@ The prompts tell the model to use the screen only for layout, hierarchy and inte
 
 ## Open UI in Add component
 
-In **Add component**, **Browse Open UI** searches [Open UI](https://github.com/21ar/open-ui), a library of SwiftUI interaction snippets from real apps (169 snippets on 2026-12-22). Picking one asks Nexus for four fresh React Native components built from the snippet's `DESIGN.md` guide, its Swift source and its largest image. You preview and keep them like any added component.
+In **Add component**, the **Open UI** icon searches [Open UI](https://github.com/21ar/open-ui), a library of SwiftUI interaction snippets from real apps (169 snippets on 2026-12-22). Picking one asks Nexus for four fresh React Native components built from the snippet's `DESIGN.md` guide, its Swift source and its largest image. You preview and keep them like any added component.
 
 - Picking a snippet fills the name and, when it is empty, the description. Text you typed is never replaced. A removable chip shows the choice, and the app sends only the snippet id.
 - No flag, account or token. The Mac fetches from `raw.githubusercontent.com` at run time and caches under `~/.swipe/openui/` (`SWIPE_OPENUI_CACHE_DIR` overrides the folder). The catalog refreshes after 24 hours, and the older copy is used when GitHub cannot be reached.
@@ -236,7 +236,7 @@ Covered by unit and route tests with stubbed GitHub responses; not yet checked o
 
 ## React Native Reusables in Add component
 
-In **Add component**, **Browse Reusables** searches [React Native Reusables](https://github.com/founded-labs/react-native-reusables), an MIT-licensed registry of copy-paste components (37 pickable items on 2026-12-22). Picking one asks Nexus for four fresh React Native components adapted from its source and up to 3 dependencies. You preview and keep them like any added component. The result is an adaptation, not the upstream file.
+In **Add component**, the **Reusables** icon searches [React Native Reusables](https://github.com/founded-labs/react-native-reusables), an MIT-licensed registry of copy-paste components (37 pickable items on 2026-12-22). Picking one asks Nexus for four fresh React Native components adapted from its source and up to 3 dependencies. You preview and keep them like any added component. The result is an adaptation, not the upstream file.
 
 - Picking an item fills the name and, when it is empty, the description. Text you typed is never replaced. A removable chip shows the choice, and the app sends only the name.
 - A kept file starts with a one-line comment crediting the item and its docs page with `MIT License, Copyright (c) 2025 Founded Labs`. The full license is at https://github.com/founded-labs/react-native-reusables/blob/main/LICENSE.
@@ -246,7 +246,7 @@ Covered by unit and route tests with stubbed GitHub responses; not yet checked o
 
 ## Luce in Add component
 
-In **Add component**, **Browse Luce** searches [Luce](https://luceui.dev), a set of MIT-licensed animated components for AI-app states (8 components on 2026-12-22). Picking one asks Nexus for four fresh React Native components adapted from its prompt and motion guidance. You preview and keep them like any added component. The result is an adaptation built with React Native's built-in `Animated`, not the Skia original; Reanimated and Skia are not used. To get the real component, run `npx expo install @luce-ui/<slug>`.
+In **Add component**, the **Luce** icon searches [Luce](https://luceui.dev), a set of MIT-licensed animated components for AI-app states (8 components on 2026-12-22). Picking one asks Nexus for four fresh React Native components adapted from its prompt and motion guidance. You preview and keep them like any added component. The result is an adaptation built with React Native's built-in `Animated`, not the Skia original; Reanimated and Skia are not used. To get the real component, run `npx expo install @luce-ui/<slug>`.
 
 - Picking a component fills the name and, when it is empty, the description. Text you typed is never replaced. A removable `Luce: <name> — @luce-ui/<slug>` chip shows the choice, and the app sends only the slug.
 - A kept file starts with a one-line MIT header comment crediting the component (`MIT License, Copyright (c) 2026 Arcangelo Fiore`).
