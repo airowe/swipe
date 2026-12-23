@@ -1,0 +1,136 @@
+import type { IconName } from './Icon';
+import type { InputMode } from './inputModes';
+import { bottomOffset } from './panelText';
+import type { PillTool } from './pillState';
+import type { PreviewState, PreviewStatus } from './previewState';
+
+export const PILL_BOTTOM = 92;
+export const STRIP_HEIGHT = 110;
+export const STRIP_GAP = 6;
+
+export type InputModeButton = { mode: InputMode; icon: IconName; label: string; testID: string };
+
+export const INPUT_MODE_BUTTONS: ReadonlyArray<InputModeButton> = [
+  { mode: 'Keyboard', icon: 'keyboard', label: 'Keyboard input', testID: 'mode-keyboard' },
+  { mode: 'Microphone', icon: 'mic', label: 'Microphone input', testID: 'mode-microphone' },
+  { mode: 'Photo', icon: 'photo', label: 'Photo input', testID: 'mode-photo' },
+  { mode: 'Camera', icon: 'camera', label: 'Camera input', testID: 'mode-camera' },
+  { mode: 'Link', icon: 'link', label: 'Link input', testID: 'mode-link' },
+  { mode: 'Inspiration', icon: 'sparkles', label: 'Mobbin inspiration', testID: 'mode-inspiration' },
+  { mode: 'OpenUi', icon: 'openui', label: 'Open UI reference', testID: 'mode-openui' },
+];
+
+// Mobbin is opt-in on the server, so its input only shows when the pool reports it.
+export function visibleInputModes(mobbinEnabled: boolean): InputModeButton[] {
+  return INPUT_MODE_BUTTONS.filter(({ mode }) => mode !== 'Inspiration' || mobbinEnabled);
+}
+
+export type PillToolButton = { tool: PillTool; icon: IconName; label: string };
+
+export const PILL_TOOL_BUTTONS: ReadonlyArray<PillToolButton> = [
+  { tool: 'Ask', icon: 'ask', label: 'Ask' },
+  { tool: 'Style', icon: 'style', label: 'Style' },
+  { tool: 'Scope', icon: 'scope', label: 'Scope' },
+  { tool: 'More', icon: 'more', label: 'More' },
+];
+
+// Distance from the bottom of the window to the bottom-docked pill: above the
+// keyboard when it is open, and above the version strip while versions show.
+export function pillBottomOffset(keyboardHeight: number, versionsActive: boolean): number {
+  const strip = STRIP_HEIGHT + STRIP_GAP;
+  if (keyboardHeight > 0) return keyboardHeight + 8 + (versionsActive ? strip : 0);
+  return versionsActive ? bottomOffset(0) + strip : PILL_BOTTOM;
+}
+
+// Height the panel chrome covers, which the provider uses to keep the selected component in view.
+export function chromeCoverHeight(visible: boolean, pillHeight: number, versionsActive: boolean): number {
+  if (!visible) return 0;
+  return pillHeight + (versionsActive ? STRIP_HEIGHT + STRIP_GAP : 0);
+}
+
+export function canSwipeVersions(preview: Pick<PreviewState, 'versions' | 'status'>): boolean {
+  return (
+    preview.versions.length > 1 &&
+    (preview.status === 'streaming' || preview.status === 'ready' || preview.status === 'error')
+  );
+}
+
+export type AskGateInput = {
+  status: PreviewStatus;
+  warming: boolean;
+  linking: boolean;
+  recording: boolean;
+  transcribing: boolean;
+  complaint: string;
+  linkInput: string;
+  addImageReady: boolean;
+  focusChosen: boolean;
+};
+
+export type AskGates = {
+  inputLocked: boolean;
+  sendDisabled: boolean;
+  linkSendDisabled: boolean;
+};
+
+export function askGates(input: AskGateInput): AskGates {
+  const busy = input.status === 'streaming';
+  const keeping = input.status === 'keeping';
+  const kept = input.status === 'kept';
+  const inputLocked =
+    busy || keeping || kept || input.warming || input.linking || input.recording || input.transcribing;
+  const sendDisabled =
+    inputLocked ||
+    (!input.complaint.trim() && !input.addImageReady) ||
+    (!input.addImageReady && !input.focusChosen);
+  const linkSendDisabled = busy || keeping || kept || input.warming || input.linking || !input.linkInput.trim();
+  return { inputLocked, sendDisabled, linkSendDisabled };
+}
+
+export type RequestChipsInput = {
+  suggestions: string[] | null;
+  askOpen: boolean;
+  inputMode: InputMode;
+  complaint: string;
+  messageCount: number;
+  readyCount: number;
+  kept: boolean;
+};
+
+// Suggested requests only show on a fresh, empty Ask composer.
+export function showRequestChips(input: RequestChipsInput): boolean {
+  return (
+    input.suggestions !== null &&
+    input.suggestions.length > 0 &&
+    input.askOpen &&
+    input.inputMode === 'Keyboard' &&
+    input.complaint === '' &&
+    input.messageCount === 0 &&
+    input.readyCount === 0 &&
+    !input.kept
+  );
+}
+
+export type AdjustSurfaceInput = {
+  adjustMode: boolean;
+  kept: boolean;
+  versionsActive: boolean;
+  insertOpen: boolean;
+  deleteMode: boolean;
+  activeTool: PillTool | null;
+  pillShowing: boolean;
+};
+
+// Resize handles and the reorder surface sit over the component only while Style
+// owns it and nothing else (versions, insert, delete, Ask) is in front.
+export function adjustSurfacesShown(input: AdjustSurfaceInput): boolean {
+  return (
+    input.adjustMode &&
+    !input.kept &&
+    !input.versionsActive &&
+    !input.insertOpen &&
+    !input.deleteMode &&
+    input.activeTool !== 'Ask' &&
+    input.pillShowing
+  );
+}
