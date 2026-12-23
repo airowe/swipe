@@ -8,7 +8,11 @@ export type NexusOptions = {
   model?: string;
 };
 
-const DEFAULT_TIMEOUT_MS = 90_000;
+// Nexus Auto routes some asks to slower models: the slowest reply measured
+// took 58.7 s, so 90 s leaves headroom, and stays under the 100 s after which
+// Cloudflare drops a request through the --remote tunnel that is still waiting
+// on a synchronous ask.
+export const DEFAULT_ASK_TIMEOUT_MS = 90_000;
 
 export function nexusArgs(prompt: string, model: string = NEXUS_MODEL): string[] {
   return [
@@ -56,11 +60,10 @@ type WorkerResult = {
 };
 
 type Worker = {
-  run: (prompt: string, image?: NexusImage, timeoutMs?: number) => Promise<WorkerResult>;
+  run: (prompt: string, image: NexusImage | undefined, timeoutMs: number) => Promise<WorkerResult>;
   kill: () => void;
 };
 
-const WORKER_TIMEOUT_MS = 60_000;
 const FIRST_RETRY_MS = 500;
 const MAX_RETRY_MS = 30_000;
 
@@ -129,7 +132,7 @@ function createWorker(options: { cwd: string; spawnFn: typeof spawn; model: stri
   child.on('close', (code) => settle(new Error(`claude exited with code ${code}`)));
 
   return {
-    run(prompt, image, timeoutMs = WORKER_TIMEOUT_MS) {
+    run(prompt, image, timeoutMs) {
       model = null;
       return new Promise<WorkerResult>((resolve, reject) => {
         if (pending) {
@@ -182,6 +185,7 @@ export type NexusPoolOptions = {
   log?: (line: string) => void;
   now?: () => number;
   model?: string;
+  timeoutMs?: number;
   retry?: (fn: () => void, ms: number) => void;
 };
 
@@ -200,6 +204,7 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
   const log = options.log ?? ((line: string) => console.log(line));
   const now = options.now ?? Date.now;
   const model = options.model ?? NEXUS_MODEL;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_ASK_TIMEOUT_MS;
   const retry = options.retry ?? ((fn: () => void, ms: number) => void setTimeout(fn, ms));
   let lastFailure: string | null = null;
   const waiters: Array<(slot: Slot) => void> = [];
@@ -220,7 +225,7 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
     slot.state = 'warming';
     const startedAt = now();
     worker
-      .run(warmupPrompt, undefined)
+      .run(warmupPrompt, undefined, timeoutMs)
       .then(
         (result) => {
           if (closed || slot.worker !== worker) return;
@@ -285,7 +290,7 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
       const worker = slot.worker;
       if (!worker) throw new Error('claude worker unavailable');
       try {
-        const result = await worker.run(prompt, image);
+        const result = await worker.run(prompt, image, timeoutMs);
         const finishedAt = now();
         log(
           `[swipe] ${model === NEXUS_MODEL ? 'nexus' : model}${label ? ` ${label}` : ''}: wait=${acquiredAt - startedAt}ms response=${finishedAt - acquiredAt}ms model=${result.model ?? 'unknown'}`,
@@ -314,7 +319,7 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
 
 export function askNexus(prompt: string, options: NexusOptions): Promise<string> {
   const spawnFn = options.spawnFn ?? spawn;
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_ASK_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
     const child = spawnFn('claude', nexusArgs(prompt, options.model), {
       cwd: options.cwd,

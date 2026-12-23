@@ -118,6 +118,7 @@ export function runCli(argv: readonly string[], runtime: CliRuntime): number | P
     metroPort: parsed.options.metroPort,
     deviceLabel: parsed.options.deviceLabel,
     mobbin: parsed.options.mobbin,
+    askTimeoutMs: parsed.options.askTimeoutMs,
   });
   return 0;
 }
