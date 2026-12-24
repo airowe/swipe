@@ -27,6 +27,7 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - **The last image picked is the one attached.** In Ask, Add component and New screen, a Mobbin screen that was still loading replaced a photo or link picked after it, and in Ask a link screenshot replaced a photo in the same way.
 - **Long sessions use less memory.** Ask remembers the 10 components used last instead of every one, and a conversation keeps the pictures of its last 4 messages. All message text stays, so follow-ups send the same context as before.
 - **Long Ask conversations keep working.** After about 25 requests without closing the panel, every further one was refused with `history is too long (max 50 entries)`. The panel now sends the last 50 messages.
+- **Tall forms fit on the screen.** The pill grew without a limit, so on a small phone, or with the keyboard open, the top of Add component or Style could end up off the screen. The open tool now scrolls once it is taller than the free space.
 
 ## [0.10.0] - 2026-12-23
 

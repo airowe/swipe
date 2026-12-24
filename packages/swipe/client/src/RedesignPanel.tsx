@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ComponentRef } from 'react';
-import { Keyboard, TextInput, View } from 'react-native';
+import { Dimensions, Keyboard, TextInput, View } from 'react-native';
 import { buildAdjustChanges } from '../../shared/adjust';
 import type { AppAction } from '../../shared/app';
 import { AdjustActions, StyleToolContent } from './AdjustContent';
@@ -67,6 +67,7 @@ import {
   canSwipeVersions,
   chromeCoverHeight,
   pillBottomOffset,
+  pillContentMaxHeight,
   showRequestChips,
 } from './redesignPanelLayout';
 import { panelStyles } from './redesignPanelStyles';
@@ -343,6 +344,12 @@ export function RedesignPanel({
 
   const topInset = topSafeInset();
   const bottomPillBottom = pillBottomOffset(keyboardHeight, versionsActive);
+  const contentMaxHeight = pillContentMaxHeight({
+    windowHeight: Dimensions.get('window').height,
+    topInset,
+    keyboardHeight,
+    versionsActive,
+  });
   const chromeVisible = menu.mode === 'pill' && !kept;
   const chromeHeight = chromeCoverHeight(chromeVisible, pillMeasuredHeight, versionsActive);
   const chromeKeyboardHeight = menu.dock === 'bottom' ? keyboardHeight : 0;
@@ -1018,6 +1025,7 @@ export function RedesignPanel({
           anchorStyle={pillAnchorStyle}
           pillX={pillX}
           pillY={pillY}
+          contentMaxHeight={contentMaxHeight}
           onHeightChange={setPillMeasuredHeight}
           backgroundPanHandlers={pillPan.panHandlers}
           handlePanHandlers={handlePan.panHandlers}

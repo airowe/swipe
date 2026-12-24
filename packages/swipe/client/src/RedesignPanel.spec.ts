@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { reactNativeStub } from '../../testing/reactNativeStub';
 import { findElement, renderHook } from '../../testing/renderHook';
+import { pillContentMaxHeight } from './redesignPanelLayout';
 import { getCurrentImpl, registerComponent } from './registry';
 import type { SwipeImpl, SwipeMeta } from './types';
 
@@ -241,6 +242,19 @@ describe('RedesignPanel', () => {
     expect(histories[0]).toHaveLength(50);
     expect(histories[0][0].text).toBe(first);
     expect(histories[0].at(-1)?.text).toBe(`message ${held}`);
+    panel.unmount();
+  });
+
+  it('limits the pill content to the window it is in', () => {
+    const { panel } = openPanel();
+    const topInset = 52;
+    const expected = pillContentMaxHeight({
+      windowHeight: 844,
+      topInset,
+      keyboardHeight: 0,
+      versionsActive: false,
+    });
+    expect(findElement(panel.current, (item) => 'contentMaxHeight' in item)?.contentMaxHeight).toBe(expected);
     panel.unmount();
   });
 });

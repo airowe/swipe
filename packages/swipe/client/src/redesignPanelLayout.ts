@@ -7,6 +7,14 @@ import type { PreviewState, PreviewStatus } from './previewState';
 export const PILL_BOTTOM = 92;
 export const STRIP_HEIGHT = 110;
 export const STRIP_GAP = 6;
+export const PILL_PADDING = 8;
+export const PILL_GAP = 8;
+export const PILL_HANDLE_HEIGHT = 20;
+export const PILL_TOOLBAR_HEIGHT = 44;
+export const PILL_MIN_CONTENT_HEIGHT = 44;
+
+// Everything in the pill but the open tool's content.
+export const PILL_FRAME_HEIGHT = 2 * PILL_PADDING + PILL_HANDLE_HEIGHT + PILL_TOOLBAR_HEIGHT + 2 * PILL_GAP;
 
 export type InputModeButton = { mode: InputMode; icon: IconName; label: string; testID: string };
 
@@ -40,6 +48,21 @@ export function pillBottomOffset(keyboardHeight: number, versionsActive: boolean
   const strip = STRIP_HEIGHT + STRIP_GAP;
   if (keyboardHeight > 0) return keyboardHeight + 8 + (versionsActive ? strip : 0);
   return versionsActive ? bottomOffset(0) + strip : PILL_BOTTOM;
+}
+
+export type PillContentInput = {
+  windowHeight: number;
+  topInset: number;
+  keyboardHeight: number;
+  versionsActive: boolean;
+};
+
+// Tallest the open tool's content may be before it scrolls, so the whole pill
+// stays between the status bar and the keyboard, version strip or screen edge.
+export function pillContentMaxHeight(input: PillContentInput): number {
+  const { windowHeight, topInset, keyboardHeight, versionsActive } = input;
+  const space = windowHeight - topInset - pillBottomOffset(keyboardHeight, versionsActive) - PILL_FRAME_HEIGHT;
+  return Math.max(PILL_MIN_CONTENT_HEIGHT, space);
 }
 
 // Height the panel chrome covers, which the provider uses to keep the selected component in view.

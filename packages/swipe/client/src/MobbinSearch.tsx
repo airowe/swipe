@@ -131,6 +131,7 @@ export function MobbinSearch({ onSearch, onChoose }: MobbinSearchProps) {
       ) : null}
       {results && results.length > 0 ? (
         <ScrollView
+          nestedScrollEnabled
           style={styles.results}
           contentContainerStyle={styles.resultsContent}
           keyboardShouldPersistTaps="handled"
