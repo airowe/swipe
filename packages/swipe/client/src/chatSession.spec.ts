@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import {
   MAX_CHAT_HISTORY,
+  MAX_CHAT_IMAGE_MESSAGES,
   MAX_CHAT_MESSAGES,
+  MAX_CHAT_SESSIONS,
   MAX_CHAT_VERSIONS,
   boundChatSession,
+  boundMessageImages,
   chatSessionFor,
   clearChatSessions,
   emptyChatSession,
@@ -94,6 +97,26 @@ describe('boundChatSession', () => {
   });
 });
 
+describe('boundMessageImages', () => {
+  const pictured = (count: number): ChatMessage[] =>
+    messages(count).map((entry) => ({ ...entry, imageUri: `data:image/png;base64,${entry.id}` }));
+
+  it('drops the image of every message but the last 4 and keeps all the text', () => {
+    const before = pictured(MAX_CHAT_IMAGE_MESSAGES + 2);
+    const after = boundMessageImages(before);
+
+    expect(after.map((entry) => entry.imageUri !== undefined)).toEqual([false, false, true, true, true, true]);
+    expect(after.map(({ id, role, text }) => ({ id, role, text }))).toEqual(messages(before.length));
+    expect(before.every((entry) => entry.imageUri !== undefined)).toBe(true);
+  });
+
+  it('is applied to the session that is remembered', () => {
+    const saved = boundChatSession({ ...emptyChatSession, messages: pictured(MAX_CHAT_MESSAGES) });
+
+    expect(saved.messages.filter((entry) => entry.imageUri)).toHaveLength(MAX_CHAT_IMAGE_MESSAGES);
+  });
+});
+
 describe('chatSessionFor', () => {
   it('seeds an unknown component with an empty session', () => {
     expect(chatSessionFor(new Map(), UNKNOWN)).toEqual(emptyChatSession);
@@ -165,6 +188,26 @@ describe('saveChatSession', () => {
 
   it('does not store an empty session for a component that never chatted', () => {
     expect(saveChatSession(new Map(), UNKNOWN, emptyChatSession).size).toBe(0);
+  });
+});
+
+describe('saveChatSession with many components', () => {
+  const ids = Array.from({ length: MAX_CHAT_SESSIONS + 1 }, (_, index) => `components/C${index}.tsx:C${index}`);
+  const saveAll = (order: string[]) =>
+    order.reduce((sessions, id) => saveChatSession(sessions, id, CARD_SESSION), clearChatSessions());
+
+  it('remembers the 10 components saved last', () => {
+    expect([...saveAll(ids).keys()]).toEqual(ids.slice(1));
+    expect(MAX_CHAT_SESSIONS).toBe(10);
+  });
+
+  it('forgets the least recently used component, not the oldest one', () => {
+    const [first, second, ...others] = ids;
+    const sessions = saveAll([first, second, ...others.slice(0, -1), first, ...others.slice(-1)]);
+
+    expect(sessions.has(first)).toBe(true);
+    expect(sessions.has(second)).toBe(false);
+    expect(sessions.size).toBe(MAX_CHAT_SESSIONS);
   });
 });
 

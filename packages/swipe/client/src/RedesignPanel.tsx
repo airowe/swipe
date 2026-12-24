@@ -8,6 +8,7 @@ import { AttachedPreview, ImageModeSwitch, OpenUiChip } from './AskReference';
 import { AskStatusLines, AskStatusNotice, type StatusNotice } from './AskStatus';
 import { keepDelete } from './adjustClient';
 import {
+  boundMessageImages,
   emptyChatSession,
   lastMessageId,
   lastRequest,
@@ -244,7 +245,7 @@ export function RedesignPanel({
   const addMessage = useCallback((role: ChatMessage['role'], text: string, imageUri?: string) => {
     messageIdRef.current += 1;
     const message: ChatMessage = { id: messageIdRef.current, role, text, imageUri };
-    messagesRef.current = [...messagesRef.current, message];
+    messagesRef.current = boundMessageImages([...messagesRef.current, message]);
     setMessages(messagesRef.current);
   }, []);
 

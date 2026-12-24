@@ -28,6 +28,7 @@ let answerMobbin: (body: unknown) => void = () => {};
 let answerScreenshot: (body: unknown) => void = () => {};
 let requests: string[] = [];
 let complaints: string[] = [];
+let histories: Array<Array<{ text: string }>> = [];
 let refusals = 0;
 
 function settle(ms = 5): Promise<void> {
@@ -69,13 +70,16 @@ beforeEach(() => {
   registerComponent(meta, original);
   requests = [];
   complaints = [];
+  histories = [];
   refusals = 0;
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input)).pathname;
     requests.push(path);
     if (path === '/health') return Response.json({ ready: true, warm: 4, total: 4 });
     if (path === '/redesign') {
-      complaints.push((JSON.parse(String(init?.body)) as { complaint: string }).complaint);
+      const body = JSON.parse(String(init?.body)) as { complaint: string; history?: Array<{ text: string }> };
+      complaints.push(body.complaint);
+      histories.push(body.history ?? []);
       if (complaints.length <= refusals) return Response.json({ error: 'model failed' }, { status: 500 });
       return Response.json({ jobId: 'job-1' });
     }
@@ -205,6 +209,21 @@ describe('RedesignPanel', () => {
     expect((attached as { base64: string }).base64).toBe('photo');
     const messages = findElement(panel.current, (item) => 'messages' in item)?.messages;
     expect(JSON.stringify(messages)).not.toMatch(/attached/i);
+    panel.unmount();
+  });
+
+  it('keeps images on the latest messages only and still sends all the text', async () => {
+    const seeded = Array.from({ length: 6 }, (_, index) => ({
+      id: index + 1,
+      role: 'user' as const,
+      text: `request ${index + 1}`,
+      imageUri: 'data:image/png;base64,aGk=',
+    }));
+    const { panel, ask } = openPanel({ chat: { messages: seeded, versions: [], history: [] } });
+    await ask('make it bold');
+    const shown = findElement(panel.current, (item) => 'messages' in item)?.messages as typeof seeded;
+    expect(shown.filter((message) => message.imageUri).map((message) => message.id)).toEqual([4, 5, 6]);
+    expect(histories[0].map((entry) => entry.text)).toEqual(seeded.map((message) => message.text));
     panel.unmount();
   });
 });
