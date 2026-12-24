@@ -348,6 +348,47 @@ describe('path safety on writing and reading routes', () => {
     expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('secret');
   });
 
+  it.each(['.swipe-token', '.env', 'app.json', 'src/env-link.tsx'])(
+    'does not return, prompt with or edit %s, which is not a source file',
+    async (relativeFile) => {
+      const { root } = makeApp();
+      writeFileSync(join(root, '.swipe-token'), 'do-not-leak');
+      writeFileSync(join(root, '.env'), 'API_KEY=do-not-leak');
+      writeFileSync(join(root, 'app.json'), '{"expo":{"name":"do-not-leak"}}');
+      symlinkSync(join(root, '.env'), join(root, 'src/env-link.tsx'));
+      const prompts: string[] = [];
+      const ask = async (prompt: string) => {
+        prompts.push(prompt);
+        return CARD;
+      };
+      const { base } = await start(root, { token: TOKEN, ask });
+      const body = {
+        componentId: 'x',
+        relativeFile,
+        name: 'Card',
+        componentName: 'Promo',
+        signature: '',
+        allowedImports: ['react-native'],
+        complaint: 'make it pop',
+        changes: [],
+      };
+      for (const path of [
+        '/redesign',
+        '/adjust/inspect',
+        '/adjust/preview',
+        '/adjust/keep',
+        '/app/theme',
+        '/app/navigation',
+        '/insert',
+      ]) {
+        const res = await post(base, path, body, headers);
+        const text = await res.text();
+        expect(`${path} ${res.status} ${text.includes('do-not-leak')}`).toBe(`${path} 400 false`);
+      }
+      expect(prompts.join('\n')).not.toContain('do-not-leak');
+    },
+  );
+
   it('rejects a keep when the target file is swapped for an outside symlink after the job starts', async () => {
     const { root, outside } = makeApp();
     const { base } = await start(root, { token: TOKEN });

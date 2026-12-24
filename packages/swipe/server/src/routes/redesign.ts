@@ -14,7 +14,7 @@ import { applyOpenUiReference } from '../insertJob';
 import { OpenUiError } from '../openUi';
 import { startRedesignJob, type RedesignRequest } from '../redesign';
 import { writeFileAtomic } from '../atomicWrite';
-import { resolveInsideRoot } from '../security';
+import { resolveInsideRoot, resolveSourceFile } from '../security';
 import { countTokenUsage } from '../tokens';
 import {
   MAX_ALLOWED_IMPORTS,
@@ -175,11 +175,12 @@ async function handleRedesign(ctx: ServerContext, req: IncomingMessage, res: Ser
     return;
   }
   const { openUiId, ...request } = parsed;
-  const target = await resolveInsideRoot(root, request.relativeFile);
-  if (!target) {
-    sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
+  const resolved = await resolveSourceFile(root, request.relativeFile);
+  if (!resolved.ok) {
+    sendJson(res, 400, { error: resolved.error });
     return;
   }
+  const { target } = resolved;
   let source: string;
   try {
     source = await readFile(target, 'utf8');

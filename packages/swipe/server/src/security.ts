@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { lstat, readlink, realpath } from 'node:fs/promises';
 import { isIP } from 'node:net';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export function generateToken(): string {
   return randomBytes(24).toString('hex');
@@ -173,4 +173,20 @@ export async function resolveInsideRoot(root: string, relativeFile: string): Pro
       // keep walking up
     }
   }
+}
+
+const SOURCE_EXTENSIONS = new Set(['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts']);
+
+export type SourceFileResult = { ok: true; target: string } | { ok: false; error: string };
+
+// The file a request names for reading or editing. Only code qualifies, so a
+// paired device cannot read .env or the server token out of the project; the
+// extension is checked after symlinks are followed.
+export async function resolveSourceFile(root: string, relativeFile: string): Promise<SourceFileResult> {
+  const target = await resolveInsideRoot(root, relativeFile);
+  if (!target) return { ok: false, error: 'relativeFile must be inside the project root' };
+  if (!SOURCE_EXTENSIONS.has(extname(target).toLowerCase())) {
+    return { ok: false, error: 'relativeFile must be a JavaScript or TypeScript source file' };
+  }
+  return { ok: true, target };
 }
