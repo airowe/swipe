@@ -321,9 +321,9 @@ describe('createMobbinService', () => {
     }
 
     it('aborts a request that never responds', async () => {
-      let signal: AbortSignal | undefined;
+      let signal: RequestInit['signal'];
       const fetchFn = ((_input: RequestInfo | URL, init?: RequestInit) => {
-        signal = init?.signal ?? undefined;
+        signal = init?.signal;
         return new Promise<Response>((_resolve, reject) => {
           signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
         });

@@ -102,7 +102,7 @@ describe('runDirections', () => {
       plan: null,
       question: null,
     });
-    expect(drops.toSorted(([, a], [, b]) => a.localeCompare(b))).toEqual([
+    expect([...drops].sort(([, a], [, b]) => a.localeCompare(b))).toEqual([
       ['bad reply', 'one'],
       ['ask failed: offline', 'three'],
     ]);

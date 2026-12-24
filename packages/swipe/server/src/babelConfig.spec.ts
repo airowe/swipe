@@ -78,8 +78,7 @@ module.exports = function (api) {
 
   it('says it cannot tell when the file cannot be parsed', () => {
     const result = analyzeBabelConfig('module.exports = (', 'babel.config.js');
-    expect(result.status).toBe('unknown');
-    expect(result.reason).toBeTruthy();
+    expect(result).toMatchObject({ status: 'unknown', reason: 'could not parse babel.config.js' });
   });
 
   it('ignores the plugin name inside a comment or an unrelated string', () => {

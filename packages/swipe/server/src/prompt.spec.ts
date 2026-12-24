@@ -57,7 +57,7 @@ describe('parsePlanResponse', () => {
 
 describe('buildPlanPrompt', () => {
   it('asks for a one-line plan or a single clarifying question as JSON', () => {
-    const prompt = buildPlanPrompt({ ...baseInput, direction: '', history: [{ role: 'user', text: 'hi' }] });
+    const prompt = buildPlanPrompt({ ...baseInput, history: [{ role: 'user', text: 'hi' }] });
     expect(prompt).toContain('JSON');
     expect(prompt).toMatch(/question/i);
     expect(prompt).toContain('plain and cramped');
@@ -181,7 +181,7 @@ describe('reference design values in prompts', () => {
     expect(prompt).toContain(
       '<<<DESIGN_VALUES\nFRAME "Card": size 360x220, fill #FFFFFF, radius 16\nDESIGN_VALUES>>>',
     );
-    const plan = buildPlanPrompt({ ...baseInput, direction: '', referenceNotes: 'FRAME "Card": fill #FFFFFF' });
+    const plan = buildPlanPrompt({ ...baseInput, referenceNotes: 'FRAME "Card": fill #FFFFFF' });
     expect(plan).toContain('<<<DESIGN_VALUES\nFRAME "Card": fill #FFFFFF\nDESIGN_VALUES>>>');
   });
 
@@ -340,7 +340,7 @@ describe('design token lines in prompts', () => {
     const tokenLines = ['<<<DESIGN_TOKENS', "import { theme } from '../theme'", 'theme.colors.accent = #FF5A1F', 'DESIGN_TOKENS>>>'];
     const prompt = buildPrompt({ ...baseInput, direction: 'Warm', tokenLines });
     expect(prompt).toContain('<<<DESIGN_TOKENS\nimport { theme } from \'../theme\'\ntheme.colors.accent = #FF5A1F\nDESIGN_TOKENS>>>');
-    const plan = buildPlanPrompt({ ...baseInput, direction: '', tokenLines });
+    const plan = buildPlanPrompt({ ...baseInput, tokenLines });
     expect(plan).toContain('theme.colors.accent = #FF5A1F');
   });
 });

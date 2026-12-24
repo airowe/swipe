@@ -374,6 +374,9 @@ const styles = StyleSheet.create({
   });
 });
 
+const PLAIN_CARD = `import { View } from 'react-native';
+export function Card() { return <View />; }`;
+
 const THEME_WITH_DEFAULT_SOURCE = `export const theme = {
   colors: { accent: '#2563EB', background: '#FFFFFF' },
   spacing: { sm: 8, md: 16 },
@@ -420,6 +423,7 @@ export function Card() { return <View style={{ gap: theme.spacing.md }} />; }`;
       expectedSignature: '',
       filename: 'src/components/Card.tsx',
       tokenContext: context,
+      originalSource: PLAIN_CARD,
       code: `import { View } from 'react-native';
 import theme from '../theme';
 export function Card() { return <View style={{ gap: theme.spacing.sm }} />; }`,
@@ -452,6 +456,7 @@ describe('validateVersion with tokens', () => {
     expectedSignature: '',
     filename: 'src/components/Card.tsx',
     tokenContext: context,
+    originalSource: PLAIN_CARD,
   };
 
   it('accepts a version that uses known tokens and the detected token import', () => {

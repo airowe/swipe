@@ -15,7 +15,7 @@ type MetroHit = { method: string; url: string; headers: Record<string, string | 
 function fakeMetro() {
   const hits: MetroHit[] = [];
   const upgrades: string[] = [];
-  const sockets = new Set<import('node:net').Socket>();
+  const sockets = new Set<import('node:stream').Duplex>();
   const server: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
     hits.push({ method: req.method ?? '', url: req.url ?? '', headers: req.headers });
     const path = (req.url ?? '/').split('?')[0];

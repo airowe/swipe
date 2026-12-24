@@ -468,9 +468,9 @@ describe('token-aware adjust', () => {
     });
     const body = (await response.json()) as {
       model: {
-        tokenColors: Array<{ expression: string; value: string }>;
-        tokenSpacing: Array<{ expression: string; value: number }>;
-        tokenRadius: Array<{ expression: string; value: number }>;
+        tokenColors: Array<{ name: string; expression: string; value: string }>;
+        tokenSpacing: Array<{ name: string; expression: string; value: number }>;
+        tokenRadius: Array<{ name: string; expression: string; value: number }>;
       };
     };
     expect(body.model.tokenColors).toEqual([

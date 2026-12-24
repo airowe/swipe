@@ -7,6 +7,7 @@ import {
   parseFigmaLink,
   redactToken,
   summarizeFigmaNode,
+  type FigmaErrorCode,
   type FigmaNode,
 } from './figma';
 
@@ -418,7 +419,7 @@ function fakeFigmaFetch(options: {
   imageBytes?: Buffer;
   imageType?: string;
   imageStatus?: number;
-  imageBody?: BodyInit;
+  imageBody?: ConstructorParameters<typeof Response>[0];
   nodes?: unknown;
   nodesStatus?: number;
   apiStatus?: number;
@@ -551,7 +552,7 @@ describe('fetchFigmaFrame', () => {
   });
 
   it('maps API failures without leaking the token', async () => {
-    const cases: Array<{ options: Parameters<typeof fakeFigmaFetch>[0]; code: string }> = [
+    const cases: Array<{ options: Parameters<typeof fakeFigmaFetch>[0]; code: FigmaErrorCode }> = [
       { options: { apiStatus: 403, apiBody: { err: `Invalid token ${TOKEN}` } }, code: 'token-rejected' },
       { options: { apiStatus: 404, apiBody: { err: 'Not found' } }, code: 'frame-not-found' },
       { options: { apiStatus: 429, apiBody: { err: 'Rate limited' } }, code: 'rate-limited' },

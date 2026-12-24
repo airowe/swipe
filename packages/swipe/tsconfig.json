@@ -21,9 +21,7 @@
     "babel/src",
     "client/src",
     "server/src",
-    "shared"
-  ],
-  "exclude": [
-    "server/src/**/*.spec.ts"
+    "shared",
+    "package.spec.ts"
   ]
 }

@@ -766,12 +766,12 @@ describe('createOpenUiService search', () => {
   });
 
   it('rejects a stalled catalog with a timeout and aborts the request', async () => {
-    let seen: AbortSignal | undefined;
+    let seen: RequestInit['signal'];
     const stalled: Route = () => new Promise<Response>(() => {});
     const routes: Record<string, Route> = { [OPEN_UI_CATALOG_URL]: stalled };
     const fake = fakeFetch(routes);
     const fetchFn = ((input: RequestInfo | URL, init?: RequestInit) => {
-      seen = init?.signal ?? undefined;
+      seen = init?.signal;
       return fake.fetchFn(input, init);
     }) as typeof fetch;
     const service = createOpenUiService({ fetchFn, cacheDir: tempDir(), catalogTimeoutMs: STALL_TIMEOUT_MS });
@@ -880,8 +880,8 @@ describe('createOpenUiService reference', () => {
     };
   }
 
-  function signalOf(fake: ReturnType<typeof fakeFetch>, url: string): AbortSignal | undefined {
-    return fake.calls.find((call) => call.url === url)?.init?.signal ?? undefined;
+  function signalOf(fake: ReturnType<typeof fakeFetch>, url: string): RequestInit['signal'] {
+    return fake.calls.find((call) => call.url === url)?.init?.signal;
   }
 
   it('resolves the guide, the Swift source and the largest image as poster', async () => {

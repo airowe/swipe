@@ -499,11 +499,11 @@ describe('createLuceService search', () => {
   });
 
   it('rejects a stalled catalog with a timeout and aborts the request', async () => {
-    let seen: AbortSignal | undefined;
+    let seen: RequestInit['signal'];
     const stalled: Route = () => new Promise<Response>(() => {});
     const fake = fakeFetch({ [LUCE_CATALOG_URL]: stalled });
     const fetchFn = ((input: RequestInfo | URL, init?: RequestInit) => {
-      seen = init?.signal ?? undefined;
+      seen = init?.signal;
       return fake.fetchFn(input, init);
     }) as typeof fetch;
     const service = createLuceService({ fetchFn, cacheDir: tempDir(), catalogTimeoutMs: STALL_TIMEOUT_MS });
@@ -538,11 +538,11 @@ function assetRoutes(overrides: Record<string, Route> = {}): Record<string, Rout
 
 // A request that never answers until its signal aborts or the test releases it.
 function stalled() {
-  let signal: AbortSignal | undefined;
+  let signal: RequestInit['signal'];
   let release = () => {};
   const route: Route = (init) =>
     new Promise<Response>((_resolve, reject) => {
-      signal = init?.signal ?? undefined;
+      signal = init?.signal;
       release = () => reject(new TypeError('released'));
       signal?.addEventListener('abort', release, { once: true });
     });

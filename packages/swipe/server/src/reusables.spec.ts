@@ -644,11 +644,11 @@ describe('createReusablesService search', () => {
   });
 
   it('rejects a stalled catalog with a timeout and aborts the request', async () => {
-    let seen: AbortSignal | undefined;
+    let seen: RequestInit['signal'];
     const stalled: Route = () => new Promise<Response>(() => {});
     const fake = fakeFetch({ [REUSABLES_CATALOG_URL]: stalled });
     const fetchFn = ((input: RequestInfo | URL, init?: RequestInit) => {
-      seen = init?.signal ?? undefined;
+      seen = init?.signal;
       return fake.fetchFn(input, init);
     }) as typeof fetch;
     const service = createReusablesService({ fetchFn, cacheDir: tempDir(), catalogTimeoutMs: STALL_TIMEOUT_MS });
@@ -844,7 +844,7 @@ function writeDiskItem(cacheDir: string, name: string, body: string, mtimeMs: nu
 }
 
 // Never answers, but rejects once its request is aborted so no timer outlives the test.
-function stalledUntilAbort(seen: (AbortSignal | null | undefined)[] = []): Route {
+function stalledUntilAbort(seen: RequestInit['signal'][] = []): Route {
   return (init) =>
     new Promise<Response>((_resolve, reject) => {
       seen.push(init?.signal);
@@ -992,7 +992,7 @@ describe('createReusablesService item cache', () => {
 
 describe('createReusablesService reference budget', () => {
   it('aborts and omits a stalled dependency and returns the settled ones in time', async () => {
-    const seen: (AbortSignal | null | undefined)[] = [];
+    const seen: RequestInit['signal'][] = [];
     const routes = referenceRoutes({ [reusablesItemUrl('card')]: stalledUntilAbort(seen) });
     const { service } = setup(routes, { resolveBudgetMs: BUDGET_MS });
     const started = performance.now();
@@ -1005,7 +1005,7 @@ describe('createReusablesService reference budget', () => {
   });
 
   it('rejects with a timeout when the main item stalls and nothing is cached', async () => {
-    const seen: (AbortSignal | null | undefined)[] = [];
+    const seen: RequestInit['signal'][] = [];
     const routes = referenceRoutes({ [reusablesItemUrl('sign-in-form')]: stalledUntilAbort(seen) });
     const { service, fake } = setup(routes, { resolveBudgetMs: BUDGET_MS });
     const started = performance.now();
@@ -1042,8 +1042,8 @@ describe('createReusablesService reference budget', () => {
     const stale = START_MS - CATALOG_TTL_MS - MINUTE_MS;
     writeDiskCatalog(cacheDir, catalogOf(...CATALOG.items, LOGIN_FORM), stale);
     writeDiskItem(cacheDir, 'sign-in-form', itemJson('sign-in-form', OLD_SOURCE), stale);
-    const catalogRequests: (AbortSignal | null | undefined)[] = [];
-    const itemRequests: (AbortSignal | null | undefined)[] = [];
+    const catalogRequests: RequestInit['signal'][] = [];
+    const itemRequests: RequestInit['signal'][] = [];
     const routes: Record<string, Route> = { [REUSABLES_CATALOG_URL]: stalledUntilAbort(catalogRequests) };
     for (const name of ITEM_NAMES) routes[reusablesItemUrl(name)] = stalledUntilAbort(itemRequests);
     const { service, fake } = setup(routes, {

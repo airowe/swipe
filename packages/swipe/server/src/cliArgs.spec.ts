@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { findOnPath, parseCliArgs, parseSubcommandArgs, type CliOptions } from './cliArgs';
+import { findOnPath, parseCliArgs, parseSubcommandArgs, type CliOptions, type NewSubcommandOptions } from './cliArgs';
 
 const CWD = '/apps/shop';
 
@@ -27,6 +27,7 @@ describe('parseCliArgs defaults', () => {
       root: CWD,
       port: 4318,
       poolSize: 8,
+      model: undefined,
       lan: false,
       tokenFile: '/apps/shop/.swipe-token',
       help: false,
@@ -56,6 +57,7 @@ describe('parseCliArgs defaults', () => {
       root: '/other/app',
       port: 5000,
       poolSize: 4,
+      model: undefined,
       lan: true,
       tokenFile: '/tokens/phone',
       help: false,
@@ -102,6 +104,7 @@ describe('parseCliArgs flags', () => {
       root: '/work/app',
       port: 4400,
       poolSize: 2,
+      model: undefined,
       lan: true,
       tokenFile: '/work/token',
       help: false,
@@ -280,6 +283,7 @@ describe('parseSubcommandArgs', () => {
         pr: true,
         metroPort: 9000,
         mobbin: false,
+        model: undefined,
         json: true,
         help: false,
       },
@@ -306,9 +310,7 @@ describe('parseSubcommandArgs', () => {
 
   it('defaults the root to the working directory', () => {
     const result = parseSubcommandArgs(['doctor'], {}, '/work');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.options.root).toBe('/work');
+    expect(result).toMatchObject({ ok: true, options: { command: 'doctor', root: '/work' } });
   });
 
   it('rejects flags that do not belong to the subcommand', () => {
@@ -377,10 +379,11 @@ describe('parseSubcommandArgs', () => {
 
 describe('parseSubcommandArgs new', () => {
   const WORK = '/work';
-  const defaults = {
+  const defaults: NewSubcommandOptions = {
     command: 'new',
     dir: '/work/my-app',
     prompt: undefined,
+    model: undefined,
     install: true,
     dryRun: false,
     force: false,

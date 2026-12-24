@@ -88,8 +88,7 @@ export default function App() {
 
   it('says it cannot tell when the file cannot be parsed', () => {
     const result = analyze('export default function App( {');
-    expect(result.status).toBe('unknown');
-    expect(result.reason).toBeTruthy();
+    expect(result).toMatchObject({ status: 'unknown', reason: expect.stringMatching(/^could not parse \S+/) });
   });
 });
 
