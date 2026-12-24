@@ -66,7 +66,7 @@ From the folder that should contain the new app:
 npx expo-swipe new my-app --prompt "a habit tracker with today and stats screens"
 ```
 
-`new` scaffolds a minimal Expo SDK 58 Expo Router app in `my-app` with Swipe already set up: `package.json` (with `expo-swipe` as a dev dependency), `app.json`, `babel.config.js` with the Swipe Babel plugin, `tsconfig.json`, `.gitignore`, `app/_layout.tsx` with `SwipeProvider` behind `__DEV__` inside a `SafeAreaProvider` and the Stack header hidden, a placeholder `app/index.tsx` and a `src/theme.ts` theme module. It runs `npm install` by default and commits the scaffold to a new git repository. With `--prompt`, it sends your description to Nexus in a `claude` call (`claude` and Nexus must be set up as under Requirements) for the first screens, theme and components. The reply is checked before anything is written (only `app/index.tsx`, other `app/<route>.tsx` routes and `src/` files; no changes to the scaffold's config files or `app/_layout.tsx`; every route default-exports a component; only `react`, `react-native`, packages in `package.json` other than the web-only `react-dom` and `react-native-web`, and relative imports; every file parses and compiles). Files that pass are written together with rollback and committed. A reply that fails a check is sent back once with the reason; if the second reply fails too, nothing is written, `new` exits 1 with the file and the last reason, and the scaffold stays runnable.
+`new` scaffolds a minimal Expo SDK 58 Expo Router app in `my-app` with Swipe already set up: `package.json` (with `expo-swipe` as a dev dependency), `app.json`, `babel.config.js` with the Swipe Babel plugin, `tsconfig.json`, `.gitignore`, `app/_layout.tsx` with `SwipeProvider` behind `__DEV__` inside a `SafeAreaProvider` and the Stack header hidden, a placeholder `app/index.tsx` and a `src/theme.ts` theme module. It runs `npm install` by default and commits the scaffold to a new git repository. With `--prompt`, it sends your description to the model in a `claude` call (`claude` must be set up as under Requirements) for the first screens, theme and components. The reply is checked before anything is written (only `app/index.tsx`, other `app/<route>.tsx` routes and `src/` files; no changes to the scaffold's config files or `app/_layout.tsx`; every route default-exports a component; only `react`, `react-native`, packages in `package.json` other than the web-only `react-dom` and `react-native-web`, and relative imports; every file parses and compiles). Files that pass are written together with rollback and committed. A reply that fails a check is sent back once with the reason; if the second reply fails too, nothing is written, `new` exits 1 with the file and the last reason, and the scaffold stays runnable.
 
 `--no-install` skips `npm install`, `--dry-run` prints the planned files and commands and writes, runs and asks nothing, and `--force` writes the scaffold files into a non-empty folder while keeping its other files (without it, `new` refuses a non-empty folder). `new` does not start Metro or a simulator; it prints the next steps:
 
@@ -121,7 +121,7 @@ The new app needs no `init`: Swipe's in-app flows work in it as soon as the serv
    npx expo-swipe
    ```
 
-   Wait for `Nexus pool ready (8 workers)`, then start your app as usual (`npx expo start`; add `--clear` the first time after adding the Babel plugin).
+   Wait for the line ending in `ready (8 workers)`, then start your app as usual (`npx expo start`; add `--clear` the first time after adding the Babel plugin).
 
 Upgrading from 0.1.x: the main `expo-swipe` entry no longer loads `expo` or `expo-ai`. Change the import to `expo-swipe/expo` to keep on-device features.
 
@@ -160,17 +160,20 @@ These manual steps are an alternative to Quick setup above: use one or the other
 
 ```
 npx expo-swipe [options]
-npx expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--mobbin] [--json]
-npx expo-swipe init [--root <dir>] [--lan] [--remote] [--pr] [--write] [--force]
+npx expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--mobbin] [--metro-port <n>] [--model <name>] [--json]
+npx expo-swipe init [--root <dir>] [--lan] [--remote] [--pr] [--metro-port <n>] [--write] [--force]
 npx expo-swipe mobbin login|status|logout [--json]
-npx expo-swipe new <dir> [--prompt <text>] [--no-install] [--dry-run] [--force]
+npx expo-swipe new <dir> [--prompt <text>] [--model <name>] [--no-install] [--dry-run] [--force]
 
   --root <dir>         App folder to edit (default: current directory; env SWIPE_ROOT)
   --port <n>           Port to listen on (default: 4318; env SWIPE_PORT)
   --lan                Listen on all network interfaces for a phone on the same Wi-Fi (env SWIPE_LAN=1)
   --token-file <path>  Where to write the LAN token (default: .swipe-token; env SWIPE_TOKEN_FILE)
-  --pool-size <n>      Number of warm Nexus workers (default: 8; env SWIPE_POOL_SIZE)
+  --pool-size <n>      Number of warm model workers (default: 8; env SWIPE_POOL_SIZE)
   --ask-timeout <s>    Seconds a claude request may take before it is dropped, 10-600 (default: 90; env SWIPE_ASK_TIMEOUT)
+  --model <name>       Model that writes the versions (default: auto with Nexus connected, otherwise haiku; env SWIPE_MODEL)
+  --figma-token-file <path>  Read the Figma access token from a file (default: FIGMA_TOKEN env)
+  --tokens <path>      Design tokens file to use (default: auto-discover; env SWIPE_TOKENS)
   --pr                 Record every Keep as one commit on a session branch and one pull request (env SWIPE_PR=1)
   --remote             Expose the server through a cloudflared tunnel with QR/link pairing (env SWIPE_REMOTE=1)
   --pair-scheme <name> App URL scheme for the pairing link (default: expo.scheme in app.json; env SWIPE_PAIR_SCHEME)

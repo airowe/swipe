@@ -13,6 +13,7 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - **`--help` always prints the help.** `expo-swipe mobbin --help` answered `Missing mobbin action`, and any `--help` failed when an environment variable such as `SWIPE_PORT` was invalid. `--version` had the same problem.
 - **A wrong app folder is refused.** `--root` with a folder that does not exist started the server anyway, and `doctor` reported that git is not installed; both now say the folder is wrong and exit 1. `init` refuses a folder without a `package.json` instead of writing `babel.config.js` into it. An empty path, as from an unset shell variable (`--root "$APP"`, `new "$APP"`), is refused instead of meaning the current folder.
 - `expo-swipe new --prompt` no longer suggests `--model apple` when `claude` is missing, since it refuses that model, and an invalid `SWIPE_METRO_PORT` is no longer reported as `--metro-port` by `doctor` and `init`.
+- `--help` lists `--metro-port` for `doctor` and `init`, and the READMEs and guide now cover `--model`, `--tokens` and `--figma-token-file` and quote the messages the app and server really show.
 
 ## [0.10.0] - 2026-12-23
 

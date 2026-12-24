@@ -190,7 +190,7 @@ Run the checks at any time:
 
 ```sh
 npm test          # Bun unit and integration tests
-npm run typecheck # TypeScript across all workspaces
+npm run typecheck # TypeScript across all workspaces, their specs and scripts/
 ```
 
 ## How it works
@@ -221,10 +221,10 @@ The example app also has a `Stage 1 checks` button that re-runs the tap-to-sourc
 
 ## Model settings
 
-Swipe always runs `claude` with `--model auto` and no tools:
+Swipe runs `claude` with no tools. The model is `auto` when Nexus is connected and `haiku` otherwise, unless you pass `--model`:
 
 ```
-claude -p --model auto --tools "" --strict-mcp-config --no-session-persistence \
+claude -p --model <model> --tools "" --strict-mcp-config --no-session-persistence \
   --no-chrome --disable-slash-commands --input-format stream-json --output-format stream-json --verbose
 ```
 
@@ -522,7 +522,7 @@ Swipe was built in Claude Code through [Fireworks Nexus](https://ultra-fast-buil
 
 ### Dec 16–17 prototype
 
-Before this repo, a throwaway prototype measured the risky parts on Dec 16–17, 2026 (recorded in [`SWIPE-PLAN.md`](SWIPE-PLAN.md)):
+Before this repo, a throwaway prototype measured the risky parts on Dec 16–17, 2026:
 
 | Question | Result |
 |---|---|

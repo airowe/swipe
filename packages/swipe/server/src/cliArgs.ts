@@ -32,8 +32,8 @@ export type CliParseResult =
 type Env = Record<string, string | undefined>;
 
 export const HELP_TEXT = `Usage: expo-swipe [options]
-       expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--mobbin] [--model <name>] [--json]
-       expo-swipe init [--root <dir>] [--lan] [--remote] [--pr] [--write] [--force]
+       expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--mobbin] [--metro-port <n>] [--model <name>] [--json]
+       expo-swipe init [--root <dir>] [--lan] [--remote] [--pr] [--metro-port <n>] [--write] [--force]
        expo-swipe mobbin login|status|logout [--json]
        expo-swipe new <dir> [--prompt <text>] [--model <name>] [--no-install] [--dry-run] [--force]
 
@@ -233,7 +233,6 @@ function invalidModel(model: string | undefined, argv: readonly string[]): strin
 function flagValueFrom(argv: readonly string[], name: string): boolean {
   return argv.some((arg) => arg === name || arg.startsWith(`${name}=`));
 }
-
 
 export type DoctorSubcommandOptions = {
   command: 'doctor';

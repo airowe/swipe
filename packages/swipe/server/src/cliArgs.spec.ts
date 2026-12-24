@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { findOnPath, parseCliArgs, parseSubcommandArgs, type CliOptions, type NewSubcommandOptions } from './cliArgs';
+import { HELP_TEXT, findOnPath, parseCliArgs, parseSubcommandArgs, type CliOptions, type NewSubcommandOptions } from './cliArgs';
 
 const CWD = '/apps/shop';
 
@@ -478,5 +478,22 @@ describe('--model', () => {
     expect(parseSubcommandArgs(['new', 'shop', '--model', 'haiku'], {}, '/app')).toMatchObject({ ok: true, options: { model: 'haiku' } });
     expect(parseSubcommandArgs(['new', 'shop'], { SWIPE_MODEL: 'haiku' }, '/app')).toMatchObject({ ok: true, options: { model: 'haiku' } });
     expect(parseSubcommandArgs(['init', '--model', 'haiku'], {}, '/app')).toEqual({ ok: false, error: 'Unknown option: --model' });
+  });
+});
+
+describe('subcommand usage in --help', () => {
+  const VALUES: Record<string, string> = { '--root': 'app', '--metro-port': '8082', '--model': 'haiku', '--prompt': 'a timer' };
+  const FLAGS = [
+    ...['--root', '--metro-port', '--model', '--prompt', '--lan', '--remote', '--pr', '--mobbin', '--json'],
+    ...['--write', '--force', '--no-install', '--dry-run'],
+  ];
+
+  it.each(['doctor', 'init', 'new shop'])('lists exactly the options %s accepts', (invocation) => {
+    const command = invocation.split(' ');
+    const usage = HELP_TEXT.split('\n').find((line) => line.trim().startsWith(`expo-swipe ${command[0]} `)) ?? '';
+    const accepted = FLAGS.filter(
+      (flag) => parseSubcommandArgs([...command, flag, ...(VALUES[flag] ? [VALUES[flag]] : [])], {}, CWD).ok,
+    );
+    expect([...usage.matchAll(/--[a-z-]+/g)].map(([flag]) => flag).sort()).toEqual(accepted.sort());
   });
 });
