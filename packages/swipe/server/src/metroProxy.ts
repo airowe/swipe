@@ -23,7 +23,16 @@ const HOP_BY_HOP = new Set([
   'transfer-encoding',
   'upgrade',
 ]);
-const BLOCKED_PATHS = new Set(['/swipe-token']);
+// The server token, and the Metro routes that run the debugger or open things on
+// the Mac. Not every Metro checks the forwarding headers before serving those.
+const BLOCKED_PATHS = [
+  '/swipe-token',
+  '/json',
+  '/inspector/debug',
+  '/open-debugger',
+  '/open-url',
+  '/_expo/open',
+];
 
 export type MetroBootstrap = { serverUrl: string; code?: string };
 
@@ -107,7 +116,8 @@ function parsePrefixPath(rawUrl: string): { secret: string; rest: string; search
 }
 
 function safeRestPath(rest: string): string | null {
-  if (!rest.startsWith('/')) return null;
+  // Metro would read the first segment after `//` as a host and route on the rest.
+  if (!rest.startsWith('/') || rest.startsWith('//')) return null;
   if (rest.includes('\0')) return null;
   const decodedSegments: string[] = [];
   for (const segment of rest.split('/')) {
@@ -130,7 +140,7 @@ function safeRestPath(rest: string): string | null {
   }
   const lower = decodedSegments.join('/').toLowerCase();
   for (const blocked of BLOCKED_PATHS) {
-    if (lower === blocked || lower.startsWith(`${blocked}/`)) return null;
+    if (lower === blocked || lower.startsWith(`${blocked}/`) || lower.startsWith(`${blocked}.`)) return null;
   }
   return rest;
 }

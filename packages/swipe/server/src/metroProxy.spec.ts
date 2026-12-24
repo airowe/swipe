@@ -342,6 +342,34 @@ describe('Metro proxy', () => {
     expect(metro.hits).toHaveLength(0);
   });
 
+  it.each([
+    '/json/list',
+    '/json',
+    '/open-debugger?target=1',
+    '/open-debugger.x',
+    '/open-url',
+    '/_expo/open?platform=ios',
+    '//x/json/list',
+    '/%2fx/json/list',
+  ])('does not forward %s, which controls the Mac or the debugger', async (path) => {
+    const metro = fakeMetro();
+    const metroPort = await listen(metro.server);
+    const { port } = await startProxy(metroPort);
+    const response = await fetch(`http://127.0.0.1:${port}${PREFIX}${path}`, { method: 'POST', body: '{}' });
+    expect(response.status).toBe(404);
+    expect(metro.hits).toHaveLength(0);
+  });
+
+  it('does not open a debugger websocket to the apps connected to Metro', async () => {
+    const metro = fakeMetro();
+    const metroPort = await listen(metro.server);
+    const { port } = await startProxy(metroPort);
+    const debug = await upgrade(port, `${PREFIX}/inspector/debug?device=1&page=1`, 'Origin: http://localhost\r\n');
+    expect(debug.status).toContain('404');
+    expect(metro.upgrades).toHaveLength(0);
+    expect((await upgrade(port, `${PREFIX}/inspector/network?device=1`)).status).toContain('101');
+  });
+
   it('rejects request bodies over the cap with 413', async () => {
     const metro = fakeMetro();
     const metroPort = await listen(metro.server);
