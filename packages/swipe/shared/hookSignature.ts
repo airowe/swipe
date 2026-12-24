@@ -1,7 +1,6 @@
 const IDENT_CHAR = /[\w$]/;
 const MEMBER_CALL = /^\(\s*0\s*,\s*[\w$]+(?:\.[\w$]+)*\.(use[A-Z][\w$]*)\s*\)\s*\(/;
-const DIRECT_CALL =
-  /^(?:[\w$]+\.)*(use[A-Z][\w$]*)\s*(?:<[^()]*>)?\s*\(/;
+const HOOK_REFERENCE = /^(?:[\w$]+\.)*(use[A-Z][\w$]*)\s*/;
 
 function isQuote(char: string): boolean {
   return char === "'" || char === '"' || char === '`';
@@ -131,6 +130,36 @@ function findClosingParen(source: string, openIndex: number): number {
   return source.length - 1;
 }
 
+// The index after `<...>` at `index`, or `index` when there are no complete
+// type arguments there.
+function skipTypeArguments(source: string, index: number): number {
+  if (source[index] !== '<') return index;
+  let depth = 0;
+  let i = index;
+  while (i < source.length) {
+    const char = source[i];
+    if (isQuote(char)) {
+      i = skipString(source, i);
+      continue;
+    }
+    if (char === '<') depth += 1;
+    if (char === '>' && source[i - 1] !== '=') depth -= 1;
+    i += 1;
+    if (depth === 0) return i;
+  }
+  return index;
+}
+
+type DirectCall = { name: string; openIndex: number };
+
+function directCall(source: string, index: number): DirectCall | null {
+  const reference = HOOK_REFERENCE.exec(source.slice(index));
+  if (!reference) return null;
+  const afterTypes = skipTypeArguments(source, index + reference[0].length);
+  const openIndex = afterTypes + /^\s*/.exec(source.slice(afterTypes))![0].length;
+  return source[openIndex] === '(' ? { name: reference[1], openIndex } : null;
+}
+
 export function hookSignature(source: string): string {
   const clean = stripComments(source);
   const calls: string[] = [];
@@ -154,11 +183,11 @@ export function hookSignature(source: string): string {
       i = closeIndex + 1;
       continue;
     }
-    const direct = DIRECT_CALL.exec(clean.slice(i));
+    const direct = directCall(clean, i);
     if (direct) {
-      const openIndex = i + direct[0].length - 1;
+      const { name, openIndex } = direct;
       const closeIndex = findClosingParen(clean, openIndex);
-      calls.push(`${direct[1]}(${normalizeArgs(clean.slice(openIndex + 1, closeIndex))})`);
+      calls.push(`${name}(${normalizeArgs(clean.slice(openIndex + 1, closeIndex))})`);
       i = closeIndex + 1;
       continue;
     }

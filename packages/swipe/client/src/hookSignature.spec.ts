@@ -57,3 +57,20 @@ describe('hookSignature', () => {
     ).toBe('useState({a:1})');
   });
 });
+
+describe('hooks with type arguments', () => {
+  it.each([
+    ['useRef<(value: string) => void>(null)', 'useRef(null)'],
+    ['useState<(() => void) | null>(null)', 'useState(null)'],
+    ['useState<Map<string, () => void>>(initial)', 'useState(initial)'],
+    ["useState<'a)' | 'b>'>('a)')", 'useState("a)")'],
+    ['useRef<{ run: (value: string) => void }>({ run })', 'useRef({run})'],
+    ['React.useRef<(value: string) => void>(null)', 'useRef(null)'],
+  ])('counts %s', (call, expected) => {
+    expect(hookSignature(`const a = ${call}; const [b] = useState(1);`)).toBe(`${expected}|useState(1)`);
+  });
+
+  it('does not take a comparison for a call', () => {
+    expect(hookSignature('const a = useful < limit; const [b] = useState(1);')).toBe('useState(1)');
+  });
+});

@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'bun:test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { unifiedDiff } from './diff';
 
 describe('unifiedDiff', () => {
@@ -32,5 +36,24 @@ describe('unifiedDiff', () => {
     expect(diff).toContain('-a');
     expect(diff).toContain('\\ No newline at end of file');
     expect(diff).toContain('+b');
+  });
+});
+
+describe('unifiedDiff as a patch', () => {
+  it.each([
+    ['only the final newline is added', 'a\nb', 'a\nb\n'],
+    ['only the final newline is removed', 'a\nb\n', 'a\nb'],
+    ['lines follow a last line without a newline', 'a\nb', 'a\nb\nc\n'],
+    ['the last line is dropped', 'a\nb\n', 'a'],
+    ['both files have no final newline', 'a\nb', 'c\nb'],
+  ])('applies with git when %s', (_label, before, after) => {
+    const dir = mkdtempSync(join(tmpdir(), 'swipe-diff-'));
+    try {
+      writeFileSync(join(dir, 'x.txt'), before);
+      execFileSync('git', ['apply', '-'], { cwd: dir, input: unifiedDiff('x.txt', before, after), stdio: 'pipe' });
+      expect(readFileSync(join(dir, 'x.txt'), 'utf8')).toBe(after);
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
   });
 });

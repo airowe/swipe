@@ -21,6 +21,8 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - **The Babel plugin no longer breaks code that uses a component outside its own function.** `export default function Home() {}` followed by `Home.options = …` failed with `Home is not defined`, and `export default App` or `memo(Card)` above the function failed with `Cannot access 'App' before initialization`.
 - **The Babel plugin wraps only components.** Expo Router API routes (`+api`), `+middleware` and `+html` files, async and generator functions, and default-exported hooks and utilities are left alone; they were wrapped as components and failed when called.
 - **Type imports are not loaded at runtime.** For `import type { Item } from './types'` the plugin also added a runtime import, so a `.d.ts` file or a types-only package failed to resolve.
+- **Hooks with a function type are counted.** `useRef<(value: string) => void>(null)` and `useState<(() => void) | null>(null)` were missing from the hook check, so a version that added or removed one was accepted and could crash the preview with a hook order error.
+- **The diff `init` shows is a valid patch when the final newline changes.**
 
 ## [0.10.0] - 2026-12-23
 

@@ -10,6 +10,10 @@ function splitLines(content: string | null): Line[] {
 
 type Op = { kind: ' ' | '-' | '+'; line: Line };
 
+function sameLine(a: Line, b: Line): boolean {
+  return a.text === b.text && a.noEol === b.noEol;
+}
+
 function lcsOps(before: Line[], after: Line[]): Op[] {
   const n = before.length;
   const m = after.length;
@@ -17,7 +21,7 @@ function lcsOps(before: Line[], after: Line[]): Op[] {
   for (let i = n - 1; i >= 0; i -= 1) {
     for (let j = m - 1; j >= 0; j -= 1) {
       table[i][j] =
-        before[i].text === after[j].text
+        sameLine(before[i], after[j])
           ? table[i + 1][j + 1] + 1
           : Math.max(table[i + 1][j], table[i][j + 1]);
     }
@@ -26,7 +30,7 @@ function lcsOps(before: Line[], after: Line[]): Op[] {
   let i = 0;
   let j = 0;
   while (i < n && j < m) {
-    if (before[i].text === after[j].text) {
+    if (sameLine(before[i], after[j])) {
       ops.push({ kind: ' ', line: before[i] });
       i += 1;
       j += 1;
