@@ -16,6 +16,7 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - **Two previews at once no longer hang.** When a version and a Style preview, or an Ask and an Add component, were ready at the same moment, one of them was never rendered and its panel stayed on "Thinking". Versions are now checked one after another, and one that does not finish rendering within 5 seconds is dropped. A version that throws just after another was checked no longer brings up the red error screen.
 - **The last tap wins.** Tapping two components quickly could select the first one, and a tap or a **New screen** request answered after Swipe was turned off still selected the component or opened the panel the next time Swipe was on.
 - **No false pairing error.** When the app remounted after opening from a pairing link, Swipe tried the used one-time code again and showed `pairing failed` although the phone was paired.
+- **Sliders follow the finger from the knob.** Starting a drag on the knob or the filled part of a Style or overlay opacity slider jumped the value towards the minimum.
 
 ## [0.10.0] - 2026-12-23
 
