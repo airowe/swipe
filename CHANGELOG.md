@@ -16,6 +16,8 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - A whole-app theme that loses a key is rejected for every way of exporting the theme object. Swipe checked the keys and colors of `export const theme = { … }` only, so a reply for `const theme = { … }; export default theme` or `export { theme }` could drop a color the app reads.
 - With `--model apple`, a helper process that dies is started again before the next request. After a broken pipe every later request failed until the server was restarted, and after an exit while idle the next request was lost.
 - A request no longer waits forever when `claude` cannot start (not installed, not signed in, or a rejected key). Once every model worker has failed to start three times and none has ever started, waiting and new requests fail with the reason and what to check, and Swipe keeps trying in the background, so it works again as soon as a worker starts.
+- An Ask or Adjust version can no longer bring in a module the file does not already use through `require('x')`, `import('x')`, `import x = require('x')`, `export { y } from 'x'` or `export * from 'x'`. Only `import` lines were checked, so such a version could be kept and break the app.
+- The server no longer rejects an edit for keeping a line the file already had: `import './global.css'` in Ask and Adjust, or `require('./photo.png')` in the parent component in Add component.
 
 ### Changed
 
