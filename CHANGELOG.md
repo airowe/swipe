@@ -14,6 +14,7 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - **Style changes show while you drag.** When the server took longer than about 70 ms to answer, every new value discarded the preview before it, so nothing changed on screen until the finger stopped. One preview now runs at a time, each one is shown, and the last value follows. A preview still running when the panel closes or **Keep** is tapped no longer starts another one.
 - **Style controls load after the server address changes.** If the address changed while the controls were loading, the panel showed the old address's error and did not try the new one.
 - **Two previews at once no longer hang.** When a version and a Style preview, or an Ask and an Add component, were ready at the same moment, one of them was never rendered and its panel stayed on "Thinking". Versions are now checked one after another, and one that does not finish rendering within 5 seconds is dropped. A version that throws just after another was checked no longer brings up the red error screen.
+- **The last tap wins.** Tapping two components quickly could select the first one, and a tap or a **New screen** request answered after Swipe was turned off still selected the component or opened the panel the next time Swipe was on.
 
 ## [0.10.0] - 2026-12-23
 

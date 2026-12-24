@@ -1,0 +1,147 @@
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { reactNativeStub } from '../../testing/reactNativeStub';
+import { findElement, renderHook } from '../../testing/renderHook';
+import type { DevToolsHook, InspectorViewData } from './inspector';
+import { clearPairing, setPairingStorage } from './pairing';
+import { registerComponent } from './registry';
+import type { SwipeContextValue } from './SwipeProvider';
+import type { SwipeMeta } from './types';
+
+mock.module('react-native', () => reactNativeStub);
+const { SwipeProvider } = await import('./SwipeProvider');
+
+const SERVER = 'http://127.0.0.1:9';
+const devTools = globalThis as { __REACT_DEVTOOLS_GLOBAL_HOOK__?: DevToolsHook };
+const realHook = devTools.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+const realFetch = globalThis.fetch;
+const realInitialUrl = reactNativeStub.Linking.getInitialURL;
+
+type Tap = { x: number; answer: (name: string) => void };
+let taps: Tap[] = [];
+
+function metaFor(name: string): SwipeMeta {
+  return {
+    id: `src/${name}.tsx#${name}`,
+    file: `/app/src/${name}.tsx`,
+    relativeFile: `src/${name}.tsx`,
+    name,
+    signature: '',
+    imports: [],
+  };
+}
+
+function settle(ms = 5): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function openProvider() {
+  const props = { children: null, serverUrl: SERVER, onDevice: false };
+  const provider = renderHook(() => SwipeProvider(props));
+  const context = () =>
+    findElement(provider.current, (item) => 'value' in item && 'children' in item)?.value as SwipeContextValue;
+  const press = (testID: string) =>
+    (findElement(provider.current, (item) => item.testID === testID)?.onPress as () => void)();
+  return { provider, context, press };
+}
+
+beforeEach(() => {
+  taps = [];
+  for (const name of ['First', 'Second']) registerComponent(metaFor(name), () => null);
+  devTools.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+    renderers: new Map([
+      [
+        1,
+        {
+          rendererConfig: {
+            getInspectorDataForViewAtPoint: (
+              _view: unknown,
+              x: number,
+              _y: number,
+              callback: (data: InspectorViewData) => boolean | void,
+            ) => {
+              taps.push({
+                x,
+                answer: (name) =>
+                  callback({
+                    closestInstance: { type: { __swipeMeta: metaFor(name) } },
+                    frame: { left: 0, top: 0, width: 10, height: 10 },
+                    hierarchy: [{ name }],
+                  }),
+              });
+            },
+          },
+        },
+      ],
+    ]),
+  };
+});
+
+afterEach(() => {
+  devTools.__REACT_DEVTOOLS_GLOBAL_HOOK__ = realHook;
+  globalThis.fetch = realFetch;
+  reactNativeStub.Linking.getInitialURL = realInitialUrl;
+  clearPairing();
+  setPairingStorage(null);
+});
+
+describe('SwipeProvider selection', () => {
+  it('keeps the latest tap selected when an earlier tap is answered last', async () => {
+    const { provider, context, press } = openProvider();
+    await settle();
+    press('swipe-toggle');
+    await settle();
+    void context().inspect(1, 1);
+    void context().inspect(2, 2);
+    taps[1].answer('Second');
+    await settle();
+    expect(context().selection?.meta.name).toBe('Second');
+    taps[0].answer('First');
+    await settle();
+    expect(context().selection?.meta.name).toBe('Second');
+    provider.unmount();
+  });
+
+  it('selects nothing when a tap is answered after Swipe is turned off', async () => {
+    const { provider, context, press } = openProvider();
+    await settle();
+    press('swipe-toggle');
+    await settle();
+    void context().inspect(1, 1);
+    const bubble = findElement(provider.current, (item) => 'onToggleOff' in item);
+    (bubble?.onToggleOff as () => void)();
+    await settle();
+    expect(context().enabled).toBe(false);
+    taps[0].answer('First');
+    await settle();
+    expect(context().selection).toBeNull();
+    provider.unmount();
+  });
+});
+
+describe('SwipeProvider app actions', () => {
+  it('does not open New screen when the app files arrive after Swipe is turned off', async () => {
+    let answerFiles: (response: Response) => void = () => {};
+    const files = { theme: null, layout: { relativeFile: 'app/_layout.tsx', name: 'Layout' } };
+    globalThis.fetch = (async (input: string | URL | Request) =>
+      new URL(String(input)).pathname === '/app/inspect'
+        ? new Promise<Response>((resolve) => (answerFiles = resolve))
+        : Response.json({}, { status: 404 })) as typeof fetch;
+    const { provider, context, press } = openProvider();
+    await settle();
+    press('swipe-toggle');
+    await settle();
+    void context().inspect(1, 1);
+    taps[0].answer('First');
+    await settle();
+    const panel = findElement(provider.current, (item) => 'onAppAction' in item);
+    (panel?.onAppAction as (kind: string) => void)('Screen');
+    await settle();
+    (panel?.onSwipeOff as () => void)();
+    answerFiles(Response.json(files));
+    await settle();
+    press('swipe-toggle');
+    await settle();
+    expect(findElement(provider.current, (item) => 'layoutMeta' in item)).toBeNull();
+    provider.unmount();
+  });
+});

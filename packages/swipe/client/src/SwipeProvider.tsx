@@ -232,8 +232,13 @@ export function SwipeProvider({
   const selectionRef = useRef<InspectResult | null>(selection);
   selectionRef.current = selection;
 
+  const inspectSeqRef = useRef(0);
+  const appActionSeqRef = useRef(0);
+
   const inspect = useCallback(async (x: number, y: number): Promise<InspectResult | null> => {
+    const seq = ++inspectSeqRef.current;
     const result = await inspectAtPoint(rootRef.current, x, y);
+    if (seq !== inspectSeqRef.current) return result;
     const previous = selectionRef.current;
     if (previous && previous.meta.id !== result?.meta.id) resetComponent(previous.meta.id);
     selectionRef.current = result;
@@ -410,6 +415,8 @@ export function SwipeProvider({
 
   const disableSwipe = useCallback(() => {
     chatSessionsRef.current = clearChatSessions();
+    inspectSeqRef.current += 1;
+    appActionSeqRef.current += 1;
     setEnabled(false);
     setSelection(null);
     setMissed(false);
@@ -434,9 +441,11 @@ export function SwipeProvider({
       if (appLoading) return;
       setAppError(null);
       setAppLoading(true);
+      const seq = ++appActionSeqRef.current;
       try {
         const token = await fetchSwipeToken(metroOrigin);
         const files = await inspectApp(serverUrl, fetch, token ?? undefined);
+        if (seq !== appActionSeqRef.current) return;
         if (kind === 'Theme' && !files.theme) {
           setAppError('No theme or colors file found in this app.');
           return;
@@ -451,7 +460,9 @@ export function SwipeProvider({
         setAppFiles(files);
         setAppAction(kind);
       } catch (error) {
-        setAppError(error instanceof Error ? error.message : String(error));
+        if (seq === appActionSeqRef.current) {
+          setAppError(error instanceof Error ? error.message : String(error));
+        }
       } finally {
         setAppLoading(false);
       }
