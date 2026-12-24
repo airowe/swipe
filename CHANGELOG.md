@@ -18,6 +18,7 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - **No false pairing error.** When the app remounted after opening from a pairing link, Swipe tried the used one-time code again and showed `pairing failed` although the phone was paired.
 - **Sliders follow the finger from the knob.** Starting a drag on the knob or the filled part of a Style or overlay opacity slider jumped the value towards the minimum.
 - **Resizing one side changes only that side.** Dragging the right edge of a component less than 24 pt tall also set its height to 24, and dragging the bottom edge of one less than 40 pt wide set its width to 40.
+- **A paired phone stays with its server.** When the paired server stopped answering while another one ran at `127.0.0.1:4318`, the address switched between the two many times a second. The panel now says the paired server cannot be reached and keeps trying it.
 
 ## [0.10.0] - 2026-12-23
 
