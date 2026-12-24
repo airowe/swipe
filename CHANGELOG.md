@@ -12,6 +12,7 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - Accented letters, emoji and other non-English text in a model reply are no longer replaced by `�` when the reply arrives in pieces that split a character.
 - Ctrl-C stops the server when a request is still waiting for a free model worker. The waiting request was never answered, so the shutdown waited for it forever.
 - A size in an Ask follow-up is no longer read as a version number. `set the title size to 24` was built on version 2, and `1.5 line height` on version 1, instead of the version on screen; only a whole number that matches a version, as in `version 2, but warmer`, picks one.
+- A clarifying question is shown when the model writes text around its JSON. The question was lost and four versions were made anyway, with `Here is my answer:` or the raw JSON as the plan line.
 
 ### Changed
 

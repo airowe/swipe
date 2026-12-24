@@ -50,6 +50,13 @@ describe('parsePlanResponse', () => {
     });
   });
 
+  it.each([
+    ['prose before a fence', 'Here is my answer:\n```json\n{"type":"question","text":"Which {part}?"}\n```'],
+    ['prose after the object', '{"type":"question","text":"Which {part}?"}\n\nLet me know.'],
+  ])('finds the question with %s', (_name, reply) => {
+    expect(parsePlanResponse(reply)).toEqual({ type: 'question', text: 'Which {part}?' });
+  });
+
   it('falls back to the first line as a plan when the reply is not JSON', () => {
     expect(parsePlanResponse('Make it warm.\nSecond line')).toEqual({ type: 'plan', text: 'Make it warm.' });
   });

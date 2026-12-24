@@ -376,8 +376,9 @@ export function buildPlanPrompt(input: Omit<PromptInput, 'direction'>): string {
 
 export function parsePlanResponse(reply: string): PlanReply {
   const cleaned = reply.trim().replace(/^```[a-zA-Z0-9_-]*\s*/, '').replace(/```$/, '').trim();
+  const object = cleaned.slice(cleaned.indexOf('{'), cleaned.lastIndexOf('}') + 1);
   try {
-    const parsed = JSON.parse(cleaned) as { type?: unknown; text?: unknown };
+    const parsed = JSON.parse(object) as { type?: unknown; text?: unknown };
     if ((parsed.type === 'plan' || parsed.type === 'question') && typeof parsed.text === 'string' && parsed.text.trim()) {
       return { type: parsed.type, text: parsed.text.trim() };
     }
