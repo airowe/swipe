@@ -21,6 +21,7 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - **A paired phone stays with its server.** When the paired server stopped answering while another one ran at `127.0.0.1:4318`, the address switched between the two many times a second. The panel now says the paired server cannot be reached and keeps trying it.
 - **A refused Figma token no longer unpairs the phone.** Attaching a Figma link while `FIGMA_TOKEN` was expired or invalid made the app forget its pairing. It now only shows Figma's error.
 - **Links that end in a bracket work.** A link such as `https://en.wikipedia.org/wiki/Card_(sport)` lost its last `)` and the wrong page was captured.
+- **A picked theme colour shows in Style.** After choosing a colour token, the colour chip kept the old colour and the colour wheel opened with no colour at all. Both now show the token's colour.
 
 ## [0.10.0] - 2026-12-23
 
