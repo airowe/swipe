@@ -1,4 +1,5 @@
 import { parse } from '@babel/parser';
+import { eolOf } from './sourceText';
 
 export type SchemeAnalysis =
   | { status: 'present'; scheme: string; file: string }
@@ -37,15 +38,15 @@ function findProperty(object: any, key: string): any | null {
   return null;
 }
 
+function schemeValue(object: any): string | null {
+  const value = findProperty(object, 'scheme')?.value;
+  const first = value?.type === 'ArrayExpression' ? value.elements[0] : value;
+  return first?.type === 'StringLiteral' && first.value.trim() ? first.value.trim() : null;
+}
+
 function schemeFromObject(object: any): string | null {
-  const prop = findProperty(object, 'scheme');
-  if (prop?.value?.type === 'StringLiteral' && prop.value.value.trim()) return prop.value.value.trim();
-  const expo = findProperty(object, 'expo');
-  if (expo?.value?.type === 'ObjectExpression') {
-    const nested = findProperty(expo.value, 'scheme');
-    if (nested?.value?.type === 'StringLiteral' && nested.value.value.trim()) return nested.value.value.trim();
-  }
-  return null;
+  const expo = findProperty(object, 'expo')?.value;
+  return schemeValue(object) ?? (expo?.type === 'ObjectExpression' ? schemeValue(expo) : null);
 }
 
 export function deriveScheme(appJsonSource: string): string | null {
@@ -128,7 +129,7 @@ function insertIntoObject(
   const line = source.slice(lineStart, last.start - shift);
   const indentMatch = /^[ \t]*/.exec(line);
   const indent = indentMatch ? indentMatch[0] : '  ';
-  return `${source.slice(0, lastEnd)},\n${indent}${keyText}: ${valueText}${source.slice(lastEnd)}`;
+  return `${source.slice(0, lastEnd)},${eolOf(source)}${indent}${keyText}: ${valueText}${source.slice(lastEnd)}`;
 }
 
 export function planAppJsonSchemeEdit(source: string): AppJsonEditPlan {

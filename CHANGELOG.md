@@ -16,6 +16,8 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - **Added imports leave the file as it was.** Add component, New screen, `init` and navigator registration keep a comment after the last import (such as `// eslint-disable-line`) on its line, stay below `'use dom'` and a byte order mark, and use the file's CRLF line endings.
 - **`init` no longer takes `Fragment` from a type import.** With `import type { ReactNode } from 'react'` in the root file, the added `Fragment` was erased and the app crashed at start.
 - **The home link for a new screen copies only links that are safe to copy.** A link inside a condition or a list, or one with its own `testID`, label or `onPress`, is no longer duplicated; a plain link is added at the end instead.
+- **`init` writes config files that still load.** In `metro.config.js` it no longer adds the token route next to a `config` that only exists inside a function, and adds `path` and `fs` when the file only has `const { resolve } = require('path')`; both stopped Metro from starting. In `babel.config.js` the Swipe plugin goes before the Reanimated or Worklets plugin, which has to stay last. Added lines stay below `'use strict'` and use the file's line endings.
+- **`doctor` and `init` accept a list of URL schemes.** `"scheme": ["shop", "shop-dev"]` in `app.json` was reported as missing.
 
 ## [0.10.0] - 2026-12-23
 

@@ -94,3 +94,28 @@ describe('planAppJsonSchemeEdit', () => {
     expect(result.ok).toBe(false);
   });
 });
+
+describe('an app.json that already has a scheme key', () => {
+  it('uses the first scheme of a list and leaves the file alone', () => {
+    const source = `{"expo":{"slug":"my-app","scheme":["shop","shop-dev"]}}`;
+    expect(analyzeScheme({ appJson: source, dynamicConfig: null, isExpo: true })).toEqual({
+      status: 'present',
+      scheme: 'shop',
+      file: 'app.json',
+    });
+    expect(planAppJsonSchemeEdit(source)).toEqual({ ok: true, content: source, scheme: 'shop' });
+  });
+
+  it.each([['""'], ['[]'], ['null'], ['42']])('does not add a second scheme key next to %s', (value) => {
+    const result = planAppJsonSchemeEdit(`{"expo":{"slug":"my-app","scheme":${value}}}`);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.manual).toContain('expo.scheme');
+  });
+
+  it('writes CRLF into a CRLF file', () => {
+    const result = planAppJsonSchemeEdit(appJson.replace(/\n/g, '\r\n'));
+    if (!result.ok) throw new Error(result.manual);
+    expect(result.content.replace(/\r\n/g, '')).not.toContain('\n');
+    expect(JSON.parse(result.content).expo.scheme).toBe('myapp');
+  });
+});

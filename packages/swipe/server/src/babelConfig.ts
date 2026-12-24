@@ -1,6 +1,7 @@
 import { isBuiltin } from 'node:module';
 import { dirname, isAbsolute } from 'node:path';
 import { parse } from '@babel/parser';
+import { applyTextEdits, topLevelInsertion, type TextEdit } from './sourceText';
 
 export type ModuleResolver = (name: string, fromDir: string) => string | null;
 
@@ -464,15 +465,12 @@ function lineIndentAt(source: string, offset: number): string {
   return match ? match[0] : '';
 }
 
-type TextEdit = { start: number; end: number; text: string };
+// Reanimated and Worklets document that their plugin has to be listed last.
+const LAST_PLUGINS = ['react-native-reanimated/plugin', 'react-native-worklets/plugin'];
 
-function applyEdits(source: string, edits: TextEdit[]): string {
-  const sorted = [...edits].sort((a, b) => b.start - a.start);
-  let out = source;
-  for (const edit of sorted) {
-    out = `${out.slice(0, edit.start)}${edit.text}${out.slice(edit.end)}`;
-  }
-  return out;
+function hasToBeLast(element: any): boolean {
+  const name = element.type === 'ArrayExpression' ? element.elements?.[0] : element;
+  return LAST_PLUGINS.includes(name?.value);
 }
 
 function appendArrayElement(
@@ -486,36 +484,40 @@ function appendArrayElement(
   if (elements.length === 0) {
     const between = source.slice(open, close);
     if (between.trim() === '') {
-      return { start: open, end: close, text: elementText };
+      return { at: open, end: close, text: elementText };
     }
     return null;
   }
   const last = elements[elements.length - 1];
   if (!last || last.end == null) return null;
+  if (hasToBeLast(last)) {
+    const anchor = Math.min(last.start, ...(last.leadingComments ?? []).map((comment: any) => comment.start));
+    const indent = source.slice(source.lastIndexOf('\n', anchor - 1) + 1, anchor);
+    return { at: anchor, end: anchor, text: `${elementText},${indent.trim() === '' ? `\n${indent}` : ' '}` };
+  }
   const betweenLastAndClose = source.slice(last.end, close);
   const hasTrailingComma = betweenLastAndClose.includes(',');
   const multiline = source.slice(array.start, array.end).includes('\n');
   if (!multiline) {
     if (hasTrailingComma) {
       const space = betweenLastAndClose.endsWith(' ') ? ' ' : '';
-      return { start: last.end, end: last.end, text: `, ${elementText}${space}` };
+      return { at: last.end, end: last.end, text: `, ${elementText}${space}` };
     }
-    return { start: last.end, end: last.end, text: `, ${elementText}` };
+    return { at: last.end, end: last.end, text: `, ${elementText}` };
   }
   const elementIndent = lineIndentAt(source, last.start);
   const closeLineStart = source.lastIndexOf('\n', close - 1) + 1;
   if (hasTrailingComma) {
     return {
-      start: closeLineStart,
+      at: closeLineStart,
       end: closeLineStart,
       text: `${elementIndent}${elementText},\n`,
     };
   }
-  const closeIndent = lineIndentAt(source, close);
   return {
-    start: last.end,
+    at: last.end,
     end: last.end,
-    text: `,\n${elementIndent}${elementText},${closeIndent ? '' : ''}`,
+    text: `,\n${elementIndent}${elementText},`,
   };
 }
 
@@ -530,7 +532,7 @@ function insertObjectProperty(
   const close = object.end - 1;
   if (props.length === 0) {
     if (source.slice(open, close).trim() === '') {
-      return [{ start: open, end: close, text: ` ${key}: ${valueText} ` }];
+      return [{ at: open, end: close, text: ` ${key}: ${valueText} ` }];
     }
     return null;
   }
@@ -538,7 +540,7 @@ function insertObjectProperty(
   if (last.end == null) return null;
   const multiline = source.slice(object.start, object.end).includes('\n');
   if (!multiline) {
-    return [{ start: last.end, end: last.end, text: `, ${key}: ${valueText}` }];
+    return [{ at: last.end, end: last.end, text: `, ${key}: ${valueText}` }];
   }
   const between = source.slice(last.end, close);
   const hasTrailingComma = between.includes(',');
@@ -547,16 +549,16 @@ function insertObjectProperty(
   if (hasTrailingComma) {
     return [
       {
-        start: closeLineStart,
+        at: closeLineStart,
         end: closeLineStart,
         text: `${propIndent}${key}: ${valueText},\n`,
       },
     ];
   }
   const edits: TextEdit[] = [
-    { start: last.end, end: last.end, text: ',' },
+    { at: last.end, end: last.end, text: ',' },
     {
-      start: closeLineStart,
+      at: closeLineStart,
       end: closeLineStart,
       text: `${propIndent}${key}: ${valueText},\n`,
     },
@@ -682,7 +684,7 @@ export function planBabelConfigEdit(input: BabelConfigInput): BabelEditPlan {
         node.start != null &&
         node.end != null
       ) {
-        edits.push({ start: node.start, end: node.end, text: 'expoPreset' });
+        edits.push({ at: node.start, end: node.end, text: 'expoPreset' });
         rewritesPreset = true;
       }
     }
@@ -700,9 +702,9 @@ export function planBabelConfigEdit(input: BabelConfigInput): BabelEditPlan {
     }
   }
   if (prefixLines.length > 0) {
-    edits.push({ start: 0, end: 0, text: `${prefixLines.join('\n')}\n` });
+    edits.push(topLevelInsertion(program, input.source, prefixLines.join('\n')));
   }
-  const content = applyEdits(input.source, edits);
+  const content = applyTextEdits(input.source, edits);
   const check = analyzeBabelConfig(content, input.file);
   if (check.status !== 'present') {
     return {
