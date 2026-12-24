@@ -236,6 +236,29 @@ describe('runDirections retry events', () => {
     },
   );
 
+  it('finishes the job without an unhandled rejection when a hook throws', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const runner = createJobRunner<Version>(1);
+      runDirections(runner, {
+        directions: ['one'],
+        ask: () => Promise.reject(new Error('offline')),
+        accept: (reply, direction): Candidate<Version> => ({ ok: true, version: { direction, text: reply } }),
+        onDrop: () => {
+          throw new Error('log stream closed');
+        },
+      });
+      await runner.job.finished;
+      await new Promise((resolve) => setTimeout(resolve, SHORT_WAIT_MS));
+      expect(runner.job.snapshot()).toMatchObject({ dropped: 1, done: true });
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
   it('reports nothing for a direction that was asked only once', async () => {
     const retries: RetryEvent[] = [];
     const runner = createJobRunner<Version>(2);

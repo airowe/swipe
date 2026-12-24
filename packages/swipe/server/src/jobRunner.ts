@@ -188,5 +188,9 @@ export function runDirections<V extends { index: number }>(
     input.onDrop?.(reason, direction);
     if (retry) input.onRetry?.({ type: 'dropped', reason }, direction);
   };
-  for (const direction of input.directions) void attempt(direction).finally(runner.settle);
+  for (const direction of input.directions) {
+    void attempt(direction)
+      .catch(() => {})
+      .finally(runner.settle);
+  }
 }
