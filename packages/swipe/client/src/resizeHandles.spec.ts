@@ -42,4 +42,18 @@ describe('resizeFromDrag', () => {
     expect(resizeFromDrag({ ...base, dir: 'w', dx: 500 })).toEqual({ width: 40, height: 147 });
     expect(resizeFromDrag({ ...base, dir: 'n', dy: 500 })).toEqual({ width: 370, height: 24 });
   });
+
+  it.each([
+    { dir: 'e' as const, dx: 30, dy: 0, expected: { width: 130, height: 18.5 } },
+    { dir: 's' as const, dx: 0, dy: 30, expected: { width: 100, height: 49 } },
+  ])('leaves the other side of a small component alone when dragging $dir', ({ dir, dx, dy, expected }) => {
+    expect(resizeFromDrag({ ...base, startWidth: 100, startHeight: 18.5, dir, dx, dy })).toEqual(expected);
+  });
+
+  it('leaves a width under the minimum alone when only the height changes', () => {
+    expect(resizeFromDrag({ ...base, startWidth: 24, startHeight: 24, dir: 's', dy: 10 })).toEqual({
+      width: 24,
+      height: 34,
+    });
+  });
 });

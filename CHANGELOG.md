@@ -17,6 +17,7 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - **The last tap wins.** Tapping two components quickly could select the first one, and a tap or a **New screen** request answered after Swipe was turned off still selected the component or opened the panel the next time Swipe was on.
 - **No false pairing error.** When the app remounted after opening from a pairing link, Swipe tried the used one-time code again and showed `pairing failed` although the phone was paired.
 - **Sliders follow the finger from the knob.** Starting a drag on the knob or the filled part of a Style or overlay opacity slider jumped the value towards the minimum.
+- **Resizing one side changes only that side.** Dragging the right edge of a component less than 24 pt tall also set its height to 24, and dragging the bottom edge of one less than 40 pt wide set its width to 40.
 
 ## [0.10.0] - 2026-12-23
 
