@@ -706,6 +706,11 @@ export function RedesignPanel({
     if (version && last) void send(last);
   }, [send]);
 
+  const retry = useCallback(() => {
+    const failed = repeatRequest(lastRequestRef.current);
+    void send(complaint.trim() || !failed ? undefined : failed);
+  }, [complaint, send]);
+
   const move = useCallback(
     (delta: number) => {
       const next = commit({ type: 'move', delta });
@@ -941,7 +946,7 @@ export function RedesignPanel({
         relativeFile={meta.relativeFile}
         unreachable={unreachable}
         notice={notice}
-        onRetry={() => void send()}
+        onRetry={retry}
       />
       <AskInputBox
         inputRef={inputRef}

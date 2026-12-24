@@ -23,6 +23,7 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - **Links that end in a bracket work.** A link such as `https://en.wikipedia.org/wiki/Card_(sport)` lost its last `)` and the wrong page was captured.
 - **A picked theme colour shows in Style.** After choosing a colour token, the colour chip kept the old colour and the colour wheel opened with no colour at all. Both now show the token's colour.
 - **Carousels stay where they are.** Selecting a component inside a horizontal list, or dragging the page over it, sent the list back to its first item and did not scroll the page. Swipe now scrolls the page around the list.
+- **Try again works in Ask.** After a request failed, or came back with no usable version, the button did nothing because the text had already been cleared. It now sends the last request again, or the new text if some was typed.
 
 ## [0.10.0] - 2026-12-23
 

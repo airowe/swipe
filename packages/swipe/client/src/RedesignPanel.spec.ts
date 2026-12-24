@@ -26,6 +26,8 @@ const realFetch = globalThis.fetch;
 let answerPoll: (body: unknown) => void = () => {};
 let answerScreenshot: (body: unknown) => void = () => {};
 let requests: string[] = [];
+let complaints: string[] = [];
+let refusals = 0;
 
 function settle(ms = 5): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -65,11 +67,17 @@ function openPanel(overrides: Partial<PanelProps> = {}) {
 beforeEach(() => {
   registerComponent(meta, original);
   requests = [];
-  globalThis.fetch = (async (input: string | URL | Request) => {
+  complaints = [];
+  refusals = 0;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input)).pathname;
     requests.push(path);
     if (path === '/health') return Response.json({ ready: true, warm: 4, total: 4 });
-    if (path === '/redesign') return Response.json({ jobId: 'job-1' });
+    if (path === '/redesign') {
+      complaints.push((JSON.parse(String(init?.body)) as { complaint: string }).complaint);
+      if (complaints.length <= refusals) return Response.json({ error: 'model failed' }, { status: 500 });
+      return Response.json({ jobId: 'job-1' });
+    }
     if (path === '/screenshot') {
       return Response.json(await new Promise((resolve) => (answerScreenshot = resolve)));
     }
@@ -150,5 +158,21 @@ describe('RedesignPanel', () => {
     started(true);
     await settle();
     expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { typed: '', sent: 'make it bold' },
+    { typed: 'make it round', sent: 'make it round' },
+  ])('tries a failed request again, or what was typed since: "$typed"', async ({ typed, sent }) => {
+    refusals = 1;
+    const { panel, ask } = openPanel();
+    await ask('make it bold');
+    const input = findElement(panel.current, (item) => 'onComplaintChange' in item);
+    (input?.onComplaintChange as (value: string) => void)(typed);
+    await settle();
+    (findElement(panel.current, (item) => 'onRetry' in item)?.onRetry as () => void)();
+    await settle();
+    expect(complaints).toEqual(['make it bold', sent]);
+    panel.unmount();
   });
 });
