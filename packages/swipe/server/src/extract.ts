@@ -10,7 +10,19 @@ import { unknownTokenReference, type TokenContext } from './tokens';
 
 // An opening fence may carry an info string: a language, then optional
 // attributes after a space or colon (```tsx title="a.tsx", ```tsx:a.tsx).
-export const FENCE = /```(?:[\w+.-]+(?:[ \t:][^`\r\n]*)?)?[ \t]*\r?\n([\s\S]*?)(?:```|$)/g;
+const FENCE_INFO = /(?:[\w+.-]+(?:[ \t:][^`\r\n]*)?)?[ \t]*\r?\n/.source;
+const BACKTICKS = '```';
+// Tildes are also code (~~~1), so they fence only at the start of a line.
+const TILDES = /(?<=(?:^|\n)[ \t]*)~{3,}/.source;
+const AFTER_TILDE_OPENING = /(?<=(?:^|\n)[ \t]*~{3,}[^`\r\n]*\r?\n)/.source;
+
+// Group 1 is the code. A fence ends only at its own kind, or at the end of the reply.
+export const FENCE = new RegExp(
+  `(?:${BACKTICKS}|${TILDES})${FENCE_INFO}` +
+    `(${AFTER_TILDE_OPENING}[\\s\\S]*?(?=${TILDES}|$)|[\\s\\S]*?(?=${BACKTICKS}|$))` +
+    `(?:${BACKTICKS}|${TILDES})?`,
+  'g',
+);
 
 function pickCodeBlock(reply: string): string {
   const blocks: string[] = [];

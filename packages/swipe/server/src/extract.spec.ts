@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { parseCandidateFiles } from './candidateFiles';
 import { extractCode, validateVersion } from './extract';
 
 const ALLOWED = ['react', 'react-native', './Badge', './QuantityStepper', '../data/products'];
@@ -99,6 +100,61 @@ describe('extractCode', () => {
     expect(extractCode(reply)).toBe(
       "import { View, Text } from 'react-native';\nexport function Card() { return <View><Text>hi</Text></View>; }",
     );
+  });
+});
+
+describe('tilde fences', () => {
+  const CARD = "import { View } from 'react-native';\nexport function Card() { return <View />; }";
+  const BADGE = 'export function Badge() { return null; }';
+
+  it.each([
+    ['a language', '~~~tsx', '~~~'],
+    ['no info string', '~~~', '~~~'],
+    ['a title attribute', '~~~tsx title="Card.tsx"', '~~~'],
+    ['a colon path', '~~~tsx:Card.tsx', '~~~'],
+    ['more than three tildes', '~~~~tsx', '~~~~'],
+    ['an indent', '  ~~~tsx', '  ~~~'],
+  ])('reads a fence opened with %s', (_label, opening, closing) => {
+    expect(extractCode(`Here is the redesign:\n\n${opening}\n${CARD}\n${closing}\n\nThe card now uses a View.`)).toBe(CARD);
+  });
+
+  it('reads a fence with Windows line endings', () => {
+    expect(extractCode(`~~~tsx\r\n${BADGE}\r\n~~~\r\n`)).toBe(BADGE);
+  });
+
+  it('strips an unterminated fence', () => {
+    expect(extractCode(`~~~tsx\n${CARD}`)).toBe(CARD);
+  });
+
+  it('prefers the fence that contains the component across both kinds', () => {
+    const reply = ['~~~ts', 'const note = "old";', '~~~', 'Then:', '```tsx', CARD, '```'].join('\n');
+    expect(extractCode(reply)).toBe(CARD);
+  });
+
+  it('keeps backticks inside a tilde fence', () => {
+    const code = `// Usage:\n// \`\`\`tsx\n// <Card />\n// \`\`\`\n${CARD}`;
+    expect(extractCode(`~~~tsx\n${code}\n~~~`)).toBe(code);
+  });
+
+  it('keeps tildes that do not start a line inside a tilde fence', () => {
+    const code = "export const RULE = '~~~';\nexport const index = ~~~1;";
+    expect(extractCode(`~~~ts\n${code}\n~~~`)).toBe(code);
+  });
+
+  it('keeps a tilde fence inside a backtick fence', () => {
+    const code = `/*\n~~~tsx\n<Card />\n~~~\n*/\n${CARD}`;
+    expect(extractCode(`\`\`\`tsx\n${code}\n\`\`\``)).toBe(code);
+  });
+
+  it.each([
+    ['inside the fences', ['~~~tsx', '// file: src/Card.tsx', CARD, '~~~', '~~~tsx', '// file: src/Badge.tsx', BADGE, '~~~']],
+    ['before the fences', ['// file: src/Card.tsx', '~~~tsx', CARD, '~~~', '// file: src/Badge.tsx', '~~~tsx', BADGE, '~~~']],
+    ['in a reply with both kinds of fence', ['~~~tsx', '// file: src/Card.tsx', CARD, '~~~', '```tsx', '// file: src/Badge.tsx', BADGE, '```']],
+  ])('reads file markers %s', (_label, lines) => {
+    expect(parseCandidateFiles(lines.join('\n'), 'src/Default.tsx')).toEqual([
+      { relativeFile: 'src/Card.tsx', source: CARD },
+      { relativeFile: 'src/Badge.tsx', source: BADGE },
+    ]);
   });
 });
 

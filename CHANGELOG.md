@@ -18,6 +18,7 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - A request no longer waits forever when `claude` cannot start (not installed, not signed in, or a rejected key). Once every model worker has failed to start three times and none has ever started, waiting and new requests fail with the reason and what to check, and Swipe keeps trying in the background, so it works again as soon as a worker starts.
 - An Ask or Adjust version can no longer bring in a module the file does not already use through `require('x')`, `import('x')`, `import x = require('x')`, `export { y } from 'x'` or `export * from 'x'`. Only `import` lines were checked, so such a version could be kept and break the app.
 - The server no longer rejects an edit for keeping a line the file already had: `import './global.css'` in Ask and Adjust, or `require('./photo.png')` in the parent component in Add component.
+- A model reply that fences its code with `~~~` instead of backticks is read like any other. The fence line was taken as code, so the version failed to compile and was asked for again or dropped.
 
 ### Changed
 
