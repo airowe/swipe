@@ -24,6 +24,7 @@ import { withImageFocus, type ImageFocus } from './imageFocus';
 import { modeAfterTranscription, type InputMode } from './inputModes';
 import { DiffSheet, KeptCard } from './KeptResult';
 import { fetchLinkScreenshot, linkHost, parseLinkMessage } from './linkClient';
+import { createLoadOrder } from './loadOrder';
 import { topSafeInset, useReduceMotion } from './menuHooks';
 import { useMenuState, type ChromeInfo } from './menuState';
 import { fetchMobbinImage, searchMobbin, type MobbinPlatform, type MobbinSearchScreen } from './mobbinClient';
@@ -160,6 +161,7 @@ export function RedesignPanel({
   const [attached, setAttached] = useState<ReferenceImage | null>(null);
   const [openUi, dispatchOpenUi] = useReducer(askOpenUiReducer, null);
   const [attaching, setAttaching] = useState(false);
+  const [imageLoads] = useState(createLoadOrder);
   const [overlayVisible, setOverlayVisible] = useState(true);
   const [overlayOpacity, setOverlayOpacity] = useState(0.5);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
@@ -519,16 +521,25 @@ export function RedesignPanel({
     setStatusNotice(null);
     setLinking(true);
     setStatusNotice({ kind: 'link', text: 'Screenshotting link…' });
+    const mayShow = imageLoads.start();
     try {
       const token = await fetchSwipeToken(metroOrigin);
       const image = await fetchLinkScreenshot(serverUrl, link.url, token ?? undefined);
-      setAttached(image);
-      setImageFocus(null);
-      setOverlayVisible(true);
-      setOverlayOpacity(0.5);
-      onVersionShownRef.current();
+      const shown = mayShow();
+      if (shown) {
+        setAttached(image);
+        setImageFocus(null);
+        setOverlayVisible(true);
+        setOverlayOpacity(0.5);
+        onVersionShownRef.current();
+      }
       const host = linkHost(link.url);
       console.log(`[swipe] link screenshot ready for ${host}`);
+      if (!link.rest && !shown) {
+        if (textOverride === undefined) setComplaint('');
+        setStatusNotice(null);
+        return true;
+      }
       if (!link.rest) {
         addMessage('user', link.url);
         addMessage('assistant', `Screenshot of ${host} attached as the reference image.`);
@@ -548,16 +559,17 @@ export function RedesignPanel({
     } finally {
       setLinking(false);
     }
-  }, [addMessage, complaint, imageMode, linking, metroOrigin, runJob, serverUrl]);
+  }, [addMessage, complaint, imageLoads, imageMode, linking, metroOrigin, runJob, serverUrl]);
 
   const attach = useCallback(
     async (source: 'library' | 'camera') => {
       if (!pickImage || attaching) return;
       setAttaching(true);
       setStatusNotice(null);
+      const mayShow = imageLoads.start();
       try {
         const image = await pickImage(source);
-        if (image) {
+        if (image && mayShow()) {
           setAttached(image);
           setImageFocus(null);
           setOverlayVisible(true);
@@ -570,7 +582,7 @@ export function RedesignPanel({
         setAttaching(false);
       }
     },
-    [attaching, pickImage, serverUrl],
+    [attaching, imageLoads, pickImage, serverUrl],
   );
 
   const removeImage = useCallback(() => {
@@ -593,6 +605,7 @@ export function RedesignPanel({
 
   const chooseInspiration = useCallback(
     async (screen: MobbinSearchScreen) => {
+      const mayShow = imageLoads.start();
       let image: ReferenceImage;
       try {
         const token = await fetchSwipeToken(metroOrigin);
@@ -600,6 +613,7 @@ export function RedesignPanel({
       } catch (error) {
         throw new Error(errorMessage(error, serverUrl));
       }
+      if (!mayShow()) return;
       setAttached(image);
       setImageMode('reference');
       setImageFocus(null);
@@ -610,7 +624,7 @@ export function RedesignPanel({
       setStatusNotice(null);
       addMessage('assistant', `Attached ${screen.appName} from Mobbin as the reference image.`);
     },
-    [addMessage, metroOrigin, serverUrl],
+    [addMessage, imageLoads, metroOrigin, serverUrl],
   );
 
   const searchOpenUiEntries = useCallback(

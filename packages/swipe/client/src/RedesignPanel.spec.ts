@@ -24,6 +24,7 @@ const version = { index: 0, code: '', source: '', signature: '', name: 'Card', d
 
 const realFetch = globalThis.fetch;
 let answerPoll: (body: unknown) => void = () => {};
+let answerMobbin: (body: unknown) => void = () => {};
 let answerScreenshot: (body: unknown) => void = () => {};
 let requests: string[] = [];
 let complaints: string[] = [];
@@ -77,6 +78,9 @@ beforeEach(() => {
       complaints.push((JSON.parse(String(init?.body)) as { complaint: string }).complaint);
       if (complaints.length <= refusals) return Response.json({ error: 'model failed' }, { status: 500 });
       return Response.json({ jobId: 'job-1' });
+    }
+    if (path === '/mobbin/image') {
+      return Response.json(await new Promise((resolve) => (answerMobbin = resolve)));
     }
     if (path === '/screenshot') {
       return Response.json(await new Promise((resolve) => (answerScreenshot = resolve)));
@@ -173,6 +177,34 @@ describe('RedesignPanel', () => {
     (findElement(panel.current, (item) => 'onRetry' in item)?.onRetry as () => void)();
     await settle();
     expect(complaints).toEqual(['make it bold', sent]);
+    panel.unmount();
+  });
+
+  it.each([
+    { slow: 'Mobbin screen', start: 'inspiration' },
+    { slow: 'link screenshot', start: 'link' },
+  ])('keeps a photo picked while a $slow was loading', async ({ start }) => {
+    const image = (base64: string) => ({ base64, mimeType: 'image/png', width: 100, height: 100 });
+    const { panel, press, ask } = openPanel({ pickImage: async () => image('photo') });
+    if (start === 'link') {
+      await ask('https://example.com');
+    } else {
+      press('Ask');
+      await settle();
+      const extra = findElement(panel.current, (item) => 'onChooseInspiration' in item);
+      void (extra?.onChooseInspiration as (screen: object) => Promise<void>)({ id: '1', appName: 'Shop' });
+      await settle();
+    }
+    const modes = findElement(panel.current, (item) => 'onPick' in item);
+    (modes?.onPick as (mode: string) => void)('Photo');
+    await settle();
+    answerMobbin({ image: image('slow'), inspiration: { appName: 'Shop', mobbinUrl: 'https://mobbin.com/1' } });
+    answerScreenshot({ image: image('slow') });
+    await settle();
+    const attached = findElement(panel.current, (item) => 'onComplaintChange' in item)?.attached;
+    expect((attached as { base64: string }).base64).toBe('photo');
+    const messages = findElement(panel.current, (item) => 'messages' in item)?.messages;
+    expect(JSON.stringify(messages)).not.toMatch(/attached/i);
     panel.unmount();
   });
 });
