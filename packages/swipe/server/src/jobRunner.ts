@@ -129,33 +129,64 @@ export function withRetryNote(prompt: string, retry?: Retry): string {
   ].join('\n');
 }
 
+export type RetryEvent =
+  | { type: 'asked'; reason: string }
+  | { type: 'accepted' }
+  | { type: 'dropped'; reason: string };
+
+export type JobHooks = {
+  onDrop?: (reason: string, direction: string) => void;
+  onRetry?: (event: RetryEvent, direction: string) => void;
+};
+
+function firstLine(text: string): string {
+  return text.split('\n', 1)[0];
+}
+
+export function jobLogHooks(log: (line: string) => void, kind: string) {
+  return {
+    onDrop: (reason: string) => log(`[swipe] ${kind} candidate dropped: ${reason}`),
+    onRetry: (event: RetryEvent, direction: string) => {
+      if (event.type === 'asked') log(`[swipe] ${kind} asked again (${direction}): ${firstLine(event.reason)}`);
+      else if (event.type === 'accepted') log(`[swipe] ${kind} retry accepted (${direction})`);
+      else log(`[swipe] ${kind} retry dropped (${direction}): ${firstLine(event.reason)}`);
+    },
+  };
+}
+
 // One ask per direction, in parallel. A rejected reply is asked for once more
 // with its reason; a reply still rejected is dropped with the last reason. A
 // failed ask is dropped at once: it may already have waited the full timeout.
 export function runDirections<V extends { index: number }>(
   runner: JobRunner<V>,
-  input: {
+  input: JobHooks & {
     directions: readonly string[];
     ask: (direction: string, retry?: Retry) => Promise<string>;
     accept: (reply: string, direction: string) => Candidate<V> | Promise<Candidate<V>>;
-    onDrop?: (reason: string, direction: string) => void;
   },
 ): void {
-  const drop = (reason: string, direction: string) => {
+  const attempt = async (direction: string, retry?: Retry): Promise<void> => {
+    let candidate: Candidate<V>;
+    let askFailed = false;
+    try {
+      candidate = await input.accept(await input.ask(direction, retry), direction);
+    } catch (error) {
+      askFailed = true;
+      candidate = { ok: false, reason: `ask failed: ${(error as Error)?.message ?? String(error)}` };
+    }
+    if (candidate.ok) {
+      runner.addVersion(candidate.version);
+      if (retry) input.onRetry?.({ type: 'accepted' }, direction);
+      return;
+    }
+    const { reason } = candidate;
+    if (!retry && !askFailed && runner.job.snapshot().question === null) {
+      input.onRetry?.({ type: 'asked', reason }, direction);
+      return attempt(direction, { reason });
+    }
     runner.drop();
     input.onDrop?.(reason, direction);
+    if (retry) input.onRetry?.({ type: 'dropped', reason }, direction);
   };
-  const attempt = async (direction: string, retry?: Retry): Promise<void> => {
-    const candidate = await input.accept(await input.ask(direction, retry), direction);
-    if (candidate.ok) runner.addVersion(candidate.version);
-    else if (retry || runner.job.snapshot().question !== null) drop(candidate.reason, direction);
-    else await attempt(direction, { reason: candidate.reason });
-  };
-  for (const direction of input.directions) {
-    attempt(direction)
-      .catch((error: unknown) => {
-        drop(`ask failed: ${(error as Error)?.message ?? String(error)}`, direction);
-      })
-      .finally(runner.settle);
-  }
+  for (const direction of input.directions) void attempt(direction).finally(runner.settle);
 }

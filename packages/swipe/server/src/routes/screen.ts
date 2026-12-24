@@ -15,6 +15,7 @@ import {
 import { generatedPathProblem } from '../generateValidation';
 import { applyOpenUiReference, createNewFile, keepInsertFiles } from '../insertJob';
 import { homeFileFor, planHomeLink } from '../homeLink';
+import { jobLogHooks } from '../jobRunner';
 import { navigationScreenFile, planNavigationRegistration } from '../navigationRegister';
 import {
   findScreenTarget,
@@ -159,7 +160,7 @@ async function handleScreen(ctx: ServerContext, req: IncomingMessage, res: Serve
       request,
       target: screenTarget,
       ask: ctx.ask,
-      onDrop: (reason) => ctx.log(`[swipe] screen candidate dropped: ${reason}`),
+      ...jobLogHooks(ctx.log, 'screen'),
     }),
     request,
     screenTarget,

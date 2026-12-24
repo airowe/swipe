@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { createJobRunner, runDirections, withRetryNote, type Candidate, type Retry } from './jobRunner';
+import { createJobRunner, jobLogHooks, runDirections, withRetryNote, type Candidate, type Retry, type RetryEvent } from './jobRunner';
 
 type Version = { index: number; direction: string; text: string };
 
@@ -122,6 +122,7 @@ describe('runDirections retry', () => {
     const directions = options.directions ?? DIRECTIONS;
     const asks: Ask[] = [];
     const drops: Array<[string, string]> = [];
+    const retries: Array<[RetryEvent, string]> = [];
     const runner = createJobRunner<Version>(directions.length);
     if (options.question) runner.setQuestion(options.question);
     runDirections(runner, {
@@ -132,8 +133,9 @@ describe('runDirections retry', () => {
       },
       accept,
       onDrop: (reason, direction) => drops.push([reason, direction]),
+      onRetry: (event, direction) => retries.push([event, direction]),
     });
-    return { runner, asks, drops };
+    return { runner, asks, drops, retries };
   }
 
   it('re-asks a rejected direction once with the rejection reason and keeps the corrected reply', async () => {
@@ -191,11 +193,85 @@ describe('runDirections retry', () => {
 
   it('does not retry once a question has replaced the versions', async () => {
     const question = 'Which part should change?';
-    const { runner, asks, drops } = run(() => Promise.resolve('bad reply'), { directions: ['one'], question });
+    const { runner, asks, drops, retries } = run(() => Promise.resolve('bad reply'), { directions: ['one'], question });
     await runner.job.finished;
+    expect(retries).toEqual([]);
     expect(asks).toEqual([{ direction: 'one' }]);
     expect(drops).toEqual([['bad reply reason', 'one']]);
     expect(runner.job.snapshot()).toMatchObject({ versions: [], dropped: 0, question, done: true });
+  });
+});
+
+describe('runDirections retry events', () => {
+  const REASON = 'bad first reason';
+
+  it.each([
+    ['accepted', () => Promise.resolve('fixed'), { type: 'accepted' }],
+    ['rejected again', () => Promise.resolve('bad second'), { type: 'dropped', reason: 'bad second reason' }],
+    ['a failed ask', () => Promise.reject(new Error('offline')), { type: 'dropped', reason: 'ask failed: offline' }],
+  ] as Array<[string, () => Promise<string>, RetryEvent]>)(
+    'reports the second ask with the first reason, then its one outcome: %s',
+    async (_name, second, outcome) => {
+      const retries: Array<[RetryEvent, string]> = [];
+      const runner = createJobRunner<Version>(1);
+      let asks = 0;
+      runDirections(runner, {
+        directions: ['one'],
+        ask: () => {
+          asks += 1;
+          return asks === 1 ? Promise.resolve('bad first') : second();
+        },
+        accept: (reply, direction): Candidate<Version> =>
+          reply.startsWith('bad')
+            ? { ok: false, reason: `${reply} reason` }
+            : { ok: true, version: { direction, text: reply } },
+        onRetry: (event, direction) => retries.push([event, direction]),
+      });
+      await runner.job.finished;
+      expect(asks).toBe(2);
+      expect(retries).toEqual([
+        [{ type: 'asked', reason: REASON }, 'one'],
+        [outcome, 'one'],
+      ]);
+    },
+  );
+
+  it('reports nothing for a direction that was asked only once', async () => {
+    const retries: RetryEvent[] = [];
+    const runner = createJobRunner<Version>(2);
+    runDirections(runner, {
+      directions: ['one', 'two'],
+      ask: (direction) => (direction === 'one' ? Promise.resolve('good') : Promise.reject(new Error('offline'))),
+      accept: (reply, direction): Candidate<Version> => ({ ok: true, version: { direction, text: reply } }),
+      onRetry: (event) => retries.push(event),
+    });
+    await runner.job.finished;
+    expect(runner.job.snapshot()).toMatchObject({ dropped: 1, done: true });
+    expect(retries).toEqual([]);
+  });
+});
+
+describe('jobLogHooks', () => {
+  const DIRECTION = 'Warm and editorial';
+  const CODE_FRAME = 'compile: Unexpected token (3:4)\n\n  1 | import\n> 3 |   ^';
+
+  it('writes one line per retry event and keeps a code frame out of it', () => {
+    const lines: string[] = [];
+    const hooks = jobLogHooks((line) => lines.push(line), 'redesign');
+    hooks.onRetry({ type: 'asked', reason: CODE_FRAME }, DIRECTION);
+    hooks.onRetry({ type: 'accepted' }, DIRECTION);
+    hooks.onRetry({ type: 'dropped', reason: CODE_FRAME }, DIRECTION);
+    expect(lines).toEqual([
+      '[swipe] redesign asked again (Warm and editorial): compile: Unexpected token (3:4)',
+      '[swipe] redesign retry accepted (Warm and editorial)',
+      '[swipe] redesign retry dropped (Warm and editorial): compile: Unexpected token (3:4)',
+    ]);
+  });
+
+  it('keeps the dropped-candidate line as it was', () => {
+    const lines: string[] = [];
+    jobLogHooks((line) => lines.push(line), 'app').onDrop('bad reply');
+    expect(lines).toEqual(['[swipe] app candidate dropped: bad reply']);
   });
 });
 

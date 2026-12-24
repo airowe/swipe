@@ -1,6 +1,6 @@
 import { extractCode, validateVersion } from './extract';
 import { tokenPromptLines, type TokenContext } from './tokens';
-import { createJobRunner, runDirections, withRetryNote, type Candidate, type JobSnapshot as RunnerSnapshot, type VersionJob } from './jobRunner';
+import { createJobRunner, runDirections, withRetryNote, type Candidate, type JobHooks, type JobSnapshot as RunnerSnapshot, type VersionJob } from './jobRunner';
 import type { NexusImage } from './nexus';
 import {
   buildPlanPrompt,
@@ -57,13 +57,12 @@ export type JobSnapshot = RunnerSnapshot<VersionEvent>;
 
 export type AskFn = (prompt: string, direction: string, image?: NexusImage) => Promise<string>;
 
-export type StartJobInput = {
+export type StartJobInput = JobHooks & {
   source: string;
   request: RedesignRequest;
   ask: AskFn;
   directions?: readonly string[];
   tokens?: TokenContext;
-  onDrop?: (reason: string, direction: string) => void;
 };
 
 export type RedesignJob = VersionJob<VersionEvent>;
@@ -157,7 +156,8 @@ export function startRedesignJob(input: StartJobInput): RedesignJob {
         },
       };
     },
-    ...(input.onDrop ? { onDrop: input.onDrop } : {}),
+    onDrop: input.onDrop,
+    onRetry: input.onRetry,
   });
 
   return runner.job;

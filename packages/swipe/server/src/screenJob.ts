@@ -5,7 +5,7 @@ import { findLayoutFile, type FoundLayout } from './appFiles';
 import { parseCandidateFiles } from './candidateFiles';
 import { findComponentNode, parseProgram } from './extract';
 import { validateGeneratedFiles } from './generateValidation';
-import { createJobRunner, runDirections, withRetryNote, type Candidate, type VersionJob } from './jobRunner';
+import { createJobRunner, runDirections, withRetryNote, type Candidate, type JobHooks, type VersionJob } from './jobRunner';
 import { reactNavigationNavigator } from './navigationRegister';
 import type { NexusImage } from './nexus';
 import { buildScreenPrompt, DIRECTIONS, screenNameForRoute, type PromptInspiration, type PromptOpenUi } from './prompt';
@@ -150,14 +150,13 @@ export function buildScreenCandidate(input: { reply: string; request: ScreenJobR
   return { ok: true, source: screen.source, code: check.compiled[request.relativeFile] };
 }
 
-export function startScreenJob(input: {
+export function startScreenJob(input: JobHooks & {
   appName: string;
   layoutSource: string;
   request: ScreenJobRequest;
   target?: ScreenTarget;
   ask: AskFn;
   directions?: readonly string[];
-  onDrop?: (reason: string, direction: string) => void;
 }): ScreenJob {
   const directions = input.directions ?? DIRECTIONS;
   const { request } = input;
@@ -198,7 +197,8 @@ export function startScreenJob(input: {
         },
       };
     },
-    ...(input.onDrop ? { onDrop: input.onDrop } : {}),
+    onDrop: input.onDrop,
+    onRetry: input.onRetry,
   });
   return runner.job;
 }

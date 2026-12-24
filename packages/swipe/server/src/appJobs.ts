@@ -7,7 +7,7 @@ import {
   exportsComponent,
   parseProgram,
 } from './extract';
-import { createJobRunner, runDirections, withRetryNote, type Candidate, type JobSnapshot, type VersionJob } from './jobRunner';
+import { createJobRunner, runDirections, withRetryNote, type Candidate, type JobHooks, type JobSnapshot, type VersionJob } from './jobRunner';
 import type { AskFn } from './redesign';
 import type { CandidateFileBase } from '../../shared/app';
 
@@ -402,13 +402,12 @@ export function buildNavigationPrompt(input: {
   ].join('\n');
 }
 
-export function startAppJob(input: {
+export function startAppJob(input: JobHooks & {
   name: string;
   directions: readonly string[];
   ask: AskFn;
   buildPrompt: (direction: string) => string;
   validate: (reply: string) => Promise<CandidateValidation>;
-  onDrop?: (reason: string, direction: string) => void;
 }): AppJob {
   const runner = createJobRunner<AppVersionEvent>(input.directions.length);
   runDirections(runner, {
@@ -429,7 +428,8 @@ export function startAppJob(input: {
         },
       };
     },
-    ...(input.onDrop ? { onDrop: input.onDrop } : {}),
+    onDrop: input.onDrop,
+    onRetry: input.onRetry,
   });
   return runner.job;
 }

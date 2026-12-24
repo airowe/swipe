@@ -141,6 +141,38 @@ describe('swipe server', () => {
     }
   });
 
+  it('logs a version that is asked for again and the reply that recovers it', async () => {
+    const lines: string[] = [];
+    const log = spyOn(console, 'log').mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    try {
+      const recovered = 'Playful and compact';
+      let asks = 0;
+      const { base } = await start((_prompt, direction) => {
+        if (direction !== recovered) return Promise.resolve(VALID);
+        asks += 1;
+        return Promise.resolve(asks === 1 ? `import 'lodash';\n${VALID}` : VALID);
+      });
+      const post = await fetch(`${base}/redesign`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(redesignBody()),
+      });
+      const { jobId } = (await post.json()) as { jobId: string };
+      const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=3`)).json()) as { versions: unknown[]; dropped: number };
+      expect(snapshot.dropped).toBe(0);
+      const retries = lines.filter((line) => /asked again|retry/.test(line));
+      expect(retries).toHaveLength(2);
+      expect(retries[0]).toMatch(
+        /^\d{4}-\d{2}-\d{2}T[\d:.]+Z \[swipe\] redesign asked again \(Playful and compact\): import not allowed: lodash$/,
+      );
+      expect(retries[1]).toMatch(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z \[swipe\] redesign retry accepted \(Playful and compact\)$/);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('returns only versions at or after the requested index', async () => {
     const { base } = await start(() => Promise.resolve(VALID));
     const post = await fetch(`${base}/redesign`, {

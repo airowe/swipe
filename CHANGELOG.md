@@ -12,6 +12,10 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - Accented letters, emoji and other non-English text in a model reply are no longer replaced by `�` when the reply arrives in pieces that split a character.
 - Ctrl-C stops the server when a request is still waiting for a free model worker. The waiting request was never answered, so the shutdown waited for it forever.
 
+### Changed
+
+- The server log shows when a version is asked for again and how that ended, so retries can be counted: `[swipe] redesign asked again (<direction>): <reason>`, then `[swipe] redesign retry accepted (<direction>)` or `[swipe] redesign retry dropped (<direction>): <reason>`, each with a timestamp. Add component, New screen, and Theme and Navigation log the same with `insert`, `screen` and `app`. The existing `candidate dropped` line is unchanged.
+
 ## [0.10.0] - 2026-12-23
 
 ### Added

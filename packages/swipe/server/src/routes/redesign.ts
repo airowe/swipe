@@ -11,6 +11,7 @@ import {
   type ServerContext,
 } from '../http';
 import { applyOpenUiReference } from '../insertJob';
+import { jobLogHooks } from '../jobRunner';
 import { OpenUiError } from '../openUi';
 import { startRedesignJob, type RedesignRequest } from '../redesign';
 import { writeFileAtomic } from '../atomicWrite';
@@ -219,7 +220,7 @@ async function handleRedesign(ctx: ServerContext, req: IncomingMessage, res: Ser
       request: effectiveRequest,
       ask: ctx.ask,
       ...(tokenContext ? { tokens: tokenContext } : {}),
-      onDrop: (reason) => ctx.log(`[swipe] redesign candidate dropped: ${reason}`),
+      ...jobLogHooks(ctx.log, 'redesign'),
     }),
     request: effectiveRequest,
     target,
