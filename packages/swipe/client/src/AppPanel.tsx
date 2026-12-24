@@ -150,6 +150,9 @@ export function AppPanel({
                 themeExportsRef.current.set(event.version.index, exports);
               } catch (error) {
                 console.warn('[swipe] theme failed to load:', (error as Error).message);
+                setRenderError('One theme failed to load and was skipped.');
+                commit({ type: 'drop' });
+                continue;
               }
             } else {
               const meta = layoutMetaRef.current;
