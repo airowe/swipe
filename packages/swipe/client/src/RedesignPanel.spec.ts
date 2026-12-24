@@ -1,0 +1,154 @@
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { reactNativeStub } from '../../testing/reactNativeStub';
+import { findElement, renderHook } from '../../testing/renderHook';
+import { getCurrentImpl, registerComponent } from './registry';
+import type { SwipeImpl, SwipeMeta } from './types';
+
+mock.module('react-native', () => reactNativeStub);
+const { RedesignPanel } = await import('./RedesignPanel');
+
+type PanelProps = Parameters<typeof RedesignPanel>[0];
+
+const SERVER = 'http://127.0.0.1:9';
+const original: SwipeImpl = () => null;
+const redesigned: SwipeImpl = () => null;
+const meta: SwipeMeta = {
+  id: 'src/Card.tsx#Card',
+  file: '/app/src/Card.tsx',
+  relativeFile: 'src/Card.tsx',
+  name: 'Card',
+  signature: '',
+  imports: [],
+};
+const version = { index: 0, code: '', source: '', signature: '', name: 'Card', direction: 'Bold' };
+
+const realFetch = globalThis.fetch;
+let answerPoll: (body: unknown) => void = () => {};
+let answerScreenshot: (body: unknown) => void = () => {};
+let requests: string[] = [];
+
+function settle(ms = 5): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function openPanel(overrides: Partial<PanelProps> = {}) {
+  const props: PanelProps = {
+    meta,
+    frame: { left: 0, top: 0, width: 100, height: 100 },
+    serverUrl: SERVER,
+    metroOrigin: null,
+    onServerUrlChange: () => {},
+    prepareVersion: async () => redesigned,
+    onDismiss: () => {},
+    onVersionsShowingChange: () => {},
+    onVersionShown: () => {},
+    ...overrides,
+  };
+  const panel = renderHook(() => RedesignPanel(props));
+  const press = (tool: string) => {
+    const toolbar = findElement(panel.current, (item) => 'activeTool' in item);
+    (toolbar?.onPress as (name: string) => void)(tool);
+  };
+  const ask = async (text: string) => {
+    press('Ask');
+    await settle();
+    const input = findElement(panel.current, (item) => 'onComplaintChange' in item);
+    (input?.onComplaintChange as (value: string) => void)(text);
+    await settle();
+    const ready = findElement(panel.current, (item) => 'onComplaintChange' in item);
+    (ready?.onSubmit as () => void)();
+    await settle();
+  };
+  return { panel, press, ask };
+}
+
+beforeEach(() => {
+  registerComponent(meta, original);
+  requests = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const path = new URL(String(input)).pathname;
+    requests.push(path);
+    if (path === '/health') return Response.json({ ready: true, warm: 4, total: 4 });
+    if (path === '/redesign') return Response.json({ jobId: 'job-1' });
+    if (path === '/screenshot') {
+      return Response.json(await new Promise((resolve) => (answerScreenshot = resolve)));
+    }
+    if (path.startsWith('/jobs/')) {
+      return Response.json(await new Promise((resolve) => (answerPoll = resolve)));
+    }
+    return Response.json({ error: 'not stubbed' }, { status: 404 });
+  }) as typeof fetch;
+});
+
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+describe('RedesignPanel', () => {
+  it('shows a version that arrives while the panel is open', async () => {
+    const { panel, ask } = openPanel();
+    await ask('make it bold');
+    answerPoll({ versions: [version], dropped: 0, done: true });
+    await settle();
+    expect(getCurrentImpl(meta.id)).toBe(redesigned);
+    panel.unmount();
+  });
+
+  it('does not change the component when a version arrives after the panel closed', async () => {
+    const { panel, ask } = openPanel();
+    await ask('make it bold');
+    panel.unmount();
+    answerPoll({ versions: [version], dropped: 0, done: true });
+    await settle();
+    expect(getCurrentImpl(meta.id)).toBe(original);
+  });
+
+  it('puts the component back when the panel closes with unkept versions showing', async () => {
+    const { panel, ask } = openPanel();
+    await ask('make it bold');
+    answerPoll({ versions: [version], dropped: 0, done: true });
+    await settle();
+    panel.unmount();
+    expect(getCurrentImpl(meta.id)).toBe(original);
+  });
+
+  it('does not send a request when its link screenshot arrives after the panel closed', async () => {
+    const { panel, ask } = openPanel();
+    await ask('https://example.com make it like this');
+    panel.unmount();
+    answerScreenshot({ image: { base64: 'aGk=', mimeType: 'image/png', width: 100, height: 100 } });
+    await settle();
+    expect(requests).toContain('/screenshot');
+    expect(requests).not.toContain('/redesign');
+  });
+
+  it.each([
+    { recording: true, stops: 1 },
+    { recording: false, stops: 0 },
+  ])('stops the microphone when it closes: recording $recording', async ({ recording, stops }) => {
+    const stop = mock(async () => null);
+    const { panel, press } = openPanel({ voice: { start: async () => true, stop } });
+    press('Ask');
+    await settle();
+    if (recording) {
+      (findElement(panel.current, (item) => 'onToggleVoice' in item)?.onToggleVoice as () => void)();
+      await settle();
+    }
+    panel.unmount();
+    expect(stop).toHaveBeenCalledTimes(stops);
+  });
+
+  it('stops a microphone that starts only after the panel closed', async () => {
+    let started: (ok: boolean) => void = () => {};
+    const stop = mock(async () => null);
+    const start = () => new Promise<boolean>((resolve) => (started = resolve));
+    const { panel, press } = openPanel({ voice: { start, stop } });
+    press('Ask');
+    await settle();
+    (findElement(panel.current, (item) => 'onToggleVoice' in item)?.onToggleVoice as () => void)();
+    panel.unmount();
+    started(true);
+    await settle();
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+});

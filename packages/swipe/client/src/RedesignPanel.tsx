@@ -201,6 +201,8 @@ export function RedesignPanel({
   const lastRequestRef = useRef<string | null>(lastRequest(chat.history));
   const implsRef = useRef<Map<number, SwipeImpl>>(new Map());
   const runIdRef = useRef(0);
+  const closedRef = useRef(false);
+  const stopRecordingRef = useRef<(() => void) | null>(null);
 
   const commit = useCallback((action: PreviewAction): PreviewState => {
     const next = previewReducer(stateRef.current, action);
@@ -226,6 +228,16 @@ export function RedesignPanel({
     loadModel: loadAdjustModel,
     keep: keepAdjustChanges,
   } = useAdjustSession({ meta, serverUrl, metroOrigin, prepareVersion, onAdjustShown, commit });
+
+  useEffect(() => {
+    closedRef.current = false;
+    return () => {
+      closedRef.current = true;
+      runIdRef.current += 1;
+      stopRecordingRef.current?.();
+      if (stateRef.current.status !== 'kept') resetComponent(meta.id);
+    };
+  }, [meta.id]);
 
   const addMessage = useCallback((role: ChatMessage['role'], text: string, imageUri?: string) => {
     messageIdRef.current += 1;
@@ -368,6 +380,7 @@ export function RedesignPanel({
     clearComplaint: boolean,
     addImage = false,
   ) => {
+    if (closedRef.current) return;
     const history = fresh
       ? []
       : messagesRef.current.map((message) => ({ role: message.role, text: message.text }));
@@ -638,7 +651,10 @@ export function RedesignPanel({
       setStatusNotice(null);
       try {
         const started = await voice.start();
-        if (started) {
+        if (started && closedRef.current) {
+          await voice.stop();
+        } else if (started) {
+          stopRecordingRef.current = () => void voice.stop().catch(() => {});
           setRecording(true);
         } else {
           setStatusNotice({ kind: 'voice', text: 'Microphone access is needed to record voice.' });
@@ -649,6 +665,7 @@ export function RedesignPanel({
       return;
     }
     setRecording(false);
+    stopRecordingRef.current = null;
     let clip: VoiceClip | null = null;
     try {
       clip = await voice.stop();
