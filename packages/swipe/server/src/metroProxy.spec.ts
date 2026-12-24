@@ -377,6 +377,14 @@ describe('Metro proxy', () => {
     expect(metro.upgrades).toHaveLength(2);
   });
 
+  it.each(['//', '//:0/', 'http://[/'])('answers 401 to an upgrade for the malformed target %s', async (target) => {
+    const metro = fakeMetro();
+    const metroPort = await listen(metro.server);
+    const { port } = await startProxy(metroPort);
+    expect((await upgrade(port, target)).status).toContain('401');
+    expect((await fetch(`http://127.0.0.1:${port}${PREFIX}/`)).status).toBe(200);
+  });
+
   it('closes open websocket connections when their secret is revoked', async () => {
     const metro = fakeMetro();
     const metroPort = await listen(metro.server);

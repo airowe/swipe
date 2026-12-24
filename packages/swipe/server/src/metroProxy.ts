@@ -91,7 +91,12 @@ export function transformBundle(
 }
 
 function parsePrefixPath(rawUrl: string): { secret: string; rest: string; search: string } | null {
-  const url = new URL(rawUrl, 'http://127.0.0.1');
+  let url: URL;
+  try {
+    url = new URL(rawUrl, 'http://127.0.0.1');
+  } catch {
+    return null;
+  }
   const match = SECRET_PATTERN.exec(url.pathname);
   if (!match) return null;
   return {
