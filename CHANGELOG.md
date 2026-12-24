@@ -13,6 +13,7 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - The `.swipe-token` file is readable only by you (mode 0600). It was readable by every user account on the Mac.
 - **Remote mode: one malformed request can no longer stop the server.** A WebSocket request for the path `//` on the Metro address, with no credential, ended the whole Swipe process. It now gets `401`.
 - Remote mode: the Metro address no longer forwards Metro's debugger routes, or its routes that open things on the Mac (`/json`, `/inspector/debug`, `/open-debugger`, `/open-url`, `/_expo/open`). Current Expo refuses these through a tunnel by itself; other Metro setups may not.
+- Remote mode: after a WebSocket request that Metro did not accept, the proxy passed whatever came next straight to Metro, past its path checks, so blocked paths such as `/swipe-token` could be read with a valid link. It now answers `502` and closes.
 
 ## [0.10.0] - 2026-12-23
 
