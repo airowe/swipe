@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -414,6 +414,48 @@ describe('path safety on writing and reading routes', () => {
     const keep = await post(base, '/keep', { jobId, versionIndex: snapshot.versions[0].index }, headers);
     expect(keep.status).toBe(400);
     expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('secret');
+  });
+
+  const imageRedesign = {
+    componentId: 'src/Card.tsx#Card',
+    relativeFile: 'src/Card.tsx',
+    name: 'Card',
+    signature: '',
+    allowedImports: ['react-native'],
+    complaint: 'add this photo',
+    addImage: true,
+    image: { base64: Buffer.from('photo-bytes').toString('base64'), mimeType: 'image/jpeg' },
+  };
+
+  it('refuses to add an image when the assets folder links outside the project', async () => {
+    const { root, outside } = makeApp();
+    symlinkSync(outside, join(root, 'assets'));
+    const { base } = await start(root, { token: TOKEN });
+    const res = await post(base, '/redesign', imageRedesign, headers);
+    expect(await res.json()).toEqual({ error: 'the assets folder must be inside the project root' });
+    expect(res.status).toBe(400);
+  });
+
+  it('writes no image when the assets folder becomes an outside link after the job starts', async () => {
+    const { root, outside } = makeApp();
+    const ask = async (prompt: string) => {
+      const requirePath = /\.\.\/assets\/swipe-image-[0-9a-f]+\.jpg/.exec(prompt)?.[0];
+      return CARD.replace("import { StyleSheet, View }", 'import { Image, StyleSheet, View }').replace(
+        '<View style={styles.card} />',
+        `<View style={styles.card}><Image source={require('${requirePath}')} /></View>`,
+      );
+    };
+    const { base } = await start(root, { token: TOKEN, ask });
+    const { jobId } = (await (await post(base, '/redesign', imageRedesign, headers)).json()) as { jobId: string };
+    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`, { headers })).json()) as {
+      versions: Array<{ index: number }>;
+    };
+    expect(snapshot.versions.length).toBeGreaterThan(0);
+    symlinkSync(outside, join(root, 'assets'));
+    const keep = await post(base, '/keep', { jobId, versionIndex: snapshot.versions[0].index }, headers);
+    expect(readdirSync(outside)).toEqual(['secret.txt']);
+    expect(keep.status).toBe(400);
+    expect(readFileSync(join(root, 'src/Card.tsx'), 'utf8')).toBe(CARD);
   });
 
   it('rejects a keep when the target file is swapped for a dangling symlink pointing outside', async () => {
