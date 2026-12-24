@@ -1,4 +1,5 @@
-import { transformSync } from '@babel/core';
+import { transformSync, type PluginItem } from '@babel/core';
+import transformCommonJs from '@babel/plugin-transform-modules-commonjs';
 import presetReact from '@babel/preset-react';
 import presetTypescript from '@babel/preset-typescript';
 import { parse } from '@babel/parser';
@@ -227,5 +228,111 @@ describe('swipe babel plugin', () => {
     );
     expect(wrapCount(code)).toBe(0);
     expect(code).not.toContain('swipeWrap');
+  });
+});
+
+type ModuleExports = Record<string, unknown>;
+
+// Runs the transformed file the way Metro does, with the given modules.
+function load(code: string, filename = CARD_FILE, modules: Record<string, ModuleExports> = {}) {
+  const compiled = transformSync(run(code, filename), {
+    babelrc: false,
+    configFile: false,
+    plugins: [transformCommonJs as PluginItem],
+  })!.code!;
+  const requested: string[] = [];
+  const known: Record<string, ModuleExports> = {
+    'expo-swipe': { swipeWrap: (component: unknown, meta: { name: string }) => Object.assign(() => component, { wrapped: meta.name }) },
+    'react/jsx-runtime': { jsx: () => null, jsxs: () => null },
+    'react-native': { View: 'View', Text: 'Text' },
+    react: { memo: (inner: unknown) => ({ inner }) },
+    ...modules,
+  };
+  const requireModule = (source: string) => {
+    requested.push(source);
+    if (!known[source]) throw new Error(`Unable to resolve module ${source}`);
+    return known[source];
+  };
+  const module = { exports: {} as ModuleExports };
+  new Function('require', 'module', 'exports', compiled)(requireModule, module, module.exports);
+  return { exports: module.exports, requested };
+}
+
+describe('swipe babel plugin output at runtime', () => {
+  const FUNCTION = `function Card() { return <View />; }`;
+  const IMPORT = `import { View } from 'react-native';\n`;
+
+  it.each([
+    ['a default export above the function', `export default Card;\n${FUNCTION}`],
+    ['an export list above the function', `export { Card as default };\n${FUNCTION}`],
+    ['a static property on a default function', `export default ${FUNCTION}\nCard.options = { title: 'Card' };`],
+    ['a static property above an exported function', `Card.options = { title: 'Card' };\nexport ${FUNCTION}\nexport default Card;`],
+  ])('keeps the function usable with %s', (_label, body) => {
+    const { exports } = load(IMPORT + body);
+    expect(exports.default).toMatchObject({ wrapped: 'Card' });
+    if (body.includes('options')) expect(exports.default).toMatchObject({ options: { title: 'Card' } });
+  });
+
+  it('keeps a function usable by a wrapper above it', () => {
+    const { exports } = load(`import { memo } from 'react';\n${IMPORT}export const Fast = memo(Card);\nexport ${FUNCTION}`);
+    expect(exports.Fast).toEqual({ inner: exports.Card });
+    expect(exports.Card).toMatchObject({ wrapped: 'Card' });
+  });
+
+  it.each([
+    ['import type', `import type { Item } from './types';`],
+    ['only inline type names', `import { type Item } from './types';`],
+  ])('does not load a module the file takes types from with %s', (_label, typeImport) => {
+    const code = `${IMPORT}${typeImport}\nexport function Card({ item }: { item: Item }) { return <View />; }`;
+    expect(load(code).requested).not.toContain('./types');
+    expect(collectWraps(run(code))[0].importSources).toEqual(['react-native', './types']);
+  });
+
+  it.each([['react'], ['react-native']])('still gives versions %s when the file only takes types from it', (source) => {
+    const code = `import type { Item } from '${source}';\nexport function Card(props: Item) { return null; }`;
+    expect(load(code).requested).toContain(source);
+    expect(run(code)).not.toContain('module: {}');
+  });
+
+  it('keeps the runtime module when a type import of the same source follows it', () => {
+    const code = `import { View } from './ui';\nimport type { ViewProps } from './ui';\nexport function Card(props: ViewProps) { return <View />; }`;
+    const compiled = run(code);
+    expect(compiled).not.toContain('module: {}');
+    expect(compiled.match(/from ['"]\.\/ui['"]/g)).toHaveLength(2);
+  });
+
+  it('adds nothing to a file without components', () => {
+    const code = `import { format } from './format';\nexport const price = (value: number) => format(value);`;
+    expect(run(code)).not.toContain('__swipe');
+  });
+});
+
+describe('swipe babel plugin on functions that are not components', () => {
+  it.each([
+    ['an API route', 'app/items+api.ts', `export function GET() { return Response.json([]); }`],
+    ['an async API route', 'app/items+api.ts', `export async function POST() { return Response.json([]); }`],
+    ['server middleware', 'app/+middleware.ts', `export default function middleware() {}`],
+    ['the static HTML shell', 'app/+html.tsx', `export default function Root() { return <html />; }`],
+    ['an async function', 'src/Load.ts', `export async function Load() { return 1; }`],
+    ['a generator', 'src/Steps.ts', `export function* Steps() { yield 1; }`],
+    ['a default utility', 'src/formatPrice.ts', `export default function formatPrice(value: number) { return String(value); }`],
+    ['a default hook', 'src/useTotal.ts', `export default function useTotal() { return 1; }`],
+    ['a default hook that returns JSX', 'src/useBadge.tsx', `export default function useBadge() { return <b />; }`],
+    ['an anonymous default utility', 'src/sum.ts', `export default (a: number, b: number) => a + b;`],
+    ['an async default', 'src/Task.ts', `export default async () => 1;`],
+  ])('leaves %s alone', (_label, file, code) => {
+    const output = run(code, `/project/${file}`);
+    expect(wrapCount(output)).toBe(0);
+    expect(output).not.toContain('swipeWrap');
+  });
+
+  it.each([
+    ['app/index.tsx', `export default () => <b />;`, 'index'],
+    ['app/[id].tsx', `export default function () { return <b />; }`, '[id]'],
+    ['app/+not-found.tsx', `export default function NotFound() { return <b />; }`, 'NotFound'],
+    ['src/header.tsx', `export default function header() { return <b />; }`, 'header'],
+    ['src/Empty.tsx', `export default function Empty() { return null; }`, 'Empty'],
+  ])('still wraps the component in %s', (file, code, name) => {
+    expect(collectWraps(run(code, `/project/${file}`)).map((meta) => meta.name)).toEqual([name]);
   });
 });

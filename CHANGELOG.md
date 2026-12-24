@@ -18,6 +18,9 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - **The home link for a new screen copies only links that are safe to copy.** A link inside a condition or a list, or one with its own `testID`, label or `onPress`, is no longer duplicated; a plain link is added at the end instead.
 - **`init` writes config files that still load.** In `metro.config.js` it no longer adds the token route next to a `config` that only exists inside a function, and adds `path` and `fs` when the file only has `const { resolve } = require('path')`; both stopped Metro from starting. In `babel.config.js` the Swipe plugin goes before the Reanimated or Worklets plugin, which has to stay last. Added lines stay below `'use strict'` and use the file's line endings.
 - **`doctor` and `init` accept a list of URL schemes.** `"scheme": ["shop", "shop-dev"]` in `app.json` was reported as missing.
+- **The Babel plugin no longer breaks code that uses a component outside its own function.** `export default function Home() {}` followed by `Home.options = …` failed with `Home is not defined`, and `export default App` or `memo(Card)` above the function failed with `Cannot access 'App' before initialization`.
+- **The Babel plugin wraps only components.** Expo Router API routes (`+api`), `+middleware` and `+html` files, async and generator functions, and default-exported hooks and utilities are left alone; they were wrapped as components and failed when called.
+- **Type imports are not loaded at runtime.** For `import type { Item } from './types'` the plugin also added a runtime import, so a `.d.ts` file or a types-only package failed to resolve.
 
 ## [0.10.0] - 2026-12-23
 
