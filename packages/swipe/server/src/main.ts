@@ -1,4 +1,5 @@
 import { writeFileSync } from 'node:fs';
+import type { Server } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { createNexusPool } from './nexus';
 import { createAppleModelPool } from './appleModel';
@@ -87,6 +88,32 @@ function lanAddresses(): string[] {
   return addresses;
 }
 
+async function listen(server: Server, port: number, host: string): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const onError = (error: NodeJS.ErrnoException) =>
+      reject(
+        new Error(
+          error.code === 'EADDRINUSE'
+            ? `Port ${port} is already in use. Stop the other server, or pass --port <n>.`
+            : `Could not listen on ${host}:${port}: ${error.message}`,
+        ),
+      );
+    server.once('error', onError);
+    server.listen(port, host, () => {
+      server.off('error', onError);
+      resolve();
+    });
+  });
+}
+
+function writeTokenFile(tokenFile: string, token: string): void {
+  try {
+    writeFileSync(tokenFile, `${token}\n`, 'utf8');
+  } catch (error) {
+    throw new Error(`Could not write the token file ${tokenFile}: ${(error as Error).message}`);
+  }
+}
+
 export async function startServer(options: StartServerOptions): Promise<void> {
   const { root, port, poolSize, lan, tokenFile } = options;
   const modeChecks = await runModeChecks(
@@ -119,7 +146,6 @@ export async function startServer(options: StartServerOptions): Promise<void> {
   }
   const needsToken = lan || options.remote === true;
   const token = needsToken ? generateToken() : undefined;
-  if (token) writeFileSync(tokenFile, `${token}\n`, 'utf8');
   const devices = options.remote ? createDeviceStore({ label: options.deviceLabel }) : undefined;
 
   const model = await resolveModel({
@@ -128,10 +154,6 @@ export async function startServer(options: StartServerOptions): Promise<void> {
     run: (options.doctorDeps ?? createNodeDoctorDeps()).run,
   });
   const log = (line: string) => console.log(`${new Date().toISOString()} ${line}`);
-  const pool =
-    model === APPLE_MODEL
-      ? createAppleModelPool({ log })
-      : createNexusPool({ cwd: root, size: poolSize, model, log, timeoutMs: options.askTimeoutMs });
   const server = createSwipeServer({
     root,
     ask: (prompt, direction, image) => pool.ask(prompt, direction, image),
@@ -148,53 +170,19 @@ export async function startServer(options: StartServerOptions): Promise<void> {
   let remoteHandoff: RemoteHandoff | null = null;
   let detachKeys: (() => void) | null = null;
   const host = lan ? '0.0.0.0' : '127.0.0.1';
-  server.listen(port, host, () => {
-    console.log(`Swipe server listening on http://${host}:${port} (root: ${root})`);
-    if (lan) {
-      console.log(`LAN mode: token written to ${tokenFile}`);
-      for (const address of lanAddresses()) console.log(`  reachable at http://${address}:${port}`);
+  await listen(server, port, host);
+  if (token) {
+    try {
+      writeTokenFile(tokenFile, token);
+    } catch (error) {
+      server.close();
+      throw error;
     }
-    if (token) console.log(`[swipe] token: ${token}`);
-    console.log(`[swipe] model: ${modelLabel(model)}`);
-    pool.ready().then(
-      () => {
-        const { total } = pool.status();
-        console.log(`${modelLabel(model)} ready (${total} ${total === 1 ? 'worker' : 'workers'})`);
-      },
-      (error: Error) => console.error(`[swipe] ${error.message}`),
-    );
-    if (options.remote && token && devices) {
-      void (async () => {
-        const scheme = (await readPairScheme(root, options.pairScheme)) ?? 'expo-swipe';
-        const metroPort = options.metroPort ?? DEFAULT_METRO_PORT;
-        const handoff = await startRemoteHandoff({
-          devices,
-          runner: options.tunnelRunner ?? createCloudflaredRunner(),
-          swipePort: port,
-          metroPort,
-          scheme,
-          probeMetro: options.metroProbe ?? (() => probeMetro(metroPort)),
-          createProxy: (proxyOptions) => createMetroProxy(proxyOptions),
-          log: (line) => console.log(line),
-          ...(options.tunnelTimeoutMs !== undefined ? { timeoutMs: options.tunnelTimeoutMs } : {}),
-        });
-        remoteHandoff = handoff;
-        if (handoff.mode === 'none') return;
-        console.log('[swipe] terminal keys: p = new pairing link, 1-9 = revoke device, r = revoke all');
-        const keyHandler = (key: string) =>
-          handleRemoteKey(key, {
-            createLink: () => devices.createLink(),
-            revoke: (id) => devices.revoke(id),
-            revokeAll: () => devices.revokeAll(),
-            printLink: (link) => handoff.printLink(link),
-            log: (line) => console.log(line),
-          });
-        if (options.terminalKeys ?? Boolean(process.stdin.isTTY)) {
-          detachKeys = attachTerminalKeys(keyHandler);
-        }
-      })();
-    }
-  });
+  }
+  const pool =
+    model === APPLE_MODEL
+      ? createAppleModelPool({ log })
+      : createNexusPool({ cwd: root, size: poolSize, model, log, timeoutMs: options.askTimeoutMs });
 
   let shuttingDown = false;
   const shutdown = () => {
@@ -214,6 +202,52 @@ export async function startServer(options: StartServerOptions): Promise<void> {
 
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+
+  console.log(`Swipe server listening on http://${host}:${port} (root: ${root})`);
+  if (lan) {
+    console.log(`LAN mode: token written to ${tokenFile}`);
+    for (const address of lanAddresses()) console.log(`  reachable at http://${address}:${port}`);
+  }
+  if (token) console.log(`[swipe] token: ${token}`);
+  console.log(`[swipe] model: ${modelLabel(model)}`);
+  pool.ready().then(
+    () => {
+      const { total } = pool.status();
+      console.log(`${modelLabel(model)} ready (${total} ${total === 1 ? 'worker' : 'workers'})`);
+    },
+    (error: Error) => console.error(`[swipe] ${error.message}`),
+  );
+  if (options.remote && token && devices) {
+    void (async () => {
+      const scheme = (await readPairScheme(root, options.pairScheme)) ?? 'expo-swipe';
+      const metroPort = options.metroPort ?? DEFAULT_METRO_PORT;
+      const handoff = await startRemoteHandoff({
+        devices,
+        runner: options.tunnelRunner ?? createCloudflaredRunner(),
+        swipePort: port,
+        metroPort,
+        scheme,
+        probeMetro: options.metroProbe ?? (() => probeMetro(metroPort)),
+        createProxy: (proxyOptions) => createMetroProxy(proxyOptions),
+        log: (line) => console.log(line),
+        ...(options.tunnelTimeoutMs !== undefined ? { timeoutMs: options.tunnelTimeoutMs } : {}),
+      });
+      remoteHandoff = handoff;
+      if (handoff.mode === 'none') return;
+      console.log('[swipe] terminal keys: p = new pairing link, 1-9 = revoke device, r = revoke all');
+      const keyHandler = (key: string) =>
+        handleRemoteKey(key, {
+          createLink: () => devices.createLink(),
+          revoke: (id) => devices.revoke(id),
+          revokeAll: () => devices.revokeAll(),
+          printLink: (link) => handoff.printLink(link),
+          log: (line) => console.log(line),
+        });
+      if (options.terminalKeys ?? Boolean(process.stdin.isTTY)) {
+        detachKeys = attachTerminalKeys(keyHandler);
+      }
+    })();
+  }
 }
 
 if (require.main === module) {

@@ -52,7 +52,7 @@ export type CliRuntime = {
   stderr: (line: string) => void;
   isExecutable?: (file: string) => boolean;
   readFile?: (path: string) => string;
-  start?: (options: StartServerOptions) => void;
+  start?: (options: StartServerOptions) => void | Promise<void>;
   doctorDeps?: DoctorDeps;
   initDeps?: InitDeps;
   mobbinDeps?: MobbinCliDeps;
@@ -103,7 +103,7 @@ export function runCli(argv: readonly string[], runtime: CliRuntime): number | P
     }
   }
   const start = runtime.start ?? startServer;
-  start({
+  const starting = start({
     root: parsed.options.root,
     port: parsed.options.port,
     poolSize: parsed.options.poolSize,
@@ -120,7 +120,7 @@ export function runCli(argv: readonly string[], runtime: CliRuntime): number | P
     mobbin: parsed.options.mobbin,
     askTimeoutMs: parsed.options.askTimeoutMs,
   });
-  return 0;
+  return starting instanceof Promise ? starting.then(() => 0) : 0;
 }
 
 async function runSubcommand(argv: readonly string[], runtime: CliRuntime): Promise<number> {

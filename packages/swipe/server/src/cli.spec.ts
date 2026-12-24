@@ -113,6 +113,11 @@ describe('runCli', () => {
   });
 
   it('passes FIGMA_TOKEN from the environment to the server', () => {
+  it('passes a start-up failure on to the caller', async () => {
+    const { rt } = runtime({ start: () => Promise.reject(new Error('Port 4318 is already in use.')) });
+    expect(async () => await runCli([], rt)).toThrow('Port 4318 is already in use.');
+  });
+
     const { rt, started } = runtime({
       env: { PATH: '/usr/local/bin', FIGMA_TOKEN: '  figd_env_token  ' },
     });
