@@ -6,6 +6,7 @@ export type LinkMessage = {
   rest: string;
 };
 
+const UNAUTHORIZED = 'unauthorized';
 const LINK_PATTERN = /[a-z][a-z0-9+.-]*:\/\/[^\s]+/i;
 const TRAILING_PUNCTUATION = /[.,;:!?)\]}'"]$/;
 const OPENING_BRACKET: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
@@ -65,8 +66,10 @@ export async function fetchLinkScreenshot(
     body: JSON.stringify({ url }),
   });
   if (!response.ok) {
-    notifyPairingRejected(serverUrl, response);
-    throw new Error(`Swipe: link failed: ${await readError(response)}`);
+    const message = await readError(response);
+    // /screenshot also answers 401 when Figma refuses its own token.
+    if (message === UNAUTHORIZED) notifyPairingRejected(serverUrl, response);
+    throw new Error(`Swipe: link failed: ${message}`);
   }
   const body = (await response.json()) as {
     image?: { base64?: unknown; mimeType?: unknown; width?: unknown; height?: unknown };

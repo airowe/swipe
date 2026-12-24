@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { fetchLinkScreenshot, linkHost, parseLinkMessage } from './linkClient';
+import { clearPairing, getPairing, setPairing } from './pairing';
 
 describe('parseLinkMessage', () => {
   it('finds a bare link with no extra text', () => {
@@ -147,5 +148,22 @@ describe('fetchLinkScreenshot', () => {
     await expect(
       fetchLinkScreenshot('http://127.0.0.1:4318', 'https://example.com', undefined, fetchFn),
     ).rejects.toThrow('image');
+  });
+});
+
+describe('fetchLinkScreenshot while paired', () => {
+  const serverUrl = 'https://swipe.example.com';
+  const pairing = { serverUrl, token: 'test-token' };
+
+  it.each([
+    { error: 'Figma rejected the access token.', left: pairing },
+    { error: 'unauthorized', left: null },
+  ])('answers 401 "$error"', async ({ error, left }) => {
+    setPairing(pairing);
+    const fetchFn = (async () => Response.json({ error }, { status: 401 })) as unknown as typeof fetch;
+    const failure = fetchLinkScreenshot(serverUrl, 'https://figma.com/design/a', pairing.token, fetchFn);
+    await expect(failure).rejects.toThrow(error);
+    expect(getPairing()).toEqual(left);
+    clearPairing();
   });
 });
