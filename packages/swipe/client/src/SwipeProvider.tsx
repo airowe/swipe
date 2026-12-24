@@ -9,7 +9,7 @@ import {
   type ComponentRef,
   type ReactNode,
 } from 'react';
-import { ActivityIndicator, Dimensions, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Dimensions, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   chatSessionFor,
   clearChatSessions,
@@ -17,9 +17,6 @@ import {
   type ChatSession,
   type ChatSessions,
 } from './chatSession';
-import { silenceRenderErrorDialog } from './errorDialog';
-import { buildRequireMap, evaluateComponent } from './evaluate';
-import { evaluateInsertVersion } from './insertClient';
 import { inspectAtPoint, type InspectResult } from './inspector';
 import { keptScreenStore, useKeptScreen } from './keptScreen';
 import type { OnDeviceAssistant } from './onDevice';
@@ -39,9 +36,8 @@ import { ScreenPanel } from './ScreenPanel';
 import { inspectApp } from './appClient';
 import { RedesignPanel, type VoiceRecorder } from './RedesignPanel';
 import type { OverlayFrame } from './designOverlay';
-import { getComponentList, getLastProps, resetComponent } from './registry';
-import { fetchSwipeToken, type VersionPayload } from './redesignClient';
-import { baseModules } from './runtimeModules';
+import { getComponentList, resetComponent } from './registry';
+import { fetchSwipeToken } from './redesignClient';
 import {
   DEFAULT_SERVER_URL,
   currentScriptUrl,
@@ -57,8 +53,8 @@ import {
   type DragScroll,
 } from './scrollIntoView';
 import { frameMoved, outlineFrame, SELECTION_FRAME_POLL_MS } from './selectionFrame';
-import type { SwipeImpl, SwipeMeta } from './types';
 import type { AppAction, AppFilesInspection } from '../../shared/app';
+import { useVersionProbe } from './useVersionProbe';
 import { VersionProbe } from './VersionProbe';
 import {
   consumePairingBootstrap,
@@ -88,13 +84,6 @@ export function useSwipe(): SwipeContextValue {
   if (!value) throw new Error('Swipe: useSwipe must be used inside <SwipeProvider>');
   return value;
 }
-
-type ProbeState = {
-  key: number;
-  impl: SwipeImpl;
-  props: Record<string, unknown>;
-  finish: (ok: boolean) => void;
-};
 
 export type SwipeProviderProps = {
   children: ReactNode;
@@ -227,7 +216,7 @@ export function SwipeProvider({
   const [appFiles, setAppFiles] = useState<AppFilesInspection | null>(null);
   const [appError, setAppError] = useState<string | null>(null);
   const [appLoading, setAppLoading] = useState(false);
-  const [probe, setProbe] = useState<ProbeState | null>(null);
+  const { probe, prepareVersion } = useVersionProbe();
   const [onDeviceAssistant, setOnDeviceAssistant] = useState<OnDeviceAssistant | null>(null);
   const loadOnDevice = resolveOnDeviceLoader(onDeviceRuntime);
   useEffect(() => {
@@ -240,43 +229,6 @@ export function SwipeProvider({
       cancelled = true;
     };
   }, [onDeviceEnabled, loadOnDevice]);
-  const probeKeyRef = useRef(0);
-  const silencedConsoleRef = useRef<typeof console.error | null>(null);
-  const restoreDialogRef = useRef<(() => void) | null>(null);
-
-  const silenceRenderErrors = useCallback(() => {
-    if (!silencedConsoleRef.current) {
-      silencedConsoleRef.current = console.error;
-      console.error = () => {};
-    }
-    if (!restoreDialogRef.current) {
-      restoreDialogRef.current = silenceRenderErrorDialog();
-    }
-  }, []);
-
-  const restoreConsole = useCallback((delayMs: number) => {
-    setTimeout(() => {
-      if (silencedConsoleRef.current) {
-        console.error = silencedConsoleRef.current;
-        silencedConsoleRef.current = null;
-      }
-      restoreDialogRef.current?.();
-      restoreDialogRef.current = null;
-    }, delayMs);
-  }, []);
-
-  useEffect(
-    () => () => {
-      if (silencedConsoleRef.current) {
-        console.error = silencedConsoleRef.current;
-        silencedConsoleRef.current = null;
-      }
-      restoreDialogRef.current?.();
-      restoreDialogRef.current = null;
-    },
-    [],
-  );
-
   const selectionRef = useRef<InspectResult | null>(selection);
   selectionRef.current = selection;
 
@@ -406,52 +358,6 @@ export function SwipeProvider({
   }, [chrome.height, enabled, selection, refreshSelectionFrame]);
 
   const liveFrame = outlineFrame(selection?.frame, componentFrame);
-
-  const prepareVersion = useCallback(
-    async (meta: SwipeMeta, version: VersionPayload): Promise<SwipeImpl | null> => {
-      let impl: SwipeImpl;
-      try {
-        if (version.added) {
-          impl = evaluateInsertVersion(meta, version, baseModules);
-        } else {
-          const base = baseModules();
-          if (version.tokenModule) {
-            base[version.tokenModule.source] = version.tokenModule.module;
-          }
-          const baseRequire = buildRequireMap(meta.imports, base);
-          const requireFn = version.assetRequire
-            ? (source: string) =>
-                source === version.assetRequire
-                  ? ({ uri: version.assetUri ?? '' } as unknown as Record<string, unknown>)
-                  : baseRequire(source)
-            : baseRequire;
-          impl = evaluateComponent(version.code, meta.name, requireFn);
-        }
-      } catch (error) {
-        console.warn('[swipe] version failed to evaluate:', (error as Error).message);
-        return null;
-      }
-      const passed = await new Promise<boolean>((resolve) => {
-        probeKeyRef.current += 1;
-        silenceRenderErrors();
-        setProbe({
-          key: probeKeyRef.current,
-          impl,
-          props: getLastProps(meta.id) ?? {},
-          finish: (ok) => {
-            restoreConsole(500);
-            resolve(ok);
-          },
-        });
-      });
-      if (!passed) {
-        console.warn('[swipe] version dropped: render threw');
-        return null;
-      }
-      return impl;
-    },
-    [silenceRenderErrors, restoreConsole],
-  );
 
   const contextValue = useMemo<SwipeContextValue>(
     () => ({ enabled, selection, versionsShowing, inspect }),
@@ -653,11 +559,7 @@ export function SwipeProvider({
             key={probe.key}
             impl={probe.impl}
             props={probe.props}
-            onResult={(ok) => {
-              const current = probe;
-              setProbe(null);
-              current.finish(ok);
-            }}
+            onResult={probe.finish}
           />
         ) : null}
         {!enabled ? (
@@ -719,55 +621,5 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: '#334155',
     overflow: 'hidden',
-  },
-  toggleOn: {
-    backgroundColor: '#FF5A1F',
-  },
-  appToggle: {
-    backgroundColor: '#1F2937',
-  },
-  appToggleOn: {
-    backgroundColor: '#374151',
-  },
-  appMenu: {
-    position: 'absolute',
-    right: 12,
-    bottom: 144,
-    zIndex: 21,
-    padding: 8,
-    borderRadius: 16,
-    backgroundColor: '#111827',
-    gap: 8,
-  },
-  appMenuTitle: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  appMenuError: {
-    color: '#FCA5A5',
-    fontSize: 12,
-  },
-  appMenuButtons: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  appMenuButton: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 12,
-    backgroundColor: '#1F2937',
-  },
-  appMenuButtonText: {
-    color: '#A7F3D0',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  toggleText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
   },
 });
