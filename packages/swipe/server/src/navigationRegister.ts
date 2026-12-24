@@ -1,6 +1,7 @@
 import type * as t from '@babel/types';
 import { parseProgram } from './extract';
-import { applyEdits, indentBefore, relativeImportPath, type Edit } from './insertComponent';
+import { indentBefore, relativeImportPath } from './insertComponent';
+import { applyTextEdits, topLevelInsertion, type TextEdit } from './sourceText';
 
 export type NavigationRegistrationInput = {
   layoutFile: string;
@@ -144,14 +145,6 @@ function screenNameAttribute(element: t.JSXElement): string | null {
   return null;
 }
 
-function defaultImportEdit(program: t.Program, name: string, source: string): Edit {
-  const line = `import ${name} from '${source}';`;
-  const imports = program.body.filter((statement) => statement.type === 'ImportDeclaration');
-  const last = imports[imports.length - 1];
-  if (!last) return { at: 0, end: 0, text: `${line}\n` };
-  return { at: last.end!, end: last.end!, text: `\n${line}` };
-}
-
 // Registers a generated screen (default export) in a layout that renders
 // exactly one React Navigation navigator. Anything else is left for the user
 // with a reason, and Keep still writes the screen file.
@@ -188,11 +181,15 @@ export function planNavigationRegistration(input: NavigationRegistrationInput): 
   const indent = indentBefore(layoutSource, last.element.start!);
   const screenJsx = `<${name}.Screen name="${routeName}" component={${screenName}} />`;
   const at = last.element.end!;
-  const edits: Edit[] = [
+  const edits: TextEdit[] = [
     { at, end: at, text: indent === null ? ` ${screenJsx}` : `\n${indent}${screenJsx}` },
-    defaultImportEdit(program, screenName, relativeImportPath(layoutFile, navigationScreenFile(screenName))),
+    topLevelInsertion(
+      program,
+      layoutSource,
+      `import ${screenName} from '${relativeImportPath(layoutFile, navigationScreenFile(screenName))}';`,
+    ),
   ];
-  const source = applyEdits(layoutSource, edits);
+  const source = applyTextEdits(layoutSource, edits);
   if (!tryParse(source)) return fail(`registering ${screenName} would leave ${layoutFile} unparseable`);
   return { ok: true, source };
 }

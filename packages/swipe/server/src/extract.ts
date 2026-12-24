@@ -109,7 +109,12 @@ function resolveLocalBinding(program: t.Program, name: string): t.Node | null {
   return binding?.kind === 'local' ? binding.node : null;
 }
 
+// The export called `name`, or else the default export.
 export function findComponentNode(program: t.Program, name: string): t.Node | null {
+  return findNamedExport(program, name) ?? findDefaultExport(program);
+}
+
+function findDefaultExport(program: t.Program): t.Node | null {
   for (const statement of program.body) {
     if (statement.type === 'ExportDefaultDeclaration') {
       const declaration = statement.declaration;
@@ -118,6 +123,12 @@ export function findComponentNode(program: t.Program, name: string): t.Node | nu
       }
       return declaration;
     }
+  }
+  return findNamedExport(program, 'default');
+}
+
+function findNamedExport(program: t.Program, name: string): t.Node | null {
+  for (const statement of program.body) {
     if (statement.type !== 'ExportNamedDeclaration') continue;
     const declaration = statement.declaration;
     if (
@@ -134,9 +145,7 @@ export function findComponentNode(program: t.Program, name: string): t.Node | nu
       }
     }
     for (const specifier of statement.specifiers) {
-      if (specifier.type !== 'ExportSpecifier') continue;
-      const exported = exportedName(specifier.exported);
-      if (exported !== name && exported !== 'default') continue;
+      if (specifier.type !== 'ExportSpecifier' || exportedName(specifier.exported) !== name) continue;
       if (!statement.source) {
         const local = resolveLocalBinding(program, specifier.local.name);
         if (local) return local;

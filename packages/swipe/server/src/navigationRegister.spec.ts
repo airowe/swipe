@@ -250,4 +250,20 @@ export function RootLayout() {
 `;
     expect(planned(plan(source)).startsWith("import WeeklyPlanScreen from './screens/WeeklyPlanScreen';\n")).toBe(true);
   });
+
+  it('keeps a comment after the last import and CRLF line endings', () => {
+    const source = `import ShopScreen from './screens/ShopScreen'; // shop
+const Tab = createBottomTabNavigator();
+export function RootLayout() {
+  return (
+    <Tab.Navigator>
+      <Tab.Screen name="Shop" component={ShopScreen} />
+    </Tab.Navigator>
+  );
+}
+`.replace(/\n/g, '\r\n');
+    const result = planned(plan(source));
+    expect(result).toContain("'./screens/ShopScreen'; // shop\r\nimport WeeklyPlanScreen from './screens/WeeklyPlanScreen';\r\n");
+    expect(result.replace(/\r\n/g, '')).not.toContain('\n');
+  });
 });

@@ -322,3 +322,44 @@ describe('componentNameForFile', () => {
     },
   );
 });
+
+describe('insertComponentIntoParent keeps the rest of the file as it is', () => {
+  it.each([
+    [
+      'a comment after the last import',
+      `import { View } from 'react-native'; // eslint-disable-line\n\nexport function Card() { return <View />; }\n`,
+      `import { View } from 'react-native'; // eslint-disable-line\n${IMPORT_LINE}\n\nexport function Card() { return <View><PromoBanner /></View>; }\n`,
+    ],
+    [
+      "a 'use dom' directive",
+      `'use dom';\n\nexport function Card() { return <div />; }\n`,
+      `'use dom';\n${IMPORT_LINE}\n\nexport function Card() { return <div><PromoBanner /></div>; }\n`,
+    ],
+    [
+      'a byte order mark',
+      `\uFEFFexport function Card() { return <div />; }\n`,
+      `\uFEFF${IMPORT_LINE}\nexport function Card() { return <div><PromoBanner /></div>; }\n`,
+    ],
+    [
+      'CRLF line endings',
+      `import { View } from 'react-native';\r\nexport function Card() {\r\n  return (\r\n    <View>\r\n      <View />\r\n    </View>\r\n  );\r\n}`,
+      `import { View } from 'react-native';\r\n${IMPORT_LINE}\r\nexport function Card() {\r\n  return (\r\n    <View>\r\n      <View />\r\n      <PromoBanner />\r\n    </View>\r\n  );\r\n}`,
+    ],
+  ])('with %s', (_label, before, after) => {
+    expect(inserted(before)).toBe(after);
+  });
+
+  it('does not count a type import as the component', () => {
+    const source = `import type { PromoBanner } from './PromoBanner';\nexport function Card() { return <div />; }\n`;
+    expect(reasonOf(source)).toMatch(/PromoBanner is already imported/);
+  });
+});
+
+describe('insertComponentIntoParent with several components in the file', () => {
+  it('edits the named export and not the default export before it', () => {
+    const source = `export default function List() { return <ul />; }\nexport function Card() { return <div />; }\n`;
+    expect(inserted(source)).toBe(
+      `${IMPORT_LINE}\nexport default function List() { return <ul />; }\nexport function Card() { return <div><PromoBanner /></div>; }\n`,
+    );
+  });
+});
