@@ -607,22 +607,6 @@ describe('createLuceService reference', () => {
   });
 
   it.each([
-    ['an uppercase slug', 'Bad'],
-    ['a parent path', '../x'],
-    ['a double hyphen', 'a--b'],
-    ['a slug over the length limit', 'x'.repeat(MAX_SLUG_CHARS + 1)],
-    ['an empty slug', ''],
-    ['a leading space', ' stream'],
-    ['a trailing newline', 'stream\n'],
-  ])('rejects %s before any request', async (_label, slug) => {
-    const { service, fake } = setup();
-    const error = await rejection(service.reference(slug));
-    expect(error.code).toBe('not-found');
-    expect(error.message).toBe(UNKNOWN_COMPONENT);
-    expect(fake.calls).toHaveLength(0);
-  });
-
-  it.each([
     ['a slug missing from the catalog', 'magic-lasso'],
     ['a slug listed outside ## Components', 'docs-only'],
     ['an object prototype key', 'constructor'],

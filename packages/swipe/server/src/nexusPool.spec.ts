@@ -148,7 +148,6 @@ describe('createNexusPool', () => {
     await pool.ready();
     const burst = (label: string) =>
       Promise.all([0, 1, 2, 3].map((i) => pool.ask(`prompt ${i}`, `${label}-${i}`)));
-    const startedAt = Date.now();
     await burst('first');
     const secondStartedAt = Date.now();
     await burst('second');
@@ -158,8 +157,8 @@ describe('createNexusPool', () => {
       .filter((line) => line.includes('second-'))
       .map((line) => Number(/wait=(\d+)ms/.exec(line)?.[1] ?? -1));
     expect(secondWaits).toHaveLength(4);
+    expect(Math.min(...secondWaits)).toBeGreaterThanOrEqual(0);
     expect(Math.max(...secondWaits)).toBeLessThan(20);
-    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(0);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(pool.status()).toEqual({ warm: 8, total: 8 });
     pool.close();
@@ -220,6 +219,10 @@ describe('createNexusPool with another model', () => {
   it('logs a repeated warm-up failure once and waits longer between tries', async () => {
     const lines: string[] = [];
     const delays: number[] = [];
+    let reachedLastDelay = () => {};
+    const lastDelay = new Promise<void>((resolve) => {
+      reachedLastDelay = resolve;
+    });
     const spawnFn = (() => {
       const child = Object.assign(new EventEmitter(), {
         stdin: new PassThrough(),
@@ -240,9 +243,10 @@ describe('createNexusPool with another model', () => {
       retry: (fn, ms) => {
         delays.push(ms);
         if (delays.length < 9) setTimeout(fn, 0);
+        else reachedLastDelay();
       },
     });
-    await Bun.sleep(50);
+    await lastDelay;
     pool.close();
     expect(lines.filter((line) => line.includes('Invalid API key'))).toHaveLength(1);
     expect(delays).toEqual([500, 1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);

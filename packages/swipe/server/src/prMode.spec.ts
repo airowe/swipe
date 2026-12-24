@@ -326,7 +326,6 @@ describe('pull request manager', () => {
     writeFileSync(join(root, 'unrelated.txt'), 'dirty\n');
     writeFileSync(join(root, 'staged.txt'), 'staged\n');
     git(root, 'add', 'staged.txt');
-    const statusBefore = git(root, 'status', '--porcelain');
     const headBefore = git(root, 'rev-parse', 'HEAD');
     const stagedBefore = git(root, 'diff', '--cached', '--name-only');
 
@@ -357,7 +356,6 @@ describe('pull request manager', () => {
     expect(statusAfter).toContain('A  staged.txt');
     expect(git(root, 'diff', '--cached', '--name-only')).toBe(stagedBefore);
     expect(readFileSync(join(root, 'unrelated.txt'), 'utf8')).toBe('dirty\n');
-    void statusBefore;
 
     // Second keep adds a second commit and edits the same PR.
     const secondCard = nextCard.replace('12', '20');
@@ -516,7 +514,6 @@ const styles = StyleSheet.create({
   it('records a generated keep and a Style keep as two commits and leaves the checkout untouched', async () => {
     const { base, root, remote, gh, branch } = await startServer();
     writeFileSync(join(root, 'unrelated.txt'), 'dirty\n');
-    const statusBefore = git(root, 'status', '--porcelain');
     const headBefore = git(root, 'rev-parse', 'HEAD');
 
     const redesign = await post(base, '/redesign', {
@@ -563,7 +560,6 @@ const styles = StyleSheet.create({
     expect(finalStatus).toContain(' M unrelated.txt');
     expect(git(root, 'diff', '--cached', '--name-only').trim()).toBe('');
     expect(gh.calls.filter((call) => call.args[0] === 'pr' && call.args[1] === 'create')).toHaveLength(1);
-    void statusBefore;
   });
 
   it('skips the commit and reports when the target file already had uncommitted edits', async () => {

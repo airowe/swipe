@@ -88,7 +88,7 @@ async function startProxy(
   options: {
     authorize?: (secret: string) => boolean;
     bootstrap?: { serverUrl: string; code?: string } | null;
-    publicHost?: string;
+    publicHost?: () => string;
     maxRequestBytes?: number;
     limiter?: RateLimiter;
     trustProxy?: boolean;
@@ -98,7 +98,7 @@ async function startProxy(
   const proxy = createMetroProxy({
     metroPort,
     trustProxy: options.trustProxy ?? true,
-    publicHost: () => options.publicHost ?? 'abc-def.trycloudflare.com',
+    publicHost: options.publicHost ?? (() => 'abc-def.trycloudflare.com'),
     authorize: options.authorize ?? ((secret) => secret === SECRET),
     bootstrapFor: (secret) =>
       secret === SECRET
@@ -153,6 +153,22 @@ function upgrade(port: number, path: string, extraHeaders = '') {
       reject(error);
     });
   });
+}
+
+async function openHotSocket(port: number): Promise<{ closed: Promise<void> }> {
+  const socket = connect(port, '127.0.0.1');
+  const closed = new Promise<void>((resolve) => socket.once('close', () => resolve()));
+  await new Promise<void>((resolve, reject) => {
+    socket.on('error', reject);
+    socket.on('connect', () => {
+      socket.write(
+        `GET ${PREFIX}/hot HTTP/1.1\r\nHost: abc-def.trycloudflare.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+      );
+    });
+    socket.once('data', () => resolve());
+  });
+  cleanup.push(() => void socket.destroy());
+  return { closed };
 }
 
 describe('transformBundle', () => {
@@ -381,21 +397,10 @@ describe('Metro proxy', () => {
     const metro = fakeMetro();
     const metroPort = await listen(metro.server);
     const { proxy, port } = await startProxy(metroPort);
-    const socket = connect(port, '127.0.0.1');
-    socket.on('error', () => {});
-    const closed = new Promise<void>((resolve) => socket.once('close', () => resolve()));
-    await new Promise<void>((resolve, reject) => {
-      socket.once('error', reject);
-      socket.on('connect', () => {
-        socket.write(
-          `GET ${PREFIX}/hot HTTP/1.1\r\nHost: abc-def.trycloudflare.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
-        );
-      });
-      socket.once('data', () => resolve());
-    });
+    const socket = await openHotSocket(port);
     proxy.closeSecret(SECRET);
     await Promise.race([
-      closed,
+      socket.closed,
       new Promise<never>((_, reject) =>
         setTimeout(() => reject(new Error('websocket stayed open')), 500),
       ),
@@ -403,39 +408,30 @@ describe('Metro proxy', () => {
     expect(metro.upgrades).toEqual(['/hot']);
   });
 
-  it('never logs the metro secret', async () => {
+  it('logs a failed request without the metro secret', async () => {
     const metro = fakeMetro();
     const metroPort = await listen(metro.server);
-    const { port, logs } = await startProxy(metroPort);
-    await fetch(`http://127.0.0.1:${port}${PREFIX}/`);
-    await fetch(`http://127.0.0.1:${port}${PREFIX}/index.bundle`);
-    await fetch(`http://127.0.0.1:${port}/`);
-    expect(logs.join('\n')).not.toContain(SECRET);
+    const { port, logs } = await startProxy(metroPort, {
+      publicHost: () => {
+        throw new Error('tunnel is gone');
+      },
+    });
+    const response = await fetch(`http://127.0.0.1:${port}${PREFIX}/`);
+    expect(response.status).toBe(500);
+    expect(logs).toEqual(['[swipe] metro proxy error: tunnel is gone']);
   });
 
-  it('closes cleanly and drops open websocket connections', async () => {
+  it('close() ends open websocket connections and stops listening', async () => {
     const metro = fakeMetro();
     const metroPort = await listen(metro.server);
     const { proxy, port } = await startProxy(metroPort);
-    const socket = connect(port, '127.0.0.1');
-    await new Promise<void>((resolve) => socket.on('connect', () => resolve()));
-    await proxy.close();
-    await expect(
-      new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('proxy still listening')), 500);
-        fetch(`http://127.0.0.1:${port}${PREFIX}/`).then(
-          () => {
-            clearTimeout(timer);
-            reject(new Error('still reachable'));
-          },
-          () => {
-            clearTimeout(timer);
-            resolve();
-          },
-        );
-      }),
-    ).resolves.toBeUndefined();
-    socket.destroy();
+    const socket = await openHotSocket(port);
+    void proxy.close();
+    await Promise.race([
+      socket.closed,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('websocket stayed open')), 2_000)),
+    ]);
+    await expect(fetch(`http://127.0.0.1:${port}${PREFIX}/`)).rejects.toThrow();
   });
 });
 

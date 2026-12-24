@@ -618,7 +618,7 @@ describe('swipe server figma links', () => {
       body: JSON.stringify(redesignBody({ referenceNotes: 'FRAME "Card": fill #FFFFFF' })),
     });
     expect(response.status).toBe(200);
-    expect(prompts.length).toBeGreaterThan(0);
+    expect(prompts).toHaveLength(5);
     for (const prompt of prompts) {
       expect(prompt).toContain('<<<DESIGN_VALUES\nFRAME "Card": fill #FFFFFF\nDESIGN_VALUES>>>');
     }

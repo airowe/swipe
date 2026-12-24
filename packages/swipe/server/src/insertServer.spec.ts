@@ -440,6 +440,8 @@ describe('POST /insert placement and props', () => {
     });
     const { versions, dropped } = await startInsert(base, { placement: 'end', props: {} });
     expect(dropped).toBe(0);
+    expect(versions).toHaveLength(4);
+    expect(prompts).toHaveLength(4);
     for (const prompt of prompts) expect(prompt).toContain('<PromoBanner /> with no props, as the last child');
     for (const version of versions) expect(version.source).toContain('      <PromoBanner />\n    </View>');
   });
