@@ -7,12 +7,28 @@ export type LinkMessage = {
 };
 
 const LINK_PATTERN = /[a-z][a-z0-9+.-]*:\/\/[^\s]+/i;
-const TRAILING_PUNCTUATION = /[.,;:!?)\]}'"]+$/;
+const TRAILING_PUNCTUATION = /[.,;:!?)\]}'"]$/;
+const OPENING_BRACKET: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
+
+function count(text: string, character: string): number {
+  return text.split(character).length - 1;
+}
+
+function trimLink(link: string): string {
+  let url = link;
+  while (TRAILING_PUNCTUATION.test(url)) {
+    const last = url.slice(-1);
+    const opening = OPENING_BRACKET[last];
+    if (opening && count(url, opening) >= count(url, last)) break;
+    url = url.slice(0, -1);
+  }
+  return url;
+}
 
 export function parseLinkMessage(text: string): LinkMessage | null {
   const match = LINK_PATTERN.exec(text);
   if (!match) return null;
-  const url = match[0].replace(TRAILING_PUNCTUATION, '');
+  const url = trimLink(match[0]);
   if (!url) return null;
   return { url, rest: text.replace(match[0], '').trim() };
 }

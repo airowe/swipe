@@ -23,6 +23,16 @@ describe('parseLinkMessage', () => {
     });
   });
 
+  it.each([
+    ['https://en.wikipedia.org/wiki/Card_(sport)', 'https://en.wikipedia.org/wiki/Card_(sport)', ''],
+    ['https://en.wikipedia.org/wiki/Card_(sport).', 'https://en.wikipedia.org/wiki/Card_(sport)', ''],
+    ['like this (https://example.com/a)', 'https://example.com/a', 'like this ('],
+    ['http://[::1]:3000', 'http://[::1]:3000', ''],
+    ['http://[::1]', 'http://[::1]', ''],
+  ])('keeps a closing bracket only when the link opened it: %s', (text, url, rest) => {
+    expect(parseLinkMessage(text)).toEqual({ url, rest });
+  });
+
   it('still recognises other schemes so the server can refuse them', () => {
     expect(parseLinkMessage('ftp://example.com')).toEqual({
       url: 'ftp://example.com',
