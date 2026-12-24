@@ -75,6 +75,26 @@ describe('buildPrompt', () => {
     expect(prompt).toContain('export function ProductCard');
   });
 
+  describe('version numbers in the request', () => {
+    const versions = [
+      { direction: 'Bold', source: 'SOURCE OF VERSION 1' },
+      { direction: 'Warm', source: 'SOURCE OF VERSION 2' },
+    ];
+    const builtOn = (complaint: string) =>
+      buildPrompt({ ...baseInput, direction: 'Bold', baseSource: 'CURRENT SOURCE', versions, complaint }).split('\n').at(-1);
+
+    it.each(['make 2 calmer', 'version 2, but warmer', 'like version 2.'])('builds on the version named in "%s"', (complaint) => {
+      expect(builtOn(complaint)).toBe('SOURCE OF VERSION 2');
+    });
+
+    it.each(['set the title size to 24', 'show 12 rows', 'use a 1.5 line height', 'fade it to 0.2'])(
+      'keeps the current version when the number in "%s" names none',
+      (complaint) => {
+        expect(builtOn(complaint)).toBe('CURRENT SOURCE');
+      },
+    );
+  });
+
   it('tells the model to add no hooks when the original has none', () => {
     const prompt = buildPrompt({ ...baseInput, signature: '', direction: 'Minimal' });
     expect(prompt).toMatch(/no hooks/i);

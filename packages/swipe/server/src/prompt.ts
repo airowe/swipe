@@ -320,8 +320,8 @@ export type PlanReply = {
 
 function referencedNumbers(complaint: string, count: number): number[] {
   const found = new Set<number>();
-  for (const match of complaint.matchAll(/\b([1-9])\d*\b/g)) {
-    const value = Number.parseInt(match[1], 10);
+  for (const match of complaint.matchAll(/(?<![\d.])\b\d+\b(?!\.\d)/g)) {
+    const value = Number.parseInt(match[0], 10);
     if (value >= 1 && value <= count) found.add(value);
   }
   return Array.from(found).sort((a, b) => a - b);
