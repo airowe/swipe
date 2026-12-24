@@ -15,6 +15,7 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - A clarifying question is shown when the model writes text around its JSON. The question was lost and four versions were made anyway, with `Here is my answer:` or the raw JSON as the plan line.
 - A whole-app theme that loses a key is rejected for every way of exporting the theme object. Swipe checked the keys and colors of `export const theme = { … }` only, so a reply for `const theme = { … }; export default theme` or `export { theme }` could drop a color the app reads.
 - With `--model apple`, a helper process that dies is started again before the next request. After a broken pipe every later request failed until the server was restarted, and after an exit while idle the next request was lost.
+- A request no longer waits forever when `claude` cannot start (not installed, not signed in, or a rejected key). Once every model worker has failed to start three times and none has ever started, waiting and new requests fail with the reason and what to check, and Swipe keeps trying in the background, so it works again as soon as a worker starts.
 
 ### Changed
 
