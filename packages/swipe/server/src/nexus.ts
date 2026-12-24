@@ -95,8 +95,9 @@ function createWorker(options: {
     else current.resolve(value ?? { text: '', model: null });
   };
 
-  child.stdout?.on('data', (chunk: Buffer | string) => {
-    buffer += chunk.toString();
+  child.stdout?.setEncoding('utf8');
+  child.stdout?.on('data', (chunk: string) => {
+    buffer += chunk;
     let index: number;
     while ((index = buffer.indexOf('\n')) !== -1) {
       const line = buffer.slice(0, index);
@@ -363,11 +364,13 @@ export function askNexus(prompt: string, options: NexusOptions): Promise<string>
       child.kill('SIGKILL');
       finish(new Error(`claude timed out after ${timeoutMs}ms`));
     }, timeoutMs);
-    child.stdout?.on('data', (chunk: Buffer | string) => {
-      stdout += chunk.toString();
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      stdout += chunk;
     });
-    child.stderr?.on('data', (chunk: Buffer | string) => {
-      stderr += chunk.toString();
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', (chunk: string) => {
+      stderr += chunk;
     });
     child.on('error', (error) => finish(error));
     child.on('close', (code) => {

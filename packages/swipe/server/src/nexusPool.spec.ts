@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it, jest } from 'bun:test';
-import { createNexusPool, DEFAULT_ASK_TIMEOUT_MS, nexusStreamArgs } from './nexus';
+import { askNexus, createNexusPool, DEFAULT_ASK_TIMEOUT_MS, nexusStreamArgs } from './nexus';
 
 type FakeChild = EventEmitter & {
   stdin: PassThrough;
@@ -461,5 +461,42 @@ describe('createNexusPool when a worker process dies', () => {
     expect(await asked).toBe('new look');
     expect(fake.children[0].writes.join('')).not.toContain('make it pop');
     pool.close();
+  });
+});
+
+describe('streamed replies split across chunks', () => {
+  const REPLY = 'Café “déjà vu” 日本 🎉';
+
+  // Cuts the bytes inside the first multi-byte character.
+  function splitInsideCharacter(text: string): [Buffer, Buffer] {
+    const bytes = Buffer.from(text, 'utf8');
+    const cut = bytes.findIndex((byte) => byte >= 0x80) + 1;
+    return [bytes.subarray(0, cut), bytes.subarray(cut)];
+  }
+
+  it('keeps a character whose bytes arrive in two chunks', async () => {
+    const fake = manualClaudeSpawn();
+    const pool = createNexusPool({ cwd: '/project', size: 1, spawnFn: fake.spawnFn, log: () => {}, retry: () => {} });
+    fake.children[0].warm();
+    await pool.ready();
+    const asked = pool.ask('make it pop');
+    await flushStreams();
+    for (const chunk of splitInsideCharacter(`${JSON.stringify({ type: 'result', result: REPLY })}\n`)) {
+      fake.children[0].stdout.write(chunk);
+      await flushStreams();
+    }
+    expect(await asked).toBe(REPLY);
+    pool.close();
+  });
+
+  it('keeps it in a one-shot ask too', async () => {
+    const fake = manualClaudeSpawn();
+    const asked = askNexus('make it pop', { cwd: '/project', spawnFn: fake.spawnFn });
+    for (const chunk of splitInsideCharacter(REPLY)) {
+      fake.children[0].stdout.write(chunk);
+      await flushStreams();
+    }
+    fake.children[0].emit('close', 0);
+    expect(await asked).toBe(REPLY);
   });
 });
