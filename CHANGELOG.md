@@ -17,6 +17,7 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - Adding a photo no longer writes it outside the project when the `assets` folder is a link to somewhere else. The request now gets `400`.
 - Link screenshots also refuse private addresses written in other IPv6 forms (NAT64, 6to4, IPv4-compatible, site-local and multicast), which could reach the Mac or its network on some setups.
 - A Figma link no longer hangs forever when Figma starts an answer and then stops sending it. It now times out like any other slow Figma call.
+- `--pr` commits to the right file when the app is a folder inside a larger repository and is opened through a symlink. The keep was committed under the wrong path.
 
 ## [0.10.0] - 2026-12-23
 

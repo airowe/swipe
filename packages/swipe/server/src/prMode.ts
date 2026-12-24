@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 
 export type RunnerResult = { code: number; stdout: string; stderr: string };
 export type RunnerOptions = {
@@ -258,9 +259,8 @@ async function preflight(options: {
   const swipeWritten = new Map<string, Buffer>();
 
   const repoPath = (relativeFile: string): string => {
-    const abs = join(root, relativeFile);
-    const rel = abs.startsWith(toplevel) ? abs.slice(toplevel.length) : relativeFile;
-    return rel.replace(/^[/\\]+/, '').split('\\').join('/');
+    // git prints the top level with symlinks resolved, so the root must match that.
+    return relative(toplevel, join(realpathSync(root), relativeFile)).split(sep).join('/');
   };
 
   const checkClean: PullRequestManager['checkClean'] = async (relativeFiles) => {
