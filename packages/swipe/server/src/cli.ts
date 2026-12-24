@@ -1,5 +1,5 @@
 import { accessSync, constants, readFileSync, statSync } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import {
   findOnPath,
   HELP_TEXT,
@@ -30,10 +30,12 @@ import {
   type MobbinTokens,
 } from './mobbinAuth';
 import { MobbinError } from './mobbinMcp';
-import { createNewApp, createNewAppAsk, createNodeNewAppDeps, type NewAppDeps } from './newApp';
+import { createNewApp, createNewAppAsk, createNodeNewAppDeps, isDirectory, type NewAppDeps } from './newApp';
 
+const CLAUDE_NOT_FOUND =
+  "Swipe needs Claude Code: 'claude' was not found on PATH. Install it from https://code.claude.com/docs/en/setup and run 'claude' once to sign in";
 export const CLAUDE_MISSING_MESSAGE =
-  "Swipe needs Claude Code: 'claude' was not found on PATH. Install it from https://code.claude.com/docs/en/setup and run 'claude' once to sign in, or use --model apple to run on this Mac.";
+  `${CLAUDE_NOT_FOUND}, or use --model apple to run on this Mac.`;
 const APPLE_NEW_APP_MESSAGE =
   "Apple's on-device model cannot generate a whole app: its context is too small. Use another --model with --prompt.";
 
@@ -51,6 +53,7 @@ export type CliRuntime = {
   stdout: (line: string) => void;
   stderr: (line: string) => void;
   isExecutable?: (file: string) => boolean;
+  isDirectory?: (path: string) => boolean;
   readFile?: (path: string) => string;
   start?: (options: StartServerOptions) => void | Promise<void>;
   doctorDeps?: DoctorDeps;
@@ -69,9 +72,23 @@ function executableFile(file: string): boolean {
   }
 }
 
+function rejectRoot(root: string, runtime: CliRuntime): boolean {
+  if ((runtime.isDirectory ?? isDirectory)(root)) return false;
+  runtime.stderr(`${root} is not a folder. Pass your app folder with --root <dir>.`);
+  return true;
+}
+
 export function runCli(argv: readonly string[], runtime: CliRuntime): number | Promise<number> {
+  if (argv.includes('--help')) {
+    runtime.stdout(HELP_TEXT.trimEnd());
+    return 0;
+  }
   if (argv[0] === 'doctor' || argv[0] === 'init' || argv[0] === 'mobbin' || argv[0] === 'new') {
     return runSubcommand(argv, runtime);
+  }
+  if (argv.includes('--version')) {
+    runtime.stdout(runtime.version);
+    return 0;
   }
   const parsed = parseCliArgs(argv, runtime.env, runtime.cwd);
   if (!parsed.ok) {
@@ -79,14 +96,7 @@ export function runCli(argv: readonly string[], runtime: CliRuntime): number | P
     runtime.stderr('Run expo-swipe --help for usage.');
     return 1;
   }
-  if (parsed.options.help) {
-    runtime.stdout(HELP_TEXT.trimEnd());
-    return 0;
-  }
-  if (parsed.options.version) {
-    runtime.stdout(runtime.version);
-    return 0;
-  }
+  if (rejectRoot(parsed.options.root, runtime)) return 1;
   const isExecutable = runtime.isExecutable ?? executableFile;
   if (parsed.options.model !== APPLE_MODEL && !findOnPath('claude', runtime.env.PATH, isExecutable)) {
     runtime.stderr(CLAUDE_MISSING_MESSAGE);
@@ -130,15 +140,12 @@ async function runSubcommand(argv: readonly string[], runtime: CliRuntime): Prom
     runtime.stderr('Run expo-swipe --help for usage.');
     return 1;
   }
-  if (parsed.options.help) {
-    runtime.stdout(HELP_TEXT.trimEnd());
-    return 0;
-  }
   if (parsed.options.command === 'mobbin') {
     return runMobbinSubcommand(parsed.options, runtime);
   }
   if (parsed.options.command === 'doctor') {
     const options = parsed.options;
+    if (rejectRoot(options.root, runtime)) return 1;
     const deps = runtime.doctorDeps ?? createNodeDoctorDeps();
     const report = await runDoctor(
       {
@@ -164,7 +171,14 @@ async function runSubcommand(argv: readonly string[], runtime: CliRuntime): Prom
     return runNew(parsed.options, runtime);
   }
   const options = parsed.options;
+  if (rejectRoot(options.root, runtime)) return 1;
   const deps = runtime.initDeps ?? createNodeInitDeps();
+  if (!deps.exists(join(options.root, 'package.json'))) {
+    runtime.stderr(
+      `No package.json in ${options.root}. Run init in your app folder, or pass it with --root <dir>.`,
+    );
+    return 1;
+  }
   const result = await runInit(
     {
       root: options.root,
@@ -250,7 +264,7 @@ async function runNew(options: NewSubcommandOptions, runtime: CliRuntime): Promi
   }
   if (options.prompt !== undefined && ask === undefined) {
     if (!findOnPath('claude', runtime.env.PATH, runtime.isExecutable ?? executableFile)) {
-      runtime.stderr(CLAUDE_MISSING_MESSAGE);
+      runtime.stderr(`${CLAUDE_NOT_FOUND}.`);
       return 1;
     }
     const model = await resolveModel({ requested: options.model, cwd: runtime.cwd, run: base.run });

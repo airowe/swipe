@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { HELP_TEXT } from './cliArgs';
 import { CLAUDE_MISSING_MESSAGE, runCli, type CliRuntime } from './cli';
 import type { StartServerOptions } from './main';
 import type { DoctorDeps } from './doctor';
@@ -27,7 +28,10 @@ function runtime(overrides: Partial<CliRuntime> = {}): {
     stdout: (line) => stdout.push(line),
     stderr: (line) => stderr.push(line),
     isExecutable: (file) => file === '/usr/local/bin/claude',
-    start: (options) => started.push(options),
+    isDirectory: () => true,
+    start: (options) => {
+      started.push(options);
+    },
     ...overrides,
   };
   return { rt, stdout, stderr, started };
@@ -49,6 +53,27 @@ describe('runCli', () => {
     expect(runCli(['--version'], rt)).toBe(0);
     expect(stdout).toEqual(['0.1.0']);
     expect(started).toEqual([]);
+  });
+
+  it.each([
+    [['mobbin', '--help'], {}],
+    [['new', '--help'], { SWIPE_MODEL: 'not a model' }],
+    [['doctor', '--root', '--help'], { SWIPE_METRO_PORT: 'abc' }],
+    [['--help'], { SWIPE_PORT: 'abc' }],
+    [['--port', 'abc', '--help'], {}],
+  ])('prints help for %p even when another setting is wrong', async (argv, env) => {
+    const { rt, stdout, stderr, started } = runtime({ env });
+    expect(await runCli(argv, rt)).toBe(0);
+    expect(stdout).toEqual([HELP_TEXT.trimEnd()]);
+    expect(stderr).toEqual([]);
+    expect(started).toEqual([]);
+  });
+
+  it('prints the version even when an environment setting is wrong', () => {
+    const { rt, stdout, stderr } = runtime({ env: { SWIPE_PORT: 'abc' } });
+    expect(runCli(['--version'], rt)).toBe(0);
+    expect(stdout).toEqual(['0.1.0']);
+    expect(stderr).toEqual([]);
   });
 
   it('exits with one clear line when claude is not on PATH', () => {
@@ -88,6 +113,11 @@ describe('runCli', () => {
     ]);
   });
 
+  it('passes a start-up failure on to the caller', async () => {
+    const { rt } = runtime({ start: () => Promise.reject(new Error('Port 4318 is already in use.')) });
+    expect(async () => await runCli([], rt)).toThrow('Port 4318 is already in use.');
+  });
+
   it('passes remote mode and the pairing scheme to the server', () => {
     const { rt, started } = runtime();
     expect(runCli(['--remote', '--pair-scheme', 'swipeshop'], rt)).toBe(0);
@@ -113,11 +143,6 @@ describe('runCli', () => {
   });
 
   it('passes FIGMA_TOKEN from the environment to the server', () => {
-  it('passes a start-up failure on to the caller', async () => {
-    const { rt } = runtime({ start: () => Promise.reject(new Error('Port 4318 is already in use.')) });
-    expect(async () => await runCli([], rt)).toThrow('Port 4318 is already in use.');
-  });
-
     const { rt, started } = runtime({
       env: { PATH: '/usr/local/bin', FIGMA_TOKEN: '  figd_env_token  ' },
     });
@@ -157,6 +182,17 @@ describe('runCli', () => {
     expect(runCli([], fromEnv.rt)).toBe(0);
     expect(fromEnv.started[0].mobbin).toBe(true);
   });
+
+  it.each([[[]], [['doctor']], [['doctor', '--json']], [['init', '--write']]])(
+    'refuses an app folder that does not exist: %p',
+    async (command) => {
+      const { rt, stdout, stderr, started } = runtime({ isDirectory: (path) => path !== '/apps/shop/typo' });
+      expect(await runCli([...command, '--root', 'typo'], rt)).toBe(1);
+      expect(stdout).toEqual([]);
+      expect(stderr).toEqual(['/apps/shop/typo is not a folder. Pass your app folder with --root <dir>.']);
+      expect(started).toEqual([]);
+    },
+  );
 
   it('reports parse errors and does not start', () => {
     const { rt, stderr, started } = runtime();
@@ -273,6 +309,19 @@ export default function App() { return <SwipeRoot><View /></SwipeRoot>; }
     expect(stdout.join('\n')).toContain('Dry run: no files written');
     expect(f.files[`${ROOT}/App.tsx`]).toBe(before);
     expect(f.written).toEqual({});
+  });
+
+  it('init --write refuses a folder without a package.json instead of writing config into it', async () => {
+    const f = fixture();
+    delete f.files[`${ROOT}/package.json`];
+    delete f.files[`${ROOT}/babel.config.js`];
+    const { rt, stdout, stderr } = subRuntime(f);
+    expect(await runCli(['init', '--write'], rt)).toBe(1);
+    expect(f.written).toEqual({});
+    expect(stdout).toEqual([]);
+    expect(stderr).toEqual([
+      'No package.json in /apps/shop. Run init in your app folder, or pass it with --root <dir>.',
+    ]);
   });
 
   it('init --write applies the changes and prints the doctor result', async () => {
@@ -706,7 +755,9 @@ describe('runCli new', () => {
       const code = await runCli(['new', 'my-app', '--prompt', PROMPT, ...extra], rt);
       expect(code).toBe(1);
       expect(stdout).toEqual([]);
-      expect(stderr).toEqual([CLAUDE_MISSING_MESSAGE]);
+      expect(stderr).toHaveLength(1);
+      expect(stderr[0]).toContain("'claude' was not found on PATH");
+      expect(stderr[0]).not.toContain('--model apple');
       expect(f.files).toEqual({});
       expect(f.calls).toEqual([]);
     },

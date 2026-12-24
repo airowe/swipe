@@ -30,8 +30,6 @@ describe('parseCliArgs defaults', () => {
       model: undefined,
       lan: false,
       tokenFile: '/apps/shop/.swipe-token',
-      help: false,
-      version: false,
       figmaTokenFile: undefined,
       tokens: undefined,
       pr: false,
@@ -60,8 +58,6 @@ describe('parseCliArgs defaults', () => {
       model: undefined,
       lan: true,
       tokenFile: '/tokens/phone',
-      help: false,
-      version: false,
       figmaTokenFile: undefined,
       tokens: undefined,
       pr: false,
@@ -87,6 +83,10 @@ describe('parseCliArgs defaults', () => {
 });
 
 describe('parseCliArgs flags', () => {
+  it.each(['--root', '--token-file', '--tokens'])('refuses an empty value for %s', (flag) => {
+    expect(parseError([flag, ''])).toBe(`${flag} needs a value`);
+  });
+
   it('accepts every flag', () => {
     expect(
       parse([
@@ -107,8 +107,6 @@ describe('parseCliArgs flags', () => {
       model: undefined,
       lan: true,
       tokenFile: '/work/token',
-      help: false,
-      version: false,
       figmaTokenFile: undefined,
       tokens: undefined,
       pr: false,
@@ -170,11 +168,6 @@ describe('parseCliArgs flags', () => {
     const options = parse(['--root', 'app', '--token-file', '.swipe-token']);
     expect(options.root).toBe('/apps/shop/app');
     expect(options.tokenFile).toBe('/apps/shop/.swipe-token');
-  });
-
-  it('recognises --help and --version', () => {
-    expect(parse(['--help']).help).toBe(true);
-    expect(parse(['--version']).version).toBe(true);
   });
 
   it('turns on remote mode with --remote or SWIPE_REMOTE=1 and reads --pair-scheme', () => {
@@ -285,7 +278,6 @@ describe('parseSubcommandArgs', () => {
         mobbin: false,
         model: undefined,
         json: true,
-        help: false,
       },
     });
   });
@@ -303,7 +295,6 @@ describe('parseSubcommandArgs', () => {
         metroPort: 8081,
         write: true,
         force: true,
-        help: false,
       },
     });
   });
@@ -311,6 +302,25 @@ describe('parseSubcommandArgs', () => {
   it('defaults the root to the working directory', () => {
     const result = parseSubcommandArgs(['doctor'], {}, '/work');
     expect(result).toMatchObject({ ok: true, options: { command: 'doctor', root: '/work' } });
+  });
+
+  it('names the setting an invalid Metro port came from', () => {
+    expect(parseSubcommandArgs(['doctor'], { SWIPE_METRO_PORT: 'abc' }, '/work')).toEqual({
+      ok: false,
+      error: 'Invalid SWIPE_METRO_PORT: abc',
+    });
+    expect(parseSubcommandArgs(['init', '--metro-port', 'x'], { SWIPE_METRO_PORT: '9000' }, '/work')).toEqual({
+      ok: false,
+      error: 'Invalid --metro-port: x',
+    });
+  });
+
+  it.each([
+    [['new', ''], 'new needs a target directory: expo-swipe new <dir>'],
+    [['doctor', '--root', ''], '--root needs a value'],
+    [['init', '--root', '', '--write'], '--root needs a value'],
+  ])('refuses the empty path of an unset shell variable: %p', (argv, error) => {
+    expect(parseSubcommandArgs(argv, {}, '/work')).toEqual({ ok: false, error });
   });
 
   it('rejects flags that do not belong to the subcommand', () => {
@@ -336,14 +346,13 @@ describe('parseSubcommandArgs', () => {
 
   it('parses mobbin login, status, logout and rejects a missing action', () => {
     const cases: Array<{ argv: string[]; expected: Record<string, unknown> }> = [
-      { argv: ['mobbin', 'login'], expected: { command: 'mobbin', action: 'login', json: false, help: false } },
-      { argv: ['mobbin', 'status'], expected: { command: 'mobbin', action: 'status', json: false, help: false } },
-      { argv: ['mobbin', 'logout'], expected: { command: 'mobbin', action: 'logout', json: false, help: false } },
-      { argv: ['mobbin', 'status', '--json'], expected: { command: 'mobbin', action: 'status', json: true, help: false } },
-      { argv: ['mobbin', '--json', 'status'], expected: { command: 'mobbin', action: 'status', json: true, help: false } },
-      { argv: ['mobbin', 'login', '--help'], expected: { command: 'mobbin', action: 'login', json: false, help: true } },
-      { argv: ['mobbin', 'status', '--root', 'app'], expected: { command: 'mobbin', action: 'status', json: false, help: false } },
-      { argv: ['mobbin', 'status', '--root=app'], expected: { command: 'mobbin', action: 'status', json: false, help: false } },
+      { argv: ['mobbin', 'login'], expected: { command: 'mobbin', action: 'login', json: false } },
+      { argv: ['mobbin', 'status'], expected: { command: 'mobbin', action: 'status', json: false } },
+      { argv: ['mobbin', 'logout'], expected: { command: 'mobbin', action: 'logout', json: false } },
+      { argv: ['mobbin', 'status', '--json'], expected: { command: 'mobbin', action: 'status', json: true } },
+      { argv: ['mobbin', '--json', 'status'], expected: { command: 'mobbin', action: 'status', json: true } },
+      { argv: ['mobbin', 'status', '--root', 'app'], expected: { command: 'mobbin', action: 'status', json: false } },
+      { argv: ['mobbin', 'status', '--root=app'], expected: { command: 'mobbin', action: 'status', json: false } },
     ];
     for (const { argv, expected } of cases) {
       expect(parseSubcommandArgs(argv, {}, '/work')).toEqual({ ok: true, options: expected as never });
@@ -387,7 +396,6 @@ describe('parseSubcommandArgs new', () => {
     install: true,
     dryRun: false,
     force: false,
-    help: false,
   };
 
   it('parses a target directory with defaults, resolved against the working directory', () => {
@@ -405,7 +413,6 @@ describe('parseSubcommandArgs new', () => {
     [['new', 'my-app', '--no-install'], { install: false }],
     [['new', 'my-app', '--dry-run'], { dryRun: true }],
     [['new', 'my-app', '--force'], { force: true }],
-    [['new', 'my-app', '--help'], { help: true }],
   ])('parses %p', (argv, overrides) => {
     expect(parseSubcommandArgs(argv, {}, WORK)).toEqual({ ok: true, options: { ...defaults, ...overrides } });
   });
@@ -420,13 +427,6 @@ describe('parseSubcommandArgs new', () => {
       ok: true,
       options: { ...defaults, prompt: 'shop', install: false, dryRun: true, force: true },
     });
-  });
-
-  it('allows --help without a target directory', () => {
-    const result = parseSubcommandArgs(['new', '--help'], {}, WORK);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.options.help).toBe(true);
   });
 
   it('ignores SWIPE_ROOT, which belongs to the server', () => {
