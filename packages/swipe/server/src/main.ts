@@ -1,4 +1,3 @@
-import { writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { createNexusPool } from './nexus';
 import { createAppleModelPool } from './appleModel';
@@ -8,7 +7,7 @@ import { DEFAULT_METRO_PORT, parseCliArgs } from './cliArgs';
 import { preflightPullRequest, type Runner } from './prMode';
 import { readPairScheme } from './pairing';
 import { createDeviceStore } from './devices';
-import { generateToken } from './security';
+import { generateToken, writeTokenFile } from './security';
 import { createMetroProxy } from './metroProxy';
 import { createMobbinService } from './mobbin';
 import {
@@ -119,7 +118,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
   }
   const needsToken = lan || options.remote === true;
   const token = needsToken ? generateToken() : undefined;
-  if (token) writeFileSync(tokenFile, `${token}\n`, 'utf8');
+  if (token) writeTokenFile(tokenFile, token);
   const devices = options.remote ? createDeviceStore({ label: options.deviceLabel }) : undefined;
 
   const model = await resolveModel({

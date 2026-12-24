@@ -1,10 +1,16 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { chmodSync, existsSync, writeFileSync } from 'node:fs';
 import { lstat, readlink, realpath } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export function generateToken(): string {
   return randomBytes(24).toString('hex');
+}
+
+export function writeTokenFile(path: string, token: string): void {
+  if (existsSync(path)) chmodSync(path, 0o600);
+  writeFileSync(path, `${token}\n`, { encoding: 'utf8', mode: 0o600 });
 }
 
 export function constantTimeEqual(expected: string, provided: string | undefined): boolean {
