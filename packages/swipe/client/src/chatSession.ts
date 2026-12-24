@@ -1,4 +1,4 @@
-import type { VersionPayload } from './redesignClient';
+import type { PromptHistoryEntry, VersionPayload } from './redesignClient';
 
 export type ChatMessage = {
   id: number;
@@ -20,6 +20,8 @@ export const MAX_CHAT_VERSIONS = 4;
 export const MAX_CHAT_HISTORY = 20;
 export const MAX_CHAT_SESSIONS = 10;
 export const MAX_CHAT_IMAGE_MESSAGES = 4;
+// POST /redesign refuses a longer history.
+export const MAX_SENT_MESSAGES = 50;
 
 export const emptyChatSession: ChatSession = { messages: [], versions: [], history: [] };
 
@@ -77,6 +79,10 @@ export function lastRequest(history: string[]): string | null {
 
 export function recordRequest(history: string[], text: string): string[] {
   return lastOf([...history, text], MAX_CHAT_HISTORY);
+}
+
+export function sentHistory(messages: ChatMessage[]): PromptHistoryEntry[] {
+  return lastOf(messages, MAX_SENT_MESSAGES).map(({ role, text }) => ({ role, text }));
 }
 
 // The versions a follow-up sends as context: the ones on screen, or, once the

@@ -226,4 +226,21 @@ describe('RedesignPanel', () => {
     expect(histories[0].map((entry) => entry.text)).toEqual(seeded.map((message) => message.text));
     panel.unmount();
   });
+
+  it.each([
+    { held: 50, first: 'message 1' },
+    { held: 53, first: 'message 4' },
+  ])('sends the last 50 messages, the most the server takes, out of $held', async ({ held, first }) => {
+    const messages = Array.from({ length: held }, (_, index) => ({
+      id: index + 1,
+      role: 'user' as const,
+      text: `message ${index + 1}`,
+    }));
+    const { panel, ask } = openPanel({ chat: { messages, versions: [], history: [] } });
+    await ask('make it bold');
+    expect(histories[0]).toHaveLength(50);
+    expect(histories[0][0].text).toBe(first);
+    expect(histories[0].at(-1)?.text).toBe(`message ${held}`);
+    panel.unmount();
+  });
 });

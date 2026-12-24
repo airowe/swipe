@@ -13,6 +13,7 @@ import {
   lastMessageId,
   lastRequest,
   recordRequest,
+  sentHistory,
   sessionVersions,
   type ChatMessage,
   type ChatSession,
@@ -384,9 +385,7 @@ export function RedesignPanel({
     addImage = false,
   ) => {
     if (closedRef.current) return;
-    const history = fresh
-      ? []
-      : messagesRef.current.map((message) => ({ role: message.role, text: message.text }));
+    const history = fresh ? [] : sentHistory(messagesRef.current);
     const versions = fresh
       ? []
       : sessionVersions(stateRef.current.versions, carriedVersionsRef.current).map((version) => ({
