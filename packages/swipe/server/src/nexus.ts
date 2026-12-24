@@ -67,7 +67,12 @@ type Worker = {
 const FIRST_RETRY_MS = 500;
 const MAX_RETRY_MS = 30_000;
 
-function createWorker(options: { cwd: string; spawnFn: typeof spawn; model: string }): Worker {
+function createWorker(options: {
+  cwd: string;
+  spawnFn: typeof spawn;
+  model: string;
+  onIdleExit: (error: Error) => void;
+}): Worker {
   const child = options.spawnFn('claude', nexusStreamArgs(options.model), {
     cwd: options.cwd,
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -129,7 +134,14 @@ function createWorker(options: { cwd: string; spawnFn: typeof spawn; model: stri
     // Claude CLI prints plugin permission warnings on stderr; ignore them.
   });
   child.on('error', (error) => settle(error));
-  child.on('close', (code) => settle(new Error(`claude exited with code ${code}`)));
+  child.stdin?.on('error', () => {
+    // The process is gone; 'close' or 'error' reports why.
+  });
+  child.on('close', (code) => {
+    const error = new Error(`claude exited with code ${code}`);
+    if (pending) settle(error);
+    else options.onIdleExit(error);
+  });
 
   return {
     run(prompt, image, timeoutMs) {
@@ -218,9 +230,30 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
     }
   };
 
+  const restartLater = (slot: Slot, what: string, error: Error) => {
+    slot.worker?.kill();
+    slot.worker = null;
+    slot.state = 'dead';
+    const failure = error.message.slice(0, 300);
+    if (failure !== lastFailure) {
+      lastFailure = failure;
+      log(`[swipe] a model worker ${what}: ${failure}`);
+    }
+    const delay = Math.min(FIRST_RETRY_MS * 2 ** slot.failures, MAX_RETRY_MS);
+    slot.failures += 1;
+    retry(() => warmSlot(slot), delay);
+  };
+
   const warmSlot = (slot: Slot) => {
     if (closed) return;
-    const worker = createWorker({ cwd: options.cwd, spawnFn, model });
+    const worker = createWorker({
+      cwd: options.cwd,
+      spawnFn,
+      model,
+      onIdleExit: (error) => {
+        if (slot.worker === worker && slot.state === 'idle') restartLater(slot, 'stopped, restarting', error);
+      },
+    });
     slot.worker = worker;
     slot.state = 'warming';
     const startedAt = now();
@@ -238,17 +271,7 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
         },
         (error: Error) => {
           if (closed || slot.worker !== worker) return;
-          worker.kill();
-          slot.worker = null;
-          slot.state = 'dead';
-          const failure = error.message.slice(0, 300);
-          if (failure !== lastFailure) {
-            lastFailure = failure;
-            log(`[swipe] a model worker could not start, retrying: ${failure}`);
-          }
-          const delay = Math.min(FIRST_RETRY_MS * 2 ** slot.failures, MAX_RETRY_MS);
-          slot.failures += 1;
-          retry(() => warmSlot(slot), delay);
+          restartLater(slot, 'could not start, retrying', error);
         },
       );
   };

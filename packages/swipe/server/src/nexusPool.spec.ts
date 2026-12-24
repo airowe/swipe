@@ -391,3 +391,75 @@ describe('createNexusPool when the API refuses', () => {
     expect(lines).toEqual([]);
   });
 });
+
+// Children the test drives by hand; warm() answers the warm-up prompt.
+function manualClaudeSpawn() {
+  const children: Array<FakeChild & { writes: string[]; warm: () => void; answer: (reply: string) => void }> = [];
+  const spawnFn = (() => {
+    const writes: string[] = [];
+    const answer = (reply: string) =>
+      void child.stdout.write(`${JSON.stringify({ type: 'result', result: reply })}\n`);
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill: () => {},
+      writes,
+      warm: () => answer('OK'),
+      answer,
+    });
+    child.stdin.on('data', (chunk: Buffer) => writes.push(chunk.toString()));
+    children.push(child);
+    return child;
+  }) as unknown as typeof import('node:child_process').spawn;
+  return { spawnFn, children };
+}
+
+function brokenPipe(): Error {
+  return Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+}
+
+describe('createNexusPool when a worker process dies', () => {
+  function onePool(retries: Array<() => void> = []) {
+    const fake = manualClaudeSpawn();
+    const lines: string[] = [];
+    const pool = createNexusPool({
+      cwd: '/project',
+      size: 1,
+      spawnFn: fake.spawnFn,
+      log: (line) => lines.push(line),
+      retry: (fn) => void retries.push(fn),
+    });
+    return { fake, pool, lines, retries };
+  }
+
+  it('fails only the running ask when the process closes its input mid-write', async () => {
+    const { fake, pool } = onePool();
+    fake.children[0].warm();
+    await pool.ready();
+    const asked = pool.ask('make it pop');
+    await flushStreams();
+    expect(() => fake.children[0].stdin.emit('error', brokenPipe())).not.toThrow();
+    fake.children[0].emit('close', 1);
+    await expect(asked).rejects.toThrow('claude exited with code 1');
+    pool.close();
+  });
+
+  it('replaces a worker that exits while idle instead of handing it the next ask', async () => {
+    const { fake, pool, lines, retries } = onePool();
+    fake.children[0].warm();
+    await pool.ready();
+    fake.children[0].emit('close', 137);
+    expect(pool.status()).toEqual({ warm: 0, total: 1 });
+    expect(lines.filter((line) => line.includes('exited with code 137'))).toHaveLength(1);
+    const asked = pool.ask('make it pop');
+    expect(retries).toHaveLength(1);
+    retries[0]();
+    fake.children[1].warm();
+    await flushStreams();
+    fake.children[1].answer('new look');
+    expect(await asked).toBe('new look');
+    expect(fake.children[0].writes.join('')).not.toContain('make it pop');
+    pool.close();
+  });
+});
