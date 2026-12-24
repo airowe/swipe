@@ -13,6 +13,7 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - Ctrl-C stops the server when a request is still waiting for a free model worker. The waiting request was never answered, so the shutdown waited for it forever.
 - A size in an Ask follow-up is no longer read as a version number. `set the title size to 24` was built on version 2, and `1.5 line height` on version 1, instead of the version on screen; only a whole number that matches a version, as in `version 2, but warmer`, picks one.
 - A clarifying question is shown when the model writes text around its JSON. The question was lost and four versions were made anyway, with `Here is my answer:` or the raw JSON as the plan line.
+- A whole-app theme that loses a key is rejected for every way of exporting the theme object. Swipe checked the keys and colors of `export const theme = { … }` only, so a reply for `const theme = { … }; export default theme` or `export { theme }` could drop a color the app reads.
 
 ### Changed
 

@@ -129,17 +129,36 @@ function exportedNames(program: t.Program): string[] {
   return Array.from(names).sort();
 }
 
+function declaredValues(statement: t.Node | null | undefined): Array<[string, t.Node]> {
+  if (statement?.type !== 'VariableDeclaration') return [];
+  return statement.declarations.flatMap(({ id, init }): Array<[string, t.Node]> =>
+    id.type === 'Identifier' && init ? [[id.name, init]] : [],
+  );
+}
+
+function topLevelValues(program: t.Program): Map<string, t.Node> {
+  return new Map(
+    program.body.flatMap((statement) =>
+      declaredValues(statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement),
+    ),
+  );
+}
+
 function exportedShape(program: t.Program): Shape {
   const shape: Shape = new Map();
+  const values = topLevelValues(program);
+  const collect = (name: string, value: t.Node | null | undefined) => {
+    const node = unwrapExpression(value);
+    const object = node?.type === 'Identifier' ? unwrapExpression(values.get(node.name)) : node;
+    if (object?.type === 'ObjectExpression') collectShape(name, object, shape);
+  };
   for (const statement of program.body) {
-    if (statement.type !== 'ExportNamedDeclaration') continue;
-    const declaration = statement.declaration;
-    if (declaration?.type !== 'VariableDeclaration') continue;
-    for (const declarator of declaration.declarations) {
-      if (declarator.id.type !== 'Identifier' || !declarator.init) continue;
-      const init = unwrapExpression(declarator.init);
-      if (init?.type !== 'ObjectExpression') continue;
-      collectShape(declarator.id.name, init, shape);
+    if (statement.type === 'ExportDefaultDeclaration') collect('default', statement.declaration);
+    if (statement.type !== 'ExportNamedDeclaration' || statement.source) continue;
+    for (const [name, value] of declaredValues(statement.declaration)) collect(name, value);
+    for (const specifier of statement.specifiers) {
+      if (specifier.type !== 'ExportSpecifier' || specifier.exported.type !== 'Identifier') continue;
+      collect(specifier.exported.name, specifier.local);
     }
   }
   return shape;
