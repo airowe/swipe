@@ -1,3 +1,5 @@
+import type * as t from '@babel/types';
+
 export type TextEdit = { at: number; end: number; text: string };
 
 export function eolOf(source: string): '\r\n' | '\n' {
@@ -60,4 +62,57 @@ export function matchFileFormat(original: string, next: string): string {
   const body = next.replace(/^\uFEFF/, '').replace(/\r?\n/g, eolOf(original));
   if (!original.endsWith('\n')) return `${mark}${body.trimEnd()}`;
   return `${mark}${body}${body.endsWith('\n') ? '' : eolOf(original)}`;
+}
+
+type StatementHost = Pick<t.Program, 'body' | 'directives' | 'interpreter'>;
+
+// Adds whole lines after the last import. In a file without imports they go
+// after its directives ('use dom'), or first.
+export function topLevelInsertion(program: StatementHost, source: string, lines: string): TextEdit {
+  const imports = program.body.filter((statement) => statement.type === 'ImportDeclaration');
+  const anchor = imports.at(-1) ?? program.directives.at(-1) ?? program.interpreter;
+  if (!anchor) {
+    const at = source.startsWith('\uFEFF') ? 1 : 0;
+    return { at, end: at, text: `${lines}\n` };
+  }
+  const end = anchor.end!;
+  const lineEnd = lineEndAt(source, end);
+  return isBlankOrComment(source.slice(end, lineEnd))
+    ? { at: lineEnd, end: lineEnd, text: `\n${lines}` }
+    : { at: end, end, text: `\n${lines}\n` };
+}
+
+export function topLevelNames(program: Pick<t.Program, 'body'>): Set<string> {
+  const names = new Set<string>();
+  for (const statement of program.body) {
+    if (statement.type === 'ImportDeclaration') {
+      for (const specifier of statement.specifiers) names.add(specifier.local.name);
+      continue;
+    }
+    const declaration =
+      statement.type === 'ExportNamedDeclaration' || statement.type === 'ExportDefaultDeclaration'
+        ? statement.declaration
+        : statement;
+    if (!declaration) continue;
+    if ((declaration.type === 'FunctionDeclaration' || declaration.type === 'ClassDeclaration') && declaration.id) {
+      names.add(declaration.id.name);
+    }
+    if (declaration.type === 'VariableDeclaration') {
+      for (const declarator of declaration.declarations) bindingNames(declarator.id, names);
+    }
+  }
+  return names;
+}
+
+function bindingNames(pattern: t.Node, names: Set<string>): void {
+  if (pattern.type === 'Identifier') names.add(pattern.name);
+  else if (pattern.type === 'AssignmentPattern') bindingNames(pattern.left, names);
+  else if (pattern.type === 'RestElement') bindingNames(pattern.argument, names);
+  else if (pattern.type === 'ArrayPattern') {
+    for (const element of pattern.elements) if (element) bindingNames(element, names);
+  } else if (pattern.type === 'ObjectPattern') {
+    for (const property of pattern.properties) {
+      bindingNames(property.type === 'RestElement' ? property : property.value, names);
+    }
+  }
 }

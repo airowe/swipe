@@ -10,6 +10,7 @@ import {
 } from './sourceText';
 import {
   ensureTokenImports,
+  localTokenExpression,
   sourceTokenBindings,
   tokenDisplayForContext,
   tokenExpressionFromNode,
@@ -736,7 +737,14 @@ function applyStyleChange(
   }
   const style = findStyleObjects(program).get(change.styleName);
   if (!style) return { ok: false, reason: `style ${change.styleName} is not defined in this file` };
-  const formatted = isTokenValue ? (change.value as string) : formatLiteral(change.value);
+  const formatted =
+    isTokenValue && tokenContext
+      ? localTokenExpression(source, change.value as string, tokenContext)
+      : formatLiteral(change.value);
+  if (formatted === null) {
+    const [root] = (change.value as string).split(/[.[]/);
+    return { ok: false, reason: `${root} already has another meaning in this file` };
+  }
   const finish = (next: string): EditResult => ({
     ok: true,
     source: isTokenValue && tokenContext

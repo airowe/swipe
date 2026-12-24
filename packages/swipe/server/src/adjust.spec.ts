@@ -7,6 +7,7 @@ import {
   mergeDuplicateStyleKeys,
 } from './adjust';
 import { validateVersion } from './extract';
+import { buildTokenContext, parseThemeModule } from './tokens';
 
 const CARD = `import { StyleSheet, Text, View } from 'react-native';
 
@@ -806,5 +807,55 @@ describe('mergeDuplicateStyleKeys', () => {
     const doubled = styledCard(`{ padding: 8, ...base, padding: 16 }`);
     expect(mergeDuplicateStyleKeys(doubled, doubled, [])).toBe(doubled);
     expect(mergeDuplicateStyleKeys('const = {', original, [change])).toBe('const = {');
+  });
+});
+
+describe('token values', () => {
+  const THEME = `export const theme = { colors: { accent: '#FF5A1F', ink: '#111827' } };\n`;
+  const contextOf = (theme: string) =>
+    buildTokenContext(parseThemeModule(theme, '/app/src/theme.ts'), 'src/components/Card.tsx', '/app')!;
+  const file = (themeImport: string, declaration = '') =>
+    `import { StyleSheet, View } from 'react-native';
+${themeImport}
+${declaration}
+export function Card() { return <View style={styles.card} />; }
+const styles = StyleSheet.create({ card: { backgroundColor: '#000000' } });
+`;
+  const setAccent = (source: string, theme = THEME) =>
+    applyChanges(
+      source,
+      'Card',
+      [{ kind: 'style', styleName: 'card', property: 'backgroundColor', value: 'theme.colors.accent' }],
+      contextOf(theme),
+    );
+
+  it.each([
+    ['a renamed import', "import { theme as t } from '../theme';", THEME, 't.colors.accent'],
+    [
+      'a renamed default import',
+      "import tokens from '../theme';",
+      `${THEME}export default theme;\n`,
+      'tokens.colors.accent',
+    ],
+    [
+      'a named import of a theme that is also the default export',
+      "import { theme } from '../theme';",
+      `${THEME}export default theme;\n`,
+      'theme.colors.accent',
+    ],
+  ])('uses %s', (_label, themeImport, theme, expression) => {
+    const source = file(themeImport);
+    expect(setAccent(source, theme).source).toBe(source.replace("'#000000'", expression));
+  });
+
+  it.each([
+    ['a declaration', '', 'const theme = 1;'],
+    ['another import', "import { theme } from './other';", ''],
+    ['a type import', "import type { theme } from '../theme';", ''],
+  ])('refuses a token whose name is taken by %s', (_label, themeImport, declaration) => {
+    const source = file(themeImport, declaration);
+    const result = setAccent(source);
+    expect(result.source).toBe(source);
+    expect(result.unsupported[0].reason).toBe('theme already has another meaning in this file');
   });
 });

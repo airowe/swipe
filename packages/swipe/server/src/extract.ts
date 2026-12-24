@@ -456,7 +456,7 @@ export function validateVersion(input: ValidateInput): ValidateResult {
   }
 
   if (input.tokenContext) {
-    const unknown = unknownTokenReference(input.code, input.tokenContext);
+    const unknown = unknownTokenReference(input.code, input.tokenContext, input.originalSource);
     if (unknown) {
       return { ok: false, reason: `unknown token: ${unknown}` };
     }
