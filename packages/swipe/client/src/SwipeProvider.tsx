@@ -150,7 +150,7 @@ export function SwipeProvider({
   }, []);
   useEffect(() => {
     let active = true;
-    const handleUrl = async (raw: string | null | undefined) => {
+    const handleUrl = async (raw: string | null | undefined, opened: 'at launch' | 'now') => {
       if (!raw) return;
       const link = parsePairingUrl(raw);
       if (!link) return;
@@ -167,14 +167,15 @@ export function SwipeProvider({
         }
         setPairNotice(`Paired with Swipe at ${host}`);
       } catch (error) {
-        if (active) setPairNotice((error as Error).message);
+        const spent = opened === 'at launch' && getPairing()?.serverUrl === link.serverUrl;
+        if (active && !spent) setPairNotice((error as Error).message);
       }
     };
     void Linking.getInitialURL()
-      .then(handleUrl)
+      .then((url) => handleUrl(url, 'at launch'))
       .catch(() => {});
     const subscription = Linking.addEventListener('url', (event) => {
-      void handleUrl(event.url);
+      void handleUrl(event.url, 'now');
     });
     return () => {
       active = false;

@@ -145,3 +145,36 @@ describe('SwipeProvider app actions', () => {
     provider.unmount();
   });
 });
+
+describe('SwipeProvider pairing link', () => {
+  const notice = (tree: unknown) =>
+    findElement(tree, (item) => item.testID === 'pair-confirmation') as { children?: { props: { children: string } } } | null;
+
+  function serveCode(answers: Response[]) {
+    reactNativeStub.Linking.getInitialURL = (async () =>
+      `expo-swipe://pair?server=${encodeURIComponent(SERVER)}#code=abc`) as unknown as typeof realInitialUrl;
+    globalThis.fetch = (async () => answers.shift() ?? Response.json({}, { status: 404 })) as unknown as typeof fetch;
+  }
+  const accepted = () => Response.json({ token: 'test-token' });
+  const refused = () => Response.json({ error: 'code already used' }, { status: 401 });
+
+  it('stays quiet when the provider mounts again and the link that paired it was used already', async () => {
+    serveCode([accepted(), refused()]);
+    const first = openProvider();
+    await settle(20);
+    expect(notice(first.provider.current)?.children?.props.children).toContain('Paired with Swipe');
+    first.provider.unmount();
+    const second = openProvider();
+    await settle(20);
+    expect(notice(second.provider.current)).toBeNull();
+    second.provider.unmount();
+  });
+
+  it('reports a refused link when the app is not paired', async () => {
+    serveCode([refused()]);
+    const { provider } = openProvider();
+    await settle(20);
+    expect(notice(provider.current)?.children?.props.children).toContain('code already used');
+    provider.unmount();
+  });
+});
