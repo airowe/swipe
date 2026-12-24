@@ -46,6 +46,8 @@ Swipe is a local development tool. While it is running, its server can read and 
 - Only `GET /healthz` and `POST /pair/exchange` are reachable without a Swipe credential. `/healthz` returns `{"ok":true}` only.
 - In remote mode each device paired in a session gets its own credential and its own Metro credential; the server terminal shows `p` (new link), `1`–`9` (revoke that device) and `r` (revoke all), without restarting.
 
+- Without `--lan` or `--remote` the server listens on `127.0.0.1` only and uses no token, so any program on the Mac can call it. Web pages open in a browser cannot: a request whose `Origin` is not a loopback address, or whose `Host` is a DNS name other than `localhost` (DNS rebinding), gets `403`.
+
 **What a stranger with the public address can do**
 
 - Swipe server address, with no token: only `GET /healthz` (returns `{"ok":true}`) and `POST /pair/exchange` (needs a valid single-use pairing code). Every other route returns `401`, and repeated failures lock that address out for 60 s. They cannot read files, start workers, write, or use `git`/`gh`.

@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -148,6 +149,76 @@ describe('token hardening', () => {
       console.log = original;
     }
     expect(logs.join('\n')).not.toContain(TOKEN);
+  });
+});
+
+function rawPost(base: string, path: string, body: string, headers: Record<string, string>) {
+  return new Promise<{ status: number; body: string }>((resolve, reject) => {
+    const req = httpRequest(`${base}${path}`, { method: 'POST', headers }, (res) => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk: string) => (text += chunk));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, body: text }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+describe('browser pages and the token-free localhost server', () => {
+  const edit = JSON.stringify({
+    relativeFile: 'src/Card.tsx',
+    name: 'Card',
+    signature: '',
+    allowedImports: ['react-native'],
+    changes: [{ kind: 'style', styleName: 'card', property: 'borderRadius', value: 99 }],
+  });
+
+  it.each(['https://evil.example', 'null', 'http://localhost.evil.example', 'http://192.168.1.9'])(
+    'refuses a source edit posted by a page from %s',
+    async (origin) => {
+      const { root } = makeApp();
+      const { base } = await start(root);
+      const res = await rawPost(base, '/adjust/keep', edit, { 'content-type': 'text/plain', origin });
+      expect(res.status).toBe(403);
+      expect(readFileSync(join(root, 'src/Card.tsx'), 'utf8')).toBe(CARD);
+    },
+  );
+
+  it.each(['rebind.example:4318', 'rebind.example', 'localhost.evil.example:4318', '127.0.0.1.evil.example'])(
+    'refuses a request whose Host is the DNS name %s',
+    async (host) => {
+      const { root } = makeApp();
+      const { base } = await start(root);
+      const res = await rawPost(base, '/adjust/preview', edit, { 'content-type': 'application/json', host });
+      expect(res.status).toBe(403);
+      expect(res.body).not.toContain('StyleSheet');
+    },
+  );
+
+  it.each([
+    { host: '127.0.0.1:4318' },
+    { host: 'localhost:4318' },
+    { host: '[::1]:4318' },
+    { host: '10.0.2.2:4318' },
+    { host: 'localhost:4318', origin: 'http://localhost:8081' },
+  ])('still accepts a simulator, emulator or local web request with %o', async (headers) => {
+    const { root } = makeApp();
+    const { base } = await start(root);
+    const res = await rawPost(base, '/adjust/keep', edit, { 'content-type': 'application/json', ...headers });
+    expect(res.status).toBe(200);
+    expect(readFileSync(join(root, 'src/Card.tsx'), 'utf8')).toContain('borderRadius: 99');
+  });
+
+  it('leaves Host and Origin alone when a token is required', async () => {
+    const { root } = makeApp();
+    const { base } = await start(root, { token: TOKEN });
+    const res = await rawPost(base, '/adjust/keep', edit, {
+      'content-type': 'application/json',
+      host: 'abc.trycloudflare.com',
+      'x-swipe-token': TOKEN,
+    });
+    expect(res.status).toBe(200);
   });
 });
 
