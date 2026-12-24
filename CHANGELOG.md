@@ -15,6 +15,7 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - Remote mode: the Metro address no longer forwards Metro's debugger routes, or its routes that open things on the Mac (`/json`, `/inspector/debug`, `/open-debugger`, `/open-url`, `/_expo/open`). Current Expo refuses these through a tunnel by itself; other Metro setups may not.
 - Remote mode: after a WebSocket request that Metro did not accept, the proxy passed whatever came next straight to Metro, past its path checks, so blocked paths such as `/swipe-token` could be read with a valid link. It now answers `502` and closes.
 - Adding a photo no longer writes it outside the project when the `assets` folder is a link to somewhere else. The request now gets `400`.
+- Link screenshots also refuse private addresses written in other IPv6 forms (NAT64, 6to4, IPv4-compatible, site-local and multicast), which could reach the Mac or its network on some setups.
 
 ## [0.10.0] - 2026-12-23
 
