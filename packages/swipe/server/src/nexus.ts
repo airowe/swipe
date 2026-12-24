@@ -220,14 +220,14 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
   const timeoutMs = options.timeoutMs ?? DEFAULT_ASK_TIMEOUT_MS;
   const retry = options.retry ?? ((fn: () => void, ms: number) => void setTimeout(fn, ms));
   let lastFailure: string | null = null;
-  const waiters: Array<(slot: Slot) => void> = [];
+  const waiters: Array<{ resolve: (slot: Slot) => void; reject: (error: Error) => void }> = [];
   let closed = false;
 
   const serveWaiters = (slot: Slot) => {
     const waiter = waiters.shift();
     if (waiter) {
       slot.state = 'busy';
-      waiter(slot);
+      waiter.resolve(slot);
     }
   };
 
@@ -288,14 +288,17 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
     warmSlot(slot);
   }
 
+  const closedError = () => new Error('the model pool is closed');
+
   const acquire = (): Promise<Slot> => {
+    if (closed) return Promise.reject(closedError());
     const idle = slots.find((slot) => slot.state === 'idle');
     if (idle) {
       idle.state = 'busy';
       return Promise.resolve(idle);
     }
-    return new Promise<Slot>((resolve) => {
-      waiters.push((slot) => resolve(slot));
+    return new Promise<Slot>((resolve, reject) => {
+      waiters.push({ resolve, reject });
     });
   };
 
@@ -332,6 +335,7 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
     },
     close() {
       closed = true;
+      for (const waiter of waiters.splice(0)) waiter.reject(closedError());
       for (const slot of slots) {
         slot.worker?.kill();
         slot.worker = null;

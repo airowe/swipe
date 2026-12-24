@@ -220,6 +220,10 @@ describe('createNexusPool with another model', () => {
   it('logs a repeated warm-up failure once and waits longer between tries', async () => {
     const lines: string[] = [];
     const delays: number[] = [];
+    let backedOff!: () => void;
+    const ninthTry = new Promise<void>((resolve) => {
+      backedOff = resolve;
+    });
     const spawnFn = (() => {
       const child = Object.assign(new EventEmitter(), {
         stdin: new PassThrough(),
@@ -240,9 +244,10 @@ describe('createNexusPool with another model', () => {
       retry: (fn, ms) => {
         delays.push(ms);
         if (delays.length < 9) setTimeout(fn, 0);
+        else backedOff();
       },
     });
-    await Bun.sleep(50);
+    await ninthTry;
     pool.close();
     expect(lines.filter((line) => line.includes('Invalid API key'))).toHaveLength(1);
     expect(delays).toEqual([500, 1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);
@@ -498,5 +503,34 @@ describe('streamed replies split across chunks', () => {
     }
     fake.children[0].emit('close', 0);
     expect(await asked).toBe(REPLY);
+  });
+});
+
+describe('createNexusPool close', () => {
+  function coldPool() {
+    const fake = manualClaudeSpawn();
+    return createNexusPool({ cwd: '/project', size: 1, spawnFn: fake.spawnFn, log: () => {}, retry: () => {} });
+  }
+
+  const settledWithin = (ask: Promise<string>, ms: number) =>
+    Promise.race([
+      ask.then(
+        (reply) => ({ reply }),
+        (error: Error) => ({ error: error.message }),
+      ),
+      Bun.sleep(ms).then(() => 'still waiting'),
+    ]);
+
+  it('rejects an ask that is still waiting for a worker', async () => {
+    const pool = coldPool();
+    const asked = pool.ask('make it pop');
+    pool.close();
+    expect(await settledWithin(asked, 20)).toEqual({ error: 'the model pool is closed' });
+  });
+
+  it('rejects an ask made after it closed', async () => {
+    const pool = coldPool();
+    pool.close();
+    expect(await settledWithin(pool.ask('make it pop'), 20)).toEqual({ error: 'the model pool is closed' });
   });
 });
