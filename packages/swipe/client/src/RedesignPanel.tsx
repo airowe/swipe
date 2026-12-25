@@ -81,6 +81,8 @@ import { useAdjustGestures } from './useAdjustGestures';
 import { useAdjustSession } from './useAdjustSession';
 import { useBackButton } from './useBackButton';
 import { useKeyboardHeight } from './useKeyboardHeight';
+import type { InstanceFrame } from './scrollIntoView';
+import { deletedFrames } from './usage';
 import { usePillDrag } from './usePillDrag';
 import { usePoolStatus } from './usePoolStatus';
 import { VersionStrip } from './VersionStrip';
@@ -109,6 +111,8 @@ type RedesignPanelProps = {
   onPillExpandedChange?: (expanded: boolean) => void;
   instanceCount?: number;
   deleteSignal?: number;
+  usage?: string;
+  otherFrames?: readonly InstanceFrame[];
   onSwipeOff?: () => void;
   onAppAction?: (kind: AppAction) => void;
   appLoading?: boolean;
@@ -141,6 +145,8 @@ export function RedesignPanel({
   onPillExpandedChange,
   instanceCount = 1,
   deleteSignal = 0,
+  usage,
+  otherFrames = [],
   onSwipeOff,
   onAppAction,
   appLoading,
@@ -860,7 +866,7 @@ export function RedesignPanel({
     try {
       const token = await fetchSwipeToken(metroOrigin);
       const result = await keepDelete(
-        { serverUrl, relativeFile: meta.relativeFile, name: meta.name, ...(token ? { token } : {}) },
+        { serverUrl, relativeFile: meta.relativeFile, name: meta.name, ...(usage ? { usage } : {}), ...(token ? { token } : {}) },
         fetch,
       );
       setDeleteMode(false);
@@ -1028,7 +1034,9 @@ export function RedesignPanel({
         <ReorderInsertion frame={frame} bands={reorderBands} from={reorderDrag.from} pointerY={reorderDrag.pointerY} />
       ) : null}
 
-      {deleteMode && !kept && pillShowing ? <DeleteGhost frame={frame} /> : null}
+      {deleteMode && !kept && pillShowing
+        ? deletedFrames(frame, usage, otherFrames).map((going, index) => <DeleteGhost key={index} frame={going} />)
+        : null}
 
       {!kept && pillShowing ? (
         <SwipePill

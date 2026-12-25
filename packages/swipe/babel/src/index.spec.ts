@@ -292,7 +292,10 @@ function load(code: string, filename = CARD_FILE, modules: Record<string, Module
   })!.code!;
   const requested: string[] = [];
   const known: Record<string, ModuleExports> = {
-    'expo-swipe': { swipeWrap: (component: unknown, meta: { name: string }) => Object.assign(() => component, { wrapped: meta.name }) },
+    'expo-swipe': {
+      swipeWrap: (component: unknown, meta: { name: string }) => Object.assign(() => component, { wrapped: meta.name }),
+      swipeUsage: (element: unknown) => element,
+    },
     'react/jsx-runtime': { jsx: () => null, jsxs: () => null },
     'react-native': { View: 'View', Text: 'Text' },
     react: { memo: (inner: unknown) => ({ inner }) },
@@ -529,5 +532,69 @@ describe('swipe babel plugin on require calls and side-effect imports', () => {
     const { metas, requested } = metaOf(`import './global.css';\n${CARD}`, { './global.css': {} });
     expect(metas[0].imports).toEqual([{ source: './global.css', module: {} }]);
     expect(requested.filter((source) => source === './global.css')).toHaveLength(1);
+  });
+});
+
+describe('swipe babel plugin on JSX usages', () => {
+  const HASH = /:[0-9a-z]+$/;
+
+  // The start of the source at each place the plugin records.
+  function recorded(code: string, options: { filename?: string } = {}): string[] {
+    const output = run(code, options.filename);
+    return [...output.matchAll(/, "(src\/[^"]+:\d+:[0-9a-z]+)"\)/g)].map(([, place]) => {
+      const start = Number(place.replace(HASH, '').split(':').at(-1));
+      return /^<[\w.]+/.exec(code.slice(start))![0];
+    });
+  }
+
+  const card = (jsx: string, imports = '') =>
+    `import { View } from 'react-native';\nimport { Badge } from './Badge';\n${imports}export function Card() { return <View>${jsx}</View>; }\n`;
+
+  it.each([
+    ['a component', '<Badge />', ['<Badge']],
+    ['every usage of it', '<Badge a /><Badge b />', ['<Badge', '<Badge']],
+    ['a list callback once', '{[1, 2].map((id) => <Badge key={id} />)}', ['<Badge']],
+    ['a member of a namespace', '<UI.Badge />', ['<UI.Badge']],
+    ['an element given as a prop without braces', '<UI.Row icon=<Badge /> />', ['<Badge', '<UI.Row']],
+    ['no React Native component', '<View /><view />', []],
+  ])('records where %s is written', (_label, jsx, expected) => {
+    expect(recorded(card(jsx)).sort()).toEqual(expected);
+  });
+
+  it.each(['@lingui/react/macro', '@lingui/macro', './text.macro'])('leaves the JSX that the macro %s reads alone', (source) => {
+    expect(run(card('<Trans>Hi <Badge /></Trans>', `import { Trans } from '${source}';\n`))).not.toContain('__swipeUsage');
+  });
+
+  it('keeps the text around a usage', () => {
+    const jsx = `\n  one <Badge /> two\n  <Badge />\n  three\n`;
+    const children = (code: string) => /children: \[.*\]/.exec(code)?.[0].replace(/__swipeUsage\((.*?), "src[^"]*"\)/g, '$1');
+    const bare = transformSync(card(jsx), { babelrc: false, configFile: false, presets: [[presetReact, { runtime: 'automatic' }]] })!.code!;
+    expect(children(run(card(jsx)))).toBe(children(bare)!);
+  });
+
+  it('calls nothing when a module loads', () => {
+    const calls: unknown[] = [];
+    load(card('<Badge />'), CARD_FILE, {
+      './Badge': { Badge: 'Badge' },
+      'expo-swipe': { swipeWrap: (component: unknown) => component, swipeUsage: (element: unknown) => calls.push(element) },
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it('imports the recorder only when it is used', () => {
+    expect(run(card(''))).not.toContain('swipeUsage');
+    expect(run(card('<Badge />')).match(/swipeUsage as __swipeUsage/g)).toHaveLength(1);
+  });
+
+  it('works through the React Compiler', () => {
+    const output = transformSync(`${card('')}function Row({ a }) { return <View><Badge a={a} /></View>; }\n`, {
+      filename: CARD_FILE,
+      babelrc: false,
+      configFile: false,
+      presets: [[presetTypescript, { isTSX: true, allExtensions: true }], [presetReact, { runtime: 'automatic' }]],
+      plugins: [[swipeBabelPlugin, { root: ROOT }], ['babel-plugin-react-compiler', {}]],
+    })!.code!;
+    expect(output).toContain('react/compiler-runtime');
+    expect(output.match(/__swipeUsage\(.*_jsx\(Badge/g)).toHaveLength(1);
   });
 });

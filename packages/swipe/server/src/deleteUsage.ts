@@ -1,17 +1,19 @@
-import { readdir, readFile } from 'node:fs/promises';
-import { dirname, join, relative, resolve } from 'node:path';
 import { parse } from '@babel/parser';
 import type * as t from '@babel/types';
 import { applyTextEdits, lineRemoval, type TextEdit } from './sourceText';
 
-export type DeleteResult =
-  | { ok: true; source: string; removed: number }
-  | { ok: false; reason: string };
+export type DeleteResult = { ok: true; source: string } | { ok: false; reason: string };
+
+export type JsxUsage = { name: string; start: number };
 
 const PARSE_OPTIONS: Parameters<typeof parse>[1] = {
   sourceType: 'module',
   plugins: ['jsx', 'typescript'],
 };
+
+export function parseSource(source: string): t.Program {
+  return parse(source, PARSE_OPTIONS).program;
+}
 
 function jsxElementName(node: t.JSXElement): string | null {
   const name = node.openingElement.name;
@@ -32,17 +34,42 @@ function walk(visited: VisitedNode, visit: (visited: VisitedNode) => boolean): v
   }
 }
 
-function usageEdits(source: string, program: t.Program, name: string): TextEdit[] {
-  const edits: TextEdit[] = [];
-  walk({ node: program, parent: null, key: null }, ({ node, parent, key }) => {
-    if (node.type !== 'JSXElement' || jsxElementName(node) !== name) return true;
-    const inJsxChildren = (parent?.type === 'JSXElement' || parent?.type === 'JSXFragment') && key === 'children';
-    edits.push(
-      inJsxChildren ? lineRemoval(source, node.start!, node.end!) : { at: node.start!, end: node.end!, text: 'null' },
-    );
-    return false;
+// `return<Card />` has no space of its own to keep the two words apart.
+function nullEdit(source: string, at: number, end: number): TextEdit {
+  const before = /[\w$]/.test(source.charAt(at - 1)) ? ' ' : '';
+  const after = /[\w$]/.test(source.charAt(end)) ? ' ' : '';
+  return { at, end, text: `${before}null${after}` };
+}
+
+function jsxElements(program: t.Program): Array<VisitedNode & { node: t.JSXElement }> {
+  const elements: Array<VisitedNode & { node: t.JSXElement }> = [];
+  walk({ node: program, parent: null, key: null }, (visited) => {
+    const { node } = visited;
+    if (node.type === 'JSXElement') elements.push({ ...visited, node });
+    return true;
   });
-  return edits;
+  return elements;
+}
+
+export function usagesOf(program: t.Program, name: string): JsxUsage[] {
+  return jsxElements(program)
+    .filter(({ node }) => jsxElementName(node) === name)
+    .map(({ node }) => ({ name, start: node.start! }));
+}
+
+// The name of the element that starts there: '' when it is not a plain name,
+// null when no element starts there.
+export function jsxNameAt(program: t.Program, start: number): string | null {
+  const element = jsxElements(program).find(({ node }) => node.start === start);
+  return element ? (jsxElementName(element.node) ?? '') : null;
+}
+
+function usageEdit(source: string, program: t.Program, { name, start }: JsxUsage): TextEdit | null {
+  const element = jsxElements(program).find(({ node }) => node.start === start && jsxElementName(node) === name);
+  if (!element) return null;
+  const { node, parent, key } = element;
+  const inJsxChildren = (parent?.type === 'JSXElement' || parent?.type === 'JSXFragment') && key === 'children';
+  return inJsxChildren ? lineRemoval(source, node.start!, node.end!) : nullEdit(source, node.start!, node.end!);
 }
 
 const NAME_ONLY_KEYS: ReadonlySet<string> = new Set(['exported', 'key', 'property', 'right']);
@@ -63,9 +90,9 @@ function isNameOnly({ parent, key }: VisitedNode): boolean {
   );
 }
 
-function isReferenced(program: t.Program, name: string): boolean {
+export function isReferenced(within: t.Node, name: string): boolean {
   let referenced = false;
-  walk({ node: program, parent: null, key: null }, (visited) => {
+  walk({ node: within, parent: null, key: null }, (visited) => {
     const { node } = visited;
     if (node.type === 'ImportDeclaration') return false;
     if ((node.type === 'Identifier' || node.type === 'JSXIdentifier') && node.name === name && !isNameOnly(visited)) {
@@ -104,7 +131,7 @@ function importEdit(source: string, declaration: t.ImportDeclaration, name: stri
 }
 
 function removeUnusedImport(source: string, name: string): string {
-  const { program } = parse(source, PARSE_OPTIONS);
+  const program = parseSource(source);
   if (isReferenced(program, name)) return source;
   const edits = program.body.flatMap((statement) => {
     const edit = statement.type === 'ImportDeclaration' ? importEdit(source, statement, name) : null;
@@ -113,73 +140,22 @@ function removeUnusedImport(source: string, name: string): string {
   return applyTextEdits(source, edits);
 }
 
-export function removeComponentUsages(source: string, name: string): DeleteResult {
+export function removeUsage(source: string, usage: JsxUsage): DeleteResult {
+  const { name } = usage;
   let program: t.Program;
   try {
-    program = parse(source, PARSE_OPTIONS).program;
+    program = parseSource(source);
   } catch (error) {
     return { ok: false, reason: `parse: ${(error as Error).message}` };
   }
-  const edits = usageEdits(source, program, name);
-  if (edits.length === 0) return { ok: false, reason: `${name} is not rendered in this file` };
+  const edit = usageEdit(source, program, usage);
+  if (!edit) return { ok: false, reason: `${name} is not rendered there` };
   try {
-    const output = removeUnusedImport(applyTextEdits(source, edits), name);
-    parse(output, PARSE_OPTIONS);
-    return { ok: true, source: output, removed: edits.length };
+    const output = removeUnusedImport(applyTextEdits(source, [edit]), name);
+    parseSource(output);
+    return { ok: true, source: output };
   } catch (error) {
-    return { ok: false, reason: `result does not parse: ${(error as Error).message}` };
+    const reason = `Removing <${name}> would leave code that does not parse, so nothing was changed: ${(error as Error).message}`;
+    return { ok: false, reason };
   }
-}
-
-const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', '.expo', 'ios', 'android', 'assets']);
-
-async function sourceFiles(dir: string): Promise<string[]> {
-  let entries: Array<{ name: string; isDirectory: () => boolean; isFile: () => boolean }>;
-  try {
-    entries = await readdir(dir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  const files: string[] = [];
-  for (const entry of entries) {
-    if (entry.isDirectory()) {
-      if (SKIP_DIRS.has(entry.name)) continue;
-      files.push(...(await sourceFiles(join(dir, entry.name))));
-    } else if (entry.isFile() && /\.(tsx?|jsx?)$/.test(entry.name)) {
-      files.push(join(dir, entry.name));
-    }
-  }
-  return files;
-}
-
-export async function findUsageFile(
-  root: string,
-  relativeFile: string,
-  name: string,
-): Promise<string | null> {
-  const target = resolve(root, relativeFile);
-  const files = await sourceFiles(resolve(root, 'src'));
-  for (const file of files) {
-    if (resolve(file) === target) continue;
-    let source: string;
-    try {
-      source = await readFile(file, 'utf8');
-    } catch {
-      continue;
-    }
-    if (!source.includes(`<${name}`)) continue;
-    const result = removeComponentUsages(source, name);
-    if (!result.ok) continue;
-    const specifiers = [...source.matchAll(/from\s+['"]([^'"]+)['"]/g)]
-      .map((match) => match[1])
-      .filter((specifier) => specifier.startsWith('.'));
-    const importsComponent = specifiers.some((specifier) => {
-      const base = resolve(dirname(file), specifier);
-      return ['.tsx', '.ts', '/index.tsx', '/index.ts', ''].some(
-        (ext) => resolve(`${base}${ext}`) === target,
-      );
-    });
-    if (importsComponent) return relative(root, file);
-  }
-  return null;
 }

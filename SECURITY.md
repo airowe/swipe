@@ -17,7 +17,7 @@ Swipe is a local development tool. While it is running, its server can read and 
 | `POST /adjust/inspect` | token | Reads a component file's styles | `relativeFile`, name |
 | `POST /adjust/preview` | token | Applies style/reorder edits in memory and compiles | `relativeFile`, name, signature, allowed imports, changes, base source |
 | `POST /adjust/keep` | token | Writes style/reorder edits (Nexus fallback for non-literals) | same as preview |
-| `POST /delete` | token | Removes a component's usages from its parent file | `relativeFile`, name |
+| `POST /delete` | token | Removes one usage of a component from the file that renders it | `relativeFile`, name, place of the usage (optional) |
 | `POST /app/inspect` | token | Finds the theme and root layout files | nothing |
 | `POST /app/theme` | token | Starts model workers for four themes | `relativeFile` |
 | `POST /app/navigation` | token | Starts model workers for four layouts | `relativeFile`, name, allowed imports |
