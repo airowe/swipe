@@ -11,6 +11,7 @@ import { readPairScheme } from './pairing';
 import { createDeviceStore } from './devices';
 import { generateToken, writeTokenFile } from './security';
 import { createMetroProxy } from './metroProxy';
+import { isDirectory } from './newApp';
 import { createMobbinService } from './mobbin';
 import {
   createCloudflaredRunner,
@@ -134,6 +135,9 @@ async function listen(server: Server, port: number, host: string): Promise<void>
 }
 
 function saveTokenFile(tokenFile: string, token: string): void {
+  if (isDirectory(tokenFile)) {
+    throw new Error(`The token file ${tokenFile} is a folder. Pass a file with --token-file <path>.`);
+  }
   try {
     writeTokenFile(tokenFile, token);
   } catch (error) {

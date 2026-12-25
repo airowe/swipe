@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { connect, createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -38,6 +38,12 @@ async function takenPort(host = '0.0.0.0'): Promise<number> {
   return (server.address() as AddressInfo).port;
 }
 
+async function freePort(): Promise<number> {
+  const port = await takenPort('127.0.0.1');
+  cleanup.pop()!();
+  return port;
+}
+
 function start(options: { port: number; tokenFile: string; root: string }): Promise<unknown> {
   return startServer({ ...options, poolSize: 1, model: 'apple', lan: true, doctorDeps }).then(
     () => null,
@@ -68,6 +74,17 @@ describe('startServer when it cannot start', () => {
     const reused = createServer();
     await new Promise<void>((resolve, reject) => reused.once('error', reject).listen(port, '0.0.0.0', resolve));
     reused.close();
+  });
+});
+
+describe('startServer with a folder as the token file', () => {
+  it('says so and leaves the permissions of the folder alone', async () => {
+    const root = tempDir();
+    const tokenFile = join(root, 'app');
+    mkdirSync(tokenFile, { mode: 0o755 });
+    const error = await start({ root, port: await freePort(), tokenFile });
+    expect(error).toEqual(new Error(`The token file ${tokenFile} is a folder. Pass a file with --token-file <path>.`));
+    expect(statSync(tokenFile).mode & 0o777).toBe(0o755);
   });
 });
 
@@ -216,12 +233,6 @@ describe('startServer stopped while a remote tunnel is starting', () => {
 });
 
 const LONGER_THAN_TEST_MS = 600_000;
-
-async function freePort(): Promise<number> {
-  const port = await takenPort('127.0.0.1');
-  cleanup.pop()!();
-  return port;
-}
 
 async function openHalfSentRequest(port: number): Promise<void> {
   const socket = connect(port, '127.0.0.1');
