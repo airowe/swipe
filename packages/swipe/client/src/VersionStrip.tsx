@@ -1,11 +1,22 @@
 import { useMemo, useRef } from 'react';
 import { ActivityIndicator, PanResponder, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { Icon } from './Icon';
-import { STRIP_HEIGHT } from './redesignPanelLayout';
+import {
+  STRIP_LABEL_SIZE,
+  STRIP_MAX_TEXT_SCALE,
+  STRIP_PADDING,
+  STRIP_ROW_GAP,
+  STRIP_ROW_HEIGHT,
+  STRIP_TEXT_GAP,
+  STRIP_TIME_SIZE,
+  stripHeight,
+  stripLabelLines,
+  stripNavHeight,
+} from './redesignPanelLayout';
 import { PANEL, PILL_INSET, panelStyles } from './redesignPanelStyles';
+import { useFontScale } from './useFontScale';
 
 const SWIPE_THRESHOLD = 36;
-const STRIP_ROW_HEIGHT = 44;
 
 type VersionStripProps = {
   positionStyle: Pick<ViewStyle, 'top' | 'bottom'>;
@@ -34,6 +45,7 @@ export function VersionStrip({
   onDiscard,
   onKeep,
 }: VersionStripProps) {
+  const fontScale = useFontScale();
   const canSwipeRef = useRef(canSwipe);
   canSwipeRef.current = canSwipe;
   const moveRef = useRef(onMove);
@@ -56,8 +68,12 @@ export function VersionStrip({
 
   return (
     <View style={[styles.stripWrap, positionStyle]} pointerEvents="box-none">
-      <View style={styles.strip} testID="swipe-strip" {...stripPan.panHandlers}>
-        <View style={styles.stripNav}>
+      <View
+        style={[styles.strip, { minHeight: stripHeight(fontScale) }]}
+        testID="swipe-strip"
+        {...stripPan.panHandlers}
+      >
+        <View style={[styles.stripNav, { minHeight: stripNavHeight(fontScale) }]}>
           <Pressable
             testID="swipe-prev"
             accessibilityRole="button"
@@ -69,10 +85,20 @@ export function VersionStrip({
             <Icon name="chevron-up" size={22} color="#FFFFFF" />
           </Pressable>
           <View style={styles.stripLabelWrap}>
-            <Text testID="swipe-label" style={styles.stripLabel} numberOfLines={1}>
+            <Text
+              testID="swipe-label"
+              style={styles.stripLabel}
+              numberOfLines={stripLabelLines(fontScale)}
+              maxFontSizeMultiplier={STRIP_MAX_TEXT_SCALE}
+            >
               {label}
             </Text>
-            <Text testID="swipe-first-ready" style={styles.stripSub} numberOfLines={1}>
+            <Text
+              testID="swipe-first-ready"
+              style={styles.stripSub}
+              numberOfLines={1}
+              maxFontSizeMultiplier={STRIP_MAX_TEXT_SCALE}
+            >
               {firstReady}
             </Text>
           </View>
@@ -133,15 +159,14 @@ const styles = StyleSheet.create({
     zIndex: 30,
   },
   strip: {
-    height: STRIP_HEIGHT,
-    padding: 8,
+    padding: STRIP_PADDING,
+    gap: STRIP_ROW_GAP,
     borderRadius: 18,
     backgroundColor: PANEL,
     justifyContent: 'space-between',
     overflow: 'hidden',
   },
   stripNav: {
-    height: STRIP_ROW_HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -158,17 +183,18 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 1,
+    gap: STRIP_TEXT_GAP,
   },
   stripLabel: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: STRIP_LABEL_SIZE,
     fontWeight: '800',
+    textAlign: 'center',
   },
   stripSub: {
-    height: 14,
+    minHeight: 14,
     color: '#9CA3AF',
-    fontSize: 11,
+    fontSize: STRIP_TIME_SIZE,
     fontWeight: '600',
   },
   stripActions: {

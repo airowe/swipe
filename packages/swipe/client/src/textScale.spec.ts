@@ -1,14 +1,8 @@
-import { afterEach, describe, expect, it, mock } from 'bun:test';
-import { reactNativeStub, setWindow } from '../../testing/reactNativeStub';
-import { renderHook } from '../../testing/renderHook';
-
-mock.module('react-native', () => reactNativeStub);
-const { linesAtScale, textHeight, useFontScale } = await import('./textScale');
+import { describe, expect, it } from 'bun:test';
+import { linesAtScale, textHeight } from './textScale';
 
 // Line height over font size: San Francisco, and Roboto with Android's font padding.
 const TALLEST_LINE = 1.33;
-
-afterEach(() => setWindow());
 
 describe('textHeight', () => {
   it.each([
@@ -32,16 +26,5 @@ describe('linesAtScale', () => {
     { lines: 2, fontScale: 3.1, expected: 7 },
   ])('text cut at $lines line(s) gets $expected at $fontScale', ({ lines, fontScale, expected }) => {
     expect(linesAtScale(lines, fontScale)).toBe(expected);
-  });
-});
-
-describe('useFontScale', () => {
-  it('follows the text size of the phone', () => {
-    const hook = renderHook(() => useFontScale());
-    expect(hook.current).toBe(1);
-    setWindow({ fontScale: 3.1 });
-    hook.rerender();
-    expect(hook.current).toBe(3.1);
-    hook.unmount();
   });
 });

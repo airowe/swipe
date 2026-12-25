@@ -12,7 +12,8 @@ import {
   SCREEN_FORM_FRAME_HEIGHT,
   SCREEN_FORM_TOP,
   STRIP_GAP,
-  STRIP_HEIGHT,
+  STRIP_MAX_TEXT_SCALE,
+  STRIP_ROW_HEIGHT,
   adjustSurfacesShown,
   askGates,
   canSwipeVersions,
@@ -21,15 +22,21 @@ import {
   pillContentMaxHeight,
   screenFormMaxHeight,
   showRequestChips,
+  stripHeight,
+  stripLabelLines,
+  stripNavHeight,
   visibleInputModes,
   type AdjustSurfaceInput,
   type AskGateInput,
   type RequestChipsInput,
 } from './redesignPanelLayout';
+import { textHeight } from './textScale';
 
 const KEYBOARD = 300;
 const PILL_HEIGHT = 120;
-const STRIP = STRIP_HEIGHT + STRIP_GAP;
+const NORMAL_TEXT = 1;
+const LARGEST_TEXT = 3.571;
+const STRIP = stripHeight(NORMAL_TEXT) + STRIP_GAP;
 
 describe('INPUT_MODE_BUTTONS', () => {
   it('has one button per input mode, in the same order', () => {
@@ -76,7 +83,25 @@ describe('pillBottomOffset', () => {
     ['above the keyboard', KEYBOARD, false, KEYBOARD + 8],
     ['above the keyboard and strip', KEYBOARD, true, KEYBOARD + 8 + STRIP],
   ])('sits %s', (_label, keyboardHeight, versionsActive, expected) => {
-    expect(pillBottomOffset(keyboardHeight, versionsActive)).toBe(expected);
+    expect(pillBottomOffset(keyboardHeight, versionsActive, NORMAL_TEXT)).toBe(expected);
+  });
+});
+
+describe('stripHeight', () => {
+  it.each([
+    { fontScale: 0.823, nav: 44, lines: 1, height: 110 },
+    { fontScale: 1, nav: 44, lines: 1, height: 110 },
+    { fontScale: 1.353, nav: 48, lines: 1, height: 114 },
+    { fontScale: 2, nav: 107, lines: 2, height: 173 },
+    { fontScale: 3.1, nav: 107, lines: 2, height: 173 },
+    { fontScale: LARGEST_TEXT, nav: 107, lines: 2, height: 173 },
+  ])('has room for the version name and its time at $fontScale', ({ fontScale, nav, lines, height }) => {
+    const shown = Math.min(fontScale, STRIP_MAX_TEXT_SCALE);
+    expect(stripLabelLines(fontScale)).toBe(lines);
+    expect(stripNavHeight(fontScale)).toBe(nav);
+    expect(nav).toBeGreaterThanOrEqual(textHeight(14, shown, lines) + textHeight(11, shown));
+    expect(nav).toBeGreaterThanOrEqual(STRIP_ROW_HEIGHT);
+    expect(stripHeight(fontScale)).toBe(height);
   });
 });
 
@@ -87,7 +112,12 @@ describe('chromeCoverHeight', () => {
     [true, false, PILL_HEIGHT],
     [true, true, PILL_HEIGHT + STRIP],
   ])('visible=%p versionsActive=%p covers %p', (visible, versionsActive, expected) => {
-    expect(chromeCoverHeight(visible, PILL_HEIGHT, versionsActive)).toBe(expected);
+    expect(chromeCoverHeight(visible, PILL_HEIGHT, versionsActive, NORMAL_TEXT)).toBe(expected);
+  });
+
+  it('covers a taller strip at large text', () => {
+    const covered = chromeCoverHeight(true, PILL_HEIGHT, true, LARGEST_TEXT);
+    expect(covered).toBe(PILL_HEIGHT + stripHeight(LARGEST_TEXT) + STRIP_GAP);
   });
 });
 
@@ -241,14 +271,26 @@ describe('pillContentMaxHeight', () => {
     { name: 'small phone, versions showing', screen: SMALL_PHONE, keyboardHeight: 0, versionsActive: true, expected: 403 },
   ])('fits the pill between the status bar and what is under it: $name', (input) => {
     const { screen, keyboardHeight, versionsActive, expected } = input;
-    const height = pillContentMaxHeight({ ...screen, keyboardHeight, versionsActive });
+    const height = pillContentMaxHeight({ ...screen, keyboardHeight, versionsActive, fontScale: NORMAL_TEXT });
     expect(height).toBe(expected);
-    const below = pillBottomOffset(keyboardHeight, versionsActive);
+    const below = pillBottomOffset(keyboardHeight, versionsActive, NORMAL_TEXT);
     expect(screen.topInset + PILL_FRAME_HEIGHT + height + below).toBe(screen.windowHeight);
   });
 
+  it.each([1, 1.353, 2, 3.1, LARGEST_TEXT])(
+    'fits the pill between the status bar and a strip above the keyboard on a small phone at text size %p',
+    (fontScale) => {
+      const under = { keyboardHeight: 260, versionsActive: true, fontScale };
+      const height = pillContentMaxHeight({ ...SMALL_PHONE, ...under });
+      expect(height).toBeGreaterThanOrEqual(PILL_MIN_CONTENT_HEIGHT);
+      const below = pillBottomOffset(under.keyboardHeight, true, fontScale);
+      expect(SMALL_PHONE.topInset + PILL_FRAME_HEIGHT + height + below).toBe(SMALL_PHONE.windowHeight);
+      expect(below).toBe(under.keyboardHeight + 8 + stripHeight(fontScale) + STRIP_GAP);
+    },
+  );
+
   it('always leaves room for one row of controls', () => {
-    const landscape = { windowHeight: 320, topInset: 28, keyboardHeight: 220, versionsActive: false };
+    const landscape = { windowHeight: 320, topInset: 28, keyboardHeight: 220, versionsActive: false, fontScale: NORMAL_TEXT };
     expect(pillContentMaxHeight(landscape)).toBe(PILL_MIN_CONTENT_HEIGHT);
   });
 });

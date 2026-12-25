@@ -29,6 +29,7 @@ const { MoreContent } = await import('./MoreContent');
 const { OpacitySlider } = await import('./OpacitySlider');
 const { OpenUiSearch } = await import('./OpenUiSearch');
 const { SwipeOverlay } = await import('./Overlay');
+const { STRIP_MAX_TEXT_SCALE, stripHeight, stripLabelLines, stripNavHeight } = await import('./redesignPanelLayout');
 const { PANEL } = await import('./redesignPanelStyles');
 const { ReferenceInputs } = await import('./ReferenceInputs');
 const { ReusablesSearch } = await import('./ReusablesSearch');
@@ -777,7 +778,6 @@ describe('overlay controls', () => {
       'Scope, whole app false',
       'Scope, whole app true',
       ...STYLE_PROPS.map((prop) => `Style ${prop}`),
-      'version strip',
       'selection tag',
       'kept screen',
       'Theme panel',
@@ -821,6 +821,20 @@ describe('overlay controls', () => {
     it.each(PANELS)('keeps the arrows beside the versions of $id at their own size', async (panel) => {
       const drawn = await withVersions(panel, async (surface) => drawnText(surface.hosts()));
       expect(drawn.map(({ props }) => props.allowFontScaling)).toEqual([false, false]);
+    });
+
+    it.each(TEXT_SCALES)('grows the version strip with its text at %p', (fontScale) => {
+      setWindow({ fontScale });
+      const surface = open(createElement(VersionStrip, strip));
+      const box = byTestID(surface, 'swipe-strip');
+      const [label, time] = ['swipe-label', 'swipe-first-ready'].map((id) => byTestID(surface, id));
+      surface.close();
+      const nav = (box.children as ReactElement<Props>[])[0].props;
+      expect(flatStyle(box.style)).toMatchObject({ minHeight: stripHeight(fontScale) });
+      expect(flatStyle(nav.style)).toMatchObject({ minHeight: stripNavHeight(fontScale) });
+      expect([box, nav, label, time].map(({ style }) => flatStyle(style).height)).toEqual(Array(4).fill(undefined));
+      expect(label).toMatchObject({ numberOfLines: stripLabelLines(fontScale), maxFontSizeMultiplier: STRIP_MAX_TEXT_SCALE });
+      expect(time).toMatchObject({ numberOfLines: 1, maxFontSizeMultiplier: STRIP_MAX_TEXT_SCALE });
     });
 
     it('notices text that does not fit its box', () => {

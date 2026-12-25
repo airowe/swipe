@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
-import { announcements, emitKeyboard, pressBack, reactNativeStub } from '../../testing/reactNativeStub';
+import { announcements, emitKeyboard, pressBack, reactNativeStub, setWindow } from '../../testing/reactNativeStub';
 import { findElement, renderHook } from '../../testing/renderHook';
-import { pillContentMaxHeight } from './redesignPanelLayout';
+import { chromeCoverHeight, pillBottomOffset, pillContentMaxHeight } from './redesignPanelLayout';
 import { getCurrentImpl, registerComponent } from './registry';
 import type { SwipeImpl, SwipeMeta } from './types';
 
@@ -274,7 +274,7 @@ describe('RedesignPanel', () => {
     emitKeyboard('keyboardDidShow', keyboardHeight);
     await settle();
     const pill = findElement(panel.current, (item) => 'contentMaxHeight' in item);
-    const expected = pillContentMaxHeight({ windowHeight: 844, topInset: 32, keyboardHeight, versionsActive: false });
+    const expected = pillContentMaxHeight({ windowHeight: 844, topInset: 32, keyboardHeight, versionsActive: false, fontScale: 1 });
     reactNativeStub.Platform.OS = realPlatform;
     panel.unmount();
     expect(pill?.contentMaxHeight).toBe(expected);
@@ -327,8 +327,26 @@ describe('RedesignPanel', () => {
       topInset,
       keyboardHeight: 0,
       versionsActive: false,
+      fontScale: 1,
     });
     expect(findElement(panel.current, (item) => 'contentMaxHeight' in item)?.contentMaxHeight).toBe(expected);
     panel.unmount();
+  });
+
+  it('moves the pill up for the taller version strip of large text', async () => {
+    const [height, fontScale] = [667, 3.1];
+    setWindow({ height, fontScale });
+    const onChromeChange = mock((_chrome: { height: number }) => {});
+    const { panel, ask } = openPanel({ onChromeChange });
+    await ask('make it bold');
+    answerPoll({ versions: [version], dropped: 0, done: true });
+    await settle();
+    const pill = findElement(panel.current, (item) => 'contentMaxHeight' in item);
+    panel.unmount();
+    setWindow();
+    const layout = { keyboardHeight: 0, versionsActive: true, fontScale };
+    expect(pill?.anchorStyle).toEqual({ bottom: pillBottomOffset(0, true, fontScale) });
+    expect(pill?.contentMaxHeight).toBe(pillContentMaxHeight({ windowHeight: height, topInset: 52, ...layout }));
+    expect(onChromeChange.mock.lastCall?.[0].height).toBe(chromeCoverHeight(true, 0, true, fontScale));
   });
 });
