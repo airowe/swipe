@@ -220,6 +220,24 @@ describe('parseCliArgs errors', () => {
     expect(parseError(['start'])).toContain('start');
   });
 
+  it.each([
+    ['docter', " Did you mean 'doctor'?"],
+    ['doctr', " Did you mean 'doctor'?"],
+    ['doctorr', " Did you mean 'doctor'?"],
+    ['dcotor', " Did you mean 'doctor'?"],
+    ['Init', " Did you mean 'init'?"],
+    ['mobin', " Did you mean 'mobbin'?"],
+    ['nwe', " Did you mean 'new'?"],
+    ['dokter', ''],
+    ['./app', ''],
+  ])('lists the subcommands when the first argument is %p', (word, suggestion) => {
+    expect(parseError([word])).toBe(`Unexpected argument: ${word}.${suggestion} Subcommands: doctor, init, mobbin, new.`);
+  });
+
+  it('does not offer subcommands for a later argument, where they are not recognised', () => {
+    expect(parseError(['--lan', 'docter'])).toBe('Unexpected argument: docter');
+  });
+
   it('rejects invalid ports', () => {
     for (const value of ['0', '65536', 'abc', '43.18', '-1']) {
       expect(parseError(['--port', value])).toBe(`Invalid --port: ${value}. Use a whole number from 1 to 65535.`);

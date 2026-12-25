@@ -90,6 +90,34 @@ function parseNumber(
   return { error: `Invalid ${source}: ${text}. Use a whole number${unit ? ` of ${unit}` : ''} from ${min} to ${max}.` };
 }
 
+const SUBCOMMANDS = ['doctor', 'init', 'mobbin', 'new'] as const;
+
+export function isSubcommand(word: string | undefined): boolean {
+  return (SUBCOMMANDS as readonly (string | undefined)[]).includes(word);
+}
+
+// One letter added, dropped, changed or swapped with its neighbour.
+function isOneEditAway(typed: string, word: string): boolean {
+  let start = 0;
+  while (start < typed.length && typed[start] === word[start]) start += 1;
+  let typedEnd = typed.length;
+  let wordEnd = word.length;
+  while (typedEnd > start && wordEnd > start && typed[typedEnd - 1] === word[wordEnd - 1]) {
+    typedEnd -= 1;
+    wordEnd -= 1;
+  }
+  const typedRest = typed.slice(start, typedEnd);
+  const wordRest = word.slice(start, wordEnd);
+  if (typedRest.length <= 1 && wordRest.length <= 1) return true;
+  return typedRest.length === 2 && typedRest === [...wordRest].reverse().join('');
+}
+
+function unknownSubcommand(word: string): string {
+  const closest = SUBCOMMANDS.find((command) => isOneEditAway(word, command));
+  const suggestion = closest ? ` Did you mean '${closest}'?` : '';
+  return `Unexpected argument: ${word}.${suggestion} Subcommands: ${SUBCOMMANDS.join(', ')}.`;
+}
+
 function envValue(env: Env, key: string): string | undefined {
   const value = env[key];
   return value === undefined || value === '' ? undefined : value;
@@ -188,7 +216,7 @@ export function parseCliArgs(
       continue;
     }
     if (arg.startsWith('-')) return { ok: false, error: `Unknown option: ${arg}` };
-    return { ok: false, error: `Unexpected argument: ${arg}` };
+    return { ok: false, error: i === 0 ? unknownSubcommand(arg) : `Unexpected argument: ${arg}` };
   }
 
   const port = parseNumber(portText, PORT, argv);

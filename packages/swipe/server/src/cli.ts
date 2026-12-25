@@ -4,6 +4,7 @@ import {
   executableFile,
   findOnPath,
   HELP_TEXT,
+  isSubcommand,
   parseCliArgs,
   parseSubcommandArgs,
   type MobbinSubcommandOptions,
@@ -90,7 +91,7 @@ export function runCli(argv: readonly string[], runtime: CliRuntime): number | P
     runtime.stdout(runtime.version);
     return 0;
   }
-  if (argv[0] === 'doctor' || argv[0] === 'init' || argv[0] === 'mobbin' || argv[0] === 'new') {
+  if (isSubcommand(argv[0])) {
     return runSubcommand(argv, runtime);
   }
   const parsed = parseCliArgs(argv, runtime.env, runtime.cwd);
