@@ -9,9 +9,11 @@ import {
   View,
 } from 'react-native';
 import type { AppAction, AppFilesInspection } from '../../shared/app';
+import { useAnnounce, usePreviewAnnouncements } from './announce';
 import { streamAppJob, type AppStartPayload } from './appClient';
 import { buildRequireMap, evaluateModule } from './evaluate';
 import { Icon } from './Icon';
+import { useModalSheet } from './modalSheet';
 import { monoFont } from './monoFont';
 import { noVersionsReason } from './noVersions';
 import { appStatusText, showNavigationNote } from './panelChrome';
@@ -263,6 +265,9 @@ export function AppPanel({
     }
   }, [commit, kind, metroOrigin, serverUrl]);
 
+  const modal = useModalSheet(diffOpen);
+  usePreviewAnnouncements(preview, 'versions');
+  useAnnounce(renderError);
   const readyCount = preview.versions.length;
   const keeping = preview.status === 'keeping';
   useBackButton(() => {
@@ -284,7 +289,7 @@ export function AppPanel({
     : '';
 
   return (
-    <View style={styles.bottomChrome} testID="app-panel">
+    <View style={styles.bottomChrome} testID="app-panel" {...modal}>
       {!kept ? (
         <>
           <View style={styles.sheet} testID="app-sheet">
@@ -320,6 +325,7 @@ export function AppPanel({
                 testID="swipe-prev"
                 accessibilityRole="button"
                 accessibilityLabel="Previous version"
+                accessibilityState={{ disabled: !canSwipe }}
                 style={styles.stripArrowButton}
                 onPress={() => move(-1)}
               >
@@ -334,6 +340,7 @@ export function AppPanel({
                 testID="swipe-next"
                 accessibilityRole="button"
                 accessibilityLabel="Next version"
+                accessibilityState={{ disabled: !canSwipe }}
                 style={styles.stripArrowButton}
                 onPress={() => move(1)}
               >
@@ -355,6 +362,7 @@ export function AppPanel({
                 testID="swipe-keep"
                 accessibilityRole="button"
                 accessibilityLabel="Keep"
+                accessibilityState={{ busy: keeping }}
                 style={[
                   styles.actionButton,
                   styles.keepButton,

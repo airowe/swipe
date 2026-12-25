@@ -41,7 +41,8 @@ describe('a component inside a horizontal carousel', () => {
   const PAGE_CONTENT = 3;
   const CARD_TOP = 900;
   type Measured = (x: number, y: number, width: number, height: number) => void;
-  type Moves = Array<{ list: string; y: number }>;
+  type Moves = Array<{ list: string; y: number; animated?: boolean }>;
+  const realReduceMotion = reactNativeStub.AccessibilityInfo.isReduceMotionEnabled;
   const realUIManager = reactNativeStub.UIManager;
 
   beforeEach(() => {
@@ -54,12 +55,13 @@ describe('a component inside a horizontal carousel', () => {
   });
   afterEach(() => {
     reactNativeStub.UIManager = realUIManager;
+    reactNativeStub.AccessibilityInfo.isReduceMotionEnabled = realReduceMotion;
   });
 
   function list(name: string, horizontal: boolean, moves: Moves) {
     return {
       props: { horizontal },
-      scrollTo: ({ y }: { y: number }) => moves.push({ list: name, y }),
+      scrollTo: ({ y, animated }: { y: number; animated?: boolean }) => moves.push({ list: name, y, animated }),
       getInnerViewNode: () => PAGE_CONTENT,
       getScrollableNode: () => PAGE,
     };
@@ -78,14 +80,24 @@ describe('a component inside a horizontal carousel', () => {
     const moves: Moves = [];
     const card = cardIn([list('carousel', true, moves), list('page', false, moves)]);
     expect(await scrollIntoView(card, { visibleTop: 50, visibleBottom: 600 })).toBe(true);
-    expect(moves).toEqual([{ list: 'page', y: 350 }]);
+    expect(moves).toEqual([{ list: 'page', y: 350, animated: true }]);
+  });
+
+  it.each([
+    { setting: 'on', reduceMotion: async () => true, animated: false },
+    { setting: 'unknown', reduceMotion: () => Promise.reject(new Error('unavailable')), animated: true },
+  ])('animates the scroll: $animated, with reduced motion $setting', async ({ reduceMotion, animated }) => {
+    reactNativeStub.AccessibilityInfo.isReduceMotionEnabled = reduceMotion;
+    const moves: Moves = [];
+    expect(await scrollIntoView(cardIn([list('page', false, moves)]), { visibleTop: 50, visibleBottom: 600 })).toBe(true);
+    expect(moves).toEqual([{ list: 'page', y: 350, animated }]);
   });
 
   it('drags the page, not the carousel', async () => {
     const moves: Moves = [];
     const card = cardIn([list('carousel', true, moves), list('page', false, moves)]);
     (await createDragScroll(card, 500))?.moveTo(400);
-    expect(moves).toEqual([{ list: 'page', y: 100 }]);
+    expect(moves).toEqual([{ list: 'page', y: 100, animated: false }]);
   });
 
   it('scrolls nothing when only the carousel scrolls', async () => {

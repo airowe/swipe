@@ -4,6 +4,7 @@ import { buildAdjustChanges } from '../../shared/adjust';
 import type { AppAction } from '../../shared/app';
 import { AdjustActions, StyleToolContent } from './AdjustContent';
 import { AskInputBox, InputModeBar, InputModeExtra, RequestChips } from './AskComposer';
+import { usePreviewAnnouncements } from './announce';
 import { AttachedPreview, ImageModeSwitch, OpenUiChip } from './AskReference';
 import { AskStatusLines, AskStatusNotice, type StatusNotice } from './AskStatus';
 import { keepDelete } from './adjustClient';
@@ -158,6 +159,7 @@ export function RedesignPanel({
   const [diffOpen, setDiffOpen] = useState(false);
   const [imageFocus, setImageFocus] = useState<ImageFocus | null>(null);
   const [preview, dispatch] = useReducer(previewReducer, initialState);
+  usePreviewAnnouncements(preview, 'versions');
   const [firstReadyMs, setFirstReadyMs] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>(chat.messages);
@@ -811,7 +813,7 @@ export function RedesignPanel({
     pillBottom: bottomPillBottom,
   });
 
-  const { resizePans, reorderChildren, reorderBands, reorderDrag, reorderPan } = useAdjustGestures({
+  const { resizePans, reorderChildren, reorderLabels, moveChildDown, reorderBands, reorderDrag, reorderPan } = useAdjustGestures({
     frame,
     model: adjustModel,
     values: adjustValues,
@@ -1015,7 +1017,12 @@ export function RedesignPanel({
       {adjustSurfaces && adjustModel?.spacingSupported ? <ResizeHandles frame={frame} pans={resizePans} /> : null}
 
       {adjustSurfaces && reorderChildren.length >= 2 ? (
-        <ReorderSurface frame={frame} panHandlers={reorderPan.panHandlers} />
+        <ReorderSurface
+          frame={frame}
+          panHandlers={reorderPan.panHandlers}
+          labels={reorderLabels}
+          onMoveDown={moveChildDown}
+        />
       ) : null}
       {reorderDrag ? (
         <ReorderInsertion frame={frame} bands={reorderBands} from={reorderDrag.from} pointerY={reorderDrag.pointerY} />
@@ -1026,6 +1033,7 @@ export function RedesignPanel({
       {!kept && pillShowing ? (
         <SwipePill
           dock={menu.dock}
+          onMoveDock={moveDock}
           anchorStyle={pillAnchorStyle}
           pillX={pillX}
           pillY={pillY}

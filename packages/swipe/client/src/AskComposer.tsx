@@ -32,6 +32,7 @@ export function RequestChips({ suggestions, onChoose }: RequestChipsProps) {
           testID={`request-chip-${index}`}
           accessibilityRole="button"
           accessibilityLabel={chip}
+          hitSlop={{ top: 7, bottom: 7 }}
           style={styles.suggestionChip}
           onPress={() => onChoose(chip)}
         >
@@ -93,11 +94,12 @@ export function AskInputBox({
       <TextInput
         ref={inputRef}
         testID="redesign-input"
+        accessibilityLabel={linkMode ? 'Link to screenshot' : 'Describe the change'}
         style={styles.input}
         value={linkMode ? linkInput : complaint}
         onChangeText={linkMode ? onLinkInputChange : onComplaintChange}
         placeholder={linkMode ? 'Paste a link…' : addImageReady ? 'Say where to put it…' : 'Describe the change…'}
-        placeholderTextColor="#9CA3AF"
+        placeholderTextColor="#6B7280"
         autoCapitalize={linkMode ? 'none' : 'sentences'}
         autoCorrect={!linkMode}
         keyboardType={linkMode ? 'url' : 'default'}
@@ -109,6 +111,7 @@ export function AskInputBox({
         testID={linkMode ? 'link-send' : 'redesign-send'}
         accessibilityRole="button"
         accessibilityLabel={linkMode ? 'Send link' : 'Send message'}
+        accessibilityState={{ busy: busy || linking }}
         style={[styles.sendButton, disabled && panelStyles.sendDisabled]}
         disabled={disabled}
         onPress={() => onSubmit()}
@@ -189,6 +192,7 @@ export function InputModeExtra({
             testID="voice-button"
             accessibilityRole="button"
             accessibilityLabel={recording ? 'Stop recording' : 'Record voice'}
+            accessibilityState={{ busy: transcribing }}
             style={[
               panelStyles.iconButton,
               recording && styles.recordActive,
@@ -229,6 +233,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 6,
     paddingRight: 6,
+    paddingVertical: 7,
   },
   suggestionChip: {
     minHeight: 30,

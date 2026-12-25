@@ -1,5 +1,6 @@
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Icon } from './Icon';
+import { useModalSheet } from './modalSheet';
 import { monoFont } from './monoFont';
 import type { KeptVersion } from './previewState';
 import { PANEL } from './redesignPanelStyles';
@@ -62,8 +63,9 @@ type DiffSheetProps = {
 };
 
 export function DiffSheet({ kept, onClose }: DiffSheetProps) {
+  const modal = useModalSheet(true);
   return (
-    <View style={styles.diffSheet} testID="swipe-diff">
+    <View style={styles.diffSheet} testID="swipe-diff" {...modal}>
       <View style={styles.diffHeader}>
         <Text style={styles.diffTitle} numberOfLines={1}>
           Diff · {kept.file}

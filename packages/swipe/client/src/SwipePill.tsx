@@ -8,6 +8,7 @@ import {
   type GestureResponderHandlers,
   type ViewStyle,
 } from 'react-native';
+import { adjustableProps } from './adjustable';
 import { Icon } from './Icon';
 import { pillContentOrder, type Dock } from './menuState';
 import type { PillTool } from './pillState';
@@ -37,7 +38,7 @@ export function PillToolbar({ activeTool, onPress }: PillToolbarProps) {
             testID={`tool-${tool.toLowerCase()}`}
             accessibilityRole="button"
             accessibilityLabel={label}
-            accessibilityState={{ selected }}
+            accessibilityState={{ selected, expanded: selected }}
             style={[styles.toolButton, selected && panelStyles.toolButtonActive]}
             onPress={() => onPress(tool)}
           >
@@ -75,6 +76,7 @@ export function PillContent({ maxHeight, backgroundPanHandlers, children }: Pill
 
 type SwipePillProps = {
   dock: Dock;
+  onMoveDock: (dock: Dock) => void;
   anchorStyle: Pick<ViewStyle, 'top' | 'bottom'>;
   pillX: Animated.Value;
   pillY: Animated.Value;
@@ -90,6 +92,7 @@ type SwipePillProps = {
 // The toolbar sits on the edge away from the screen edge it docks to.
 export function SwipePill({
   dock,
+  onMoveDock,
   anchorStyle,
   pillX,
   pillY,
@@ -111,8 +114,9 @@ export function SwipePill({
         <View style={StyleSheet.absoluteFill} testID="pill-background" {...backgroundPanHandlers} />
         <View
           testID="pill-handle"
-          accessibilityRole="adjustable"
+          {...adjustableProps((direction) => onMoveDock(direction === 1 ? 'top' : 'bottom'))}
           accessibilityLabel="Move Swipe menu"
+          accessibilityValue={{ text: dock === 'top' ? 'Top of the screen' : 'Bottom of the screen' }}
           hitSlop={{ top: 12, bottom: 12, left: 40, right: 40 }}
           style={styles.grabHandle}
           {...handlePanHandlers}
@@ -157,7 +161,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#4B5563',
+    backgroundColor: '#6B7280',
   },
   toolbar: {
     flexDirection: 'row',

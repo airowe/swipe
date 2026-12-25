@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useAnnounce, usePreviewAnnouncements } from './announce';
 import { Icon } from './Icon';
 import { insertDestination, isComponentName, streamInsert } from './insertClient';
 import {
@@ -304,6 +305,8 @@ export function InsertPanel({
   }, [commit, metroOrigin, serverUrl]);
 
   const chosen = currentVersion(preview);
+  usePreviewAnnouncements(preview, 'versions');
+  useAnnounce(renderError);
   const readyCount = preview.versions.length;
   const previewing = streaming || readyCount > 0;
   const destination =
@@ -373,11 +376,12 @@ export function InsertPanel({
         <>
           <TextInput
             testID="insert-description"
+            accessibilityLabel="Describe the new component"
             style={styles.input}
             value={description}
             onChangeText={(value) => dispatchForm({ type: 'editDescription', value })}
             placeholder="Describe the new component…"
-            placeholderTextColor="#9CA3AF"
+            placeholderTextColor="#6B7280"
             multiline
           />
           <TextInput
@@ -387,7 +391,7 @@ export function InsertPanel({
             value={componentName}
             onChangeText={(value) => dispatchForm({ type: 'editName', value })}
             placeholder="Component name, like PromoBanner"
-            placeholderTextColor="#6B7280"
+            placeholderTextColor="#9CA3AF"
             autoCapitalize="none"
             autoCorrect={false}
           />
@@ -412,6 +416,7 @@ export function InsertPanel({
                 accessibilityRole="button"
                 accessibilityLabel="Remove reference"
                 hitSlop={8}
+                style={styles.chipRemoveButton}
                 onPress={() => dispatchForm({ type: 'clearSelection' })}
               >
                 <Text style={styles.chipRemove}>×</Text>
@@ -456,11 +461,12 @@ export function InsertPanel({
             <>
               <TextInput
                 testID="insert-props"
+                accessibilityLabel="Props, one name=value per line"
                 style={styles.input}
                 value={options.propsText}
                 onChangeText={(propsText) => setOptions((current) => ({ ...current, propsText }))}
                 placeholder="Props, one name=value per line, like label=Today"
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor="#6B7280"
                 autoCapitalize="none"
                 autoCorrect={false}
                 multiline
@@ -472,7 +478,7 @@ export function InsertPanel({
                 value={fileOverride}
                 onChangeText={setFileOverride}
                 placeholder={filePlaceholder(componentName, meta.relativeFile)}
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor="#6B7280"
                 autoCapitalize="none"
                 autoCorrect={false}
               />
@@ -510,7 +516,7 @@ export function InsertPanel({
                   testID={testID}
                   accessibilityRole="radio"
                   accessibilityLabel={label}
-                  accessibilityState={{ selected: chosen }}
+                  accessibilityState={{ checked: chosen }}
                   hitSlop={4}
                   style={[styles.placementChip, chosen && styles.iconButtonActive]}
                   onPress={() => setOptions((current) => ({ ...current, placement }))}
@@ -577,6 +583,7 @@ export function InsertPanel({
               testID="insert-keep"
               accessibilityRole="button"
               accessibilityLabel="Keep"
+              accessibilityState={{ busy: keeping }}
               style={[styles.button, styles.primary, (keeping || readyCount === 0) && styles.disabled]}
               disabled={keeping || readyCount === 0}
               onPress={() => {
@@ -626,7 +633,7 @@ const styles = StyleSheet.create({
     color: '#111827',
   },
   nameInput: {
-    height: 30,
+    minHeight: ROW_HEIGHT,
     paddingHorizontal: 10,
     borderRadius: 8,
     backgroundColor: '#1F2937',
@@ -747,6 +754,13 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: 'transparent',
     backgroundColor: '#1F2937',
+  },
+  chipRemoveButton: {
+    width: 28,
+    height: 28,
+    marginRight: -8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   chipRemove: {
     color: '#D1D5DB',

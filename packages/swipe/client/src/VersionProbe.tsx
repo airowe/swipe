@@ -57,7 +57,12 @@ type VersionProbeProps = {
 // that throws is dropped before it reaches the live component.
 export function VersionProbe({ impl, props, onResult }: VersionProbeProps) {
   return (
-    <View pointerEvents="none" style={styles.hidden}>
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={styles.hidden}
+    >
       <ProbeBoundary onError={() => onResult(false)}>
         <ProbeRunner impl={impl} props={props} />
       </ProbeBoundary>

@@ -1,6 +1,7 @@
 import { useMemo, useRef } from 'react';
 import { PanResponder, StyleSheet, View } from 'react-native';
-import { sliderPositionFromValue, sliderValueFromPosition } from './sliderMath';
+import { adjustableProps } from './adjustable';
+import { sliderPositionFromValue, sliderSteppedValue, sliderValueFromPosition } from './sliderMath';
 
 type SliderProps = {
   value: number;
@@ -57,9 +58,9 @@ export function Slider({
   return (
     <View
       testID={testID}
-      accessibilityRole="adjustable"
+      {...adjustableProps((direction) => onChange(sliderSteppedValue(value, min, max, step, direction)), disabled)}
       accessibilityLabel={accessibilityLabel}
-      accessibilityValue={{ min, max, now: value }}
+      accessibilityValue={Number.isInteger(step) ? { min, max, now: Math.round(value) } : { min: 0, max: 100, now: percent }}
       style={styles.track}
       onLayout={(event) => {
         widthRef.current = event.nativeEvent.layout.width;
@@ -75,7 +76,7 @@ export function Slider({
 const styles = StyleSheet.create({
   track: {
     flex: 1,
-    height: 32,
+    height: 44,
     justifyContent: 'center',
   },
   fill: {

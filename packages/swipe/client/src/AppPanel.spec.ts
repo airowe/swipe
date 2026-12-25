@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
-import { pressBack, reactNativeStub } from '../../testing/reactNativeStub';
+import { announcements, pressBack, reactNativeStub } from '../../testing/reactNativeStub';
 import { findElement, renderHook } from '../../testing/renderHook';
 
 mock.module('react-native', () => reactNativeStub);
@@ -22,7 +22,9 @@ beforeEach(() => {
   globalThis.fetch = (async (input: string | URL | Request) =>
     new URL(String(input)).pathname === '/app/theme'
       ? Response.json({ jobId: 'job-1' })
-      : Response.json({ versions, dropped: 0, done: true })) as typeof fetch;
+      : new URL(String(input)).pathname.endsWith('/keep')
+        ? Response.json({ file: 'src/theme.ts', diff: '' })
+        : Response.json({ versions, dropped: 0, done: true })) as typeof fetch;
 });
 
 afterEach(() => {
@@ -47,6 +49,23 @@ async function openThemePanel(applied: unknown[], onDismiss: () => void = () => 
   return (testID: string) => findElement(panel.current, (props) => props.testID === testID);
 }
 
+describe('AppPanel diff', () => {
+  it('keeps a screen reader inside the diff while it is open', async () => {
+    versions = [theme(0, 'exports.colors = { brand: "red" };')];
+    const find = await openThemePanel([]);
+    const press = async (testID: string) => {
+      (find(testID)?.onPress as () => void)();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    };
+    await press('swipe-keep');
+    expect(find('app-panel')?.accessibilityViewIsModal).toBe(false);
+    await press('view-diff');
+    expect(find('app-panel')?.accessibilityViewIsModal).toBe(true);
+    await press('diff-close');
+    expect(find('app-panel')?.accessibilityViewIsModal).toBe(false);
+  });
+});
+
 describe('AppPanel theme versions', () => {
   it('drops a theme that fails to load and offers the ones that work', async () => {
     versions = [theme(0, 'exports.colors = { brand: "red" };'), theme(1, 'throw new Error("bad theme");')];
@@ -54,6 +73,7 @@ describe('AppPanel theme versions', () => {
     const find = await openThemePanel(applied);
     expect(find('swipe-label')?.children).toBe('1 of 1 · Theme 0');
     expect(find('app-error')?.children).toBe('One theme failed to load and was skipped.');
+    expect(announcements).toContain('One theme failed to load and was skipped.');
     expect(applied).toEqual([{ colors: { brand: 'red' } }]);
   });
 

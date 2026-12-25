@@ -17,6 +17,9 @@ export function emitKeyboard(eventName: string, height: number): void {
   for (const listener of keyboardListeners.get(eventName) ?? []) listener({ endCoordinates: { height } });
 }
 
+// What a screen reader was asked to say, in order.
+export const announcements: string[] = [];
+
 type BackListener = () => boolean | null | undefined;
 let backListeners: BackListener[] = [];
 
@@ -30,6 +33,7 @@ export const reactNativeStub = {
   AccessibilityInfo: {
     isReduceMotionEnabled: async () => false,
     addEventListener: subscription,
+    announceForAccessibilityWithOptions: (text: string) => void announcements.push(text),
   },
   ActivityIndicator: 'ActivityIndicator',
   Animated: {

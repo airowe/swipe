@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
-import { reactNativeStub } from '../../testing/reactNativeStub';
+import { announcements, reactNativeStub } from '../../testing/reactNativeStub';
 import { findElement, renderHook } from '../../testing/renderHook';
 import type { PanelReference, PanelReferenceSheet } from './panelReference';
 import type { ReferenceImage } from './referenceImage';
@@ -28,14 +28,14 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-function openInputs(picked: ReferenceImage | null) {
+function openInputs(picked: ReferenceImage | null, pickImage = async () => picked) {
   const references: Array<PanelReference | null> = [];
   const sheets: Array<PanelReferenceSheet | null> = [];
   const props: Parameters<typeof ReferenceInputs>[0] = {
     testIDPrefix: 'insert',
     serverUrl: 'http://127.0.0.1:9',
     metroOrigin: null,
-    pickImage: async () => picked,
+    pickImage,
     mobbinEnabled: true,
     reference: null,
     onReferenceChange: (next) => references.push(next),
@@ -60,5 +60,17 @@ describe('ReferenceInputs with a Mobbin screen still loading', () => {
     answerMobbin(Response.json(mobbinReply));
     await chosen;
     expect(references.map((reference) => reference?.kind)).toEqual(kinds);
+  });
+});
+
+describe('ReferenceInputs errors', () => {
+  it('speaks why a photo could not be attached', async () => {
+    announcements.length = 0;
+    const { find } = openInputs(null, async () => {
+      throw new Error('Photos are not allowed');
+    });
+    (find((item) => item.testID === 'insert-image')?.onPress as () => void)();
+    await settle();
+    expect(announcements).toEqual(['Photos are not allowed']);
   });
 });

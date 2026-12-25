@@ -1,0 +1,738 @@
+import { afterAll, beforeAll, describe, expect, it, mock } from 'bun:test';
+import { createElement, isValidElement, type ReactElement } from 'react';
+import type { AdjustModel } from '../../shared/adjust';
+import { initialAdjustValues } from '../../shared/adjust';
+import { announcements, reactNativeStub } from '../../testing/reactNativeStub';
+import { renderHook } from '../../testing/renderHook';
+import { dispatchMenu, getMenuState, resetMenuState } from './menuState';
+import { initialState } from './previewState';
+import type { ReferenceImage } from './referenceImage';
+import { registerComponent } from './registry';
+import type { SwipeMeta } from './types';
+
+mock.module('react-native', () => reactNativeStub);
+const { AdjustActions, StyleToolContent } = await import('./AdjustContent');
+const { AskInputBox, InputModeBar, InputModeExtra, RequestChips } = await import('./AskComposer');
+const { AttachedPreview, ImageModeSwitch, OpenUiChip } = await import('./AskReference');
+const { AskStatusLines, AskStatusNotice } = await import('./AskStatus');
+const { AppPanel } = await import('./AppPanel');
+const { ChatLog } = await import('./ChatLog');
+const { ColorWheel } = await import('./ColorWheel');
+const { DeleteRow } = await import('./DeleteRow');
+const { ResizeHandles } = await import('./FrameOverlays');
+const { InsertPanel } = await import('./InsertPanel');
+const { DiffSheet, KeptCard } = await import('./KeptResult');
+const { LuceSearch } = await import('./LuceSearch');
+const { MenuBubble } = await import('./MenuBubble');
+const { MobbinSearch } = await import('./MobbinSearch');
+const { MoreContent } = await import('./MoreContent');
+const { OpacitySlider } = await import('./OpacitySlider');
+const { OpenUiSearch } = await import('./OpenUiSearch');
+const { SwipeOverlay } = await import('./Overlay');
+const { PANEL } = await import('./redesignPanelStyles');
+const { ReferenceInputs } = await import('./ReferenceInputs');
+const { ReusablesSearch } = await import('./ReusablesSearch');
+const { ScopeContent } = await import('./ScopeContent');
+const { ScreenPanel } = await import('./ScreenPanel');
+const { StyleControls, STYLE_PROPS } = await import('./StyleControls');
+const { PillToolbar, SwipePill } = await import('./SwipePill');
+const { VersionProbe } = await import('./VersionProbe');
+const { VersionStrip } = await import('./VersionStrip');
+
+const MIN_TARGET = 44;
+const MIN_TEXT_CONTRAST = 4.5;
+const MIN_ICON_CONTRAST = 3;
+// An input without a fill of its own sits in a white composer.
+const COMPOSER_BACKGROUND = '#FFFFFF';
+const INTERACTIVE_HOSTS = ['Pressable', 'TextInput'];
+const INTERACTIVE_ROLES = ['adjustable', 'button', 'radio', 'switch'];
+const ignore = () => {};
+
+type Props = Record<string, unknown>;
+type Host = { type: string; props: Props };
+type Surface = { hosts: () => Host[]; close: () => void };
+
+// WCAG 2 contrast ratio of two #RRGGBB colours.
+function contrast(first: string, second: string): number {
+  const luminance = (hex: string) => {
+    const [red, green, blue] = [1, 3, 5]
+      .map((start) => parseInt(hex.slice(start, start + 2), 16) / 255)
+      .map((value) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  };
+  const [light, dark] = [luminance(first), luminance(second)].sort((a, b) => b - a);
+  return (light + 0.05) / (dark + 0.05);
+}
+
+function flatStyle(style: unknown): Props {
+  return Object.assign({}, ...[style].flat(Infinity).filter(Boolean)) as Props;
+}
+
+// Renders an element and every function component inside it, keeping hook state between reads. A class
+// component (an error boundary) shows its children.
+function open(element: ReactElement): Surface {
+  const rendered = new Map<string, ReturnType<typeof renderHook<unknown>>>();
+  const collect = (node: unknown, path: string, into: Host[]): void => {
+    if (Array.isArray(node)) {
+      node.forEach((child, index) => collect(child, `${path}.${index}`, into));
+      return;
+    }
+    if (!isValidElement(node)) return;
+    const { type, props } = node as ReactElement<Props>;
+    const key = `${path}/${String((type as { name?: string }).name ?? type)}:${node.key ?? ''}`;
+    if (typeof type === 'function' && !type.prototype?.isReactComponent) {
+      const body = () => (type as (props: Props) => unknown)(props);
+      const existing = rendered.get(key);
+      if (existing) existing.rerender(body);
+      else rendered.set(key, renderHook(body));
+      collect(rendered.get(key)?.current, key, into);
+      return;
+    }
+    if (typeof type === 'string') into.push({ type, props });
+    for (const value of Object.values(props)) collect(value, key, into);
+  };
+  return {
+    hosts: () => {
+      const into: Host[] = [];
+      collect(element, '', into);
+      return into;
+    },
+    close: () => rendered.forEach((hook) => hook.unmount()),
+  };
+}
+
+function isInteractive({ type, props }: Host): boolean {
+  return INTERACTIVE_HOSTS.includes(type) || INTERACTIVE_ROLES.includes(props.accessibilityRole as string);
+}
+
+type Slop = Partial<Record<'top' | 'bottom' | 'left' | 'right', number>>;
+
+function slopOf(hitSlop: unknown): Required<Slop> {
+  if (typeof hitSlop === 'number') return { top: hitSlop, bottom: hitSlop, left: hitSlop, right: hitSlop };
+  return { top: 0, bottom: 0, left: 0, right: 0, ...(hitSlop as Slop | undefined) };
+}
+
+// The smallest touch target the styles promise. A width that comes from flex or text is not known here.
+function targetSize(props: Props): { width: number | null; height: number } {
+  const style = flatStyle(props.style);
+  const slop = slopOf(props.hitSlop);
+  const width = (style.width ?? style.minWidth) as number | undefined;
+  const height = ((style.height ?? style.minHeight) as number | undefined) ?? 0;
+  return {
+    width: typeof width === 'number' ? width + slop.left + slop.right : null,
+    height: height + slop.top + slop.bottom,
+  };
+}
+
+function tooSmall(host: Host): boolean {
+  const { width, height } = targetSize(host.props);
+  return height < MIN_TARGET || (width !== null && width < MIN_TARGET);
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+const image: ReferenceImage = { base64: 'aGk=', mimeType: 'image/png', width: 10, height: 10 };
+const meta: SwipeMeta = {
+  id: 'src/Card.tsx#Card',
+  file: '/app/src/Card.tsx',
+  relativeFile: 'src/Card.tsx',
+  name: 'Card',
+  signature: '',
+  imports: [],
+};
+const model: AdjustModel = {
+  colors: (['background', 'text', 'accent'] as const).map((role) => ({
+    id: `${role}:#FFFFFF`,
+    role,
+    value: '#FFFFFF',
+    display: '#FFFFFF',
+    literal: true,
+    targets: [{ styleName: 'card', property: 'backgroundColor' }],
+  })),
+  spacingSupported: false,
+  padding: null,
+  gap: null,
+  radius: null,
+  width: null,
+  height: null,
+  borderWidth: null,
+  shadow: null,
+  reorder: { reorderable: false, reason: '' },
+  tokenColors: [{ name: 'theme.colors.brand', value: '#FF0000', expression: 'theme.colors.brand' }],
+};
+const OPENUI_ENTRY = { id: 'entry-1', title: 'Card', app: 'Shop', description: '', tags: [] };
+const frame = { left: 0, top: 0, width: 100, height: 100 };
+const kept = { file: 'src/Card.tsx', diff: '' };
+const server = { serverUrl: 'http://127.0.0.1:9', metroOrigin: null };
+const search = (results: unknown[]) => ({ onSearch: async () => results as never, onChoose: async () => {} });
+const referenceInputs = {
+  ...server,
+  testIDPrefix: 'insert',
+  pickImage: async () => null,
+  mobbinEnabled: true,
+  reference: { kind: 'photo' as const, image },
+  onReferenceChange: ignore,
+  sheet: 'Link' as const,
+  onSheetChange: ignore,
+};
+const inputBox = {
+  inputRef: { current: null },
+  attached: null,
+  complaint: '',
+  onComplaintChange: ignore,
+  linkInput: '',
+  onLinkInputChange: ignore,
+  addImageReady: false,
+  inputLocked: false,
+  sendDisabled: false,
+  linkSendDisabled: false,
+  busy: false,
+  linking: false,
+  onSubmit: ignore,
+};
+const inputExtra = {
+  voiceAvailable: true,
+  recording: false,
+  transcribing: false,
+  onToggleVoice: ignore,
+  mobbinEnabled: true,
+  onSearchInspiration: async () => [],
+  onChooseInspiration: async () => {},
+  onSearchOpenUi: async () => [],
+  onChooseOpenUi: ignore,
+};
+const attached = {
+  image,
+  imageFocus: null,
+  onFocusChange: ignore,
+  matchDisabled: false,
+  onMatch: ignore,
+  overlayVisible: true,
+  onToggleOverlay: ignore,
+  overlayOpacity: 0.5,
+  onOpacityChange: ignore,
+  onRemove: ignore,
+};
+const strip = {
+  positionStyle: {},
+  label: '1 of 4 · Bold',
+  firstReady: '',
+  canSwipe: true,
+  onMove: ignore,
+  moreDisabled: false,
+  onMore: ignore,
+  keeping: false,
+  onDiscard: ignore,
+  onKeep: ignore,
+};
+const scope = {
+  ...server,
+  meta,
+  prepareVersion: async () => null,
+  mobbinEnabled: true,
+  instanceCount: 3,
+  onToggleWhole: ignore,
+  insertOpen: false,
+  insertBlocked: false,
+  onInsertOpenChange: ignore,
+  onInsertShowingChange: ignore,
+};
+const pill = {
+  dock: 'bottom' as const,
+  onMoveDock: ignore,
+  anchorStyle: {},
+  pillX: 0 as never,
+  pillY: 0 as never,
+  contentMaxHeight: 300,
+  onHeightChange: ignore,
+  backgroundPanHandlers: {},
+  handlePanHandlers: {},
+  toolbar: createElement(PillToolbar, { activeTool: 'Ask', onPress: ignore }),
+};
+const status = { pool: null, relativeFile: 'src/Card.tsx', unreachable: null, notice: null, onRetry: ignore };
+
+const styleTool = {
+  componentName: 'Card',
+  loading: false,
+  error: null,
+  model: null,
+  values: initialAdjustValues(),
+  onChange: ignore,
+  keeping: false,
+  notice: null,
+};
+
+type Case = { name: string; element: () => ReactElement; prepare?: (surface: Surface) => Promise<void> };
+
+const byTestID = (surface: Surface, testID: string) =>
+  surface.hosts().find(({ props }) => props.testID === testID)?.props ?? {};
+
+async function press(surface: Surface, testID: string): Promise<void> {
+  (byTestID(surface, testID).onPress as () => void)();
+  await settle();
+}
+
+async function runSearch(surface: Surface): Promise<void> {
+  const input = () =>
+    surface.hosts().find(({ type, props }) => type === 'TextInput' && String(props.testID).endsWith('-query'))?.props ?? {};
+  (input().onChangeText as (text: string) => void)('card');
+  await settle();
+  (input().onSubmitEditing as () => void)();
+  await settle();
+}
+
+const chooseOpenUi = (toggle: string) => async (surface: Surface) => {
+  await press(surface, toggle);
+  await runSearch(surface);
+  await press(surface, `openui-result-${OPENUI_ENTRY.id}`);
+};
+
+const CASES: Case[] = [
+  { name: 'pill', element: () => createElement(SwipePill, { ...pill, children: null }) },
+  { name: 'More', element: () => createElement(MoreContent, { dock: 'top', onMoveDock: ignore, onCollapse: ignore, onHide: ignore }) },
+  ...[false, true].map((scopeWhole) => ({
+    name: `Scope, whole app ${scopeWhole}`,
+    element: () => createElement(ScopeContent, { ...scope, scopeWhole }),
+  })),
+  {
+    name: 'Add component form',
+    element: () => createElement(InsertPanel, { ...scope, onDismiss: ignore, pickImage: async () => null }),
+  },
+  {
+    name: 'Add component form with a chosen snippet',
+    element: () => createElement(InsertPanel, { ...scope, onDismiss: ignore, pickImage: async () => null }),
+    prepare: chooseOpenUi('insert-openui-toggle'),
+  },
+  {
+    name: 'Add component options',
+    element: () => createElement(InsertPanel, { ...scope, onDismiss: ignore, pickImage: async () => null }),
+    prepare: (surface) => press(surface, 'insert-options'),
+  },
+  ...STYLE_PROPS.map((prop) => ({
+    name: `Style ${prop}`,
+    element: () => createElement(StyleControls, { model, values: initialAdjustValues(), onChange: ignore, disabled: false }),
+    prepare: (surface: Surface) => press(surface, `style-prop-${prop}`),
+  })),
+  { name: 'colour wheel', element: () => createElement(ColorWheel, { value: '#FF0000', onChange: ignore, label: 'Text' }) },
+  { name: 'overlay opacity', element: () => createElement(OpacitySlider, { value: 0.5, onChange: ignore }) },
+  { name: 'request chips', element: () => createElement(RequestChips, { suggestions: ['Bolder title'], onChoose: ignore }) },
+  ...(['Keyboard', 'Link'] as const).map((inputMode) => ({
+    name: `Ask input, ${inputMode}`,
+    element: () => createElement(AskInputBox, { ...inputBox, inputMode }),
+  })),
+  { name: 'input modes', element: () => createElement(InputModeBar, { inputMode: 'Keyboard', mobbinEnabled: true, attaching: false, onPick: ignore }) },
+  { name: 'voice', element: () => createElement(InputModeExtra, { ...inputExtra, inputMode: 'Microphone' }) },
+  { name: 'image use', element: () => createElement(ImageModeSwitch, { mode: 'add', onChange: ignore }) },
+  ...[false, true].map((focusNeeded) => ({
+    name: `attached image, focus ${focusNeeded}`,
+    element: () => createElement(AttachedPreview, { ...attached, focusNeeded }),
+  })),
+  { name: 'Open UI chip', element: () => createElement(OpenUiChip, { label: 'Card', onRemove: ignore }) },
+  { name: 'retry', element: () => createElement(AskStatusLines, { ...status, preview: { ...initialState, status: 'error', error: 'Failed' } }) },
+  { name: 'version strip', element: () => createElement(VersionStrip, strip) },
+  { name: 'kept card', element: () => createElement(KeptCard, { kept, bottom: 24, onViewDiff: ignore, onDone: ignore }) },
+  { name: 'diff', element: () => createElement(DiffSheet, { kept, onClose: ignore }) },
+  { name: 'delete', element: () => createElement(DeleteRow, { keeping: false, error: null, onUndo: ignore, onKeep: ignore }) },
+  { name: 'adjust actions', element: () => createElement(AdjustActions, { keeping: false, onReset: ignore, onDiscard: ignore, onKeep: ignore }) },
+  {
+    name: 'resize handles',
+    element: () => createElement(ResizeHandles, { frame, pans: [{ dir: 'se' as const, panHandlers: {}, onStep: ignore }] }),
+  },
+  {
+    name: 'selection tag',
+    element: () =>
+      createElement(SwipeOverlay, {
+        selection: { meta, frame, fiber: null } as never,
+        frame,
+        onDelete: ignore,
+        missed: false,
+        showHighlight: true,
+        onTouchPoint: ignore,
+      }),
+  },
+  { name: 'reference inputs', element: () => createElement(ReferenceInputs, referenceInputs) },
+  {
+    name: 'Mobbin results',
+    element: () =>
+      createElement(MobbinSearch, search(['1', '2'].map((id) => ({ id, appName: 'Shop', mobbinUrl: `https://mobbin.com/${id}` })))),
+    prepare: runSearch,
+  },
+  {
+    name: 'Open UI results',
+    element: () => createElement(OpenUiSearch, search([{ id: '1', title: 'Card', app: 'Shop', tags: [] }])),
+    prepare: runSearch,
+  },
+  {
+    name: 'Reusables results',
+    element: () => createElement(ReusablesSearch, search([{ name: 'card', title: 'Card', description: '', kind: 'component' }])),
+    prepare: runSearch,
+  },
+  {
+    name: 'Luce results',
+    element: () => createElement(LuceSearch, search([{ slug: 'card', name: 'Card', description: '', packageName: 'luce' }])),
+    prepare: runSearch,
+  },
+  ...[null, { route: 'promo', layoutMeta: null, result: { file: 'app/promo.tsx', diff: '' } }].map((screen) => ({
+    name: screen ? 'kept screen' : 'New screen form',
+    element: () =>
+      createElement(ScreenPanel, { ...server, layoutMeta: null, kept: screen as never, onDismiss: ignore, pickImage: async () => null }),
+  })),
+  {
+    name: 'New screen form with a chosen snippet',
+    element: () => createElement(ScreenPanel, { ...server, layoutMeta: null, kept: null, onDismiss: ignore }),
+    prepare: chooseOpenUi('screen-openui-toggle'),
+  },
+  {
+    name: 'Theme panel',
+    element: () =>
+      createElement(AppPanel, {
+        ...server,
+        kind: 'Theme',
+        files: { theme: null, layout: null } as never,
+        layoutMeta: null,
+        prepareVersion: async () => null,
+        onDismiss: ignore,
+      }),
+  },
+  { name: 'bubble', element: () => createElement(MenuBubble, { hasSelection: false, onToggleOff: ignore }) },
+  {
+    name: 'edge tab',
+    element: () => createElement(MenuBubble, { hasSelection: false, onToggleOff: ignore }),
+    prepare: async () => dispatchMenu({ type: 'hide', side: 'right', bubbleY: 100, from: 'bubble' }),
+  },
+];
+
+const realFetch = globalThis.fetch;
+
+beforeAll(() => {
+  registerComponent(meta, () => null);
+  globalThis.fetch = (async () =>
+    Response.json({ ready: true, warm: 4, total: 4, entries: [OPENUI_ENTRY] })) as unknown as typeof fetch;
+});
+
+afterAll(() => {
+  globalThis.fetch = realFetch;
+});
+
+async function controlsOf({ element, prepare }: Case): Promise<Host[]> {
+  const surface = open(element());
+  try {
+    surface.hosts();
+    await prepare?.(surface);
+    await settle();
+    return surface.hosts().filter(isInteractive);
+  } finally {
+    surface.close();
+    resetMenuState();
+  }
+}
+
+const idOf = ({ props }: Host) => String(props.testID ?? props.accessibilityLabel);
+
+describe('overlay controls', () => {
+  it.each(CASES)('gives every control a 44 point touch target: $name', async (surface) => {
+    const controls = await controlsOf(surface);
+    expect(controls.length).toBeGreaterThan(0);
+    expect(controls.filter(tooSmall).map((host) => ({ id: idOf(host), ...targetSize(host.props) }))).toEqual([]);
+  });
+
+  it.each(CASES)('lets a screen reader reach and move every adjustable control: $name', async (surface) => {
+    const adjustable = (await controlsOf(surface)).filter(({ props }) => props.accessibilityRole === 'adjustable');
+    const missing = adjustable.filter(({ props }) => {
+      const names = ((props.accessibilityActions ?? []) as { name: string }[]).map(({ name }) => name);
+      const steps = names.includes('increment') && names.includes('decrement');
+      return !(props.accessible && props.accessibilityLabel && props.onAccessibilityAction && steps);
+    });
+    expect(missing.map(idOf)).toEqual([]);
+  });
+
+  it.each(CASES)('gives every control a role and a name of its own: $name', async (surface) => {
+    const controls = await controlsOf(surface);
+    const names = controls.map(({ props }) => props.accessibilityLabel);
+    const unnamed = controls.filter(
+      ({ type, props }) => !props.accessibilityLabel || (type === 'Pressable' && !props.accessibilityRole),
+    );
+    expect(unnamed.map(idOf)).toEqual([]);
+    expect(names.filter((name, index) => names.indexOf(name) !== index)).toEqual([]);
+  });
+
+  it.each([
+    { surface: 'bubble', id: 'swipe-bubble', name: 'Turn off Swipe' },
+    { surface: 'More', id: 'swipe-toggle', name: 'Turn off Swipe' },
+    { surface: 'selection tag', id: 'tag-delete', name: 'Delete Card' },
+    { surface: 'delete', id: 'delete-undo', name: 'Undo delete' },
+    { surface: 'delete', id: 'delete-keep', name: 'Keep delete' },
+  ])('says what $id does', async ({ surface, id, name }) => {
+    const controls = await controlsOf(CASES.find((item) => item.name === surface) as Case);
+    expect(controls.find((host) => idOf(host) === id)?.props.accessibilityLabel).toBe(name);
+  });
+
+  it.each([
+    { id: 'swipe-bubble', prepare: () => dispatchMenu({ type: 'collapse', side: 'right', bubbleY: 100 }) },
+    { id: 'swipe-edge-tab', prepare: () => dispatchMenu({ type: 'hide', side: 'right', bubbleY: 100, from: 'pill' }) },
+  ])('opens the menu from $id with a TalkBack double tap', ({ id, prepare }) => {
+    prepare();
+    const surface = open(createElement(MenuBubble, { hasSelection: true, onToggleOff: ignore }));
+    const control = byTestID(surface, id);
+    surface.close();
+    expect((control.accessibilityActions as { name: string }[]).map(({ name }) => name)).toEqual(['activate']);
+    (control.onAccessibilityAction as (event: unknown) => void)({ nativeEvent: { actionName: 'activate' } });
+    const menu = getMenuState();
+    resetMenuState();
+    expect(menu.mode).toBe('pill');
+  });
+
+  it('says who wrote each chat message', () => {
+    const surface = open(
+      createElement(ChatLog, {
+        messages: [
+          { id: 1, role: 'user', text: 'make it bold' },
+          { id: 2, role: 'assistant', text: 'Bolder title' },
+        ],
+      }),
+    );
+    const spoken = surface.hosts().filter(({ type }) => type === 'Text').map(({ props }) => props.accessibilityLabel);
+    surface.close();
+    expect(spoken).toEqual(['You: make it bold', 'Swipe: Bolder title']);
+  });
+
+  it.each(CASES)('$name has readable placeholders', async (item) => {
+    const inputs = (await controlsOf(item)).filter(({ type }) => type === 'TextInput');
+    const faint = inputs.filter(({ props }) => {
+      const background = flatStyle(props.style).backgroundColor ?? COMPOSER_BACKGROUND;
+      return contrast(String(props.placeholderTextColor), String(background)) < MIN_TEXT_CONTRAST;
+    });
+    expect(faint.map((host) => `${idOf(host)} ${host.props.placeholderTextColor}`)).toEqual([]);
+  });
+
+  it('shows the grab bar clearly on the pill', () => {
+    const surface = open((CASES.find(({ name }) => name === 'pill') as Case).element());
+    const handle = byTestID(surface, 'pill-handle').children as ReactElement<Props>;
+    surface.close();
+    expect(contrast(String(flatStyle(handle.props.style).backgroundColor), PANEL)).toBeGreaterThanOrEqual(MIN_ICON_CONTRAST);
+  });
+
+  const modalsOf = async ({ element, prepare }: Case) => {
+    const surface = open(element());
+    surface.hosts();
+    await prepare?.(surface);
+    await settle();
+    const modals = surface.hosts().filter(({ props }) => props.accessibilityViewIsModal === true);
+    surface.close();
+    return modals.map(({ props }) => props.testID);
+  };
+  it.each([
+    { name: 'diff', modal: ['swipe-diff'] },
+    { name: 'New screen form', modal: ['screen-panel'] },
+    { name: 'kept screen', modal: [] },
+    { name: 'kept card', modal: [] },
+    { name: 'Theme panel', modal: [] },
+  ])('keeps a screen reader inside $name: $modal', async ({ name, modal }) => {
+    expect(await modalsOf(CASES.find((item) => item.name === name) as Case)).toEqual([...modal]);
+  });
+
+  it('keeps a screen reader inside the diff of a kept screen', async () => {
+    const screen = CASES.find(({ name }) => name === 'kept screen') as Case;
+    expect(await modalsOf({ ...screen, prepare: (surface) => press(surface, 'screen-view-diff') })).toEqual(['screen-panel']);
+  });
+
+  it('hides the selection behind an open sheet from TalkBack', () => {
+    const tag = CASES.find(({ name }) => name === 'selection tag') as Case;
+    const reach = () => {
+      const surface = open(tag.element());
+      const overlay = byTestID(surface, 'swipe-overlay');
+      surface.close();
+      return overlay.importantForAccessibility;
+    };
+    expect(reach()).toBe('auto');
+    const sheet = open(createElement(DiffSheet, { kept, onClose: ignore }));
+    sheet.hosts();
+    const behind = reach();
+    sheet.close();
+    expect(behind).toBe('no-hide-descendants');
+  });
+
+  it('keeps the offscreen check of a version away from screen readers', () => {
+    const probe = VersionProbe({ impl: () => null, props: {}, onResult: ignore });
+    expect(probe.props).toMatchObject({
+      accessibilityElementsHidden: true,
+      importantForAccessibility: 'no-hide-descendants',
+    });
+  });
+
+  const never = () => new Promise<never>(() => {});
+  const idleSearch = { onSearch: never, onChoose: never };
+  it.each([
+    { id: 'tool-ask', state: { expanded: true }, element: () => createElement(PillToolbar, { activeTool: 'Ask', onPress: ignore }) },
+    { id: 'tool-style', state: { expanded: false }, element: () => createElement(PillToolbar, { activeTool: 'Ask', onPress: ignore }) },
+    { id: 'redesign-send', state: { busy: true }, element: () => createElement(AskInputBox, { ...inputBox, inputMode: 'Keyboard', busy: true, sendDisabled: true }) },
+    { id: 'link-send', state: { busy: true }, element: () => createElement(AskInputBox, { ...inputBox, inputMode: 'Link', linking: true, linkSendDisabled: true }) },
+    { id: 'redesign-send', state: { busy: false }, element: () => createElement(AskInputBox, { ...inputBox, inputMode: 'Keyboard' }) },
+    { id: 'voice-button', state: { busy: true }, element: () => createElement(InputModeExtra, { ...inputExtra, inputMode: 'Microphone', transcribing: true }) },
+    { id: 'swipe-keep', state: { busy: true }, element: () => createElement(VersionStrip, { ...strip, keeping: true }) },
+    { id: 'swipe-prev', state: { disabled: true }, element: () => createElement(VersionStrip, { ...strip, canSwipe: false }) },
+    { id: 'swipe-next', state: { disabled: false }, element: () => createElement(VersionStrip, strip) },
+    { id: 'delete-keep', state: { busy: true }, element: () => createElement(DeleteRow, { keeping: true, error: null, onUndo: ignore, onKeep: ignore }) },
+    { id: 'adjust-keep', state: { busy: true }, element: () => createElement(AdjustActions, { keeping: true, onReset: ignore, onDiscard: ignore, onKeep: ignore }) },
+    { id: 'insert-placement-end', state: { checked: true }, element: () => createElement(InsertPanel, { ...scope, onDismiss: ignore }) },
+    { id: 'insert-placement-start', state: { checked: false }, element: () => createElement(InsertPanel, { ...scope, onDismiss: ignore }) },
+  ])('tells a screen reader the state of $id: $state', ({ id, state, element }) => {
+    const surface = open(element());
+    const control = byTestID(surface, id);
+    surface.close();
+    expect(control.accessibilityState).toMatchObject(state);
+  });
+
+  it.each([
+    { id: 'mobbin-search', element: () => createElement(MobbinSearch, idleSearch) },
+    { id: 'openui-search', element: () => createElement(OpenUiSearch, idleSearch) },
+    { id: 'luce-search', element: () => createElement(LuceSearch, idleSearch) },
+    { id: 'reusables-search', element: () => createElement(ReusablesSearch, idleSearch) },
+  ])('says $id is busy until the results are back', async ({ id, element }) => {
+    const surface = open(element());
+    surface.hosts();
+    await runSearch(surface);
+    const control = byTestID(surface, id);
+    surface.close();
+    expect(control.accessibilityState).toMatchObject({ busy: true });
+  });
+
+  const VERSION = { index: 0, code: 'exports.default = () => null;', source: '', signature: '', name: 'Card', direction: 'Bold' };
+  const typed = (surface: Surface, testID: string, text: string) =>
+    (byTestID(surface, testID).onChangeText as (value: string) => void)(text);
+  const PANELS = [
+    {
+      id: 'insert-keep',
+      element: () => createElement(InsertPanel, { ...scope, prepareVersion: async () => () => null, onDismiss: ignore }),
+      ask: async (surface: Surface) => {
+        typed(surface, 'insert-description', 'a banner');
+        typed(surface, 'insert-name', 'PromoBanner');
+        await settle();
+        await press(surface, 'insert-send');
+      },
+    },
+    {
+      id: 'screen-keep',
+      element: () => createElement(ScreenPanel, { ...server, layoutMeta: null, kept: null, onDismiss: ignore }),
+      ask: async (surface: Surface) => {
+        typed(surface, 'screen-prompt', 'a promo screen');
+        await settle();
+        await press(surface, 'screen-send');
+      },
+    },
+    {
+      id: 'swipe-keep',
+      element: () => createElement(AppPanel, { ...server, kind: 'Theme', files: { theme: { relativeFile: 'theme.ts' }, layout: null } as never, layoutMeta: null, prepareVersion: async () => null, onDismiss: ignore }),
+      ask: settle,
+    },
+  ];
+  const keepIn = async ({ id, element, ask }: { id: string; element: () => ReactElement; ask: (surface: Surface) => Promise<unknown> }) => {
+    const answerAll = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const { pathname } = new URL(String(input));
+      if (pathname.endsWith('/keep')) return never();
+      if (pathname.startsWith('/jobs/')) return Response.json({ versions: [VERSION], dropped: 0, done: true });
+      return Response.json({ jobId: 'job-1', ready: true, warm: 4, total: 4 });
+    }) as unknown as typeof fetch;
+    const surface = open(element());
+    surface.hosts();
+    await ask(surface);
+    await settle();
+    surface.hosts();
+    await press(surface, id);
+    const control = byTestID(surface, id);
+    surface.close();
+    globalThis.fetch = answerAll;
+    return control;
+  };
+
+  it.each(PANELS)('says $id is busy while the file is written', async (panel) => {
+    expect((await keepIn(panel)).accessibilityState).toMatchObject({ busy: true });
+  });
+
+  it.each(PANELS)('speaks the progress of a request up to $id', async (panel) => {
+    announcements.length = 0;
+    await keepIn(panel);
+    const what = panel.id === 'screen-keep' ? 'screens' : 'versions';
+    expect(announcements).toEqual([`Making four ${what}…`, 'Version 1 of 1, Bold', '1 version ready', 'Saving…']);
+  });
+
+  it.each([
+    {
+      says: ['The Swipe server is warming up'],
+      element: () => createElement(AskStatusLines, { ...status, pool: { ready: false, warm: 1, total: 4, mobbin: false }, preview: initialState }),
+    },
+    { says: ['Server offline'], element: () => createElement(AskStatusLines, { ...status, unreachable: 'Server offline', preview: initialState }) },
+    { says: ['Discarded'], element: () => createElement(AskStatusLines, { ...status, notice: 'Discarded', preview: initialState }) },
+    { says: ['Transcribing…'], element: () => createElement(AskStatusNotice, { notice: { kind: 'voice', text: 'Transcribing…' } }) },
+    { says: ['No styles found'], element: () => createElement(StyleToolContent, { ...styleTool, error: 'No styles found' }) },
+    { says: ['Preview off'], element: () => createElement(StyleToolContent, { ...styleTool, notice: 'Preview off' }) },
+    {
+      says: ['Delete pending. Keep it or undo it.', 'File changed'],
+      element: () => createElement(DeleteRow, { keeping: false, error: 'File changed', onUndo: ignore, onKeep: ignore }),
+    },
+  ])('speaks status text that appears in the pill: $says', ({ says, element }) => {
+    announcements.length = 0;
+    const surface = open(element());
+    surface.hosts();
+    surface.close();
+    expect(announcements).toEqual([...says]);
+  });
+
+  it('speaks what a kept screen wrote', async () => {
+    announcements.length = 0;
+    const screen = CASES.find(({ name }) => name === 'kept screen') as Case;
+    await controlsOf(screen);
+    expect(announcements).toEqual(['Kept app/promo.tsx']);
+  });
+
+  it.each([
+    { search: 'Mobbin results', says: '2 results' },
+    { search: 'Open UI results', says: '1 result' },
+    { search: 'Reusables results', says: '1 result' },
+    { search: 'Luce results', says: '1 result' },
+  ])('speaks how many came back: $search', async ({ search: name, says }) => {
+    announcements.length = 0;
+    await controlsOf(CASES.find((item) => item.name === name) as Case);
+    expect(announcements).toEqual([says]);
+  });
+
+  it('says the link button is busy while the screenshot loads', async () => {
+    const answerAll = globalThis.fetch;
+    globalThis.fetch = never as unknown as typeof fetch;
+    const surface = open(createElement(ReferenceInputs, referenceInputs));
+    typed(surface, 'insert-url-input', 'https://example.com');
+    await settle();
+    await press(surface, 'insert-url-send');
+    const states = ['insert-url-send', 'insert-url', 'insert-image'].map((id) => byTestID(surface, id).accessibilityState);
+    surface.close();
+    globalThis.fetch = answerAll;
+    expect(states).toMatchObject([{ busy: true }, { busy: true }, { busy: false }]);
+  });
+
+  it('offers the shadow as a switch', async () => {
+    const styled = { ...model, shadow: { styleName: 'card', value: true } } as unknown as AdjustModel;
+    const surface = open(createElement(StyleControls, { model: styled, values: initialAdjustValues(), onChange: ignore, disabled: false }));
+    surface.hosts();
+    await press(surface, 'style-prop-shadow');
+    const control = byTestID(surface, 'style-shadow-toggle');
+    surface.close();
+    expect(control).toMatchObject({ accessibilityRole: 'switch', accessibilityState: { checked: true } });
+  });
+
+  // A ScrollView cuts off touches outside itself, so the space a hit slop needs must be inside it.
+  it.each([
+    { scroller: 'request-chips', chip: 'request-chip-0', element: () => createElement(RequestChips, { suggestions: ['Bolder title'], onChoose: ignore }) },
+    { scroller: 'token-swatches', chip: 'token-swatch-0', element: () => createElement(StyleControls, { model, values: initialAdjustValues(), onChange: ignore, disabled: false }) },
+  ])('leaves room for the whole touch target inside $scroller', ({ scroller, chip, element }) => {
+    const surface = open(element());
+    const { height } = targetSize({ style: byTestID(surface, chip).style });
+    const padding = flatStyle(byTestID(surface, scroller).contentContainerStyle).paddingVertical as number;
+    surface.close();
+    expect(height + 2 * padding).toBeGreaterThanOrEqual(MIN_TARGET);
+  });
+
+  it('notices a control that is too small', () => {
+    expect(tooSmall({ type: 'Pressable', props: { style: [{ width: 28 }, { height: 28 }], hitSlop: 7 } })).toBe(true);
+    expect(tooSmall({ type: 'Pressable', props: { style: { width: 28, height: 28 }, hitSlop: 8 } })).toBe(false);
+  });
+});

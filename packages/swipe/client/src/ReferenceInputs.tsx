@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useAnnounce } from './announce';
 import { Icon, type IconName } from './Icon';
 import { fetchLinkScreenshot } from './linkClient';
 import { createLoadOrder } from './loadOrder';
@@ -78,6 +79,7 @@ export function ReferenceInputs({
   const [linkInput, setLinkInput] = useState('');
   const [busy, setBusy] = useState<'photo' | 'link' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useAnnounce(error);
   const [imageLoads] = useState(createLoadOrder);
   const inputs = panelReferenceInputs({ photo: pickImage !== undefined, mobbin: mobbinEnabled });
   const openSheet = visibleReferenceSheet(sheet, inputs);
@@ -174,6 +176,7 @@ export function ReferenceInputs({
             accessibilityRole="button"
             accessibilityLabel="Remove image"
             hitSlop={8}
+            style={styles.removeButton}
             onPress={() => onReferenceChange(null)}
           >
             <Icon name="close" size={14} color="#D1D5DB" />
@@ -191,7 +194,7 @@ export function ReferenceInputs({
               testID={id(meta.testID)}
               accessibilityRole="button"
               accessibilityLabel={meta.a11y}
-              accessibilityState={{ selected, disabled: busy !== null }}
+              accessibilityState={{ selected, disabled: busy !== null, busy: loading }}
               style={[styles.button, selected && styles.selected, busy !== null && !loading && styles.disabled]}
               disabled={busy !== null}
               onPress={() => press(input)}
@@ -209,11 +212,12 @@ export function ReferenceInputs({
         <View style={styles.row}>
           <TextInput
             testID={id('url-input')}
+            accessibilityLabel="Link to screenshot"
             style={[styles.input, styles.linkInput]}
             value={linkInput}
             onChangeText={setLinkInput}
             placeholder="Paste a link…"
-            placeholderTextColor="#9CA3AF"
+            placeholderTextColor="#6B7280"
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
@@ -226,7 +230,7 @@ export function ReferenceInputs({
             testID={id('url-send')}
             accessibilityRole="button"
             accessibilityLabel="Attach link screenshot"
-            accessibilityState={{ disabled: !linkUrl || busy !== null }}
+            accessibilityState={{ disabled: !linkUrl || busy !== null, busy: busy === 'link' }}
             style={[styles.send, (!linkUrl || busy !== null) && styles.disabled]}
             disabled={!linkUrl || busy !== null}
             onPress={() => {
@@ -302,6 +306,13 @@ const styles = StyleSheet.create({
     paddingRight: 12,
     borderRadius: 18,
     backgroundColor: '#1F2937',
+  },
+  removeButton: {
+    width: 28,
+    height: 28,
+    marginRight: -7,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   thumb: {
     width: THUMB_SIZE,

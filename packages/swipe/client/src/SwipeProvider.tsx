@@ -17,6 +17,7 @@ import {
   type ChatSession,
   type ChatSessions,
 } from './chatSession';
+import { announce, useAnnounce } from './announce';
 import { inspectAtPoint, type InspectResult } from './inspector';
 import { keptScreenStore, useKeptScreen } from './keptScreen';
 import type { OnDeviceAssistant } from './onDevice';
@@ -30,6 +31,7 @@ import { menuInsets } from './menuHooks';
 import { countSwipeInstances } from './fiberWalk';
 import { BrandIcon } from './BrandIcon';
 import { MenuBubble } from './MenuBubble';
+import { useBehindSheet } from './modalSheet';
 import { SwipeOverlay, type InstanceRect } from './Overlay';
 import { AppPanel } from './AppPanel';
 import { ScreenPanel } from './ScreenPanel';
@@ -123,6 +125,12 @@ export function SwipeProvider({
   const [serverUrl, setServerUrl] = useState(discovery.initialServerUrl);
   const pairing = usePairing();
   const [pairNotice, setPairNotice] = useState<string | null>(null);
+  useAnnounce(pairNotice);
+  const wasPairedRef = useRef(false);
+  useEffect(() => {
+    if (wasPairedRef.current && !pairing) announce('No longer paired with the Swipe server');
+    wasPairedRef.current = pairing !== null;
+  }, [pairing]);
   useEffect(() => {
     if (pairing && pairing.serverUrl !== serverUrl) setServerUrl(pairing.serverUrl);
   }, [pairing, serverUrl]);
@@ -231,6 +239,7 @@ export function SwipeProvider({
       cancelled = true;
     };
   }, [onDeviceEnabled, loadOnDevice]);
+  useAnnounce(appError);
   const selectionRef = useRef<InspectResult | null>(selection);
   selectionRef.current = selection;
 
@@ -246,6 +255,7 @@ export function SwipeProvider({
     selectionRef.current = result;
     setSelection(result);
     setMissed(result === null);
+    announce(result ? `${result.meta.name} selected` : 'No Swipe component here');
     return result;
   }, []);
   const chromeRef = useRef(chrome);
@@ -366,6 +376,7 @@ export function SwipeProvider({
 
   const liveFrame = outlineFrame(selection?.frame, componentFrame);
 
+  const behindSheet = useBehindSheet();
   const contextValue = useMemo<SwipeContextValue>(
     () => ({ enabled, selection, versionsShowing, inspect }),
     [enabled, selection, versionsShowing, inspect],
@@ -420,6 +431,7 @@ export function SwipeProvider({
     inspectSeqRef.current += 1;
     appActionSeqRef.current += 1;
     setEnabled(false);
+    announce('Swipe is off');
     setSelection(null);
     setMissed(false);
     setVersionsShowing(false);
@@ -486,7 +498,7 @@ export function SwipeProvider({
   return (
     <SwipeContext.Provider value={contextValue}>
       <View style={styles.root}>
-        <View ref={rootRef} style={styles.root} collapsable={false}>
+        <View ref={rootRef} style={styles.root} collapsable={false} {...behindSheet}>
           {children}
         </View>
         {pairNotice ? (
@@ -580,9 +592,12 @@ export function SwipeProvider({
             <Pressable
               testID="swipe-toggle"
               accessibilityRole="button"
-              accessibilityLabel="Swipe off"
+              accessibilityLabel="Turn on Swipe"
               style={styles.toggle}
-              onPress={() => setEnabled(true)}
+              onPress={() => {
+                setEnabled(true);
+                announce('Swipe is on. Choose a component.');
+              }}
             >
               <BrandIcon size={40} dimmed />
             </Pressable>

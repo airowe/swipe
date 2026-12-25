@@ -1,6 +1,8 @@
 import { useMemo, useRef } from 'react';
 import { PanResponder, StyleSheet, View } from 'react-native';
+import { adjustableProps } from './adjustable';
 import { opacityFromPosition } from './designOverlay';
+import { sliderSteppedValue } from './sliderMath';
 
 type OpacitySliderProps = {
   value: number;
@@ -28,7 +30,7 @@ export function OpacitySlider({ value, onChange }: OpacitySliderProps) {
   return (
     <View
       testID="overlay-slider"
-      accessibilityRole="adjustable"
+      {...adjustableProps((direction) => onChange(sliderSteppedValue(value, 0, 1, 0.01, direction)))}
       accessibilityLabel="Overlay opacity"
       accessibilityValue={{ min: 0, max: 100, now: percent }}
       style={styles.track}
@@ -46,7 +48,7 @@ export function OpacitySlider({ value, onChange }: OpacitySliderProps) {
 const styles = StyleSheet.create({
   track: {
     flex: 1,
-    height: 32,
+    height: 44,
     justifyContent: 'center',
   },
   fill: {

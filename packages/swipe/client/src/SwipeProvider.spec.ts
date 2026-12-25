@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
-import { reactNativeStub } from '../../testing/reactNativeStub';
+import { announcements, reactNativeStub } from '../../testing/reactNativeStub';
 import { findElement, renderHook } from '../../testing/renderHook';
 import type { DevToolsHook, InspectorViewData } from './inspector';
+import { useModalSheet } from './modalSheet';
 import { clearPairing, setPairing, setPairingStorage } from './pairing';
 import { registerComponent } from './registry';
 import type { SwipeContextValue } from './SwipeProvider';
@@ -17,7 +18,7 @@ const realHook = devTools.__REACT_DEVTOOLS_GLOBAL_HOOK__;
 const realFetch = globalThis.fetch;
 const realInitialUrl = reactNativeStub.Linking.getInitialURL;
 
-type Tap = { x: number; answer: (name: string) => void };
+type Tap = { x: number; answer: (name: string) => void; miss: () => void };
 let taps: Tap[] = [];
 
 function metaFor(name: string): SwipeMeta {
@@ -46,6 +47,7 @@ function openProvider() {
 }
 
 beforeEach(() => {
+  announcements.length = 0;
   taps = [];
   for (const name of ['First', 'Second']) registerComponent(metaFor(name), () => null);
   devTools.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
@@ -68,6 +70,7 @@ beforeEach(() => {
                     frame: { left: 0, top: 0, width: 10, height: 10 },
                     hierarchy: [{ name }],
                   }),
+                miss: () => callback({ frame: { left: 0, top: 0, width: 10, height: 10 }, hierarchy: [{ name: 'View' }] }),
               });
             },
           },
@@ -83,6 +86,75 @@ afterEach(() => {
   reactNativeStub.Linking.getInitialURL = realInitialUrl;
   clearPairing();
   setPairingStorage(null);
+});
+
+describe('SwipeProvider toggle', () => {
+  it('says what the round button does while Swipe is off', async () => {
+    const { provider, press } = openProvider();
+    await settle();
+    const toggle = () => findElement(provider.current, (item) => item.testID === 'swipe-toggle');
+    expect(toggle()?.accessibilityLabel).toBe('Turn on Swipe');
+    press('swipe-toggle');
+    await settle();
+    expect(toggle()).toBeNull();
+    provider.unmount();
+  });
+});
+
+describe('SwipeProvider behind a sheet', () => {
+  it('hides the app from TalkBack while a sheet is open', async () => {
+    const { provider } = openProvider();
+    await settle();
+    const app = () => findElement(provider.current, (item) => item.collapsable === false)?.importantForAccessibility;
+    expect(app()).toBe('auto');
+    const sheet = renderHook(() => useModalSheet(true));
+    await settle();
+    expect(app()).toBe('no-hide-descendants');
+    sheet.unmount();
+    await settle();
+    expect(app()).toBe('auto');
+    provider.unmount();
+  });
+});
+
+describe('SwipeProvider announcements', () => {
+  it('speaks turning on, selecting, missing and turning off', async () => {
+    const { provider, context, press } = openProvider();
+    await settle();
+    press('swipe-toggle');
+    await settle();
+    void context().inspect(1, 1);
+    taps[0].answer('First');
+    await settle();
+    void context().inspect(2, 2);
+    taps[1].miss();
+    await settle();
+    void context().inspect(3, 3);
+    taps[2].miss();
+    await settle();
+    const bubble = findElement(provider.current, (item) => 'onToggleOff' in item);
+    (bubble?.onToggleOff as () => void)();
+    await settle();
+    expect(announcements).toEqual([
+      'Swipe is on. Choose a component.',
+      'First selected',
+      'No Swipe component here',
+      'No Swipe component here',
+      'Swipe is off',
+    ]);
+    provider.unmount();
+  });
+
+  it('speaks when the server stops accepting this phone', async () => {
+    setPairing({ serverUrl: SERVER, token: 'test-token', expiresAt: Date.now() + 60_000 } as Parameters<typeof setPairing>[0]);
+    const { provider } = openProvider();
+    await settle();
+    expect(announcements).toEqual([]);
+    clearPairing();
+    await settle();
+    expect(announcements).toEqual(['No longer paired with the Swipe server']);
+    provider.unmount();
+  });
 });
 
 describe('SwipeProvider selection', () => {
@@ -159,6 +231,7 @@ describe('SwipeProvider app actions', () => {
     (panel()?.onAppAction as (kind: string) => void)('Theme');
     await settle();
     expect(panel()?.appError).toBe('No app folder found.');
+    expect(announcements).toContain('No app folder found.');
     provider.unmount();
   });
 });
@@ -180,6 +253,7 @@ describe('SwipeProvider pairing link', () => {
     const first = openProvider();
     await settle(20);
     expect(notice(first.provider.current)?.children?.props.children).toContain('Paired with Swipe');
+    expect(announcements).toEqual(['Paired with Swipe at 127.0.0.1:9']);
     first.provider.unmount();
     const second = openProvider();
     await settle(20);
@@ -192,6 +266,7 @@ describe('SwipeProvider pairing link', () => {
     const { provider } = openProvider();
     await settle(20);
     expect(notice(provider.current)?.children?.props.children).toContain('code already used');
+    expect(announcements).toEqual([expect.stringContaining('code already used')]);
     provider.unmount();
   });
 });

@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState, type RefObject } from 'react';
 import { PanResponder, type PanResponderInstance } from 'react-native';
 import { reorderList, type AdjustModel, type AdjustValues, type ReorderChild } from '../../shared/adjust';
+import type { StepDirection } from './adjustable';
 import type { OverlayFrame } from './designOverlay';
 import type { ResizePan } from './FrameOverlays';
 import { childIndexAt, evenChildBands, reorderTargetIndex, type ChildBand } from './reorderDrag';
@@ -8,6 +9,7 @@ import { RESIZE_DIRS, resizeFromDrag, type ResizeDir } from './resizeHandles';
 
 const MIN_ADJUST_WIDTH = 40;
 const MIN_ADJUST_HEIGHT = 24;
+const RESIZE_STEP = 8;
 
 export type ReorderDrag = { from: number; pointerY: number };
 
@@ -23,6 +25,8 @@ type AdjustGesturesInput = {
 export type AdjustGestures = {
   resizePans: ResizePan[];
   reorderChildren: ReorderChild[];
+  reorderLabels: string[];
+  moveChildDown: (position: number) => void;
   reorderBands: ChildBand[];
   reorderDrag: ReorderDrag | null;
   reorderPan: PanResponderInstance;
@@ -44,16 +48,41 @@ export function useAdjustGestures({
   const widthDragStartRef = useRef(0);
   const heightDragStartRef = useRef(0);
 
+  const startSize = useCallback(() => {
+    const { width, height } = valuesRef.current;
+    const current = modelRef.current;
+    return {
+      width: width ?? current?.width?.value ?? Math.round(frameRef.current.width),
+      height: height ?? current?.height?.value ?? Math.round(frameRef.current.height),
+    };
+  }, [modelRef, valuesRef]);
+
+  const stepResize = useCallback(
+    (dir: ResizeDir, direction: StepDirection) => {
+      const start = startSize();
+      const next = resizeFromDrag({
+        startWidth: start.width,
+        startHeight: start.height,
+        minWidth: MIN_ADJUST_WIDTH,
+        minHeight: MIN_ADJUST_HEIGHT,
+        dir,
+        dx: (dir.includes('w') ? -1 : 1) * direction * RESIZE_STEP,
+        dy: (dir.includes('n') ? -1 : 1) * direction * RESIZE_STEP,
+      });
+      applyValues({ ...valuesRef.current, ...next });
+    },
+    [applyValues, startSize, valuesRef],
+  );
+
   const resizeHandle = useCallback(
     (dir: ResizeDir) =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => true,
         onMoveShouldSetPanResponder: () => true,
         onPanResponderGrant: () => {
-          const current = modelRef.current;
-          const start = valuesRef.current;
-          widthDragStartRef.current = start.width ?? current?.width?.value ?? Math.round(frameRef.current.width);
-          heightDragStartRef.current = start.height ?? current?.height?.value ?? Math.round(frameRef.current.height);
+          const start = startSize();
+          widthDragStartRef.current = start.width;
+          heightDragStartRef.current = start.height;
         },
         onPanResponderMove: (_, gesture) => {
           const next = resizeFromDrag({
@@ -68,16 +97,26 @@ export function useAdjustGestures({
           applyValues({ ...valuesRef.current, width: next.width, height: next.height });
         },
       }),
-    [applyValues, modelRef, valuesRef],
+    [applyValues, startSize, valuesRef],
   );
   const resizePans = useMemo(
-    () => RESIZE_DIRS.map((dir) => ({ dir, panHandlers: resizeHandle(dir).panHandlers })),
-    [resizeHandle],
+    () =>
+      RESIZE_DIRS.map((dir) => ({
+        dir,
+        panHandlers: resizeHandle(dir).panHandlers,
+        onStep: (direction: StepDirection) => stepResize(dir, direction),
+      })),
+    [resizeHandle, stepResize],
   );
 
   const reorderChildren = model?.reorder.reorderable ? model.reorder.children : [];
   const reorderBands = evenChildBands(frame.top, frame.height, reorderChildren.length);
   const reorderOrder = values.order ?? reorderChildren.map((child) => child.index);
+  const reorderLabels = reorderOrder.map(
+    (index) => reorderChildren.find((child) => child.index === index)?.label ?? `item ${index + 1}`,
+  );
+  const moveChildDown = (position: number) =>
+    applyValues({ ...valuesRef.current, order: reorderList(reorderOrder, position, position + 1) });
   const reorderStateRef = useRef({ bands: reorderBands, order: reorderOrder });
   reorderStateRef.current = { bands: reorderBands, order: reorderOrder };
   const applyValuesRef = useRef(applyValues);
@@ -116,5 +155,5 @@ export function useAdjustGestures({
     [valuesRef],
   );
 
-  return { resizePans, reorderChildren, reorderBands, reorderDrag, reorderPan };
+  return { resizePans, reorderChildren, reorderLabels, moveChildDown, reorderBands, reorderDrag, reorderPan };
 }

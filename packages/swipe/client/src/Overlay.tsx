@@ -3,6 +3,7 @@ import { StyleSheet, Text, View, type GestureResponderEvent } from 'react-native
 import { Pressable } from 'react-native';
 import { isTap, type Point } from './gesture';
 import { Icon } from './Icon';
+import { useBehindSheet } from './modalSheet';
 import { instanceTag } from './panelText';
 import type { InspectResult, InspectorFrame } from './inspector';
 
@@ -43,6 +44,7 @@ export function SwipeOverlay({
   onDragMove,
   onDragEnd,
 }: SwipeOverlayProps) {
+  const behindSheet = useBehindSheet();
   const startRef = useRef<TouchStart | null>(null);
   const handleTouch = (event: GestureResponderEvent) => {
     const touch = event.nativeEvent.touches[0] ?? event.nativeEvent;
@@ -52,6 +54,7 @@ export function SwipeOverlay({
   return (
     <View
       testID="swipe-overlay"
+      {...behindSheet}
       style={styles.overlay}
       pointerEvents={showHighlight ? 'auto' : 'none'}
       onStartShouldSetResponder={() => showHighlight}
@@ -142,7 +145,7 @@ export function SwipeOverlay({
               <Pressable
                 testID="tag-delete"
                 accessibilityRole="button"
-                accessibilityLabel="Delete"
+                accessibilityLabel={`Delete ${selection.meta.name}`}
                 style={styles.tagDelete}
                 onPress={onDelete}
               >

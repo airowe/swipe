@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Animated, Dimensions, PanResponder, StyleSheet, View } from 'react-native';
+import { activateProps } from './adjustable';
 import { BrandIcon } from './BrandIcon';
 import { menuInsets, SAFE_EDGE, useReduceMotion } from './menuHooks';
 import {
@@ -164,10 +165,7 @@ export function MenuBubble({ hasSelection, onToggleOff }: MenuBubbleProps) {
     return (
       <Animated.View
         testID="swipe-edge-tab"
-        accessible
-        accessibilityRole="button"
-        accessibilityLabel="Show Swipe menu"
-        onAccessibilityTap={restore}
+        {...activateProps('Show Swipe menu', restore)}
         style={[
           styles.tabTarget,
           { left: tabLeft, top: tabTop, alignItems: menu.side === 'left' ? 'flex-start' : 'flex-end' },
@@ -183,10 +181,7 @@ export function MenuBubble({ hasSelection, onToggleOff }: MenuBubbleProps) {
   return (
     <Animated.View
       testID="swipe-bubble"
-      accessible
-      accessibilityRole="button"
-      accessibilityLabel={hasSelection ? 'Expand Swipe menu' : 'Swipe on'}
-      onAccessibilityTap={handleTap}
+      {...activateProps(hasSelection ? 'Expand Swipe menu' : 'Turn off Swipe', handleTap)}
       style={[
         styles.bubble,
         {

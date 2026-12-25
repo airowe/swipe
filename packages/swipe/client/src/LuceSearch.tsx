@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useSearchAnnouncements } from './announce';
 import { Icon } from './Icon';
 import type { LuceSearchEntry, LuceSearchInput } from './luceClient';
 import { luceSearchInput } from './openUiPanel';
@@ -19,6 +20,7 @@ export function LuceSearch({ onSearch, onChoose }: LuceSearchProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busyRef = useRef(false);
+  useSearchAnnouncements(results, error, 'No Luce components matched that search.');
 
   const search = async () => {
     if (busyRef.current) return;
@@ -42,11 +44,12 @@ export function LuceSearch({ onSearch, onChoose }: LuceSearchProps) {
       <View style={styles.searchBox}>
         <TextInput
           testID="luce-query"
+          accessibilityLabel="Luce search words"
           style={styles.input}
           value={query}
           onChangeText={setQuery}
           placeholder="Search Luce components…"
-          placeholderTextColor="#9CA3AF"
+          placeholderTextColor="#6B7280"
           autoCapitalize="none"
           returnKeyType="search"
           editable={!loading}
@@ -56,6 +59,7 @@ export function LuceSearch({ onSearch, onChoose }: LuceSearchProps) {
           testID="luce-search"
           accessibilityRole="button"
           accessibilityLabel="Search Luce"
+          accessibilityState={{ busy: loading }}
           style={[styles.searchButton, loading && styles.disabled]}
           disabled={loading}
           onPress={() => void search()}

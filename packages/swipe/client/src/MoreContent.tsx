@@ -57,7 +57,7 @@ export function MoreContent({ dock, onMoveDock, onCollapse, onHide, onSwipeOff }
         <Pressable
           testID="swipe-toggle"
           accessibilityRole="button"
-          accessibilityLabel="Swipe on"
+          accessibilityLabel="Turn off Swipe"
           style={[panelStyles.iconButton, panelStyles.toolButtonActive]}
           onPress={() => onSwipeOff?.()}
         >

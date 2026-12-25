@@ -5,6 +5,8 @@ import { OpacitySlider } from './OpacitySlider';
 import { inspirationLabel, type ImageMode, type ReferenceImage } from './referenceImage';
 import { panelStyles } from './redesignPanelStyles';
 
+const SWITCH_SLOP = { top: 5, bottom: 5 };
+
 type ImageModeSwitchProps = {
   mode: ImageMode;
   onChange: (mode: ImageMode) => void;
@@ -18,6 +20,7 @@ export function ImageModeSwitch({ mode, onChange }: ImageModeSwitchProps) {
         accessibilityRole="button"
         accessibilityLabel="Use as reference"
         accessibilityState={{ selected: mode === 'reference' }}
+        hitSlop={SWITCH_SLOP}
         style={[styles.imageSwitchButton, mode === 'reference' && styles.imageSwitchActive]}
         onPress={() => onChange('reference')}
       >
@@ -28,6 +31,7 @@ export function ImageModeSwitch({ mode, onChange }: ImageModeSwitchProps) {
         accessibilityRole="button"
         accessibilityLabel="Add to component"
         accessibilityState={{ selected: mode === 'add' }}
+        hitSlop={SWITCH_SLOP}
         style={[styles.imageSwitchButton, mode === 'add' && styles.imageSwitchActive]}
         onPress={() => onChange('add')}
       >
@@ -244,7 +248,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   focusChip: {
-    minHeight: 34,
+    minHeight: 44,
     justifyContent: 'center',
     paddingHorizontal: 10,
     borderRadius: 8,

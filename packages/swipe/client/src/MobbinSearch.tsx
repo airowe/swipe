@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSearchAnnouncements } from './announce';
 import { Icon } from './Icon';
 import { createLoadOrder } from './loadOrder';
 import type { MobbinPlatform, MobbinSearchScreen } from './mobbinClient';
@@ -35,6 +36,7 @@ export function MobbinSearch({ onSearch, onChoose }: MobbinSearchProps) {
   const [choosingId, setChoosingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const busyRef = useRef(false);
+  useSearchAnnouncements(results, error, 'No Mobbin screens matched that search.');
   const [loads] = useState(createLoadOrder);
 
   const trimmed = query.trim();
@@ -107,6 +109,7 @@ export function MobbinSearch({ onSearch, onChoose }: MobbinSearchProps) {
               accessibilityRole="button"
               accessibilityLabel={`${label} screens`}
               accessibilityState={{ selected }}
+              hitSlop={{ top: 5, bottom: 5 }}
               style={[styles.platformButton, selected && styles.platformActive]}
               disabled={choosingId !== null}
               onPress={() => switchPlatform(value)}
@@ -119,11 +122,12 @@ export function MobbinSearch({ onSearch, onChoose }: MobbinSearchProps) {
       <View style={styles.searchBox}>
         <TextInput
           testID="mobbin-query"
+          accessibilityLabel="Mobbin search words"
           style={styles.input}
           value={query}
           onChangeText={setQuery}
           placeholder="Search Mobbin screens…"
-          placeholderTextColor="#9CA3AF"
+          placeholderTextColor="#6B7280"
           autoCapitalize="none"
           returnKeyType="search"
           editable={!loading}
@@ -133,6 +137,7 @@ export function MobbinSearch({ onSearch, onChoose }: MobbinSearchProps) {
           testID="mobbin-search"
           accessibilityRole="button"
           accessibilityLabel="Search Mobbin"
+          accessibilityState={{ busy: loading }}
           style={[styles.searchButton, searchDisabled && styles.disabled]}
           disabled={searchDisabled}
           onPress={() => void search()}
@@ -160,12 +165,12 @@ export function MobbinSearch({ onSearch, onChoose }: MobbinSearchProps) {
           keyboardShouldPersistTaps="handled"
           testID="mobbin-results"
         >
-          {results.map((screen) => (
+          {results.map((screen, index) => (
             <Pressable
               key={screen.id}
               testID={`mobbin-result-${screen.id}`}
               accessibilityRole="button"
-              accessibilityLabel={`Use ${screen.appName}${screen.title ? ` ${screen.title}` : ''} as reference`}
+              accessibilityLabel={`Use ${screen.appName}${screen.title ? ` ${screen.title}` : ''} as reference, ${index + 1} of ${results.length}`}
               style={[styles.resultRow, loading && choosingId !== screen.id && styles.disabled]}
               disabled={loading}
               onPress={() => void choose(screen)}

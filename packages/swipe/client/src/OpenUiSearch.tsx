@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSearchAnnouncements } from './announce';
 import { Icon } from './Icon';
 import type { OpenUiSearchEntry, OpenUiSearchInput } from './openUiClient';
 import { openUiMoreHint, openUiSearchInput, openUiTagsText } from './openUiPanel';
@@ -28,6 +29,7 @@ export function OpenUiSearch({ onSearch, onChoose }: OpenUiSearchProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busyRef = useRef(false);
+  useSearchAnnouncements(results, error, 'No Open UI snippets matched that search.');
   const moreHint = results ? openUiMoreHint(results.length) : null;
 
   const search = async () => {
@@ -52,11 +54,12 @@ export function OpenUiSearch({ onSearch, onChoose }: OpenUiSearchProps) {
       <View style={styles.searchBox}>
         <TextInput
           testID="openui-query"
+          accessibilityLabel="Open UI search words"
           style={styles.input}
           value={query}
           onChangeText={setQuery}
           placeholder="Search Open UI snippets…"
-          placeholderTextColor="#9CA3AF"
+          placeholderTextColor="#6B7280"
           autoCapitalize="none"
           returnKeyType="search"
           editable={!loading}
@@ -66,6 +69,7 @@ export function OpenUiSearch({ onSearch, onChoose }: OpenUiSearchProps) {
           testID="openui-search"
           accessibilityRole="button"
           accessibilityLabel="Search Open UI"
+          accessibilityState={{ busy: loading }}
           style={[styles.searchButton, loading && styles.disabled]}
           disabled={loading}
           onPress={() => void search()}

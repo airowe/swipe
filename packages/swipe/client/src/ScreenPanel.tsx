@@ -9,9 +9,11 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { keptAnnouncement, useAnnounce, usePreviewAnnouncements } from './announce';
 import { silenceRenderErrorDialog } from './errorDialog';
 import { Icon } from './Icon';
 import { keptScreenFrom, keptScreenStore, type KeptScreen } from './keptScreen';
+import { useModalSheet } from './modalSheet';
 import { monoFont } from './monoFont';
 import { OpenUiSearch } from './OpenUiSearch';
 import { searchOpenUi, type OpenUiSearchEntry, type OpenUiSearchInput } from './openUiClient';
@@ -253,6 +255,10 @@ export function ScreenPanel({
   }, []);
 
   const chosen: VersionPayload | null = currentVersion(preview);
+  const modal = useModalSheet(!kept || diffOpen);
+  usePreviewAnnouncements(preview, 'screens');
+  useAnnounce(renderError);
+  useAnnounce(kept ? keptAnnouncement(kept.result) : null);
   const readyCount = preview.versions.length;
   const previewing = (streaming || keeping || readyCount > 0) && !isKept;
 
@@ -276,7 +282,7 @@ export function ScreenPanel({
     const routePath = screenRoutePath(kept.route);
     const linkText = screenLinkText(kept.result.link);
     return (
-      <View style={styles.keptChrome} testID="screen-panel">
+      <View style={styles.keptChrome} testID="screen-panel" {...modal}>
         {diffOpen ? (
           <View style={styles.diffSheet} testID="screen-diff">
             <ScrollView style={styles.diffScroll}>
@@ -353,7 +359,7 @@ export function ScreenPanel({
       (slug.length > 0 && !slugValid ? 'Use lowercase letters, digits and dashes, like promo.' : null);
     const noteOpen = screenNoteOpen(layoutMeta, noteToggled);
     return (
-      <View style={styles.formChrome} testID="screen-panel">
+      <View style={styles.formChrome} testID="screen-panel" {...modal}>
         <View style={styles.card} testID="screen-form">
           <View style={styles.header}>
             <Text style={styles.title} numberOfLines={1}>
@@ -391,11 +397,12 @@ export function ScreenPanel({
               <Text style={styles.routePrefix}>/</Text>
               <TextInput
                 testID="screen-route"
+                accessibilityLabel="Screen route"
                 style={[styles.input, styles.routeInput]}
                 value={route}
                 onChangeText={setRoute}
                 placeholder={DEFAULT_ROUTE}
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor="#6B7280"
                 autoCapitalize="none"
                 autoCorrect={false}
               />
@@ -403,11 +410,12 @@ export function ScreenPanel({
             <View style={styles.composer}>
               <TextInput
                 testID="screen-prompt"
+                accessibilityLabel="Describe the new screen"
                 style={[styles.input, styles.promptInput]}
                 value={prompt}
                 onChangeText={(value) => dispatchForm({ type: 'editPrompt', value })}
                 placeholder="Describe the new screen…"
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor="#6B7280"
                 multiline
               />
               <Pressable
@@ -445,6 +453,7 @@ export function ScreenPanel({
                   accessibilityRole="button"
                   accessibilityLabel="Remove reference"
                   hitSlop={8}
+                  style={styles.chipRemoveButton}
                   onPress={() => dispatchForm({ type: 'clearSelection' })}
                 >
                   <Text style={styles.chipRemove}>×</Text>
@@ -497,7 +506,7 @@ export function ScreenPanel({
       : '';
 
   return (
-    <View style={styles.previewRoot} testID="screen-panel">
+    <View style={styles.previewRoot} testID="screen-panel" {...modal}>
       <View style={styles.screen} testID="screen-preview">
         {chosen && Screen && !chosenFailed ? (
           <ScreenBoundary key={chosen.index} onError={() => markFailed(chosen.index)}>
@@ -569,6 +578,7 @@ export function ScreenPanel({
               testID="screen-keep"
               accessibilityRole="button"
               accessibilityLabel="Keep"
+              accessibilityState={{ busy: keeping }}
               style={[styles.button, styles.primary, (keeping || !Screen || chosenFailed) && styles.disabled]}
               disabled={keeping || !Screen || chosenFailed}
               onPress={() => {
@@ -772,6 +782,13 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',
+  },
+  chipRemoveButton: {
+    width: 28,
+    height: 28,
+    marginRight: -8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   chipRemove: {
     color: '#D1D5DB',

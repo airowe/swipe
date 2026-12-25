@@ -1,12 +1,13 @@
 import { Image, StyleSheet, View, type GestureResponderHandlers } from 'react-native';
+import { adjustableProps, type StepDirection } from './adjustable';
 import type { OverlayFrame } from './designOverlay';
 import type { ReferenceImage } from './referenceImage';
 import { insertionLineY, reorderTargetIndex, type ChildBand } from './reorderDrag';
-import { resizeHandlePoint, type ResizeDir } from './resizeHandles';
+import { RESIZE_LABELS, resizeHandlePoint, type ResizeDir } from './resizeHandles';
 
 // Layers drawn over the selected component's frame, outside the pill.
 
-const RESIZE_HIT = 40;
+const RESIZE_HIT = 44;
 
 type DesignOverlayProps = {
   image: ReferenceImage;
@@ -45,7 +46,11 @@ export function DesignOverlay({ image, layout, clip, opacity }: DesignOverlayPro
   );
 }
 
-export type ResizePan = { dir: ResizeDir; panHandlers: GestureResponderHandlers };
+export type ResizePan = {
+  dir: ResizeDir;
+  panHandlers: GestureResponderHandlers;
+  onStep: (direction: StepDirection) => void;
+};
 
 type ResizeHandlesProps = {
   frame: OverlayFrame;
@@ -55,14 +60,15 @@ type ResizeHandlesProps = {
 export function ResizeHandles({ frame, pans }: ResizeHandlesProps) {
   return (
     <>
-      {pans.map(({ dir, panHandlers }) => {
+      {pans.map(({ dir, panHandlers, onStep }) => {
         const point = resizeHandlePoint(dir, frame);
         return (
           <View
             key={dir}
             testID={`resize-handle-${dir}`}
-            accessibilityRole="adjustable"
-            accessibilityLabel={`Resize ${dir}`}
+            {...adjustableProps(onStep)}
+            accessibilityLabel={`Resize from ${RESIZE_LABELS[dir]}`}
+            accessibilityValue={{ text: `${Math.round(frame.width)} wide, ${Math.round(frame.height)} high` }}
             style={[
               styles.resizeHit,
               {
@@ -83,13 +89,25 @@ export function ResizeHandles({ frame, pans }: ResizeHandlesProps) {
 type ReorderSurfaceProps = {
   frame: OverlayFrame;
   panHandlers: GestureResponderHandlers;
+  labels: string[];
+  onMoveDown: (position: number) => void;
 };
 
-export function ReorderSurface({ frame, panHandlers }: ReorderSurfaceProps) {
+const MOVE_DOWN = 'move-down-';
+
+export function ReorderSurface({ frame, panHandlers, labels, onMoveDown }: ReorderSurfaceProps) {
   return (
     <View
       testID="reorder-surface"
+      accessible
       accessibilityLabel="Drag to reorder"
+      accessibilityValue={{ text: labels.join(', ') }}
+      accessibilityActions={labels
+        .slice(0, -1)
+        .map((label, position) => ({ name: `${MOVE_DOWN}${position}`, label: `Move ${label} down` }))}
+      onAccessibilityAction={({ nativeEvent }) => {
+        if (nativeEvent.actionName.startsWith(MOVE_DOWN)) onMoveDown(Number(nativeEvent.actionName.slice(MOVE_DOWN.length)));
+      }}
       style={[
         styles.reorderSurface,
         { left: frame.left, top: frame.top, width: frame.width, height: frame.height },

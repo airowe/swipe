@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useSearchAnnouncements } from './announce';
 import { Icon } from './Icon';
 import { reusablesSearchInput } from './openUiPanel';
 import type { ReusablesKind, ReusablesSearchEntry, ReusablesSearchInput } from './reusablesClient';
@@ -28,6 +29,7 @@ export function ReusablesSearch({ onSearch, onChoose }: ReusablesSearchProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busyRef = useRef(false);
+  useSearchAnnouncements(results, error, 'No Reusables matched that search.');
 
   const search = async (searchKind: ReusablesKind | null = kind) => {
     if (busyRef.current) return;
@@ -58,11 +60,12 @@ export function ReusablesSearch({ onSearch, onChoose }: ReusablesSearchProps) {
       <View style={styles.searchBox}>
         <TextInput
           testID="reusables-query"
+          accessibilityLabel="React Native Reusables search words"
           style={styles.input}
           value={query}
           onChangeText={setQuery}
           placeholder="Search React Native Reusables…"
-          placeholderTextColor="#9CA3AF"
+          placeholderTextColor="#6B7280"
           autoCapitalize="none"
           returnKeyType="search"
           editable={!loading}
@@ -72,6 +75,7 @@ export function ReusablesSearch({ onSearch, onChoose }: ReusablesSearchProps) {
           testID="reusables-search"
           accessibilityRole="button"
           accessibilityLabel="Search React Native Reusables"
+          accessibilityState={{ busy: loading }}
           style={[styles.searchButton, loading && styles.disabled]}
           disabled={loading}
           onPress={() => void search()}
@@ -89,6 +93,7 @@ export function ReusablesSearch({ onSearch, onChoose }: ReusablesSearchProps) {
               accessibilityRole="button"
               accessibilityLabel={`Show ${filter.label}`}
               accessibilityState={{ selected, disabled: loading }}
+              hitSlop={{ top: 6, bottom: 6 }}
               style={[styles.kind, selected && styles.kindSelected, loading && styles.disabled]}
               disabled={loading}
               onPress={() => chooseKind(filter.kind)}

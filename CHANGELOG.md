@@ -6,6 +6,13 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ### Fixed
 
+- Every control in the Swipe menu has a touch target of at least 44 points. Slider rows and the request-chip row are a little taller.
+- VoiceOver and TalkBack can adjust sliders and the colour wheel, move the menu, resize and reorder. These were drag-only.
+- Screen readers name every Swipe control by what it does and say when it is open, checked, unavailable or busy. The on and off buttons are now labelled "Turn on Swipe" and "Turn off Swipe".
+- Swipe speaks progress, results and errors to screen readers.
+- Screen readers stay inside an open Swipe sheet.
+- Placeholder text and the menu's grab bar are easier to see.
+- Swipe no longer animates scrolling to the selection when Reduce Motion is on.
 - Swipe finds the server on your Mac from an Android emulator without `--lan`.
 - Swipe no longer fails with "Invalid URL" when the app runs from a bundle built into it.
 - Pairing links work in React Native apps that do not use Expo.
