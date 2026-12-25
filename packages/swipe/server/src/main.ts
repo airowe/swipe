@@ -1,4 +1,3 @@
-import { writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { createNexusPool } from './nexus';
@@ -9,7 +8,7 @@ import { DEFAULT_METRO_PORT, parseCliArgs } from './cliArgs';
 import { preflightPullRequest, type Runner } from './prMode';
 import { readPairScheme } from './pairing';
 import { createDeviceStore } from './devices';
-import { generateToken } from './security';
+import { generateToken, writeTokenFile } from './security';
 import { createMetroProxy } from './metroProxy';
 import { createMobbinService } from './mobbin';
 import {
@@ -106,9 +105,9 @@ async function listen(server: Server, port: number, host: string): Promise<void>
   });
 }
 
-function writeTokenFile(tokenFile: string, token: string): void {
+function saveTokenFile(tokenFile: string, token: string): void {
   try {
-    writeFileSync(tokenFile, `${token}\n`, 'utf8');
+    writeTokenFile(tokenFile, token);
   } catch (error) {
     throw new Error(`Could not write the token file ${tokenFile}: ${(error as Error).message}`);
   }
@@ -173,7 +172,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
   await listen(server, port, host);
   if (token) {
     try {
-      writeTokenFile(tokenFile, token);
+      saveTokenFile(tokenFile, token);
     } catch (error) {
       server.close();
       throw error;

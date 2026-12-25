@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -386,6 +386,31 @@ describe('pull request manager', () => {
     for (const call of gh.calls) {
       expect(call.args.join(' ')).not.toMatch(/--force|force-with-lease/);
     }
+  });
+
+  it('commits to the right path when a monorepo app is opened through a symlink', async () => {
+    const { root: repo, remote } = makeRepo();
+    mkdirSync(join(repo, 'apps/shop/src'), { recursive: true });
+    writeFileSync(join(repo, 'apps/shop/src/Card.tsx'), CARD);
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'add shop');
+    git(repo, 'push', '-q', 'origin', 'main');
+    const root = join(repo, '..', 'shop-link');
+    symlinkSync(join(repo, 'apps/shop'), root);
+    const preflight = await preflightPullRequest({ root, runner: testRunner(fakeGh()) });
+    if (!preflight.ok) throw new Error(preflight.reason);
+    const nextCard = CARD.replace('#FFFFFF', '#FDE68A');
+    const keep = await preflight.manager.recordKeep({
+      kind: 'component',
+      component: 'Card',
+      request: 'Make it warm',
+      style: 'Warm and editorial',
+      files: [{ relativeFile: 'src/Card.tsx', content: nextCard }],
+    });
+    expect(keep).toMatchObject({ ok: true });
+    const show = (path: string) => git(remote, '--git-dir', remote, 'show', `${preflight.branch}:${path}`);
+    expect(show('apps/shop/src/Card.tsx')).toBe(nextCard);
+    expect(show('src/Card.tsx')).toBe(CARD);
   });
 
   it('commits image assets alongside the component', async () => {

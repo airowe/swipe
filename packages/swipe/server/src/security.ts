@@ -1,9 +1,16 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { chmodSync, existsSync, writeFileSync } from 'node:fs';
 import { lstat, readlink, realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isIP } from 'node:net';
+import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export function generateToken(): string {
   return randomBytes(24).toString('hex');
+}
+
+export function writeTokenFile(path: string, token: string): void {
+  if (existsSync(path)) chmodSync(path, 0o600);
+  writeFileSync(path, `${token}\n`, { encoding: 'utf8', mode: 0o600 });
 }
 
 export function constantTimeEqual(expected: string, provided: string | undefined): boolean {
@@ -86,6 +93,31 @@ export function clientAddress(
   return peer || 'unknown';
 }
 
+function hostnameOf(url: string): string | null {
+  try {
+    return new URL(url).hostname.replace(/^\[|\]$/g, '');
+  } catch {
+    return null;
+  }
+}
+
+function isLoopbackHostname(hostname: string): boolean {
+  return hostname === 'localhost' || hostname.endsWith('.localhost') || (isIP(hostname) !== 0 && isLoopback(hostname));
+}
+
+// For a server with no token: a web page can post to it (its Origin gives it
+// away) or rebind its own DNS name to 127.0.0.1 (the Host is then that name).
+// An IP address in Host cannot be rebound; the Android emulator sends 10.0.2.2.
+export function isTrustedLocalRequest(headers: { host?: string; origin?: string }): boolean {
+  if (headers.host !== undefined) {
+    const host = hostnameOf(`http://${headers.host}`);
+    if (host === null || (isIP(host) === 0 && !isLoopbackHostname(host))) return false;
+  }
+  if (headers.origin === undefined) return true;
+  const origin = hostnameOf(headers.origin);
+  return origin !== null && isLoopbackHostname(origin);
+}
+
 function isInside(root: string, target: string): boolean {
   const rel = relative(root, target);
   return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) && !rel.split(sep).includes('node_modules');
@@ -147,4 +179,20 @@ export async function resolveInsideRoot(root: string, relativeFile: string): Pro
       // keep walking up
     }
   }
+}
+
+const SOURCE_EXTENSIONS = new Set(['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts']);
+
+export type SourceFileResult = { ok: true; target: string } | { ok: false; error: string };
+
+// The file a request names for reading or editing. Only code qualifies, so a
+// paired device cannot read .env or the server token out of the project; the
+// extension is checked after symlinks are followed.
+export async function resolveSourceFile(root: string, relativeFile: string): Promise<SourceFileResult> {
+  const target = await resolveInsideRoot(root, relativeFile);
+  if (!target) return { ok: false, error: 'relativeFile must be inside the project root' };
+  if (!SOURCE_EXTENSIONS.has(extname(target).toLowerCase())) {
+    return { ok: false, error: 'relativeFile must be a JavaScript or TypeScript source file' };
+  }
+  return { ok: true, target };
 }

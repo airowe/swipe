@@ -358,6 +358,34 @@ describe('Metro proxy', () => {
     expect(metro.hits).toHaveLength(0);
   });
 
+  it.each([
+    '/json/list',
+    '/json',
+    '/open-debugger?target=1',
+    '/open-debugger.x',
+    '/open-url',
+    '/_expo/open?platform=ios',
+    '//x/json/list',
+    '/%2fx/json/list',
+  ])('does not forward %s, which controls the Mac or the debugger', async (path) => {
+    const metro = fakeMetro();
+    const metroPort = await listen(metro.server);
+    const { port } = await startProxy(metroPort);
+    const response = await fetch(`http://127.0.0.1:${port}${PREFIX}${path}`, { method: 'POST', body: '{}' });
+    expect(response.status).toBe(404);
+    expect(metro.hits).toHaveLength(0);
+  });
+
+  it('does not open a debugger websocket to the apps connected to Metro', async () => {
+    const metro = fakeMetro();
+    const metroPort = await listen(metro.server);
+    const { port } = await startProxy(metroPort);
+    const debug = await upgrade(port, `${PREFIX}/inspector/debug?device=1&page=1`, 'Origin: http://localhost\r\n');
+    expect(debug.status).toContain('404');
+    expect(metro.upgrades).toHaveLength(0);
+    expect((await upgrade(port, `${PREFIX}/inspector/network?device=1`)).status).toContain('101');
+  });
+
   it('rejects request bodies over the cap with 413', async () => {
     const metro = fakeMetro();
     const metroPort = await listen(metro.server);
@@ -391,6 +419,54 @@ describe('Metro proxy', () => {
     const wrong = await upgrade(port, `/m/${'w'.repeat(32)}/hot`);
     expect(wrong.status).toContain('401');
     expect(metro.upgrades).toHaveLength(2);
+  });
+
+  it.each(['//', '//:0/', 'http://[/'])('answers 401 to an upgrade for the malformed target %s', async (target) => {
+    const metro = fakeMetro();
+    const metroPort = await listen(metro.server);
+    const { port } = await startProxy(metroPort);
+    expect((await upgrade(port, target)).status).toContain('401');
+    expect((await fetch(`http://127.0.0.1:${port}${PREFIX}/`)).status).toBe(200);
+  });
+
+  it('does not pass requests to Metro after an upgrade that Metro did not accept', async () => {
+    const urls: string[] = [];
+    const metro = createServer((req, res) => {
+      urls.push(req.url ?? '');
+      res.end(req.url === '/swipe-token' ? 'super-secret-token' : 'plain');
+    });
+    cleanup.push(() => {
+      metro.closeAllConnections();
+      metro.close();
+    });
+    const { port } = await startProxy(await listen(metro));
+    const smuggled = 'GET /swipe-token HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n';
+    const received = await new Promise<string>((resolve, reject) => {
+      let text = '';
+      const socket = connect(port, '127.0.0.1', () => {
+        socket.write(
+          `GET ${PREFIX}/status HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n${smuggled}`,
+        );
+      });
+      socket.setTimeout(3_000, () => socket.destroy(new Error('proxy kept the connection open')));
+      socket.once('data', () => socket.write(smuggled));
+      socket.on('data', (chunk) => (text += chunk.toString('utf8')));
+      socket.on('error', reject);
+      socket.on('close', () => resolve(text));
+    });
+    expect(received).not.toContain('super-secret-token');
+    expect(received).toStartWith('HTTP/1.1 502');
+    expect(urls).toEqual(['/status']);
+  });
+
+  it('answers 502 when Metro drops an upgrade without replying', async () => {
+    const metro = createServer();
+    metro.on('upgrade', (_req, socket) => socket.destroy());
+    cleanup.push(() => {
+      metro.close();
+    });
+    const { port } = await startProxy(await listen(metro));
+    expect((await upgrade(port, `${PREFIX}/unknown`)).status).toContain('502');
   });
 
   it('closes open websocket connections when their secret is revoked', async () => {
