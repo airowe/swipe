@@ -1,7 +1,7 @@
-import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { findOnPath } from './cliArgs';
+import { executableFile, findOnPath } from './cliArgs';
 import { APPLE_MODEL, DEFAULT_CLAUDE_MODEL, NEXUS_MODEL, nexusConnection } from './model';
 import { analyzeBabelConfig, checkBabelModules } from './babelConfig';
 import { satisfiesVersion } from './versionRange';
@@ -60,16 +60,6 @@ export function resolveNodeModule(name: string, fromDir: string): string | null 
     return createRequire(join(fromDir, 'package.json')).resolve(name);
   } catch {
     return null;
-  }
-}
-
-function executableFile(file: string): boolean {
-  try {
-    if (!statSync(file).isFile()) return false;
-    accessSync(file, constants.X_OK);
-    return true;
-  } catch {
-    return false;
   }
 }
 
