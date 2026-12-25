@@ -78,6 +78,7 @@ import { PillToolbar, SwipePill } from './SwipePill';
 import type { SwipeImpl, SwipeMeta } from './types';
 import { useAdjustGestures } from './useAdjustGestures';
 import { useAdjustSession } from './useAdjustSession';
+import { useKeyboardHeight } from './useKeyboardHeight';
 import { usePillDrag } from './usePillDrag';
 import { usePoolStatus } from './usePoolStatus';
 import { VersionStrip } from './VersionStrip';
@@ -167,7 +168,7 @@ export function RedesignPanel({
   const [imageLoads] = useState(createLoadOrder);
   const [overlayVisible, setOverlayVisible] = useState(true);
   const [overlayOpacity, setOverlayOpacity] = useState(0.5);
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const keyboardHeight = useKeyboardHeight();
   const [linking, setLinking] = useState(false);
   const [statusNotice, setStatusNotice] = useState<StatusNotice | null>(null);
   const [recording, setRecording] = useState(false);
@@ -315,17 +316,6 @@ export function RedesignPanel({
       history,
     });
   }, [meta.id, messages, preview.versions, carriedVersions, history]);
-
-  useEffect(() => {
-    const show = Keyboard.addListener('keyboardWillShow', (event) =>
-      setKeyboardHeight(event.endCoordinates.height),
-    );
-    const hide = Keyboard.addListener('keyboardWillHide', () => setKeyboardHeight(0));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
 
   const showing = versionsShowing(preview) || insertShowing;
   const onShowingChangeRef = useRef(onVersionsShowingChange);

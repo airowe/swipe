@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
-import { reactNativeStub } from '../../testing/reactNativeStub';
+import { emitKeyboard, reactNativeStub } from '../../testing/reactNativeStub';
 import { findElement, renderHook } from '../../testing/renderHook';
 import { pillContentMaxHeight } from './redesignPanelLayout';
 import { getCurrentImpl, registerComponent } from './registry';
@@ -243,6 +243,21 @@ describe('RedesignPanel', () => {
     expect(histories[0][0].text).toBe(first);
     expect(histories[0].at(-1)?.text).toBe(`message ${held}`);
     panel.unmount();
+  });
+
+  it('fits the pill above the Android keyboard', async () => {
+    const realPlatform = reactNativeStub.Platform.OS;
+    reactNativeStub.Platform.OS = 'android';
+    const { panel } = openPanel();
+    const keyboardHeight = 300;
+    emitKeyboard('keyboardDidShow', keyboardHeight);
+    await settle();
+    const pill = findElement(panel.current, (item) => 'contentMaxHeight' in item);
+    const expected = pillContentMaxHeight({ windowHeight: 844, topInset: 32, keyboardHeight, versionsActive: false });
+    reactNativeStub.Platform.OS = realPlatform;
+    panel.unmount();
+    expect(pill?.contentMaxHeight).toBe(expected);
+    expect(pill?.anchorStyle).toEqual({ bottom: keyboardHeight + 8 });
   });
 
   it('limits the pill content to the window it is in', () => {
