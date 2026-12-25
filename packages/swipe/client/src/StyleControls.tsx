@@ -39,8 +39,15 @@ type StyleControlsProps = {
   disabled: boolean;
 };
 
-function colorDisplay(color: ColorControl, chosen: string | undefined): string {
-  return normalizeHex(chosen) ?? color.display;
+function shownColor(
+  model: AdjustModel,
+  color: ColorControl,
+  chosen: string | undefined,
+): Pick<ColorControl, 'value' | 'display'> {
+  const token = model.tokenColors?.find((option) => option.expression === chosen);
+  if (token) return { value: token.value, display: token.expression };
+  const hex = normalizeHex(chosen);
+  return hex ? { value: hex, display: hex } : color;
 }
 
 function colorsFor(model: AdjustModel, prop: StyleProp): ColorControl[] {
@@ -118,20 +125,19 @@ export function StyleControls({ model, values, onChange, disabled }: StyleContro
       keyboardShouldPersistTaps="handled"
     >
       {colors.map((color, index) => {
-        const chosen = values.colors[color.id];
+        const shown = shownColor(model, color, values.colors[color.id]);
         const isSelected = selected?.id === color.id;
-        const swatch = normalizeHex(chosen) ?? color.value ?? '#000000';
         return (
           <Pressable
             key={color.id}
             testID={`color-chip-${index}`}
             accessibilityRole="button"
-            accessibilityLabel={`${ROLE_LABELS[color.role]} ${colorDisplay(color, chosen)}`}
+            accessibilityLabel={`${ROLE_LABELS[color.role]} ${shown.display}`}
             accessibilityState={{ selected: isSelected }}
             style={[styles.swatchButton, isSelected && styles.swatchButtonActive]}
             onPress={() => setWheelId((current) => (current === color.id ? null : color.id))}
           >
-            <View style={[styles.swatch, { backgroundColor: swatch }]} />
+            <View style={[styles.swatch, { backgroundColor: shown.value ?? '#000000' }]} />
           </Pressable>
         );
       })}
@@ -140,7 +146,7 @@ export function StyleControls({ model, values, onChange, disabled }: StyleContro
 
   const wheel = selected ? (
     <ColorWheel
-      value={values.colors[selected.id] ?? selected.value ?? '#000000'}
+      value={shownColor(model, selected, values.colors[selected.id]).value ?? '#000000'}
       onChange={(hex) => setColor(selected.id, hex)}
       label={ROLE_LABELS[selected.role]}
       disabled={disabled}

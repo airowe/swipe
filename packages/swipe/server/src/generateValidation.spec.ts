@@ -122,6 +122,8 @@ describe('validateGeneratedFiles', () => {
     ['a re-export from a disallowed package', "export * from 'lodash';", /import not allowed: lodash/],
     ['a require() of a disallowed package', "const Haptics = require('expo-haptics');", /import not allowed: expo-haptics/],
     ['a dynamic import() of a disallowed package', "const load = () => import('expo-haptics');", /import not allowed: expo-haptics/],
+    ['an optional require() of a disallowed package', "const Haptics = require?.('expo-haptics');", /import not allowed: expo-haptics/],
+    ['import = require() of a disallowed package', "import Haptics = require('expo-haptics');", /import not allowed: expo-haptics/],
     ['a non-literal require()', "const name = 'fs';\nconst fs = require(name);", /non-literal require/],
   ])('rejects %s', (_label, importLine, expected) => {
     const reason = reasonOf(component([{ relativeFile: COMPONENT_FILE, source: `${importLine}\n${COMPONENT}` }]));
@@ -217,6 +219,22 @@ describe('validateGeneratedFiles', () => {
         '  const [open] = useState(false);\n  const [other] = useState(1);',
       );
       expect(reasonOf(withParent(extraHook))).toMatch(/hook signature mismatch/);
+    });
+
+    it.each([
+      ['an asset require', "const PHOTO = require('./photo.png');"],
+      ['an optional require', "const extras = require?.('./extras');"],
+      ['import = require', "import extras = require('./extras');"],
+    ])('keeps %s the parent file already has', (_label, line) => {
+      const result = validateGeneratedFiles({
+        files: [{ relativeFile: PARENT_FILE, source: `${line}\n${PARENT_WITH_CHILD}` }],
+        mainFile: PARENT_FILE,
+        allowedImports: [],
+        installedPackages: [],
+        existingFiles: [COMPONENT_FILE],
+        parent: { ...parent, originalSource: `${line}\n${PARENT}` },
+      });
+      expect(result).toMatchObject({ ok: true });
     });
 
     it('requires mainFile to be the parent file', () => {

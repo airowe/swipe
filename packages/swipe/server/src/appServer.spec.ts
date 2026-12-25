@@ -317,6 +317,9 @@ describe('app theme job', () => {
     const drops = lines.filter((line) => line.includes('app candidate dropped'));
     expect(drops).toHaveLength(1);
     expect(drops[0]).toMatch(/\[swipe\] app candidate dropped: \S/);
+    expect(lines.filter((line) => /\[swipe\] app asked again \((Soft pastel|Light and warm)\): \S/.test(line))).toHaveLength(2);
+    expect(lines.filter((line) => line.endsWith('[swipe] app retry accepted (Light and warm)'))).toHaveLength(1);
+    expect(lines.filter((line) => line.includes('[swipe] app retry dropped (Soft pastel): '))).toHaveLength(1);
   });
 
   it('rejects missing or unsafe theme paths', async () => {
@@ -346,6 +349,22 @@ describe('app theme job', () => {
     expect(body.diff).not.toContain('RootLayout');
     expect(readFileSync(join(root, 'src/theme.ts'), 'utf8')).toContain("background: '#0B1220'");
     expect(readFileSync(join(root, 'src/RootLayout.tsx'), 'utf8')).toBe(LAYOUT);
+  });
+});
+
+describe('app theme keep', () => {
+  it('adds no final newline to a theme file without one', async () => {
+    const root = makeRepo();
+    writeFileSync(join(root, 'src/theme.ts'), THEME.trimEnd());
+    const { base } = await start(root, (_prompt, direction) => Promise.resolve(themeReply(direction)));
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    cleanup.push(() => log.mockRestore());
+    const { jobId } = (await (await post(base, '/app/theme', { relativeFile: 'src/theme.ts' })).json()) as {
+      jobId: string;
+    };
+    const { versions } = await waitJob(base, jobId);
+    expect((await post(base, '/keep', { jobId, versionIndex: 0 })).status).toBe(200);
+    expect(readFileSync(join(root, 'src/theme.ts'), 'utf8')).toBe(themeReply(versions[0].direction).trimEnd());
   });
 });
 

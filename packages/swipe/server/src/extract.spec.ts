@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { parseCandidateFiles } from './candidateFiles';
 import { extractCode, validateVersion } from './extract';
 
 const ALLOWED = ['react', 'react-native', './Badge', './QuantityStepper', '../data/products'];
@@ -99,6 +100,61 @@ describe('extractCode', () => {
     expect(extractCode(reply)).toBe(
       "import { View, Text } from 'react-native';\nexport function Card() { return <View><Text>hi</Text></View>; }",
     );
+  });
+});
+
+describe('tilde fences', () => {
+  const CARD = "import { View } from 'react-native';\nexport function Card() { return <View />; }";
+  const BADGE = 'export function Badge() { return null; }';
+
+  it.each([
+    ['a language', '~~~tsx', '~~~'],
+    ['no info string', '~~~', '~~~'],
+    ['a title attribute', '~~~tsx title="Card.tsx"', '~~~'],
+    ['a colon path', '~~~tsx:Card.tsx', '~~~'],
+    ['more than three tildes', '~~~~tsx', '~~~~'],
+    ['an indent', '  ~~~tsx', '  ~~~'],
+  ])('reads a fence opened with %s', (_label, opening, closing) => {
+    expect(extractCode(`Here is the redesign:\n\n${opening}\n${CARD}\n${closing}\n\nThe card now uses a View.`)).toBe(CARD);
+  });
+
+  it('reads a fence with Windows line endings', () => {
+    expect(extractCode(`~~~tsx\r\n${BADGE}\r\n~~~\r\n`)).toBe(BADGE);
+  });
+
+  it('strips an unterminated fence', () => {
+    expect(extractCode(`~~~tsx\n${CARD}`)).toBe(CARD);
+  });
+
+  it('prefers the fence that contains the component across both kinds', () => {
+    const reply = ['~~~ts', 'const note = "old";', '~~~', 'Then:', '```tsx', CARD, '```'].join('\n');
+    expect(extractCode(reply)).toBe(CARD);
+  });
+
+  it('keeps backticks inside a tilde fence', () => {
+    const code = `// Usage:\n// \`\`\`tsx\n// <Card />\n// \`\`\`\n${CARD}`;
+    expect(extractCode(`~~~tsx\n${code}\n~~~`)).toBe(code);
+  });
+
+  it('keeps tildes that do not start a line inside a tilde fence', () => {
+    const code = "export const RULE = '~~~';\nexport const index = ~~~1;";
+    expect(extractCode(`~~~ts\n${code}\n~~~`)).toBe(code);
+  });
+
+  it('keeps a tilde fence inside a backtick fence', () => {
+    const code = `/*\n~~~tsx\n<Card />\n~~~\n*/\n${CARD}`;
+    expect(extractCode(`\`\`\`tsx\n${code}\n\`\`\``)).toBe(code);
+  });
+
+  it.each([
+    ['inside the fences', ['~~~tsx', '// file: src/Card.tsx', CARD, '~~~', '~~~tsx', '// file: src/Badge.tsx', BADGE, '~~~']],
+    ['before the fences', ['// file: src/Card.tsx', '~~~tsx', CARD, '~~~', '// file: src/Badge.tsx', '~~~tsx', BADGE, '~~~']],
+    ['in a reply with both kinds of fence', ['~~~tsx', '// file: src/Card.tsx', CARD, '~~~', '```tsx', '// file: src/Badge.tsx', BADGE, '```']],
+  ])('reads file markers %s', (_label, lines) => {
+    expect(parseCandidateFiles(lines.join('\n'), 'src/Default.tsx')).toEqual([
+      { relativeFile: 'src/Card.tsx', source: CARD },
+      { relativeFile: 'src/Badge.tsx', source: BADGE },
+    ]);
   });
 });
 
@@ -218,6 +274,68 @@ export function Card({ title }: CardProps) {
 function validateAgainst(originalSource: string, code: string, overrides: Partial<Parameters<typeof validateVersion>[0]> = {}) {
   return validate(code, { originalSource, ...overrides });
 }
+
+describe('validateVersion module references', () => {
+  const HEADER = `import { Image, View } from 'react-native';\n`;
+  const CARD = `export function Card() { return <View />; }`;
+  const ORIGINAL = `${HEADER}${CARD}`;
+
+  it.each([
+    ['require()', `${HEADER}const chunk = require('lodash');\n${CARD}`],
+    ['optional require()', `${HEADER}const chunk = require?.('lodash');\n${CARD}`],
+    ['require() inside the component', `${HEADER}export function Card() { require('lodash'); return <View />; }`],
+    ['import = require()', `${HEADER}import chunk = require('lodash');\n${CARD}`],
+    ['a named re-export', `${HEADER}export { chunk } from 'lodash';\n${CARD}`],
+    ['export *', `${HEADER}export * from 'lodash';\n${CARD}`],
+    ['export * as', `${HEADER}export * as lodash from 'lodash';\n${CARD}`],
+    ['import()', `${HEADER}const load = () => import('lodash');\n${CARD}`],
+  ])('rejects %s of a module the original file does not load', (_form, code) => {
+    expect(validateAgainst(ORIGINAL, code)).toEqual({ ok: false, reason: 'import not allowed: lodash' });
+  });
+
+  it('rejects a new asset require', () => {
+    const code = `${HEADER}export function Card() { return <Image source={require('./made-up.png')} />; }`;
+    expect(validateAgainst(ORIGINAL, code)).toEqual({ ok: false, reason: 'import not allowed: ./made-up.png' });
+  });
+
+  it('rejects a require whose module cannot be read from the code', () => {
+    const code = `${HEADER}const name = 'lodash';\nconst chunk = require(name);\n${CARD}`;
+    expect(validateAgainst(ORIGINAL, code)).toEqual({
+      ok: false,
+      reason: 'import not allowed: non-literal require or import()',
+    });
+  });
+
+  it.each([
+    ['a relative asset require', `${HEADER}export function Card() { return <Image source={require('./photo.png')} />; }`],
+    ['a parent folder asset require', `${HEADER}const PHOTO = require('../assets/photo@2x.jpg');\n${CARD}`],
+    ['a package require', `${HEADER}const chunk = require('lodash');\n${CARD}`],
+    ['a dynamic import', `${HEADER}const load = () => import('./Sheet');\n${CARD}`],
+    ['a named re-export', `${HEADER}export { chunk } from 'lodash';\n${CARD}`],
+    ['export *', `${HEADER}export * from './theme';\n${CARD}`],
+    ['a side-effect import', `import './global.css';\n${HEADER}${CARD}`],
+    ['a non-literal require', `${HEADER}const load = (name: string) => require(name);\n${CARD}`],
+  ])('keeps %s the original file already has', (_form, source) => {
+    expect(validateAgainst(source, source, { allowedImports: ['react-native'] })).toMatchObject({ ok: true });
+  });
+
+  it('accepts a require of a module the request allows, such as an attached photo', () => {
+    const photo = '../../assets/swipe-image-1234abcd.jpg';
+    const code = `${HEADER}export function Card() { return <Image source={require('${photo}')} />; }`;
+    expect(validateAgainst(ORIGINAL, code, { allowedImports: ['react-native', photo] })).toMatchObject({ ok: true });
+  });
+
+  it('accepts the design-token module', () => {
+    const tokens = '../theme/tokens';
+    const code = `import { theme } from '${tokens}';\n${HEADER}export function Card() { return <View style={{ padding: theme.space }} />; }`;
+    expect(validateAgainst(ORIGINAL, code, { allowedImports: ['react-native', tokens] })).toMatchObject({ ok: true });
+  });
+
+  it('ignores references that only load types', () => {
+    const code = `${HEADER}export type { Chunk } from 'lodash';\nexport type * from 'lodash';\ntype Lodash = typeof import('lodash');\n${CARD}`;
+    expect(validateAgainst(ORIGINAL, code)).toMatchObject({ ok: true });
+  });
+});
 
 describe('validateVersion module contract', () => {
   it('rejects a default-exported component that becomes a named export', () => {

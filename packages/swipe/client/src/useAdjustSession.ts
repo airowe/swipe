@@ -60,7 +60,7 @@ export function useAdjustSession({
   const [keeping, setKeeping] = useState(false);
 
   const modeRef = useRef(true);
-  const loadingRef = useRef(false);
+  const loadingFromRef = useRef<string | null>(null);
   const modelRef = useRef<AdjustModel | null>(null);
   modelRef.current = model;
   const valuesRef = useRef<AdjustValues>(values);
@@ -69,6 +69,7 @@ export function useAdjustSession({
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingChangesRef = useRef<AdjustChange[]>([]);
   const previewSeqRef = useRef(0);
+  const previewInFlightRef = useRef(false);
   const onAdjustShownRef = useRef(onAdjustShown);
   onAdjustShownRef.current = onAdjustShown;
 
@@ -79,8 +80,7 @@ export function useAdjustSession({
   }, []);
 
   const runAdjustPreview = useCallback(
-    async (changes: AdjustChange[]) => {
-      const seq = ++previewSeqRef.current;
+    async (changes: AdjustChange[], seq: number) => {
       if (changes.length === 0) {
         resetComponent(meta.id);
         sourceRef.current = null;
@@ -138,11 +138,15 @@ export function useAdjustSession({
   const schedulePreview = useCallback(
     (changes: AdjustChange[]) => {
       pendingChangesRef.current = changes;
-      if (previewTimerRef.current) return;
+      if (previewTimerRef.current || previewInFlightRef.current) return;
       previewTimerRef.current = setTimeout(() => {
         previewTimerRef.current = null;
         const next = pendingChangesRef.current;
-        void runAdjustPreview(next).finally(() => {
+        const seq = ++previewSeqRef.current;
+        previewInFlightRef.current = true;
+        void runAdjustPreview(next, seq).finally(() => {
+          if (seq !== previewSeqRef.current) return;
+          previewInFlightRef.current = false;
           if (JSON.stringify(pendingChangesRef.current) !== JSON.stringify(next)) {
             schedulePreviewRef.current(pendingChangesRef.current);
           }
@@ -153,13 +157,17 @@ export function useAdjustSession({
   );
   schedulePreviewRef.current = schedulePreview;
 
-  useEffect(
-    () => () => {
-      if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
-      previewSeqRef.current += 1;
-    },
-    [],
-  );
+  const cancelPreview = useCallback(() => {
+    previewSeqRef.current += 1;
+    previewInFlightRef.current = false;
+    pendingChangesRef.current = [];
+    if (previewTimerRef.current) {
+      clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => cancelPreview, [cancelPreview]);
 
   const applyValues = useCallback((next: AdjustValues) => {
     valuesRef.current = next;
@@ -169,15 +177,10 @@ export function useAdjustSession({
   }, []);
 
   const clearPreview = useCallback(() => {
-    previewSeqRef.current += 1;
-    pendingChangesRef.current = [];
-    if (previewTimerRef.current) {
-      clearTimeout(previewTimerRef.current);
-      previewTimerRef.current = null;
-    }
+    cancelPreview();
     resetComponent(meta.id);
     refreshAdjustFrame();
-  }, [meta.id, refreshAdjustFrame]);
+  }, [cancelPreview, meta.id, refreshAdjustFrame]);
 
   const clearValues = useCallback(() => {
     valuesRef.current = initialAdjustValues();
@@ -193,9 +196,10 @@ export function useAdjustSession({
   }, [clearPreview, clearValues]);
 
   const loadModel = useCallback(() => {
-    if (modelRef.current || loadingRef.current) return;
-    loadingRef.current = true;
+    if (modelRef.current || loadingFromRef.current === serverUrl) return;
+    loadingFromRef.current = serverUrl;
     setLoading(true);
+    setError(null);
     void (async () => {
       try {
         const token = await fetchSwipeToken(metroOrigin);
@@ -205,12 +209,14 @@ export function useAdjustSession({
           fetch,
           token ?? undefined,
         );
-        setModel(loaded);
+        if (loadingFromRef.current === serverUrl) setModel(loaded);
       } catch (caught) {
-        if (modeRef.current) setError(errorMessage(caught, serverUrl));
+        if (loadingFromRef.current === serverUrl && modeRef.current) setError(errorMessage(caught, serverUrl));
       } finally {
-        loadingRef.current = false;
-        setLoading(false);
+        if (loadingFromRef.current === serverUrl) {
+          loadingFromRef.current = null;
+          setLoading(false);
+        }
       }
     })();
   }, [meta.name, meta.relativeFile, metroOrigin, serverUrl]);
@@ -224,11 +230,7 @@ export function useAdjustSession({
     if (!current || keeping) return;
     const changes = buildAdjustChanges(current, valuesRef.current);
     if (changes.length === 0) return;
-    previewSeqRef.current += 1;
-    if (previewTimerRef.current) {
-      clearTimeout(previewTimerRef.current);
-      previewTimerRef.current = null;
-    }
+    cancelPreview();
     setKeeping(true);
     setError(null);
     try {
@@ -256,7 +258,7 @@ export function useAdjustSession({
     } finally {
       setKeeping(false);
     }
-  }, [keeping, commit, meta, metroOrigin, serverUrl]);
+  }, [cancelPreview, keeping, commit, meta, metroOrigin, serverUrl]);
 
   return {
     model,

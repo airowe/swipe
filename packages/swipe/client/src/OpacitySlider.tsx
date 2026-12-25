@@ -37,8 +37,8 @@ export function OpacitySlider({ value, onChange }: OpacitySliderProps) {
       }}
       {...panResponder.panHandlers}
     >
-      <View style={[styles.fill, { width: `${percent}%` }]} />
-      <View style={[styles.knob, { left: `${percent}%` }]} />
+      <View pointerEvents="none" style={[styles.fill, { width: `${percent}%` }]} />
+      <View pointerEvents="none" style={[styles.knob, { left: `${percent}%` }]} />
     </View>
   );
 }

@@ -50,6 +50,13 @@ describe('parsePlanResponse', () => {
     });
   });
 
+  it.each([
+    ['prose before a fence', 'Here is my answer:\n```json\n{"type":"question","text":"Which {part}?"}\n```'],
+    ['prose after the object', '{"type":"question","text":"Which {part}?"}\n\nLet me know.'],
+  ])('finds the question with %s', (_name, reply) => {
+    expect(parsePlanResponse(reply)).toEqual({ type: 'question', text: 'Which {part}?' });
+  });
+
   it('falls back to the first line as a plan when the reply is not JSON', () => {
     expect(parsePlanResponse('Make it warm.\nSecond line')).toEqual({ type: 'plan', text: 'Make it warm.' });
   });
@@ -73,6 +80,26 @@ describe('buildPrompt', () => {
     expect(prompt).toContain('./Badge');
     expect(prompt).toContain('useState("")|useMemo(1)');
     expect(prompt).toContain('export function ProductCard');
+  });
+
+  describe('version numbers in the request', () => {
+    const versions = [
+      { direction: 'Bold', source: 'SOURCE OF VERSION 1' },
+      { direction: 'Warm', source: 'SOURCE OF VERSION 2' },
+    ];
+    const builtOn = (complaint: string) =>
+      buildPrompt({ ...baseInput, direction: 'Bold', baseSource: 'CURRENT SOURCE', versions, complaint }).split('\n').at(-1);
+
+    it.each(['make 2 calmer', 'version 2, but warmer', 'like version 2.', 'use #2', 'the second one', '2'])('builds on the version named in "%s"', (complaint) => {
+      expect(builtOn(complaint)).toBe('SOURCE OF VERSION 2');
+    });
+
+    it.each(['make 2 columns', 'show 2 rows', 'set the title size to 24', 'show 12 rows', 'use a 1.5 line height', 'fade it to 0.2'])(
+      'keeps the current version when the number in "%s" names none',
+      (complaint) => {
+        expect(builtOn(complaint)).toBe('CURRENT SOURCE');
+      },
+    );
   });
 
   it('tells the model to add no hooks when the original has none', () => {

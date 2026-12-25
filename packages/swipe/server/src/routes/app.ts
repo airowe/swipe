@@ -6,6 +6,7 @@ import {
   postRoutes,
   readJsonRequest,
   sendJson,
+  withTrailingNewline,
   type AppJobEntry,
   type ServerContext,
 } from '../http';
@@ -26,7 +27,9 @@ import {
   validateThemeCode,
   type CandidateValidation,
 } from '../appJobs';
+import { jobLogHooks } from '../jobRunner';
 import { resolveInsideRoot, resolveSourceFile } from '../security';
+import { matchFileFormat } from '../sourceText';
 import { MAX_ALLOWED_IMPORTS, MAX_NAME_CHARS, MAX_RELATIVE_FILE_CHARS } from './fields';
 
 async function captureBaseSources(root: string, files: CandidateFile[]): Promise<CandidateFileBase[]> {
@@ -151,7 +154,7 @@ async function handleAppTheme(ctx: ServerContext, req: IncomingMessage, res: Ser
       }
       return { ok: true, code: check.compiled, source: main.source, files: await captureBaseSources(root, files) };
     },
-    onDrop: (reason) => ctx.log(`[swipe] app candidate dropped: ${reason}`),
+    ...jobLogHooks(ctx.log, 'app'),
   });
   const jobId = randomUUID();
   ctx.jobs.set(jobId, {
@@ -242,7 +245,7 @@ async function handleAppNavigation(ctx: ServerContext, req: IncomingMessage, res
       }
       return { ok: true, code: check.compiled, source: main.source, files: await captureBaseSources(root, files) };
     },
-    onDrop: (reason) => ctx.log(`[swipe] app candidate dropped: ${reason}`),
+    ...jobLogHooks(ctx.log, 'app'),
   });
   const jobId = randomUUID();
   ctx.jobs.set(jobId, {
@@ -271,14 +274,16 @@ export async function keepApp(
     versionFiles && versionFiles.length > 0
       ? versionFiles
       : [{ relativeFile: entry.mainFile, source: version.source, baseSource: entry.source }];
-  const targets: Array<{ relativeFile: string; source: string; baseSource: string | null; target: string }> = [];
+  const targets: Array<{ relativeFile: string; content: string; baseSource: string | null; target: string }> = [];
   for (const file of files) {
     const target = await resolveInsideRoot(root, file.relativeFile);
     if (!target) {
       sendJson(res, 400, { error: `candidate file must be inside the project root: ${file.relativeFile}` });
       return;
     }
-    targets.push({ ...file, target });
+    const { relativeFile, source, baseSource } = file;
+    const content = baseSource === null ? withTrailingNewline(source) : matchFileFormat(baseSource, source);
+    targets.push({ relativeFile, content, baseSource, target });
   }
   for (const file of targets) {
     let current: string | null = null;
@@ -298,9 +303,8 @@ export async function keepApp(
   const temps: string[] = [];
   try {
     for (const file of targets) {
-      const content = file.source.endsWith('\n') ? file.source : `${file.source}\n`;
       const temp = `${file.target}.swipe-tmp-${randomUUID()}`;
-      await writeFile(temp, content, 'utf8');
+      await writeFile(temp, file.content, 'utf8');
       temps.push(temp);
     }
   } catch (error) {
@@ -331,10 +335,7 @@ export async function keepApp(
     component: entry.name,
     request: entry.request,
     style: version.direction,
-    files: targets.map((file) => ({
-      relativeFile: file.relativeFile,
-      content: file.source.endsWith('\n') ? file.source : `${file.source}\n`,
-    })),
+    files: targets.map(({ relativeFile, content }) => ({ relativeFile, content })),
     ...(ctx.deviceFor(req) ? { device: ctx.deviceFor(req) } : {}),
   });
   sendJson(res, 200, {

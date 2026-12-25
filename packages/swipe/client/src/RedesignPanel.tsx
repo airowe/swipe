@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ComponentRef } from 'react';
-import { Keyboard, TextInput, View } from 'react-native';
+import { Dimensions, Keyboard, TextInput, View } from 'react-native';
 import { buildAdjustChanges } from '../../shared/adjust';
 import type { AppAction } from '../../shared/app';
 import { AdjustActions, StyleToolContent } from './AdjustContent';
@@ -8,10 +8,12 @@ import { AttachedPreview, ImageModeSwitch, OpenUiChip } from './AskReference';
 import { AskStatusLines, AskStatusNotice, type StatusNotice } from './AskStatus';
 import { keepDelete } from './adjustClient';
 import {
+  boundMessageImages,
   emptyChatSession,
   lastMessageId,
   lastRequest,
   recordRequest,
+  sentHistory,
   sessionVersions,
   type ChatMessage,
   type ChatSession,
@@ -24,6 +26,7 @@ import { withImageFocus, type ImageFocus } from './imageFocus';
 import { modeAfterTranscription, type InputMode } from './inputModes';
 import { DiffSheet, KeptCard } from './KeptResult';
 import { fetchLinkScreenshot, linkHost, parseLinkMessage } from './linkClient';
+import { createLoadOrder } from './loadOrder';
 import { topSafeInset, useReduceMotion } from './menuHooks';
 import { useMenuState, type ChromeInfo } from './menuState';
 import { fetchMobbinImage, searchMobbin, type MobbinPlatform, type MobbinSearchScreen } from './mobbinClient';
@@ -64,6 +67,7 @@ import {
   canSwipeVersions,
   chromeCoverHeight,
   pillBottomOffset,
+  pillContentMaxHeight,
   showRequestChips,
 } from './redesignPanelLayout';
 import { panelStyles } from './redesignPanelStyles';
@@ -74,6 +78,7 @@ import { PillToolbar, SwipePill } from './SwipePill';
 import type { SwipeImpl, SwipeMeta } from './types';
 import { useAdjustGestures } from './useAdjustGestures';
 import { useAdjustSession } from './useAdjustSession';
+import { useKeyboardHeight } from './useKeyboardHeight';
 import { usePillDrag } from './usePillDrag';
 import { usePoolStatus } from './usePoolStatus';
 import { VersionStrip } from './VersionStrip';
@@ -160,9 +165,10 @@ export function RedesignPanel({
   const [attached, setAttached] = useState<ReferenceImage | null>(null);
   const [openUi, dispatchOpenUi] = useReducer(askOpenUiReducer, null);
   const [attaching, setAttaching] = useState(false);
+  const [imageLoads] = useState(createLoadOrder);
   const [overlayVisible, setOverlayVisible] = useState(true);
   const [overlayOpacity, setOverlayOpacity] = useState(0.5);
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const keyboardHeight = useKeyboardHeight();
   const [linking, setLinking] = useState(false);
   const [statusNotice, setStatusNotice] = useState<StatusNotice | null>(null);
   const [recording, setRecording] = useState(false);
@@ -201,6 +207,8 @@ export function RedesignPanel({
   const lastRequestRef = useRef<string | null>(lastRequest(chat.history));
   const implsRef = useRef<Map<number, SwipeImpl>>(new Map());
   const runIdRef = useRef(0);
+  const closedRef = useRef(false);
+  const stopRecordingRef = useRef<(() => void) | null>(null);
 
   const commit = useCallback((action: PreviewAction): PreviewState => {
     const next = previewReducer(stateRef.current, action);
@@ -227,10 +235,20 @@ export function RedesignPanel({
     keep: keepAdjustChanges,
   } = useAdjustSession({ meta, serverUrl, metroOrigin, prepareVersion, onAdjustShown, commit });
 
+  useEffect(() => {
+    closedRef.current = false;
+    return () => {
+      closedRef.current = true;
+      runIdRef.current += 1;
+      stopRecordingRef.current?.();
+      if (stateRef.current.status !== 'kept') resetComponent(meta.id);
+    };
+  }, [meta.id]);
+
   const addMessage = useCallback((role: ChatMessage['role'], text: string, imageUri?: string) => {
     messageIdRef.current += 1;
     const message: ChatMessage = { id: messageIdRef.current, role, text, imageUri };
-    messagesRef.current = [...messagesRef.current, message];
+    messagesRef.current = boundMessageImages([...messagesRef.current, message]);
     setMessages(messagesRef.current);
   }, []);
 
@@ -299,17 +317,6 @@ export function RedesignPanel({
     });
   }, [meta.id, messages, preview.versions, carriedVersions, history]);
 
-  useEffect(() => {
-    const show = Keyboard.addListener('keyboardWillShow', (event) =>
-      setKeyboardHeight(event.endCoordinates.height),
-    );
-    const hide = Keyboard.addListener('keyboardWillHide', () => setKeyboardHeight(0));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
-
   const showing = versionsShowing(preview) || insertShowing;
   const onShowingChangeRef = useRef(onVersionsShowingChange);
   onShowingChangeRef.current = onVersionsShowingChange;
@@ -327,6 +334,12 @@ export function RedesignPanel({
 
   const topInset = topSafeInset();
   const bottomPillBottom = pillBottomOffset(keyboardHeight, versionsActive);
+  const contentMaxHeight = pillContentMaxHeight({
+    windowHeight: Dimensions.get('window').height,
+    topInset,
+    keyboardHeight,
+    versionsActive,
+  });
   const chromeVisible = menu.mode === 'pill' && !kept;
   const chromeHeight = chromeCoverHeight(chromeVisible, pillMeasuredHeight, versionsActive);
   const chromeKeyboardHeight = menu.dock === 'bottom' ? keyboardHeight : 0;
@@ -368,9 +381,8 @@ export function RedesignPanel({
     clearComplaint: boolean,
     addImage = false,
   ) => {
-    const history = fresh
-      ? []
-      : messagesRef.current.map((message) => ({ role: message.role, text: message.text }));
+    if (closedRef.current) return;
+    const history = fresh ? [] : sentHistory(messagesRef.current);
     const versions = fresh
       ? []
       : sessionVersions(stateRef.current.versions, carriedVersionsRef.current).map((version) => ({
@@ -460,7 +472,7 @@ export function RedesignPanel({
             return elapsed;
           });
         } else {
-          commit({ type: 'done', jobId: event.jobId, dropped: event.dropped });
+          commit({ type: 'done', jobId: event.jobId, dropped: event.dropped, failureReason: event.failureReason });
           console.log(`[swipe] all versions ready in ${Date.now() - startedAt}ms`);
         }
       }
@@ -506,16 +518,25 @@ export function RedesignPanel({
     setStatusNotice(null);
     setLinking(true);
     setStatusNotice({ kind: 'link', text: 'Screenshotting link…' });
+    const mayShow = imageLoads.start();
     try {
       const token = await fetchSwipeToken(metroOrigin);
       const image = await fetchLinkScreenshot(serverUrl, link.url, token ?? undefined);
-      setAttached(image);
-      setImageFocus(null);
-      setOverlayVisible(true);
-      setOverlayOpacity(0.5);
-      onVersionShownRef.current();
+      const shown = mayShow();
+      if (shown) {
+        setAttached(image);
+        setImageFocus(null);
+        setOverlayVisible(true);
+        setOverlayOpacity(0.5);
+        onVersionShownRef.current();
+      }
       const host = linkHost(link.url);
       console.log(`[swipe] link screenshot ready for ${host}`);
+      if (!link.rest && !shown) {
+        if (textOverride === undefined) setComplaint('');
+        setStatusNotice(null);
+        return true;
+      }
       if (!link.rest) {
         addMessage('user', link.url);
         addMessage('assistant', `Screenshot of ${host} attached as the reference image.`);
@@ -535,16 +556,17 @@ export function RedesignPanel({
     } finally {
       setLinking(false);
     }
-  }, [addMessage, complaint, imageMode, linking, metroOrigin, runJob, serverUrl]);
+  }, [addMessage, complaint, imageLoads, imageMode, linking, metroOrigin, runJob, serverUrl]);
 
   const attach = useCallback(
     async (source: 'library' | 'camera') => {
       if (!pickImage || attaching) return;
       setAttaching(true);
       setStatusNotice(null);
+      const mayShow = imageLoads.start();
       try {
         const image = await pickImage(source);
-        if (image) {
+        if (image && mayShow()) {
           setAttached(image);
           setImageFocus(null);
           setOverlayVisible(true);
@@ -557,7 +579,7 @@ export function RedesignPanel({
         setAttaching(false);
       }
     },
-    [attaching, pickImage, serverUrl],
+    [attaching, imageLoads, pickImage, serverUrl],
   );
 
   const removeImage = useCallback(() => {
@@ -580,6 +602,7 @@ export function RedesignPanel({
 
   const chooseInspiration = useCallback(
     async (screen: MobbinSearchScreen) => {
+      const mayShow = imageLoads.start();
       let image: ReferenceImage;
       try {
         const token = await fetchSwipeToken(metroOrigin);
@@ -587,6 +610,7 @@ export function RedesignPanel({
       } catch (error) {
         throw new Error(errorMessage(error, serverUrl));
       }
+      if (!mayShow()) return;
       setAttached(image);
       setImageMode('reference');
       setImageFocus(null);
@@ -597,7 +621,7 @@ export function RedesignPanel({
       setStatusNotice(null);
       addMessage('assistant', `Attached ${screen.appName} from Mobbin as the reference image.`);
     },
-    [addMessage, metroOrigin, serverUrl],
+    [addMessage, imageLoads, metroOrigin, serverUrl],
   );
 
   const searchOpenUiEntries = useCallback(
@@ -638,7 +662,10 @@ export function RedesignPanel({
       setStatusNotice(null);
       try {
         const started = await voice.start();
-        if (started) {
+        if (started && closedRef.current) {
+          await voice.stop();
+        } else if (started) {
+          stopRecordingRef.current = () => void voice.stop().catch(() => {});
           setRecording(true);
         } else {
           setStatusNotice({ kind: 'voice', text: 'Microphone access is needed to record voice.' });
@@ -649,6 +676,7 @@ export function RedesignPanel({
       return;
     }
     setRecording(false);
+    stopRecordingRef.current = null;
     let clip: VoiceClip | null = null;
     try {
       clip = await voice.stop();
@@ -688,6 +716,11 @@ export function RedesignPanel({
     const last = repeatRequest(lastRequestRef.current);
     if (version && last) void send(last);
   }, [send]);
+
+  const retry = useCallback(() => {
+    const failed = repeatRequest(lastRequestRef.current);
+    void send(complaint.trim() || !failed ? undefined : failed);
+  }, [complaint, send]);
 
   const move = useCallback(
     (delta: number) => {
@@ -924,7 +957,7 @@ export function RedesignPanel({
         relativeFile={meta.relativeFile}
         unreachable={unreachable}
         notice={notice}
-        onRetry={() => void send()}
+        onRetry={retry}
       />
       <AskInputBox
         inputRef={inputRef}
@@ -982,6 +1015,7 @@ export function RedesignPanel({
           anchorStyle={pillAnchorStyle}
           pillX={pillX}
           pillY={pillY}
+          contentMaxHeight={contentMaxHeight}
           onHeightChange={setPillMeasuredHeight}
           backgroundPanHandlers={pillPan.panHandlers}
           handlePanHandlers={handlePan.panHandlers}

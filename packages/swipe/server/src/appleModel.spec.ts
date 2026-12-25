@@ -122,6 +122,43 @@ describe('createAppleModelPool', () => {
   });
 });
 
+describe('createAppleModelPool when the helper dies', () => {
+  const brokenPipe = () => Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+
+  it('starts a new helper after a broken pipe', async () => {
+    const fake = fakeHelper({ reply: (request) => (request.prompt === 'lost' ? null : { text: 'ok' }) });
+    const model = pool(fake);
+    await model.ready();
+    const lost = model.ask('lost');
+    await Bun.sleep(0);
+    fake.children[0].stdin.emit('error', brokenPipe());
+    fake.children[0].emit('close', 1);
+    await expect(lost).rejects.toThrow('EPIPE');
+    expect(await model.ask('next')).toBe('ok');
+    expect(fake.children).toHaveLength(2);
+    model.close();
+  });
+
+  it('answers the next prompt when the helper exited while idle', async () => {
+    const fake = fakeHelper();
+    const model = pool(fake);
+    await model.ready();
+    fake.children[0].emit('close', 9);
+    expect(await model.ask('next')).toBe('reply to next');
+    expect(fake.children).toHaveLength(2);
+    model.close();
+  });
+
+  it('does not start a helper after it closed', async () => {
+    const fake = fakeHelper();
+    const model = pool(fake);
+    await model.ready();
+    model.close();
+    await expect(model.ask('late')).rejects.toThrow('stopped');
+    expect(fake.children).toHaveLength(1);
+  });
+});
+
 describe('buildAppleHelper', () => {
   function deps(overrides: Partial<Parameters<typeof buildAppleHelper>[0]> = {}) {
     const calls: string[][] = [];

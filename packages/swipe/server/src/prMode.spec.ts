@@ -447,6 +447,15 @@ describe('pull request manager', () => {
     expect(await manager.checkClean(['unrelated.txt'])).toEqual({ clean: true });
   });
 
+  it('does not mistake an edit to app/i.tsx for an edit to the route app/[id].tsx', async () => {
+    const { root, manager } = await setup();
+    mkdirSync(join(root, 'app'));
+    writeFileSync(join(root, 'app/i.tsx'), '// developer edit\n');
+    expect(await manager.checkClean(['app/[id].tsx'])).toEqual({ clean: true });
+    writeFileSync(join(root, 'app/[id].tsx'), '// developer edit\n');
+    expect(await manager.checkClean(['app/[id].tsx'])).toEqual({ clean: false, file: 'app/[id].tsx' });
+  });
+
   it('returns one plain failure sentence when gh fails, after the commit is pushed', async () => {
     const gh = fakeGh();
     gh.failCreate = true;

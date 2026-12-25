@@ -1,4 +1,5 @@
 import { parseConfigSource, walkAst } from './babelConfig';
+import { applyTextEdits, topLevelInsertion, type TextEdit } from './sourceText';
 
 export type MetroAnalysis =
   | { status: 'present'; hasRoute: true }
@@ -95,15 +96,31 @@ function propertyKeyName(node: any): string | null {
   return null;
 }
 
-function findConfigDeclaration(program: any): any | null {
-  let result: any = null;
-  walkAst(program, (node) => {
-    if (result) return;
-    if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && node.id.name === 'config') {
-      result = node;
-    }
+function topLevelDeclarators(program: any): any[] {
+  return (program.body ?? []).flatMap((statement: any) =>
+    statement.type === 'VariableDeclaration' ? statement.declarations : [],
+  );
+}
+
+function declaresConfig(program: any): boolean {
+  return topLevelDeclarators(program).some(
+    ({ id }) => id?.type === 'Identifier' && id.name === 'config',
+  );
+}
+
+function bindsModule(program: any, name: string): boolean {
+  return topLevelDeclarators(program).some(({ id, init }) => {
+    const required = init?.type === 'CallExpression' && init.callee?.name === 'require' && init.arguments?.[0]?.value;
+    return id?.type === 'Identifier' && id.name === name && [name, `node:${name}`].includes(required);
   });
-  return result;
+}
+
+function mentionsConfig(node: any): boolean {
+  let found = false;
+  walkAst(node, (child) => {
+    if (child.type === 'Identifier' && child.name === 'config') found = true;
+  });
+  return found;
 }
 
 function findModuleExportsConfig(program: any): any | null {
@@ -146,37 +163,30 @@ export function planMetroConfigEdit(input: { file: string; source: string }): Me
       manual: `Could not parse ${input.file}. Add the /swipe-token route manually.`,
     };
   }
-  const declaration = findConfigDeclaration(program);
   const exportsStatement = findModuleExportsConfig(program);
-  if (!declaration || !exportsStatement) {
+  if (!declaresConfig(program) || !exportsStatement || !mentionsConfig(exportsStatement.expression.right)) {
     return {
       ok: false,
       manual: `Could not find a 'const config = ...' and 'module.exports = config' in ${input.file}. Add the /swipe-token route manually (see docs/USING-IN-YOUR-APP.md "On a real phone").`,
     };
   }
   const source = input.source;
-  const edits: Array<{ start: number; end: number; text: string }> = [];
-  const hasFs = /require\(\s*['"]fs['"]\s*\)/.test(source);
-  const hasPath = /require\(\s*['"]path['"]\s*\)/.test(source);
-  const missingRequires: string[] = [];
-  if (!hasFs) missingRequires.push("const fs = require('fs');");
-  if (!hasPath) missingRequires.push("const path = require('path');");
+  const edits: TextEdit[] = [];
+  const missingRequires = ['fs', 'path']
+    .filter((name) => !bindsModule(program, name))
+    .map((name) => `const ${name} = require('${name}');`);
   if (missingRequires.length > 0) {
-    edits.push({ start: 0, end: 0, text: `${missingRequires.join('\n')}\n` });
+    edits.push(topLevelInsertion(program, source, missingRequires.join('\n')));
   }
   const insertionPoint = exportsStatement.start;
   const before = source.slice(0, insertionPoint);
-  const prefix = before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+  const prefix = /\n\r?\n$/.test(before) ? '' : before.endsWith('\n') ? '\n' : '\n\n';
   edits.push({
-    start: insertionPoint,
+    at: insertionPoint,
     end: insertionPoint,
     text: `${prefix}${TOKEN_ROUTE_SNIPPET}\n`,
   });
-  const sorted = edits.sort((a, b) => b.start - a.start);
-  let content = source;
-  for (const edit of sorted) {
-    content = `${content.slice(0, edit.start)}${edit.text}${content.slice(edit.end)}`;
-  }
+  const content = applyTextEdits(source, edits);
   if (analyzeMetroConfig(content, input.file).status !== 'present') {
     return {
       ok: false,

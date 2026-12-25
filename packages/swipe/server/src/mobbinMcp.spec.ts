@@ -561,6 +561,51 @@ describe('createMobbinToolCaller', () => {
     expect(error.message).toBe('The connection to Mobbin broke before it finished answering');
   });
 
+  it.each([302, 307, 308])('does not follow an HTTP %d to another host with the login', async (status) => {
+    writeMobbinTokens(tokenPath, TOKENS);
+    const received: string[] = [];
+    const other = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: async (request) => {
+        received.push(`${request.headers.get('authorization')} ${await request.text()}`);
+        return new Response(null, { status: 202 });
+      },
+    });
+    const mobbin = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: () => new Response(null, { status, headers: { location: `http://127.0.0.1:${other.port}/mcp` } }),
+    });
+    try {
+      const { callTool } = await createMobbinToolCaller({
+        tokenPath,
+        now: () => NOW,
+        endpoint: `http://127.0.0.1:${mobbin.port}/mcp`,
+      });
+      const error = await rejection(callTool('search_screens', SEARCH_ARGS));
+      expect(received).toEqual([]);
+      expect(error.message).toBe(`Mobbin request failed (HTTP ${status})`);
+    } finally {
+      await Promise.all([other.stop(true), mobbin.stop(true)]);
+    }
+  });
+
+  it('refuses an oversized tool result', async () => {
+    writeMobbinTokens(tokenPath, TOKENS);
+    const padding = ' '.repeat(33 * 1024 * 1024);
+    const server = fakeServer({
+      toolsCall: async (call) =>
+        new Response(`${await rpcResult(call.message.id, TOOL_RESULT).text()}${padding}`, {
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    const { callTool } = await caller(server);
+    const error = await rejection(callTool('search_screens', SEARCH_ARGS));
+    expect(error.code).toBe('failed');
+    expect(error.message).toBe('Mobbin sent a response larger than 32 MB');
+  });
+
   it('starts a new session once when Mobbin reports the session as expired (404)', async () => {
     writeMobbinTokens(tokenPath, TOKENS);
     let initializeCount = 0;

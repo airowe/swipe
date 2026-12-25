@@ -126,6 +126,37 @@ export default function Home() {
     </View>`);
   });
 
+  const withLinks = (jsx: string) => `import { Link } from 'expo-router';
+import { View } from 'react-native';
+
+export default function Home({ signedIn, items }) {
+  return (
+    <View>
+${jsx}
+    </View>
+  );
+}
+`;
+
+  it.each([
+    ['a condition', `      {signedIn && <Link href="/stats" style={styles.link}>Stats</Link>}`],
+    ['a list', `      {items.map((item) => (\n        <Link key={item} href="/stats">Stats</Link>\n      ))}`],
+  ])('appends a plain link when the only link is inside %s', (_label, jsx) => {
+    expect(linked(withLinks(jsx))).toBe(withLinks(`${jsx}\n      <Link href="/weekly">Weekly →</Link>`));
+  });
+
+  it.each([
+    ['testID="stats-link"'],
+    ['accessibilityLabel="Open stats"'],
+    ['aria-label="Open stats"'],
+    ['onPress={trackStats}'],
+    ['id="stats"'],
+    ['{...statsLink}'],
+  ])('does not copy a link that has %s', (attribute) => {
+    const link = `      <Link href="/stats" ${attribute}>Stats</Link>`;
+    expect(linked(withLinks(link))).toBe(withLinks(`${link}\n      <Link href="/weekly">Weekly →</Link>`));
+  });
+
   it('reuses an existing expo-router Link import when it appends', () => {
     const source = `import { Link, Stack } from 'expo-router';
 import { Text, View } from 'react-native';

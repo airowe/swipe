@@ -1,3 +1,4 @@
+import { readBoundedBody, readBoundedText } from './boundedBody';
 import { pngDimensions } from './linkScreenshot';
 
 export type FigmaLink = {
@@ -400,10 +401,16 @@ export type FigmaFrameInput = {
 const FIGMA_API = 'https://api.figma.com';
 const DEFAULT_FIGMA_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const MAX_JSON_BYTES = 32 * 1024 * 1024;
+const MAX_ERROR_BYTES = 64 * 1024;
 
-function tooLargeError(maxBytes: number): FigmaError {
+function tooLargeError(what: string, maxBytes: number): FigmaError {
   const mb = Math.round((maxBytes / (1024 * 1024)) * 10) / 10;
-  return new FigmaError('too-large', `The Figma frame image is too large (max ${mb} MB).`);
+  return new FigmaError('too-large', `The Figma ${what} is too large (max ${mb} MB).`);
+}
+
+async function readErrorText(response: Response): Promise<string> {
+  return (await readBoundedText(response, MAX_ERROR_BYTES).catch(() => null)) ?? '';
 }
 
 async function fetchWithTimeout(
@@ -433,13 +440,15 @@ async function readFigmaJson(
   timeoutMs: number,
 ): Promise<unknown> {
   if (!response.ok) {
-    const text = await response.text().catch(() => '');
+    const text = await readErrorText(response);
     throw figmaHttpError(response.status, text, token, response.headers.get('retry-after'));
   }
   try {
-    return await response.json();
+    const text = await readBoundedText(response, MAX_JSON_BYTES);
+    if (text === null) throw tooLargeError('response', MAX_JSON_BYTES);
+    return JSON.parse(text);
   } catch (error) {
-    throw figmaNetworkError(error, token, timeoutMs);
+    throw error instanceof FigmaError ? error : figmaNetworkError(error, token, timeoutMs);
   }
 }
 
@@ -453,36 +462,14 @@ async function readBoundedImage(response: Response, maxBytes: number): Promise<B
     await response.body?.cancel().catch(() => {});
     throw figmaHttpError(response.status, '', undefined);
   }
-  const lengthHeader = response.headers.get('content-length');
-  if (lengthHeader && Number.parseInt(lengthHeader, 10) > maxBytes) {
-    await response.body?.cancel().catch(() => {});
-    throw tooLargeError(maxBytes);
-  }
-  const body = response.body;
-  if (!body) {
-    const buffer = Buffer.from(await response.arrayBuffer());
-    if (buffer.length > maxBytes) throw tooLargeError(maxBytes);
-    return buffer;
-  }
-  const reader = body.getReader();
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel().catch(() => {});
-      throw tooLargeError(maxBytes);
-    }
-    chunks.push(Buffer.from(value));
-  }
-  return Buffer.concat(chunks);
+  const bytes = await readBoundedBody(response, maxBytes);
+  if (!bytes) throw tooLargeError('frame image', maxBytes);
+  return bytes;
 }
 
-function apiHeaders(token: string): Record<string, string> {
-  return { 'X-Figma-Token': token, Accept: 'application/json' };
+// A followed redirect would carry the token to whatever host it names.
+function apiRequest(token: string): RequestInit {
+  return { headers: { 'X-Figma-Token': token, Accept: 'application/json' }, redirect: 'manual' };
 }
 
 export async function fetchFigmaFrame(input: FigmaFrameInput): Promise<FigmaFrameResult> {
@@ -503,7 +490,7 @@ export async function fetchFigmaFrame(input: FigmaFrameInput): Promise<FigmaFram
   const imageResponse = await fetchWithTimeout(
     fetchFn,
     imagesUrl,
-    { headers: apiHeaders(token) },
+    apiRequest(token),
     timeoutMs,
     token,
   );
@@ -546,7 +533,7 @@ export async function fetchFigmaFrame(input: FigmaFrameInput): Promise<FigmaFram
     throw new FigmaError('not-an-image', 'Figma returned something that is not an image.');
   }
   if (!imageFetch.ok) {
-    const text = await imageFetch.text().catch(() => '');
+    const text = await readErrorText(imageFetch);
     throw figmaHttpError(imageFetch.status, text, token, imageFetch.headers.get('retry-after'));
   }
   const bytes = await readBoundedImage(imageFetch, maxImageBytes).catch((error: unknown) => {
@@ -568,7 +555,7 @@ export async function fetchFigmaFrame(input: FigmaFrameInput): Promise<FigmaFram
     const nodesResponse = await fetchWithTimeout(
       fetchFn,
       nodesUrl,
-      { headers: apiHeaders(token) },
+      apiRequest(token),
       timeoutMs,
       token,
     );

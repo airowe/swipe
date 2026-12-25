@@ -41,14 +41,12 @@ export type ResizeDragInput = {
 
 export function resizeFromDrag(input: ResizeDragInput): { width: number; height: number } {
   const { startWidth, startHeight, minWidth, minHeight, dir, dx, dy } = input;
+  const clamp = (size: number, min: number) => Math.max(min, Math.round(size));
   let width = startWidth;
   let height = startHeight;
-  if (dir.includes('e')) width = startWidth + dx;
-  if (dir.includes('w')) width = startWidth - dx;
-  if (dir.includes('s')) height = startHeight + dy;
-  if (dir.includes('n')) height = startHeight - dy;
-  return {
-    width: Math.max(minWidth, Math.round(width)),
-    height: Math.max(minHeight, Math.round(height)),
-  };
+  if (dir.includes('e')) width = clamp(startWidth + dx, minWidth);
+  if (dir.includes('w')) width = clamp(startWidth - dx, minWidth);
+  if (dir.includes('s')) height = clamp(startHeight + dy, minHeight);
+  if (dir.includes('n')) height = clamp(startHeight - dy, minHeight);
+  return { width, height };
 }

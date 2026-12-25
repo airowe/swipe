@@ -221,3 +221,44 @@ export default function App() {
     expect(result.content).not.toContain('expo-swipe/expo');
   });
 });
+
+describe('planRootComponentEdit import handling', () => {
+  const APP = `export default function App() {\n  return <View />;\n}\n`;
+  const content = (source: string) => {
+    const result = plan(source);
+    if (!result.ok) throw new Error(result.manual);
+    return result.content;
+  };
+
+  it.each([
+    ['import type { ReactNode }', `import type { ReactNode } from 'react';\n`],
+    ['import type React', `import type React from 'react';\n`],
+    ['import type * as React', `import type * as React from 'react';\n`],
+    ['an inline type Fragment', `import { type Fragment as F } from 'react';\n`],
+  ])('takes Fragment from a runtime import next to %s', (_label, typeImport) => {
+    const result = content(typeImport + APP);
+    expect(result).toContain(typeImport.trim());
+    expect(result).toContain("import { Fragment } from 'react';");
+    expect(result).toContain('__DEV__ ? SwipeProvider : Fragment;');
+  });
+
+  it('uses the runtime React import when a type import follows it', () => {
+    const source = `import React from 'react';\nimport type { ReactNode } from 'react';\n${APP}`;
+    expect(content(source)).toContain('__DEV__ ? SwipeProvider : React.Fragment;');
+  });
+
+  it('imports SwipeProvider next to a type import of it', () => {
+    const source = `import type { SwipeProvider as P } from 'expo-swipe/expo';\n${APP}`;
+    expect(content(source)).toContain("\nimport { SwipeProvider } from 'expo-swipe/expo';\n");
+  });
+
+  it('keeps directives, trailing comments and CRLF', () => {
+    const result = content(`'use client';\r\nimport { View } from 'react-native'; // ui\r\n${APP.replace(/\n/g, '\r\n')}`);
+    expect(result.startsWith(`'use client';\r\nimport { View } from 'react-native'; // ui\r\nimport { Fragment }`)).toBe(true);
+    expect(result.replace(/\r\n/g, '')).not.toContain('\n');
+  });
+
+  it('puts the lines after a directive in a file without imports', () => {
+    expect(content(`'use client';\n${APP}`).startsWith(`'use client';\nimport { Fragment } from 'react';\n`)).toBe(true);
+  });
+});

@@ -2,6 +2,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parse } from '@babel/parser';
 import type * as t from '@babel/types';
+import { applyTextEdits, topLevelInsertion, topLevelNames } from './sourceText';
 
 export type TokenKind =
   | 'color'
@@ -57,7 +58,6 @@ export type TokenNumberOption = { name: string; value: number; expression: strin
 
 export const MAX_TOKENS = 120;
 const MAX_ALIAS_DEPTH = 8;
-const SNAP_DISTANCE = 1;
 
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const HEX_COLOR = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
@@ -167,77 +167,6 @@ function collectRawTokens(node: unknown, path: string[], inheritedType: string |
   }
 }
 
-const FONT_WEIGHT_ALIASES: Record<string, number> = {
-  thin: 100,
-  'extra-light': 200,
-  extralight: 200,
-  light: 300,
-  normal: 400,
-  regular: 400,
-  medium: 500,
-  'semi-bold': 600,
-  semibold: 600,
-  'demi-bold': 600,
-  bold: 700,
-  'extra-bold': 800,
-  extrabold: 800,
-  black: 900,
-  heavy: 900,
-};
-
-function w3cColorHex(value: unknown): string | null {
-  if (typeof value === 'string') return normalizeColor(value);
-  if (typeof value !== 'object' || value === null) return null;
-  const record = value as Record<string, unknown>;
-  const space = record.colorSpace;
-  const components = record.components;
-  const alphaRaw = record.alpha;
-  const alpha = typeof alphaRaw === 'number' ? Math.min(1, Math.max(0, alphaRaw)) : 1;
-  const hexFallback = typeof record.hex === 'string' ? normalizeColor(record.hex) : null;
-  const withAlpha = (base: string | null): string | null => {
-    if (!base) return null;
-    if (base.length === 9) return base;
-    const a = clampChannel(alpha * 255);
-    return a >= 255 ? base : `${base}${a.toString(16).padStart(2, '0').toUpperCase()}`;
-  };
-  if (!Array.isArray(components) || components.length < 3) return withAlpha(hexFallback);
-  const nums = components.map((item) => (typeof item === 'number' ? item : Number.NaN));
-  if (nums.slice(0, 3).some((item) => !Number.isFinite(item))) return withAlpha(hexFallback);
-  if (space === 'srgb' || space === 'srgb-linear') {
-    const [r, g, b] = nums;
-    return withAlpha(`#${hex2(r * 255)}${hex2(g * 255)}${hex2(b * 255)}`);
-  }
-  if (space === 'hsl') {
-    const [h, s, l] = nums;
-    const sat = s / 100;
-    const light = l / 100;
-    const c = (1 - Math.abs(2 * light - 1)) * sat;
-    const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
-    const m = light - c / 2;
-    let rp = 0;
-    let gp = 0;
-    let bp = 0;
-    if (h < 60) [rp, gp, bp] = [c, x, 0];
-    else if (h < 120) [rp, gp, bp] = [x, c, 0];
-    else if (h < 180) [rp, gp, bp] = [0, c, x];
-    else if (h < 240) [rp, gp, bp] = [0, x, c];
-    else if (h < 300) [rp, gp, bp] = [x, 0, c];
-    else [rp, gp, bp] = [c, 0, x];
-    return withAlpha(`#${hex2((rp + m) * 255)}${hex2((gp + m) * 255)}${hex2((bp + m) * 255)}`);
-  }
-  return withAlpha(hexFallback);
-}
-
-function w3cDimensionPx(value: unknown): number | null {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value !== 'object' || value === null) return null;
-  const record = value as Record<string, unknown>;
-  if (typeof record.value !== 'number' || !Number.isFinite(record.value)) return null;
-  if (record.unit === 'px') return record.value;
-  if (record.unit === 'rem') return Math.round(record.value * 16 * 100) / 100;
-  return null;
-}
-
 function dimensionKind(path: readonly string[]): TokenKind | null {
   const joined = path.join('.').toLowerCase();
   if (/radius|corner|round/.test(joined)) return 'radius';
@@ -246,25 +175,56 @@ function dimensionKind(path: readonly string[]): TokenKind | null {
   return null;
 }
 
-function shadowString(value: unknown): string | null {
-  if (typeof value === 'string') return value.trim() || null;
-  const one = (item: unknown): string | null => {
-    if (typeof item !== 'object' || item === null) return null;
-    const record = item as Record<string, unknown>;
-    const color = w3cColorHex(record.color) ?? (typeof record.color === 'string' ? record.color : null);
-    const offsetX = typeof record.offsetX === 'number' ? record.offsetX : null;
-    const offsetY = typeof record.offsetY === 'number' ? record.offsetY : null;
-    const blur = typeof record.blur === 'number' ? record.blur : null;
-    const spread = typeof record.spread === 'number' ? record.spread : 0;
-    if (offsetX === null || offsetY === null || blur === null || !color) return null;
-    return `${offsetX}px ${offsetY}px ${blur}px ${spread}px ${color}`;
-  };
-  if (Array.isArray(value)) {
-    const parts = value.map(one);
-    if (parts.length === 0 || parts.some((part) => part === null)) return null;
-    return parts.join(', ');
+type JsonLeaf = { path: string[]; value: string | number };
+
+// Where a token's `$value` holds something a style accepts as it is. The app
+// imports the raw JSON, so a color object or a rem dimension has no such place.
+function styleLeaf(type: string, value: unknown): JsonLeaf | null {
+  if (typeof value === 'number') {
+    return ['dimension', 'number', 'fontWeight'].includes(type) ? { path: ['$value'], value } : null;
   }
-  return one(value);
+  if (typeof value === 'string') {
+    const usable = type === 'color' ? normalizeColor(value) : ['fontFamily', 'shadow'].includes(type) && value.trim();
+    return usable ? { path: ['$value'], value } : null;
+  }
+  if (type === 'fontFamily' && Array.isArray(value)) {
+    const index = value.findIndex((item) => typeof item === 'string');
+    return index === -1 ? null : { path: ['$value', String(index)], value: value[index] };
+  }
+  if (typeof value !== 'object' || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (type === 'dimension' && typeof record.value === 'number' && record.unit === 'px') {
+    return { path: ['$value', 'value'], value: record.value };
+  }
+  const isOpaque = record.alpha === undefined || record.alpha === 1;
+  if (type === 'color' && isOpaque && typeof record.hex === 'string' && normalizeColor(record.hex)) {
+    return { path: ['$value', 'hex'], value: record.hex };
+  }
+  return null;
+}
+
+function typographyLeaves(value: unknown): Array<{ type: string; leaf: JsonLeaf | null }> {
+  if (typeof value !== 'object' || value === null) return [];
+  const record = value as Record<string, unknown>;
+  return [
+    { key: 'fontFamily', type: 'fontFamily' },
+    { key: 'fontSize', type: 'dimension', as: 'fontSize' },
+    { key: 'fontWeight', type: 'fontWeight' },
+  ].map(({ key, type, as }) => {
+    const leaf = styleLeaf(type, record[key]);
+    return { type: as ?? type, leaf: leaf && { ...leaf, path: ['$value', key, ...leaf.path.slice(1)] } };
+  });
+}
+
+function w3cKind(type: string, path: readonly string[]): TokenKind | null {
+  if (type === 'dimension') return dimensionKind(path);
+  if (type === 'number') {
+    const joined = path.join('.').toLowerCase();
+    if (/weight/.test(joined)) return 'fontWeight';
+    return /size/.test(joined) ? 'fontSize' : dimensionKind(path);
+  }
+  const direct: readonly TokenKind[] = ['color', 'fontFamily', 'fontSize', 'fontWeight', 'shadow'];
+  return direct.find((kind) => kind === type) ?? null;
 }
 
 export function parseW3CTokens(text: string, file: string): TokenModel {
@@ -279,19 +239,21 @@ export function parseW3CTokens(text: string, file: string): TokenModel {
   collectRawTokens(root, [], undefined, raw, skipped);
   const byPath = new Map(raw.map((entry) => [entry.path.join('.'), entry]));
 
-  const resolveAlias = (value: unknown, depth = 0): { value: unknown; type: string | undefined } | null => {
+  const resolveAlias = (
+    value: unknown,
+    path: string[],
+    depth = 0,
+  ): { value: unknown; path: string[] } | null => {
     if (typeof value === 'string') {
       const match = /^\{([^{}]+)\}$/.exec(value.trim());
       if (match) {
         if (depth >= MAX_ALIAS_DEPTH) return null;
         const target = byPath.get(match[1].trim());
         if (!target) return null;
-        const resolved = resolveAlias(target.value, depth + 1);
-        if (!resolved) return null;
-        return { value: resolved.value, type: resolved.type ?? target.type };
+        return resolveAlias(target.value, target.path, depth + 1);
       }
     }
-    return { value, type: undefined };
+    return { value, path };
   };
 
   const tokens: DesignToken[] = [];
@@ -304,141 +266,36 @@ export function parseW3CTokens(text: string, file: string): TokenModel {
       skipped.count += 1;
       continue;
     }
-    const resolved = resolveAlias(entry.value);
+    const resolved = resolveAlias(entry.value, entry.path);
     if (!resolved) {
       skipped.count += 1;
       continue;
     }
-    const type = entry.type ?? resolved.type;
-    const value = resolved.value;
+    const { type } = entry;
     const name = entry.path.join('.');
-    const common = {
-      name,
-      root: 'tokens',
-      exportKind: 'default' as const,
-      exportName: 'tokens',
-      runtimePath: entry.path,
-    };
-    if (type === 'color') {
-      const hex = w3cColorHex(value);
-      if (!hex) {
-        skipped.count += 1;
-        continue;
-      }
-      tokens.push(makeToken({ ...common, kind: 'color', value: hex, display: hex, runtimeValue: hex }));
-      continue;
+    const leaves =
+      type === 'typography' ? typographyLeaves(resolved.value) : [{ type, leaf: styleLeaf(type, resolved.value) }];
+    const found = leaves.flatMap(({ type: leafType, leaf }) => {
+      const kind = leaf && w3cKind(leafType, entry.path);
+      return leaf && kind ? [{ kind, leaf }] : [];
+    });
+    if (found.length === 0) skipped.count += 1;
+    for (const { kind, leaf } of found.slice(0, MAX_TOKENS - tokens.length)) {
+      const value = kind === 'color' ? normalizeColor(String(leaf.value))! : leaf.value;
+      tokens.push(
+        makeToken({
+          kind,
+          name,
+          value,
+          display: String(value),
+          root: 'tokens',
+          exportKind: 'default',
+          exportName: 'tokens',
+          runtimePath: [...resolved.path, ...leaf.path],
+          runtimeValue: leaf.value,
+        }),
+      );
     }
-    if (type === 'dimension') {
-      const kind = dimensionKind(entry.path);
-      const px = w3cDimensionPx(value);
-      if (!kind || px === null) {
-        skipped.count += 1;
-        continue;
-      }
-      tokens.push(makeToken({ ...common, kind, value: px, display: String(px), runtimeValue: px }));
-      continue;
-    }
-    if (type === 'number') {
-      const joined = name.toLowerCase();
-      const kind: TokenKind | null = /weight/.test(joined)
-        ? 'fontWeight'
-        : /size/.test(joined)
-          ? 'fontSize'
-          : dimensionKind(entry.path);
-      if (typeof value !== 'number' || !Number.isFinite(value) || !kind) {
-        skipped.count += 1;
-        continue;
-      }
-      tokens.push(makeToken({ ...common, kind, value, display: String(value), runtimeValue: value }));
-      continue;
-    }
-    if (type === 'fontFamily') {
-      const family = Array.isArray(value)
-        ? value.find((item): item is string => typeof item === 'string')
-        : typeof value === 'string'
-          ? value
-          : null;
-      if (!family) {
-        skipped.count += 1;
-        continue;
-      }
-      tokens.push(makeToken({ ...common, kind: 'fontFamily', value: family, display: family, runtimeValue: family }));
-      continue;
-    }
-    if (type === 'fontWeight') {
-      const weight =
-        typeof value === 'number'
-          ? value
-          : typeof value === 'string'
-            ? FONT_WEIGHT_ALIASES[value.toLowerCase()] ?? null
-            : null;
-      if (weight === null) {
-        skipped.count += 1;
-        continue;
-      }
-      tokens.push(makeToken({ ...common, kind: 'fontWeight', value: weight, display: String(weight), runtimeValue: weight }));
-      continue;
-    }
-    if (type === 'shadow') {
-      const shadow = shadowString(value);
-      if (!shadow) {
-        skipped.count += 1;
-        continue;
-      }
-      tokens.push(makeToken({ ...common, kind: 'shadow', value: shadow, display: shadow, runtimeValue: shadow }));
-      continue;
-    }
-    if (type === 'typography' && typeof value === 'object' && value !== null) {
-      const record = value as Record<string, unknown>;
-      const family = typeof record.fontFamily === 'string' ? record.fontFamily : null;
-      if (family && tokens.length < MAX_TOKENS) {
-        tokens.push(
-          makeToken({
-            ...common,
-            kind: 'fontFamily',
-            value: family,
-            display: family,
-            runtimeValue: family,
-            runtimePath: [...entry.path, 'fontFamily'],
-          }),
-        );
-      }
-      const size = w3cDimensionPx(record.fontSize);
-      if (size !== null && tokens.length < MAX_TOKENS) {
-        tokens.push(
-          makeToken({
-            ...common,
-            kind: 'fontSize',
-            value: size,
-            display: String(size),
-            runtimeValue: size,
-            runtimePath: [...entry.path, 'fontSize'],
-          }),
-        );
-      }
-      const weightRaw = record.fontWeight;
-      const weight =
-        typeof weightRaw === 'number'
-          ? weightRaw
-          : typeof weightRaw === 'string'
-            ? FONT_WEIGHT_ALIASES[weightRaw.toLowerCase()] ?? null
-            : null;
-      if (weight !== null && tokens.length < MAX_TOKENS) {
-        tokens.push(
-          makeToken({
-            ...common,
-            kind: 'fontWeight',
-            value: weight,
-            display: String(weight),
-            runtimeValue: weight,
-            runtimePath: [...entry.path, 'fontWeight'],
-          }),
-        );
-      }
-      if (!family && size === null && weight === null) skipped.count += 1;
-      continue;
-    }
-    skipped.count += 1;
   }
   return { source: 'tokens', file, tokens, skipped: skipped.count };
 }
@@ -521,7 +378,12 @@ function exportedObjectLiterals(program: t.Program): ExportObject[] {
         const exported = specifier.exported.type === 'Identifier' ? specifier.exported.name : null;
         if (!local || !exported) continue;
         const node = bindings.get(local);
-        if (node) exports.push({ exportName: exported, exportKind: 'named', root: exported, node });
+        if (!node) continue;
+        exports.push(
+          exported === 'default'
+            ? { exportName: 'default', exportKind: 'default', root: local, node }
+            : { exportName: exported, exportKind: 'named', root: exported, node },
+        );
       }
     }
     if (statement.type === 'ExportDefaultDeclaration') {
@@ -583,7 +445,6 @@ export function parseThemeModule(source: string, file: string): TokenModel {
     exportInfo: ExportObject,
     path: string[],
     variant: TokenVariant,
-    pairPrefix: string | null,
   ): void => {
     for (const property of object.properties) {
       if (tokens.length >= MAX_TOKENS) {
@@ -611,10 +472,7 @@ export function parseThemeModule(source: string, file: string): TokenModel {
       if (valueNode.type === 'ObjectExpression') {
         const lower = key.toLowerCase();
         const nextVariant: TokenVariant = lower === 'light' || lower === 'dark' ? lower : variant;
-        const nextPair = lower === 'light' || lower === 'dark'
-          ? `${exportInfo.root}.${path.join('.')}${path.length ? '.' : ''}${key}`
-          : pairPrefix;
-        visit(valueNode, exportInfo, [...path, key], nextVariant, nextPair);
+        visit(valueNode, exportInfo, [...path, key], nextVariant);
         continue;
       }
       const primitive = staticPrimitive(valueNode);
@@ -629,7 +487,6 @@ export function parseThemeModule(source: string, file: string): TokenModel {
       }
       const runtimePath = [...path, key];
       const name = `${exportInfo.root}.${runtimePath.join('.')}`;
-      void pairPrefix;
       tokens.push(
         makeToken({
           kind: leaf.kind,
@@ -655,12 +512,12 @@ export function parseThemeModule(source: string, file: string): TokenModel {
       if (declarator.id.type !== 'Identifier') continue;
       const init = unwrapExpression(declarator.init);
       if (init && init.type !== 'ObjectExpression' && init.type !== 'Identifier') {
-        if (!bindingsFor(init)) skipped += 1;
+        skipped += 1;
       }
     }
   }
   for (const exportInfo of exports) {
-    visit(exportInfo.node, exportInfo, [], null, null);
+    visit(exportInfo.node, exportInfo, [], null);
   }
   for (const token of tokens) {
     if (!token.variant) continue;
@@ -668,10 +525,6 @@ export function parseThemeModule(source: string, file: string): TokenModel {
     token.pairId = `${token.root}.${group.join('.')}`;
   }
   return { source: 'theme', file, tokens, skipped };
-}
-
-function bindingsFor(_node: t.Node): boolean {
-  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -880,7 +733,7 @@ export function tokenPromptLines(context: TokenContext): string[] {
     'When a colour, spacing, radius, font or shadow value you want matches or is close to a token below, use its expression and add the import shown for it (only if the file does not already import it); otherwise use a literal. Only use expressions listed here.',
     '<<<DESIGN_TOKENS',
   ];
-  for (const [key, tokens] of groups) {
+  for (const tokens of groups.values()) {
     const first = tokens[0];
     const importLine =
       first.exportKind === 'default'
@@ -891,7 +744,6 @@ export function tokenPromptLines(context: TokenContext): string[] {
       const variant = token.variant ? ` (${token.variant})` : '';
       lines.push(sanitizePromptLine(`${token.expression} = ${token.display}${variant}`));
     }
-    void key;
   }
   lines.push('DESIGN_TOKENS>>>');
   return lines;
@@ -920,29 +772,13 @@ export function tokenOptions(context: TokenContext): {
   return { colors, spacing, radius };
 }
 
-export function snapNumberToken(
-  value: number,
-  options: readonly TokenNumberOption[],
-  distance = SNAP_DISTANCE,
-): TokenNumberOption | null {
-  let best: TokenNumberOption | null = null;
-  let bestDistance = Infinity;
-  for (const option of options) {
-    const delta = Math.abs(option.value - value);
-    if (delta <= distance && delta < bestDistance) {
-      best = option;
-      bestDistance = delta;
-    }
-  }
-  return best;
-}
-
 function tokenBindings(program: t.Program, context: TokenContext): Map<string, string> {
   const bindings = new Map<string, string>();
   for (const statement of program.body) {
     if (statement.type !== 'ImportDeclaration') continue;
-    if (statement.source.value !== context.importPath) continue;
+    if (statement.source.value !== context.importPath || statement.importKind === 'type') continue;
     for (const specifier of statement.specifiers) {
+      if (specifier.type === 'ImportSpecifier' && specifier.importKind === 'type') continue;
       if (specifier.type === 'ImportDefaultSpecifier') {
         const expected = context.imports.find((entry) => entry.kind === 'default');
         if (expected) bindings.set(specifier.local.name, expected.canonicalRoot);
@@ -955,20 +791,26 @@ function tokenBindings(program: t.Program, context: TokenContext): Map<string, s
   return bindings;
 }
 
-function chainExpression(node: t.Node, bindings: Map<string, string>): string | null {
-  const parts: string[] = [];
+type TokenChain = { expression: string; label: string };
+
+// `label` keeps the accessors as written; `expression` is how the token list
+// writes them, so theme.space[2] and theme.space['2'] are the same token.
+function tokenChain(node: t.Node, bindings: Map<string, string>): TokenChain | null {
+  const path: string[] = [];
+  const written: string[] = [];
   let current: t.Node = node;
   while (current.type === 'MemberExpression') {
-    if (current.computed) {
-      if (current.property.type === 'StringLiteral') {
-        parts.unshift(`['${current.property.value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}']`);
-      } else if (current.property.type === 'NumericLiteral') {
-        parts.unshift(`[${current.property.value}]`);
-      } else {
-        return null;
-      }
-    } else if (current.property.type === 'Identifier') {
-      parts.unshift(`.${current.property.name}`);
+    const { property } = current;
+    if (!current.computed) {
+      if (property.type !== 'Identifier') return null;
+      path.unshift(property.name);
+      written.unshift(`.${property.name}`);
+    } else if (property.type === 'StringLiteral') {
+      path.unshift(property.value);
+      written.unshift(`['${property.value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}']`);
+    } else if (property.type === 'NumericLiteral') {
+      path.unshift(String(property.value));
+      written.unshift(`[${property.value}]`);
     } else {
       return null;
     }
@@ -977,7 +819,7 @@ function chainExpression(node: t.Node, bindings: Map<string, string>): string | 
   if (current.type !== 'Identifier') return null;
   const root = bindings.get(current.name);
   if (!root) return null;
-  return `${root}${parts.join('')}`;
+  return { expression: `${root}${accessors(path)}`, label: `${root}${written.join('')}` };
 }
 
 export function tokenExpressionFromNode(node: t.Node | null | undefined, context: TokenContext, bindings: Map<string, string>): string | null {
@@ -988,7 +830,7 @@ export function tokenExpressionFromNode(node: t.Node | null | undefined, context
     const root = bindings.get(unwrapped.name);
     return root ? root : null;
   }
-  return chainExpression(unwrapped, bindings);
+  return tokenChain(unwrapped, bindings)?.expression ?? null;
 }
 
 export function sourceTokenBindings(source: string, context: TokenContext): Map<string, string> {
@@ -1000,59 +842,81 @@ export function sourceTokenBindings(source: string, context: TokenContext): Map<
   }
 }
 
-export function unknownTokenReference(code: string, context: TokenContext): string | null {
+type UnknownReference = { label: string; text: string };
+
+function unknownReferences(code: string, context: TokenContext): UnknownReference[] {
   let program: t.Program;
   try {
     program = parse(code, { sourceType: 'module', plugins: ['jsx', 'typescript'] }).program;
   } catch {
-    return null;
+    return [];
   }
   const bindings = tokenBindings(program, context);
-  if (bindings.size === 0) return null;
-  let unknown: string | null = null;
+  if (bindings.size === 0) return [];
+  const unknown: UnknownReference[] = [];
+  const report = (label: string, node: t.Node) =>
+    unknown.push({ label, text: code.slice(node.start!, node.end!).replace(/\s+/g, '') });
 
-  const visit = (node: t.Node | null | undefined, parent: t.Node | null): void => {
-    if (!node || unknown) return;
+  const visit = (node: t.Node, parent: t.Node | null): void => {
+    if (node.type === 'ImportDeclaration' || node.type === 'TSTypeQuery') return;
     if (node.type === 'MemberExpression') {
-      const isInner =
-        parent?.type === 'MemberExpression' && parent.object === node;
-      if (!isInner) {
-        const expr = chainExpression(node, bindings);
-        if (expr !== null) {
-          if (!context.expressions.has(expr)) unknown = expr;
-          return;
-        }
-        // A chain rooted at a token binding but with a dynamic accessor is unknown.
-        let root: t.Node = node;
-        while (root.type === 'MemberExpression') root = root.object;
-        if (root.type === 'Identifier' && bindings.has(root.name)) {
-          unknown = chainExpression(node, bindings) ?? bindings.get(root.name)!;
-          return;
-        }
-      }
-    } else if (node.type === 'Identifier') {
-      if (bindings.has(node.name)) {
-        const isProperty =
-          parent?.type === 'MemberExpression' && !parent.computed && parent.property === node;
-        const isImport = parent?.type === 'ImportSpecifier' || parent?.type === 'ImportDefaultSpecifier';
-        if (!isProperty && !isImport) unknown = bindings.get(node.name)!;
+      const chain = tokenChain(node, bindings);
+      if (chain) {
+        if (!context.expressions.has(chain.expression)) report(chain.label, node);
         return;
       }
+      let root: t.Node = node;
+      while (root.type === 'MemberExpression') root = root.object;
+      if (root.type === 'Identifier' && bindings.has(root.name)) {
+        report(bindings.get(root.name)!, node);
+        return;
+      }
+    } else if (node.type === 'Identifier') {
+      const isPropertyName =
+        parent !== null &&
+        (('property' in parent && parent.property === node) || ('key' in parent && parent.key === node)) &&
+        !('computed' in parent && parent.computed);
+      if (bindings.has(node.name) && !isPropertyName) report(bindings.get(node.name)!, node);
+      return;
     }
     for (const key of Object.keys(node)) {
       if (key === 'loc' || key === 'start' || key === 'end' || key === 'range' || key === 'extra' || key === 'leadingComments' || key === 'trailingComments') continue;
       const value = (node as unknown as Record<string, unknown>)[key];
-      if (Array.isArray(value)) {
-        for (const child of value) {
-          if (child && typeof child === 'object' && 'type' in child) visit(child as t.Node, node);
-        }
-      } else if (value && typeof value === 'object' && 'type' in value) {
-        visit(value as t.Node, node);
+      for (const child of Array.isArray(value) ? value : [value]) {
+        if (child && typeof child === 'object' && 'type' in child) visit(child as t.Node, node);
       }
     }
   };
   visit(program, null);
   return unknown;
+}
+
+// The first token reference that is not in the token list. A reference the
+// original source already has, such as Colors[scheme], is the app's own.
+export function unknownTokenReference(
+  code: string,
+  context: TokenContext,
+  originalSource?: string,
+): string | null {
+  const existing = new Set(
+    originalSource === undefined ? [] : unknownReferences(originalSource, context).map(({ text }) => text),
+  );
+  return unknownReferences(code, context).find(({ text }) => !existing.has(text))?.label ?? null;
+}
+
+// The expression with the name this file imports its root by, or null when that
+// name already means something else here.
+export function localTokenExpression(
+  source: string,
+  expression: string,
+  context: TokenContext,
+): string | null {
+  const program = parse(source, { sourceType: 'module', plugins: ['jsx', 'typescript'] }).program;
+  const root = /^[\w$]+/.exec(expression)?.[0] ?? '';
+  for (const [local, canonicalRoot] of tokenBindings(program, context)) {
+    if (canonicalRoot === root) return `${local}${expression.slice(root.length)}`;
+  }
+  return topLevelNames(program).has(root) ? null : expression;
 }
 
 export function ensureTokenImports(source: string, expressionsUsed: readonly string[], context: TokenContext): string {
@@ -1063,39 +927,17 @@ export function ensureTokenImports(source: string, expressionsUsed: readonly str
   } catch {
     return source;
   }
-  const present = new Set<string>();
-  for (const statement of program.body) {
-    if (statement.type !== 'ImportDeclaration') continue;
-    if (statement.source.value !== context.importPath) continue;
-    for (const specifier of statement.specifiers) {
-      if (specifier.type === 'ImportDefaultSpecifier') present.add(`default:${specifier.local.name}`);
-      else if (specifier.type === 'ImportSpecifier') {
-        const imported = specifier.imported.type === 'Identifier' ? specifier.imported.name : specifier.imported.value;
-        present.add(`named:${imported}`);
-      }
-    }
-  }
-  const lines: string[] = [];
-  const needed = new Set<string>();
-  for (const expression of expressionsUsed) {
-    for (const entry of context.imports) {
-      const matches =
-        entry.kind === 'default'
-          ? expression === entry.canonicalRoot || expression.startsWith(`${entry.canonicalRoot}.`) || expression.startsWith(`${entry.canonicalRoot}[`)
-          : expression === entry.imported || expression.startsWith(`${entry.imported}.`) || expression.startsWith(`${entry.imported}[`);
-      if (!matches) continue;
-      const key = entry.kind === 'default' ? `default:${entry.local}` : `named:${entry.imported}`;
-      if (present.has(key) || needed.has(key)) continue;
-      needed.add(key);
-      lines.push(
-        entry.kind === 'default'
-          ? `import ${entry.local} from '${context.importPath}';`
-          : `import { ${entry.imported} } from '${context.importPath}';`,
-      );
-    }
-  }
+  const present = new Set(tokenBindings(program, context).values());
+  const roots = new Set(expressionsUsed.map((expression) => /^[\w$]+/.exec(expression)?.[0]));
+  const lines = context.imports
+    .filter((entry) => roots.has(entry.canonicalRoot) && !present.has(entry.canonicalRoot))
+    .map((entry) =>
+      entry.kind === 'default'
+        ? `import ${entry.local} from '${context.importPath}';`
+        : `import { ${entry.imported} } from '${context.importPath}';`,
+    );
   if (lines.length === 0) return source;
-  return `${lines.join('\n')}\n${source}`;
+  return applyTextEdits(source, [topLevelInsertion(program, source, lines.join('\n'))]);
 }
 
 const TOKEN_ELIGIBLE_PROPS = new Set([
