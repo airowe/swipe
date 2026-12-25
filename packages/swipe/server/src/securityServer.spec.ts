@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -151,6 +152,76 @@ describe('token hardening', () => {
   });
 });
 
+function rawPost(base: string, path: string, body: string, headers: Record<string, string>) {
+  return new Promise<{ status: number; body: string }>((resolve, reject) => {
+    const req = httpRequest(`${base}${path}`, { method: 'POST', headers }, (res) => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk: string) => (text += chunk));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, body: text }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+describe('browser pages and the token-free localhost server', () => {
+  const edit = JSON.stringify({
+    relativeFile: 'src/Card.tsx',
+    name: 'Card',
+    signature: '',
+    allowedImports: ['react-native'],
+    changes: [{ kind: 'style', styleName: 'card', property: 'borderRadius', value: 99 }],
+  });
+
+  it.each(['https://evil.example', 'null', 'http://localhost.evil.example', 'http://192.168.1.9'])(
+    'refuses a source edit posted by a page from %s',
+    async (origin) => {
+      const { root } = makeApp();
+      const { base } = await start(root);
+      const res = await rawPost(base, '/adjust/keep', edit, { 'content-type': 'text/plain', origin });
+      expect(res.status).toBe(403);
+      expect(readFileSync(join(root, 'src/Card.tsx'), 'utf8')).toBe(CARD);
+    },
+  );
+
+  it.each(['rebind.example:4318', 'rebind.example', 'localhost.evil.example:4318', '127.0.0.1.evil.example'])(
+    'refuses a request whose Host is the DNS name %s',
+    async (host) => {
+      const { root } = makeApp();
+      const { base } = await start(root);
+      const res = await rawPost(base, '/adjust/preview', edit, { 'content-type': 'application/json', host });
+      expect(res.status).toBe(403);
+      expect(res.body).not.toContain('StyleSheet');
+    },
+  );
+
+  it.each([
+    { host: '127.0.0.1:4318' },
+    { host: 'localhost:4318' },
+    { host: '[::1]:4318' },
+    { host: '10.0.2.2:4318' },
+    { host: 'localhost:4318', origin: 'http://localhost:8081' },
+  ])('still accepts a simulator, emulator or local web request with %o', async (headers) => {
+    const { root } = makeApp();
+    const { base } = await start(root);
+    const res = await rawPost(base, '/adjust/keep', edit, { 'content-type': 'application/json', ...headers });
+    expect(res.status).toBe(200);
+    expect(readFileSync(join(root, 'src/Card.tsx'), 'utf8')).toContain('borderRadius: 99');
+  });
+
+  it('leaves Host and Origin alone when a token is required', async () => {
+    const { root } = makeApp();
+    const { base } = await start(root, { token: TOKEN });
+    const res = await rawPost(base, '/adjust/keep', edit, {
+      'content-type': 'application/json',
+      host: 'abc.trycloudflare.com',
+      'x-swipe-token': TOKEN,
+    });
+    expect(res.status).toBe(200);
+  });
+});
+
 describe('pairing exchange', () => {
   it('exchanges a single-use code for the token without accepting it twice', async () => {
     const { root } = makeApp();
@@ -277,6 +348,47 @@ describe('path safety on writing and reading routes', () => {
     expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('secret');
   });
 
+  it.each(['.swipe-token', '.env', 'app.json', 'src/env-link.tsx'])(
+    'does not return, prompt with or edit %s, which is not a source file',
+    async (relativeFile) => {
+      const { root } = makeApp();
+      writeFileSync(join(root, '.swipe-token'), 'do-not-leak');
+      writeFileSync(join(root, '.env'), 'API_KEY=do-not-leak');
+      writeFileSync(join(root, 'app.json'), '{"expo":{"name":"do-not-leak"}}');
+      symlinkSync(join(root, '.env'), join(root, 'src/env-link.tsx'));
+      const prompts: string[] = [];
+      const ask = async (prompt: string) => {
+        prompts.push(prompt);
+        return CARD;
+      };
+      const { base } = await start(root, { token: TOKEN, ask });
+      const body = {
+        componentId: 'x',
+        relativeFile,
+        name: 'Card',
+        componentName: 'Promo',
+        signature: '',
+        allowedImports: ['react-native'],
+        complaint: 'make it pop',
+        changes: [],
+      };
+      for (const path of [
+        '/redesign',
+        '/adjust/inspect',
+        '/adjust/preview',
+        '/adjust/keep',
+        '/app/theme',
+        '/app/navigation',
+        '/insert',
+      ]) {
+        const res = await post(base, path, body, headers);
+        const text = await res.text();
+        expect(`${path} ${res.status} ${text.includes('do-not-leak')}`).toBe(`${path} 400 false`);
+      }
+      expect(prompts.join('\n')).not.toContain('do-not-leak');
+    },
+  );
+
   it('rejects a keep when the target file is swapped for an outside symlink after the job starts', async () => {
     const { root, outside } = makeApp();
     const { base } = await start(root, { token: TOKEN });
@@ -302,6 +414,48 @@ describe('path safety on writing and reading routes', () => {
     const keep = await post(base, '/keep', { jobId, versionIndex: snapshot.versions[0].index }, headers);
     expect(keep.status).toBe(400);
     expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('secret');
+  });
+
+  const imageRedesign = {
+    componentId: 'src/Card.tsx#Card',
+    relativeFile: 'src/Card.tsx',
+    name: 'Card',
+    signature: '',
+    allowedImports: ['react-native'],
+    complaint: 'add this photo',
+    addImage: true,
+    image: { base64: Buffer.from('photo-bytes').toString('base64'), mimeType: 'image/jpeg' },
+  };
+
+  it('refuses to add an image when the assets folder links outside the project', async () => {
+    const { root, outside } = makeApp();
+    symlinkSync(outside, join(root, 'assets'));
+    const { base } = await start(root, { token: TOKEN });
+    const res = await post(base, '/redesign', imageRedesign, headers);
+    expect(await res.json()).toEqual({ error: 'the assets folder must be inside the project root' });
+    expect(res.status).toBe(400);
+  });
+
+  it('writes no image when the assets folder becomes an outside link after the job starts', async () => {
+    const { root, outside } = makeApp();
+    const ask = async (prompt: string) => {
+      const requirePath = /\.\.\/assets\/swipe-image-[0-9a-f]+\.jpg/.exec(prompt)?.[0];
+      return CARD.replace("import { StyleSheet, View }", 'import { Image, StyleSheet, View }').replace(
+        '<View style={styles.card} />',
+        `<View style={styles.card}><Image source={require('${requirePath}')} /></View>`,
+      );
+    };
+    const { base } = await start(root, { token: TOKEN, ask });
+    const { jobId } = (await (await post(base, '/redesign', imageRedesign, headers)).json()) as { jobId: string };
+    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`, { headers })).json()) as {
+      versions: Array<{ index: number }>;
+    };
+    expect(snapshot.versions.length).toBeGreaterThan(0);
+    symlinkSync(outside, join(root, 'assets'));
+    const keep = await post(base, '/keep', { jobId, versionIndex: snapshot.versions[0].index }, headers);
+    expect(readdirSync(outside)).toEqual(['secret.txt']);
+    expect(keep.status).toBe(400);
+    expect(readFileSync(join(root, 'src/Card.tsx'), 'utf8')).toBe(CARD);
   });
 
   it('rejects a keep when the target file is swapped for a dangling symlink pointing outside', async () => {

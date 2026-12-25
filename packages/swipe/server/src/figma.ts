@@ -416,12 +416,14 @@ async function fetchWithTimeout(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetchFn(url, { ...init, signal: controller.signal as unknown as RequestInit['signal'] });
+    const response = await fetchFn(url, { ...init, signal: controller.signal as unknown as RequestInit['signal'] });
+    // The body arrives after the headers and gets the same time again.
+    timer.refresh().unref();
+    return response;
   } catch (error) {
+    clearTimeout(timer);
     if (error instanceof FigmaError) throw error;
     throw figmaNetworkError(error, token, timeoutMs);
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -547,7 +549,9 @@ export async function fetchFigmaFrame(input: FigmaFrameInput): Promise<FigmaFram
     const text = await imageFetch.text().catch(() => '');
     throw figmaHttpError(imageFetch.status, text, token, imageFetch.headers.get('retry-after'));
   }
-  const bytes = await readBoundedImage(imageFetch, maxImageBytes);
+  const bytes = await readBoundedImage(imageFetch, maxImageBytes).catch((error: unknown) => {
+    throw error instanceof FigmaError ? error : figmaNetworkError(error, token, timeoutMs);
+  });
   const dims = pngDimensions(bytes);
   if (!dims) {
     throw new FigmaError('failed', 'Figma did not return a PNG image for that frame.');
