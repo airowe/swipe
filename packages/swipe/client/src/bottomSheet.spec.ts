@@ -22,8 +22,7 @@ describe('maxSheetHeight', () => {
 
 describe('adjustSheetCap', () => {
   it.each([
-    ['iPhone 16 Pro / 17', 874],
-    ['iPhone 18 Pro', 874],
+    ['iPhone 16 Pro / 17 / 18 Pro', 874],
     ['iPhone 17e', 852],
     ['iPhone 18 Pro Max', 932],
     ['iPhone SE', 667],

@@ -39,7 +39,7 @@ Mode flags add what those modes need: `--lan` adds the Metro `/swipe-token` rout
 
 `init` never installs packages, runs a package manager, edits native folders, stages or commits. A second run plans no changes. Shapes it cannot edit with confidence are left untouched and printed as manual steps instead: `.babelrc`/JSON Babel configs, `babel.config.mjs`/`.ts`, ESM `metro.config.js`, computed `app.config.js`/`.ts`, an already-mounted unguarded `SwipeProvider`, a component with several returns, and bare React Native URL schemes in `Info.plist`.
 
-`doctor` checks the app folder and changes nothing. It prints `PASS`, `FAIL`, `N/A` (not applicable for the flags given), or `UNKNOWN` (could not tell, with the reason) per check, and for each failure the exact fix. Local checks: `expo-swipe` installed in `node_modules`, with its version compared against the version `package.json` expects (and against the running CLI when it is a different install); the Babel plugin, with every preset and plugin it names resolved from the app folder the way Babel resolves them; `SwipeProvider` mounted behind `__DEV__` with the right entry; the git repository; `claude` on `PATH`; and the Nexus connection reported by `nexus claude status` (it reports only `Connection`, `Provider` and `Model`, never keys or tokens). With `--lan`: the Metro `/swipe-token` route and `.swipe-token` ignored by git. With `--remote`: the URL scheme, `expo-dev-client`, `cloudflared` on `PATH`, and Metro answering its `/status` route on the Metro port (default `8081`; a non-Metro process on the port is reported as something else listening). With `--pr`: `gh` installed and authenticated, and a git remote that can be reached. `--json` prints the same results as JSON. Exit code is 0 when every applicable check passes and 1 otherwise.
+`doctor` checks the app folder and changes nothing. It prints `PASS`, `FAIL`, `N/A` (not applicable for the flags given), or `UNKNOWN` (could not tell, with the reason) per check, and for each failure the exact fix. Local checks: `expo-swipe` installed in `node_modules`, with its version compared against the version `package.json` expects (and against the running CLI when it is a different install); the Babel plugin, with every preset and plugin it names resolved from the app folder the way Babel resolves them; `SwipeProvider` mounted behind `__DEV__` with the right entry; the git repository; `claude` on `PATH` (with `--model apple`, `xcrun` instead); and the Nexus connection reported by `nexus claude status` (it reports only `Connection`, `Provider` and `Model`, never keys or tokens). Nexus is optional: a missing connection fails only with `--model auto`, and the check is `N/A` with any other `--model`. With `--lan`: the Metro `/swipe-token` route and `.swipe-token` ignored by git. With `--remote`: the URL scheme, `expo-dev-client`, `cloudflared` on `PATH`, and Metro answering its `/status` route on the Metro port (default `8081`; a non-Metro process on the port is reported as something else listening). With `--pr`: `gh` installed and authenticated, and a git remote that can be reached. With `--mobbin`: a saved Mobbin login. `--json` prints the same results as JSON. Exit code is 0 when every applicable check passes and 1 otherwise.
 
 The server also uses the same checks at startup: when a required piece for the chosen mode (`--lan`, `--remote`, `--pr`) is missing, it prints the same one-line fix before starting.
 
@@ -72,6 +72,7 @@ Flags:
 | Flag | What it does |
 | --- | --- |
 | `--prompt <text>` | Generate the first screens, theme and components after scaffolding. Without it you get the scaffold with its placeholder screen |
+| `--model <name>` | Model used for `--prompt` (env `SWIPE_MODEL`; same default as the server, see [Choose a model](#choose-a-model)). `apple` is refused, because its context is too small |
 | `--no-install` | Skip `npm install`; it is added to the printed next steps. Generation still works, because the checks read `package.json`, not `node_modules` |
 | `--dry-run` | Print the files and the commands `new` would write and run (including the model call when `--prompt` is given); writes nothing, runs nothing and does not call Nexus (with `--prompt` it still checks that `claude` is on your `PATH`) |
 | `--force` | Write the scaffold files into a folder that is not empty; other files in it are kept and only the scaffold files (and `package-lock.json`) are committed. Without it, `new` refuses a non-empty folder |
@@ -174,7 +175,7 @@ module.exports = function (api) {
 
 Resolving `babel-preset-expo` through `expo` matters in a fresh Expo app, where `babel-preset-expo` is nested under `node_modules/expo/node_modules` and is not directly resolvable from your `babel.config.js` (Babel would fail with `Cannot find module 'babel-preset-expo'`). It also works when the preset is hoisted or listed in your `package.json`.
 
-The plugin wraps each exported component in your project so Swipe can map a tap back to its source file. It skips `node_modules` (including `expo-swipe`'s own compiled files) and anything outside `root`. Restart Metro with a clean cache after adding it:
+The plugin wraps each exported component in your project so Swipe can map a tap back to its source file. It leaves exported hooks and other functions alone, and skips Expo Router `+api`, `+middleware` and `+html` files, `node_modules` (including `expo-swipe`'s own compiled files) and anything outside `root`. Restart Metro with a clean cache after adding it:
 
 ```sh
 npx expo start --clear
@@ -267,7 +268,7 @@ A flag wins over its environment variable:
 | `--pool-size <n>` | `SWIPE_POOL_SIZE` | `8` | Number of warm model workers |
 | `--ask-timeout <s>` | `SWIPE_ASK_TIMEOUT` | `90` | Seconds a request to `claude` (Nexus or a Claude Code model) may take before it is dropped (10–600); `--model apple` keeps its own 120 s limit. With `--remote`, keep it under 100: Cloudflare ends a tunnelled request that waits longer, and a Keep that needs the model waits for its reply |
 | `--pr` | `SWIPE_PR=1` | off | Record every Keep on a session branch and one pull request (needs git, a remote and signed-in `gh`) |
-| `--remote` | `SWIPE_REMOTE=1` | off | Expose the server through a `cloudflared` quick tunnel with QR/link pairing; always requires a token |
+| `--remote` | `SWIPE_REMOTE=1` | off | Expose the server and Metro through `cloudflared` quick tunnels with QR/link pairing; always requires a token |
 | `--pair-scheme <name>` | `SWIPE_PAIR_SCHEME` | `expo.scheme` in `app.json` | App URL scheme used in the pairing link |
 | `--metro-port <n>` | `SWIPE_METRO_PORT` | `8081` | Local Metro port to tunnel in remote mode |
 | `--device-label <name>` | `SWIPE_DEVICE_LABEL` | `device-1` | Label for the first device that pairs in remote mode |
@@ -292,7 +293,7 @@ npx expo-swipe new <dir> [--prompt <text>] [--model <name>] [--no-install] [--dr
 
 ### 5. On a real phone (optional)
 
-By default the server only listens on `127.0.0.1`. To use a phone on the same Wi-Fi, start it in LAN mode from your app's folder:
+By default the server only listens on `127.0.0.1`. The server does not need a token in this mode, but it answers `403` to requests from web pages, unless the page itself is served from `localhost`. To use a phone on the same Wi-Fi, start it in LAN mode from your app's folder:
 
 ```sh
 npx expo-swipe --lan
@@ -420,7 +421,7 @@ Start the server with `--lan --pr` (or `SWIPE_PR=1`) when handing a build to a d
 
 ### From anywhere (remote mode)
 
-If the designer's phone is not on your Wi-Fi, add `--remote` to the server (`npx expo-swipe --remote --pr`). Swipe keeps the server on `127.0.0.1`, starts a Cloudflare quick tunnel with `cloudflared` (`brew install cloudflared`; no account or sign-in), and prints a plain warning, the public address, a pairing link with a single-use 10-minute code in the URL fragment, and a QR code. The app exchanges the code for the token over HTTPS (the token is never in a URL) and shows `Paired with Swipe at <host>`. `--remote` always requires the token, applies the hardening in [SECURITY.md](../SECURITY.md) (constant-time token check, per-address lockout, realpath path checks, body and text caps), and works together with `--pr`. Stopping the server stops the tunnel. Metro still has to be reachable from the phone (Expo's `npx expo start --tunnel` or Tailscale); see [HANDOFF.md](HANDOFF.md#from-anywhere-remote-mode). Only `GET /healthz` (returns `{"ok":true}`) and `POST /pair/exchange` are reachable without the token.
+If the designer's phone is not on your Wi-Fi, run Metro (`npx expo start --dev-client`) and add `--remote` to the server (`npx expo-swipe --remote --pr`). Swipe keeps the server and Metro on `127.0.0.1`, starts one Cloudflare quick tunnel for each with `cloudflared` (`brew install cloudflared`; no account or sign-in), and prints a plain warning and one hand-off link with a QR code. Opening the link loads your development build from the tunnelled Metro and pairs it: the app exchanges a single-use 10-minute code for its own credential over HTTPS (the token is never in a URL) and shows `Paired with Swipe at <host>`. If Metro is not running or its tunnel cannot start, Swipe prints a pairing link for the Swipe server only. `--remote` always requires the token, applies the hardening in [SECURITY.md](../SECURITY.md) (constant-time token check, per-address lockout, realpath path checks, body and text caps), and works together with `--pr`. Stopping the server stops both tunnels. See [HANDOFF.md](HANDOFF.md#from-anywhere-remote-mode). Only `GET /healthz` (returns `{"ok":true}`) and `POST /pair/exchange` are reachable without the token.
 
 ## Design tokens
 
@@ -518,7 +519,7 @@ With a component selected, Swipe can generate a new component and place it insid
 4. Tap **Send**. Four versions come back and appear live inside the selected component. Swipe adds `<Name />` (with your props, for example `<Name label="Today" count={3} enabled />`) at the chosen end of the selected component's root JSX element, and the matching import at the top of its file. Swipe makes this edit itself; the model only writes the new component.
 5. Swipe through the versions with the arrows, then tap **Keep** or **Discard**.
 
-**What the new component may do.** It is self-contained: one named export with that name and no props, or, when you gave props, one props object that declares exactly those props as optional with your values as defaults. It may import only `react`, `react-native`, the modules the selected component's file already imports (by package name, or a relative path when the new file sits in the same folder as the parent), and the app's design-token module. A version that breaks any of these is dropped before it is shown.
+**What the new component may do.** It is self-contained: one named export with that name and no props, or, when you gave props, one props object that declares exactly those props as optional with your values as defaults. It may import only `react`, `react-native`, the modules the selected component's file already imports (by package name, or a relative path when the new file sits in the same folder as the parent), and the app's design-token module. A version that breaks any of these is asked for once more, and dropped if the second reply does too.
 
 **What the selected component must look like.** It is exported from its file and has a single `return` of JSX (an element or a fragment). A component with several returns, a conditional root (`cond ? <A /> : <B />`) or a root that is not JSX is refused with a message, and its file is not touched.
 
@@ -561,7 +562,7 @@ If the name matches a file that already exists, the server answers `400`; edit t
 
 **Privacy.** Your search text is not sent to GitHub. The chosen snippet's short description, guide, Swift source and image go to the model with your description.
 
-Not yet verified on a simulator or phone. The steps above describe the implementation; it is covered by unit and route tests with stubbed GitHub responses. If a step fails for you, open an issue.
+Checked on the iOS simulator on 2026-12-23, not on a phone. If a step fails for you, open an issue.
 
 ### Start from a React Native Reusables component
 
@@ -584,7 +585,7 @@ Not yet verified on a simulator or phone. The steps above describe the implement
 
 **Privacy.** Your search text is not sent to GitHub. The chosen item's source and dependencies go to the model with your description.
 
-Not yet verified on a simulator or phone. The steps above describe the implementation; it is covered by unit and route tests with stubbed GitHub responses. If a step fails for you, open an issue.
+Checked on the iOS simulator on 2026-12-23, not on a phone. If a step fails for you, open an issue.
 
 ### Start from a Luce component
 
@@ -607,7 +608,7 @@ Not yet verified on a simulator or phone. The steps above describe the implement
 
 **Privacy.** Your search text is not sent to luceui.dev. The chosen component's prompt and motion guidance go to the model with your description.
 
-Not yet verified on a simulator or phone. The steps above describe the implementation; it is covered by unit and route tests with stubbed responses. If a step fails for you, open an issue.
+Checked on the iOS simulator on 2026-12-23, not on a phone. If a step fails for you, open an issue.
 
 ## New screen (Expo Router)
 
@@ -620,7 +621,7 @@ In an Expo Router app, Swipe can generate a new route screen. React Navigation a
 
 **What Swipe expects.** The app has `app/_layout.tsx` or `src/app/_layout.tsx`. Each screen is one self-contained file that exports a default component with no props, and imports only `react`, `react-native` and the packages your root layout already imports. The preview uses the modules your root layout has loaded, so a screen that imports anything else is dropped before it is shown. The layout that `new` creates imports `react-native-safe-area-context`, so New screens in a generated app can use its `SafeAreaView` and `useSafeAreaInsets`; because that layout hides the Stack header, each new screen always draws its own title and a visible **Back** control at the top (it goes back when it can, otherwise to `/`). While Swipe is on, its overlay takes taps for selection, so controls on the screen, the **Back** control included, respond only after you turn Swipe off (tap the round Swipe button, or **More → Swipe off**).
 
-**Home screen link.** On **Keep**, Swipe reads `app/index.tsx` (or `src/app/index.tsx`) as it is at that moment, so edits you made to it while the versions were generating are kept, not refused. If the home screen already renders a text link such as `<Link href="/stats" style={styles.link}>Stats →</Link>`, Swipe copies it right after that link with `href="/<route>"` and a label made from the slug (`weekly` becomes `Weekly →`, `weekly-report` becomes `Weekly report →`), so the new link keeps the same style. Otherwise it adds `<Link href="/<route>">…</Link>` as the last child of the home screen's root element. It adds `import { Link } from 'expo-router';` only when `Link` is not imported yet. The route file and the home file are written together (both or neither), shown in one diff and, in pull request mode, recorded in one commit.
+**Home screen link.** On **Keep**, Swipe reads `app/index.tsx` (or `src/app/index.tsx`) as it is at that moment, so edits you made to it while the versions were generating are kept, not refused. If the home screen already renders a text link such as `<Link href="/stats" style={styles.link}>Stats →</Link>`, Swipe copies the last such link right after it with `href="/<route>"` and a label made from the slug (`weekly` becomes `Weekly →`, `weekly-report` becomes `Weekly report →`), so the new link keeps the same style. It does not copy a link inside a condition or a list, or one with its own `testID`, `id`, `key`, `ref`, accessibility label or `on…` handler. Otherwise it adds `<Link href="/<route>">…</Link>` as the last child of the home screen's root element. It adds `import { Link } from 'expo-router';` only when `Link` is not imported yet. The route file and the home file are written together (both or neither), shown in one diff and, in pull request mode, recorded in one commit.
 
 Swipe skips the link, writes only the route file and gives the reason on the kept card when:
 
@@ -642,7 +643,7 @@ With Expo Router typed routes on, `href="/<route>"` can fail `tsc` until the rou
 
 **React Navigation apps.** Without `app/_layout.tsx` or `src/app/_layout.tsx`, New screen works when the app's root layout (the file Swipe uses for **Navigation**, such as `src/RootLayout.tsx` or `App.tsx`) renders a React Navigation navigator such as `<Tab.Navigator>`. The slug names the screen: `weekly-plan` becomes `WeeklyPlanScreen`, written to `src/screens/WeeklyPlanScreen.tsx` with a default export and no props. The screen may import `react`, `react-native` and the packages the layout imports, including `@react-navigation/*`; it does not call `useNavigation` or `useRoute`, because the preview runs outside the navigator. When the layout hides the header (`headerShown: false`), the screen draws its own title and a **Back** control that reads the navigation object from `NavigationContext` and goes back when it can.
 
-On **Keep**, Swipe reads the layout as it is at that moment and registers the screen in it: it adds `<Tab.Screen name="WeeklyPlan" component={WeeklyPlanScreen} />` right after the navigator's last `<Tab.Screen>` and `import WeeklyPlanScreen from './screens/WeeklyPlanScreen';` after the last import. The screen file and the layout are written together (both or neither), in one diff. The kept card says `Linked from src/RootLayout.tsx` or `Not linked: <reason>`. Swipe skips the registration, writes only the screen file and gives the reason when the layout:
+On **Keep**, Swipe reads the layout as it is at that moment and registers the screen in it: it adds `<Tab.Screen name="WeeklyPlan" component={WeeklyPlanScreen} />` right after the navigator's last `<Tab.Screen>` and `import WeeklyPlanScreen from './screens/WeeklyPlanScreen';` after the last import. When the navigator has a param list type, as in `createBottomTabNavigator<TabParamList>()`, Keep also adds `WeeklyPlan: undefined` to that type, in the layout or in the project file it is imported from; if it cannot, the kept card says what to add. All these files are written together or not at all, in one diff. The kept card says `Linked from src/RootLayout.tsx` or `Not linked: <reason>`. Swipe skips the registration, writes only the screen file and gives the reason when the layout:
 
 - renders no navigator, more than one, or one nested in another;
 - renders a navigator not created in the same file with `createNativeStackNavigator`, `createBottomTabNavigator` or `createDrawerNavigator`;
@@ -664,14 +665,14 @@ Add component and New screen are covered by unit and route tests with fake Nexus
 
 - **Components are exported** from files inside your project root. Swipe selects the nearest exported component around the view you tapped.
 - **One file per change.** A kept version rewrites the component's source file, so every place that component is used changes together.
-- **Versions reuse your imports.** A generated version may only import modules the file already imports, plus `react` and `react-native`. It must keep the same hooks in the same order, which is how your screen state survives while you swipe.
-- **Versions keep the file's exports.** A generated version keeps the original export kind and name of the component (`export default` or named), keeps every other export of the file (types, constants, helper components) with the same name and kind, and must parse as a whole file. A reply that breaks any of these is dropped before it is offered.
-- **Direct style controls work on literals.** Colour, size and spacing controls edit literal values in `StyleSheet.create`. Values that come from tokens (for example `colors.brand`) are changed through Nexus on Keep.
-- **App-wide Theme** looks for a source file named like `theme`, `colors` or `palette` that exports colour literals. **Navigation** looks for a root layout named `_layout`, `RootLayout` or `App`. **New screen** needs an Expo Router root layout at `app/_layout.tsx` or `src/app/_layout.tsx`.
+- **Versions reuse your imports.** A generated version may only import modules the file already imports, plus `react`, `react-native` and the app's [design-token](#design-tokens) module. It must keep the same hooks in the same order, which is how your screen state survives while you swipe.
+- **Versions keep the file's exports.** A generated version keeps the original export kind and name of the component (`export default` or named), keeps every other export of the file (types, constants, helper components) with the same name and kind, and must parse as a whole file. A reply that breaks any of these is asked for once more, and dropped if the second one does too.
+- **Direct style controls work on literals.** Colour, size and spacing controls edit literal values in `StyleSheet.create`. Values that use the app's detected [design tokens](#design-tokens) are rewritten the same way. Any other expression is not previewed, and the model changes it on Keep.
+- **App-wide Theme** looks for a source file named like `theme`, `colors` or `palette` that exports colour literals. **Navigation** looks for a root layout named `_layout`, `RootLayout` or `App`. **New screen** needs an Expo Router root layout at `app/_layout.tsx` or `src/app/_layout.tsx`, or a root layout that renders one React Navigation navigator.
 
 ## Before you ship
 
-The Babel plugin does nothing in a production bundle: it checks `api.env('production')` (true when `NODE_ENV` or `BABEL_ENV` is `production`, as in `expo export` and EAS production builds) and returns without transforming anything, so no `__swipeWrap` calls or metadata end up in the output. The plugin still has to be loadable from `babel.config.js`, so guard it there as well — that also lets you drop `expo-swipe` from production installs.
+The Babel plugin does nothing in a production bundle: it checks `api.env('production')` (true when `NODE_ENV` or `BABEL_ENV` is `production`, as in `expo export` and EAS production builds) and returns without transforming anything, so no `__swipeWrap` calls or metadata end up in the output. The plugin still has to be loadable from `babel.config.js`, so guard it there as well — that also lets you drop `expo-swipe` from production installs. Remove `api.cache(true)` when you add the guard: `api.env` sets the cache itself, and Babel stops with `Caching has already been configured` when a config uses both.
 
 For an Expo app:
 
@@ -682,7 +683,6 @@ const expoPreset = require.resolve('babel-preset-expo', {
 });
 
 module.exports = function (api) {
-  api.cache(true);
   if (api.env('production')) {
     return { presets: [expoPreset] };
   }
@@ -699,7 +699,6 @@ For a bare React Native app:
 
 ```js
 module.exports = function (api) {
-  api.cache(true);
   if (api.env('production')) {
     return { presets: ['module:@react-native/babel-preset'] };
   }
