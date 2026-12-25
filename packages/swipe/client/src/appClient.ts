@@ -1,5 +1,5 @@
 import type { AppFilesInspection } from '../../shared/app';
-import { pollRedesign, type StreamEvent, type StreamOptions } from './redesignClient';
+import { doneEvent, pollRedesign, type StreamEvent, type StreamOptions } from './redesignClient';
 import { notifyPairingRejected } from './pairing';
 
 export type AppStartPayload =
@@ -82,7 +82,7 @@ export async function* streamAppJob(
       yield { type: 'version', jobId, version, readyCount: since, dropped };
     }
     if (snapshot.done) {
-      yield { type: 'done', jobId, readyCount: since, dropped };
+      yield doneEvent(jobId, since, snapshot);
       return;
     }
   }

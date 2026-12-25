@@ -66,6 +66,10 @@ type Worker = {
 
 const FIRST_RETRY_MS = 500;
 const MAX_RETRY_MS = 30_000;
+const FAILED_STARTS_BEFORE_GIVING_UP = 3;
+// A pool that has worked is more likely to come back, so it gets longer: with
+// the growing delays, six failed restarts take at least 15 s.
+const FAILED_RESTARTS_BEFORE_GIVING_UP = 6;
 
 function createWorker(options: {
   cwd: string;
@@ -222,6 +226,17 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
   let lastFailure: string | null = null;
   const waiters: Array<{ resolve: (slot: Slot) => void; reject: (error: Error) => void }> = [];
   let closed = false;
+  let everReady = false;
+  let cannotStart: string | null = null;
+
+  const rejectWaiters = (error: Error) => {
+    for (const waiter of waiters.splice(0)) waiter.reject(error);
+  };
+
+  const cannotStartError = (failure: string) =>
+    new Error(
+      `claude could not start: ${failure}. Check that claude is installed and signed in on the computer running Swipe (npx expo-swipe doctor), then try again.`,
+    );
 
   const serveWaiters = (slot: Slot) => {
     const waiter = waiters.shift();
@@ -242,6 +257,11 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
     }
     const delay = Math.min(FIRST_RETRY_MS * 2 ** slot.failures, MAX_RETRY_MS);
     slot.failures += 1;
+    const limit = everReady ? FAILED_RESTARTS_BEFORE_GIVING_UP : FAILED_STARTS_BEFORE_GIVING_UP;
+    if (slots.every((each) => each.failures >= limit)) {
+      cannotStart = failure;
+      rejectWaiters(cannotStartError(failure));
+    }
     retry(() => warmSlot(slot), delay);
   };
 
@@ -266,6 +286,8 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
           slot.state = 'idle';
           slot.failures = 0;
           lastFailure = null;
+          everReady = true;
+          cannotStart = null;
           log(`[swipe] worker warm: warmup=${now() - startedAt}ms model=${result.model ?? 'unknown'}`);
           slot.markReady();
           serveWaiters(slot);
@@ -297,6 +319,7 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
       idle.state = 'busy';
       return Promise.resolve(idle);
     }
+    if (cannotStart !== null) return Promise.reject(cannotStartError(cannotStart));
     return new Promise<Slot>((resolve, reject) => {
       waiters.push({ resolve, reject });
     });
@@ -335,7 +358,7 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
     },
     close() {
       closed = true;
-      for (const waiter of waiters.splice(0)) waiter.reject(closedError());
+      rejectWaiters(closedError());
       for (const slot of slots) {
         slot.worker?.kill();
         slot.worker = null;

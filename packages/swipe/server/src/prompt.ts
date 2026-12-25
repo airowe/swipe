@@ -2,6 +2,7 @@ import { insertJsx, insertPropsSignature, type InsertPlacement, type InsertProps
 import { screenNameForRoute } from '../../shared/screenName';
 import { describeModuleExports } from './extract';
 import { navigationRouteName } from './navigationRegister';
+import { pickedVersions } from './versionPicks';
 
 export const DIRECTIONS = [
   'Bold and high-contrast',
@@ -318,15 +319,6 @@ export type PlanReply = {
   text: string;
 };
 
-function referencedNumbers(complaint: string, count: number): number[] {
-  const found = new Set<number>();
-  for (const match of complaint.matchAll(/(?<![\d.])\b\d+\b(?!\.\d)/g)) {
-    const value = Number.parseInt(match[0], 10);
-    if (value >= 1 && value <= count) found.add(value);
-  }
-  return Array.from(found).sort((a, b) => a - b);
-}
-
 function historyLines(history: readonly PromptHistoryEntry[] | undefined): string[] {
   if (!history || history.length === 0) return [];
   return [
@@ -341,7 +333,7 @@ function versionLines(
   complaint: string,
 ): { context: string[]; referencedSource: string | null } {
   if (!versions || versions.length === 0) return { context: [], referencedSource: null };
-  const numbers = referencedNumbers(complaint, versions.length);
+  const numbers = pickedVersions(complaint, versions.length);
   const context = ['Versions currently shown:'];
   versions.forEach((version, index) => context.push(`${index + 1}. ${version.direction}`));
   for (const number of numbers) {

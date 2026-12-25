@@ -130,9 +130,14 @@ describe('swipe server', () => {
         body: JSON.stringify(redesignBody()),
       });
       const { jobId } = (await post.json()) as { jobId: string };
-      const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as { dropped: number; done: boolean };
+      const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as {
+        dropped: number;
+        done: boolean;
+        failureReason?: string;
+      };
       expect(snapshot.done).toBe(true);
       expect(snapshot.dropped).toBe(4);
+      expect(snapshot.failureReason).toBe('A version used a module that is not allowed: lodash.');
       const drops = lines.filter((line) => line.includes('redesign candidate dropped'));
       expect(drops).toHaveLength(4);
       for (const line of drops) expect(line.endsWith('[swipe] redesign candidate dropped: import not allowed: lodash')).toBe(true);

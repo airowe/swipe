@@ -15,6 +15,7 @@ import { OpenUiSearch } from './OpenUiSearch';
 import { searchOpenUi, type OpenUiSearchEntry, type OpenUiSearchInput } from './openUiClient';
 import { openUiChipLabel } from './openUiPanel';
 import { panelReferencePayload, type PanelReference, type PanelReferenceSheet } from './panelReference';
+import { noVersionsText } from './noVersions';
 import { errorMessage } from './panelText';
 import {
   currentVersion,
@@ -168,7 +169,7 @@ export function ScreenPanel({
           screensRef.current.set(event.version.index, screen as ComponentType);
           commit({ type: 'version', jobId: event.jobId, version: event.version, dropped: event.dropped });
         } else if (event.type === 'done') {
-          commit({ type: 'done', jobId: event.jobId, dropped: event.dropped });
+          commit({ type: 'done', jobId: event.jobId, dropped: event.dropped, failureReason: event.failureReason });
         }
       }
     } catch (error) {
@@ -440,7 +441,7 @@ export function ScreenPanel({
           ) : null}
           {preview.status === 'ready' && readyCount === 0 ? (
             <Text style={styles.status} testID="screen-status">
-              No usable screens came back. Try again or change the description.
+              {noVersionsText('screens', preview)}
             </Text>
           ) : null}
           {error ? (

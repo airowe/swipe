@@ -274,6 +274,83 @@ describe('runDirections retry events', () => {
   });
 });
 
+describe('the failure reason in a snapshot', () => {
+  type Reply = string | Error;
+
+  const NOT_ALLOWED = 'import not allowed: expo-blur';
+  const NOT_ALLOWED_TEXT = 'A version used a module that is not allowed: expo-blur.';
+  const TIMED_OUT = new Error('claude timed out after 90000ms');
+  const TIMED_OUT_TEXT = 'The model did not answer within 90 seconds.';
+
+  function start(replies: Record<string, Promise<Reply>>, question?: string) {
+    const directions = Object.keys(replies);
+    const runner = createJobRunner<Version>(directions.length);
+    if (question) runner.setQuestion(question);
+    runDirections(runner, {
+      directions,
+      ask: async (direction) => {
+        const reply = await replies[direction];
+        if (reply instanceof Error) throw reply;
+        return reply;
+      },
+      accept: (reply, direction): Candidate<Version> =>
+        reply === 'good' ? { ok: true, version: { direction, text: reply } } : { ok: false, reason: reply },
+    });
+    return runner.job;
+  }
+
+  async function finished(replies: Record<string, Reply>, question?: string) {
+    const job = start(
+      Object.fromEntries(Object.entries(replies).map(([direction, reply]) => [direction, Promise.resolve(reply)])),
+      question,
+    );
+    await job.finished;
+    return job.snapshot();
+  }
+
+  it('says why when every version was rejected', async () => {
+    expect(await finished({ one: NOT_ALLOWED })).toMatchObject({ dropped: 1, failureReason: NOT_ALLOWED_TEXT });
+  });
+
+  it('gives the last reason when versions were rejected for different ones', async () => {
+    const last = deferred<Reply>();
+    const job = start({ one: last.promise, two: Promise.resolve('reply was empty') });
+    await Bun.sleep(SHORT_WAIT_MS);
+    last.resolve(NOT_ALLOWED);
+    await job.finished;
+    expect(job.snapshot().failureReason).toBe(NOT_ALLOWED_TEXT);
+  });
+
+  it.each(['the failed ask first', 'the failed ask last'])('prefers a failed ask over a rejected version: %s', async (order) => {
+    const last = deferred<Reply>();
+    const [early, late] = order.endsWith('first') ? [TIMED_OUT, NOT_ALLOWED] : [NOT_ALLOWED, TIMED_OUT];
+    const job = start({ one: Promise.resolve(early), two: last.promise });
+    await Bun.sleep(SHORT_WAIT_MS);
+    last.resolve(late);
+    await job.finished;
+    expect(job.snapshot().failureReason).toBe(TIMED_OUT_TEXT);
+  });
+
+  it('hands the reason to a client that was waiting', async () => {
+    const reply = deferred<Reply>();
+    const waiting = start({ one: reply.promise }).waitForVersions(0, LONG_WAIT_MS);
+    reply.resolve(TIMED_OUT);
+    expect(await waiting).toMatchObject({ done: true, failureReason: TIMED_OUT_TEXT });
+  });
+
+  it('leaves the field out when a version came back, or a question replaced them', async () => {
+    expect(await finished({ one: NOT_ALLOWED, two: 'good' })).not.toHaveProperty('failureReason');
+    expect(await finished({ one: TIMED_OUT }, 'Which part?')).not.toHaveProperty('failureReason');
+  });
+
+  it('leaves the field out while versions can still arrive', async () => {
+    const job = start({ one: Promise.resolve(TIMED_OUT), two: deferred<Reply>().promise });
+    await Bun.sleep(SHORT_WAIT_MS);
+    expect(job.snapshot()).toMatchObject({ dropped: 1, done: false });
+    expect(job.snapshot()).not.toHaveProperty('failureReason');
+  });
+});
+
 describe('jobLogHooks', () => {
   const DIRECTION = 'Warm and editorial';
   const CODE_FRAME = 'compile: Unexpected token (3:4)\n\n  1 | import\n> 3 |   ^';

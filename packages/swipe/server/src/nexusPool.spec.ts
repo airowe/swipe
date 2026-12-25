@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it, jest } from 'bun:test';
+import { askFailureReason } from './failureReason';
 import { askNexus, createNexusPool, DEFAULT_ASK_TIMEOUT_MS, nexusStreamArgs } from './nexus';
 
 type FakeChild = EventEmitter & {
@@ -532,5 +533,285 @@ describe('createNexusPool close', () => {
     const pool = coldPool();
     pool.close();
     expect(await settledWithin(pool.ask('make it pop'), 20)).toEqual({ error: 'the model pool is closed' });
+  });
+});
+
+describe('createNexusPool when claude cannot start', () => {
+  const REJECTED_KEY = 'the API rejected your key or login (401 authentication_failed)';
+
+  type ManualChild = ReturnType<typeof manualClaudeSpawn>['children'][number];
+
+  const failures: Array<[string, (child: ManualChild) => void, string]> = [
+    [
+      'claude is not installed',
+      (child) => void child.emit('error', new Error('spawn claude ENOENT')),
+      'spawn claude ENOENT',
+    ],
+    ['claude exits at once', (child) => void child.emit('close', 1), 'claude exited with code 1'],
+    [
+      'the key is rejected',
+      (child) =>
+        void child.stdout.write(
+          `${JSON.stringify({ type: 'system', subtype: 'api_retry', error_status: 401, error: 'authentication_failed' })}\n`,
+        ),
+      REJECTED_KEY,
+    ],
+  ];
+  const [, rejectKey] = failures[2];
+
+  function coldPool(size: number) {
+    const fake = manualClaudeSpawn();
+    const retries: Array<() => void> = [];
+    const pool = createNexusPool({
+      cwd: '/project',
+      size,
+      spawnFn: fake.spawnFn,
+      log: () => {},
+      retry: (fn) => void retries.push(fn),
+    });
+    const failStarting = async (fail: (child: ManualChild) => void) => {
+      for (const child of fake.children.slice(-size)) fail(child);
+      await flushStreams();
+    };
+    const retryAll = () => {
+      for (const retry of retries.splice(0)) retry();
+    };
+    const failRounds = async (rounds: number, fail: (child: ManualChild) => void) => {
+      for (let round = 0; round < rounds; round += 1) {
+        if (round > 0) retryAll();
+        await failStarting(fail);
+      }
+    };
+    return { fake, pool, retries, retryAll, failStarting, failRounds };
+  }
+
+  function track(ask: Promise<string>) {
+    const seen: { outcome: Outcome } = { outcome: null };
+    ask.then(
+      (reply) => {
+        seen.outcome = { reply };
+      },
+      (error: Error) => {
+        seen.outcome = { error: error.message };
+      },
+    );
+    return seen;
+  }
+
+  it.each(failures)('fails every waiting ask after the third failed start of each worker when %s', async (_name, fail, text) => {
+    const { pool, retryAll, failStarting, failRounds } = coldPool(2);
+    const asks = [track(pool.ask('one')), track(pool.ask('two')), track(pool.ask('three'))];
+    await failRounds(2, fail);
+    expect(asks.map((ask) => ask.outcome)).toEqual([null, null, null]);
+    retryAll();
+    await failStarting(fail);
+    for (const { outcome } of asks) {
+      expect(outcome).toEqual({ error: expect.stringContaining(text) });
+      expect(outcome).toEqual({ error: expect.stringContaining('expo-swipe doctor') });
+    }
+    pool.close();
+  });
+
+  it('keeps asks waiting while one worker has not failed three times', async () => {
+    const { fake, pool, retries } = coldPool(2);
+    const ask = track(pool.ask('make it pop'));
+    for (let round = 0; round < 4; round += 1) {
+      if (round > 0) retries.shift()?.();
+      rejectKey(fake.children[round === 0 ? 0 : fake.children.length - 1]);
+      await flushStreams();
+    }
+    expect(ask.outcome).toBeNull();
+    fake.children[1].warm();
+    await flushStreams();
+    fake.children[1].answer('new look');
+    await flushStreams();
+    expect(ask.outcome).toEqual({ reply: 'new look' });
+    pool.close();
+  });
+
+  it('fails a later ask at once with the same message, also while a retry is starting', async () => {
+    const { pool, retryAll, failRounds } = coldPool(2);
+    const first = track(pool.ask('one'));
+    await failRounds(3, rejectKey);
+    const whileDead = track(pool.ask('two'));
+    await flushStreams();
+    expect(whileDead.outcome).toEqual({ error: expect.stringContaining(REJECTED_KEY) });
+    expect(whileDead.outcome).toEqual(first.outcome);
+    retryAll();
+    const whileRetrying = track(pool.ask('three'));
+    await flushStreams();
+    expect(whileRetrying.outcome).toEqual(first.outcome);
+    pool.close();
+  });
+
+  it('gives an error the phone can show with its cause', async () => {
+    const { pool, failRounds } = coldPool(1);
+    await failRounds(3, rejectKey);
+    const error = await pool.ask('make it pop').catch((reason: Error) => reason.message);
+    expect(askFailureReason(error)).toBe(
+      'claude could not start: the API rejected your key or login (401). Run npx expo-swipe doctor on the computer running Swipe.',
+    );
+    pool.close();
+  });
+
+  it('reports the latest failure when the reason changes', async () => {
+    const { pool, failRounds, retryAll, failStarting } = coldPool(1);
+    await failRounds(3, rejectKey);
+    retryAll();
+    await failStarting((child) => void child.emit('error', new Error('spawn claude ENOENT')));
+    const ask = track(pool.ask('make it pop'));
+    await flushStreams();
+    expect(ask.outcome).toEqual({ error: expect.stringContaining('spawn claude ENOENT') });
+    pool.close();
+  });
+
+  it('keeps retrying and answers again once a worker starts', async () => {
+    const { fake, pool, retryAll, failRounds } = coldPool(2);
+    await failRounds(3, rejectKey);
+    const early = track(pool.ask('too early'));
+    await flushStreams();
+    expect(early.outcome).toEqual({ error: expect.stringContaining(REJECTED_KEY) });
+    retryAll();
+    const [recovered] = fake.children.slice(-2);
+    recovered.warm();
+    await flushStreams();
+    const ask = track(pool.ask('make it pop'));
+    await flushStreams();
+    recovered.answer('new look');
+    await flushStreams();
+    expect(ask.outcome).toEqual({ reply: 'new look' });
+    pool.close();
+  });
+
+  it('keeps asks waiting through the first failed restarts of a pool that has been ready', async () => {
+    const { fake, pool, failRounds, retryAll } = coldPool(1);
+    fake.children[0].warm();
+    await pool.ready();
+    fake.children[0].emit('close', 1);
+    const ask = track(pool.ask('make it pop'));
+    retryAll();
+    await failRounds(4, rejectKey);
+    expect(ask.outcome).toBeNull();
+    retryAll();
+    const restarted = fake.children[fake.children.length - 1];
+    restarted.warm();
+    await flushStreams();
+    restarted.answer('new look');
+    await flushStreams();
+    expect(ask.outcome).toEqual({ reply: 'new look' });
+    pool.close();
+  });
+
+  describe('after the pool has been ready', () => {
+    const RESTARTS = 6;
+
+    async function lostPool(size: number) {
+      const cold = coldPool(size);
+      for (const child of cold.fake.children) child.warm();
+      await cold.pool.ready();
+      const loseWorkers = async () => {
+        for (const child of cold.fake.children.slice(-size)) child.emit('close', 1);
+        await flushStreams();
+        cold.retryAll();
+      };
+      await loseWorkers();
+      return { ...cold, loseWorkers };
+    }
+
+    it('fails waiting and later asks once every worker has failed six times in a row', async () => {
+      const { pool, retryAll, failRounds } = await lostPool(2);
+      const waiting = track(pool.ask('one'));
+      await failRounds(RESTARTS - 2, rejectKey);
+      expect(waiting.outcome).toBeNull();
+      retryAll();
+      await failRounds(1, rejectKey);
+      expect(waiting.outcome).toEqual({ error: expect.stringContaining(REJECTED_KEY) });
+      expect(waiting.outcome).toEqual({ error: expect.stringContaining('expo-swipe doctor') });
+      const later = track(pool.ask('two'));
+      await flushStreams();
+      expect(later.outcome).toEqual(waiting.outcome);
+      pool.close();
+    });
+
+    it('answers again once a worker comes back', async () => {
+      const { fake, pool, retryAll, failRounds } = await lostPool(2);
+      await failRounds(RESTARTS, rejectKey);
+      retryAll();
+      const [recovered] = fake.children.slice(-2);
+      recovered.warm();
+      await flushStreams();
+      const ask = track(pool.ask('make it pop'));
+      await flushStreams();
+      recovered.answer('new look');
+      await flushStreams();
+      expect(ask.outcome).toEqual({ reply: 'new look' });
+      pool.close();
+    });
+
+    it('counts again from zero after a worker came back', async () => {
+      const { fake, pool, retryAll, failRounds, loseWorkers } = await lostPool(1);
+      await failRounds(RESTARTS, rejectKey);
+      retryAll();
+      fake.children[fake.children.length - 1].warm();
+      await flushStreams();
+      await loseWorkers();
+      const ask = track(pool.ask('make it pop'));
+      await failRounds(RESTARTS - 2, rejectKey);
+      expect(ask.outcome).toBeNull();
+      pool.close();
+    });
+
+    it('keeps asks waiting while another worker is busy with an ask', async () => {
+      const { fake, pool, retries } = coldPool(2);
+      for (const child of fake.children) child.warm();
+      await pool.ready();
+      const running = track(pool.ask('one'));
+      fake.children[1].emit('close', 1);
+      const waiting = track(pool.ask('two'));
+      for (let round = 0; round < RESTARTS + 1; round += 1) {
+        retries.shift()?.();
+        rejectKey(fake.children[fake.children.length - 1]);
+        await flushStreams();
+      }
+      expect(waiting.outcome).toBeNull();
+      fake.children[0].answer('first look');
+      await flushStreams();
+      expect(running.outcome).toEqual({ reply: 'first look' });
+      fake.children[fake.children.length - 1].warm();
+      await flushStreams();
+      fake.children[fake.children.length - 1].answer('second look');
+      await flushStreams();
+      expect(waiting.outcome).toEqual({ reply: 'second look' });
+      pool.close();
+    });
+  });
+
+  it.each([
+    ['that was never ready', false, 3],
+    ['that has been ready', true, 6],
+  ])('gives up on a pool %s even when its workers never fail at the same time', async (_name, ready, failuresEach) => {
+    const { fake, pool, retries, failStarting } = coldPool(2);
+    if (ready) {
+      for (const child of fake.children) child.warm();
+      await pool.ready();
+      for (const child of fake.children.slice()) child.emit('close', 1);
+      await flushStreams();
+    } else {
+      await failStarting(rejectKey);
+    }
+    const ask = track(pool.ask('make it pop'));
+    const startNext = () => {
+      retries.shift()?.();
+      return fake.children[fake.children.length - 1];
+    };
+    let starting = startNext();
+    for (let failed = 0; failed < 2 * failuresEach; failed += 1) {
+      const next = startNext();
+      rejectKey(starting);
+      await flushStreams();
+      starting = next;
+    }
+    expect(ask.outcome).toEqual({ error: expect.stringContaining(REJECTED_KEY) });
+    pool.close();
   });
 });
