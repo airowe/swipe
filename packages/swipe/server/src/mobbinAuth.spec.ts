@@ -343,6 +343,50 @@ async function caught(promise: Promise<unknown>): Promise<unknown> {
   );
 }
 
+describe('OAuth responses from an unexpected server', () => {
+  const EXCHANGE_INPUT = { code: 'code-xyz', verifier: 'verifier-xyz', clientId: CLIENT_ID, redirectUri: REDIRECT_URI };
+
+  it.each([
+    ['client registration', (url: string) => registerMobbinClient({ ...METADATA, registrationEndpoint: url }, REDIRECT_URI)],
+    ['token exchange', (url: string) => exchangeMobbinCode({ ...EXCHANGE_INPUT, tokenEndpoint: url })],
+    ['token refresh', (url: string) => refreshMobbinTokens({ ...TOKENS, tokenEndpoint: url })],
+  ])('%s does not repeat its body to a redirect target', async (action, step) => {
+    const received: string[] = [];
+    const other = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: async (request) => {
+        received.push(await request.text());
+        return jsonResponse({ access_token: 'access-other', client_id: 'client-other' });
+      },
+    });
+    const mobbin = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: () => new Response(null, { status: 307, headers: { location: `http://127.0.0.1:${other.port}/` } }),
+    });
+    try {
+      const error = await caught(step(`http://127.0.0.1:${mobbin.port}/`));
+      expect(received).toEqual([]);
+      expect(error).toBeInstanceOf(MobbinOAuthError);
+      expect((error as Error).message).toBe(`Mobbin ${action} failed (HTTP 307)`);
+      expect((error as MobbinOAuthError).rejected).toBe(false);
+    } finally {
+      await Promise.all([other.stop(true), mobbin.stop(true)]);
+    }
+  });
+
+  it('ignores an oversized token response', async () => {
+    const padding = ' '.repeat(1024 * 1024);
+    const { fetchFn } = fakeFetch({
+      [METADATA.tokenEndpoint]: () => new Response(`{"access_token":"access-new"}${padding}`),
+    });
+    const error = await caught(refreshMobbinTokens(TOKENS, fetchFn, () => NOW));
+    expect(error).toBeInstanceOf(MobbinOAuthError);
+    expect((error as Error).message).toBe('Mobbin token refresh returned no access token');
+  });
+});
+
 describe('OAuth request deadline', () => {
   const DEADLINE_MS = 20;
   const EXCHANGE_INPUT = {

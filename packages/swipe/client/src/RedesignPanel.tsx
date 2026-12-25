@@ -472,7 +472,7 @@ export function RedesignPanel({
             return elapsed;
           });
         } else {
-          commit({ type: 'done', jobId: event.jobId, dropped: event.dropped });
+          commit({ type: 'done', jobId: event.jobId, dropped: event.dropped, failureReason: event.failureReason });
           console.log(`[swipe] all versions ready in ${Date.now() - startedAt}ms`);
         }
       }

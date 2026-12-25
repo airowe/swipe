@@ -23,6 +23,7 @@ export type RateLimiterOptions = {
   maxFailures?: number;
   windowMs?: number;
   lockoutMs?: number;
+  maxAddresses?: number;
   now?: () => number;
 };
 
@@ -34,14 +35,22 @@ export class RateLimiter {
   private readonly maxFailures: number;
   private readonly windowMs: number;
   private readonly lockoutMs: number;
+  private readonly maxAddresses: number;
   private readonly now: () => number;
+  // Ordered from the oldest to the newest failure.
   private readonly entries = new Map<string, Entry>();
+  private nextSweep = 0;
 
   constructor(options: RateLimiterOptions = {}) {
     this.maxFailures = options.maxFailures ?? 5;
     this.windowMs = options.windowMs ?? 60_000;
     this.lockoutMs = options.lockoutMs ?? 60_000;
+    this.maxAddresses = options.maxAddresses ?? 10_000;
     this.now = options.now ?? Date.now;
+  }
+
+  get size(): number {
+    return this.entries.size;
   }
 
   check(address: string): RateLimitStatus {
@@ -59,6 +68,7 @@ export class RateLimiter {
 
   fail(address: string): void {
     const now = this.now();
+    this.sweep(now);
     const entry = this.entries.get(address) ?? { failures: [], lockedUntil: 0 };
     if (entry.lockedUntil > now) return;
     entry.failures = entry.failures.filter((time) => now - time < this.windowMs);
@@ -67,11 +77,27 @@ export class RateLimiter {
       entry.lockedUntil = now + this.lockoutMs;
       entry.failures = [];
     }
+    this.entries.delete(address);
     this.entries.set(address, entry);
+    for (const oldest of this.entries.keys()) {
+      if (this.entries.size <= this.maxAddresses) break;
+      this.entries.delete(oldest);
+    }
   }
 
   reset(address: string): void {
     this.entries.delete(address);
+  }
+
+  // At most once per window, so a flood of new addresses stays cheap.
+  private sweep(now: number): void {
+    if (now < this.nextSweep) return;
+    this.nextSweep = now + this.windowMs;
+    for (const [address, entry] of this.entries) {
+      const lastFailure = entry.failures.at(-1);
+      const counting = lastFailure !== undefined && now - lastFailure < this.windowMs;
+      if (!counting && entry.lockedUntil <= now) this.entries.delete(address);
+    }
   }
 }
 

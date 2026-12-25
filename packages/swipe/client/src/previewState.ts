@@ -23,6 +23,7 @@ export type PreviewState = {
   kept: KeptVersion | null;
   plan: string | null;
   question: string | null;
+  failureReason?: string;
 };
 
 export type PreviewAction =
@@ -30,7 +31,7 @@ export type PreviewAction =
   | { type: 'plan'; plan: string }
   | { type: 'question'; question: string }
   | { type: 'version'; jobId: string; version: VersionPayload; dropped: number }
-  | { type: 'done'; jobId: string; dropped: number }
+  | { type: 'done'; jobId: string; dropped: number; failureReason?: string }
   | { type: 'drop' }
   | { type: 'move'; delta: number }
   | { type: 'keepStart' }
@@ -98,6 +99,7 @@ export function previewReducer(state: PreviewState, action: PreviewAction): Prev
         ...state,
         jobId: action.jobId,
         dropped: action.dropped + state.probeDropped,
+        failureReason: action.failureReason,
         status: state.status === 'streaming' ? 'ready' : state.status,
       };
     case 'drop':

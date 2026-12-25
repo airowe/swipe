@@ -1,3 +1,4 @@
+import { readBoundedText } from './boundedBody';
 import { withDeadline } from './deadline';
 import {
   MOBBIN_MCP_URL,
@@ -16,6 +17,7 @@ const ACCEPT = 'application/json, text/event-stream';
 const REFRESH_SKEW_MS = 60_000;
 const DEFAULT_RETRY_AFTER_SECONDS = 60;
 const MAX_ERROR_TEXT_LENGTH = 500;
+const MAX_RESPONSE_MB = 32;
 
 const NOT_CONNECTED_MESSAGE = "Mobbin is not connected. Run 'npx expo-swipe mobbin login'.";
 const AUTH_MESSAGE = "Mobbin rejected the saved login. Run 'npx expo-swipe mobbin login' again.";
@@ -81,11 +83,14 @@ function sseMessages(text: string): string[] {
 }
 
 async function readBody(response: Response): Promise<string> {
+  let text: string | null;
   try {
-    return await response.text();
+    text = await readBoundedText(response, MAX_RESPONSE_MB * 1024 * 1024);
   } catch {
     throw new MobbinError('failed', INTERRUPTED_MESSAGE);
   }
+  if (text === null) throw new MobbinError('failed', `Mobbin sent a response larger than ${MAX_RESPONSE_MB} MB`);
+  return text;
 }
 
 // Returns the JSON-RPC response from a JSON or SSE body; SSE server
@@ -221,6 +226,7 @@ export async function createMobbinToolCaller(
             method: 'POST',
             headers,
             body: JSON.stringify(message),
+            redirect: 'manual',
             signal: signal as unknown as RequestInit['signal'],
           });
         } catch {
