@@ -336,3 +336,81 @@ describe('swipe babel plugin on functions that are not components', () => {
     expect(collectWraps(run(code, `/project/${file}`)).map((meta) => meta.name)).toEqual([name]);
   });
 });
+
+describe('swipe babel plugin on PascalCase functions', () => {
+  const names = (code: string, file = 'src/file.tsx') => collectWraps(run(code, `/project/${file}`)).map((meta) => meta.name);
+
+  it.each([
+    ['a factory that returns an object', `export function ApiClient(url: string) { return { get: () => fetch(url) }; }`],
+    ['a factory that returns an object or null', `export function ParseUser(id: string) { if (!id) return null; return { id }; }`],
+    ['a factory whose object holds JSX', `export const TabOptions = () => ({ icon: () => <Icon /> });`],
+    ['a factory that returns an instance', `export const Client = (url: string) => new HttpClient(url);`],
+    ['a factory that calls another factory', `import { createClient } from './api';\nexport function Client() { return createClient(); }`],
+    ['a style factory', `import { StyleSheet } from 'react-native';\nexport function Styles(size: number) { return StyleSheet.create({ box: { width: size } }); }`],
+    ['a higher-order component', `export function WithTheme(Inner: any) { return function Themed(props: any) { return <Inner {...props} />; }; }`],
+    ['a higher-order component that names its result', `export function WithTheme(Inner: any) { const Themed = () => <Inner />; return Themed; }`],
+    ['a default higher-order component', `export default function withTheme(Inner: any) { return (props: any) => <Inner {...props} />; }`],
+    ['a factory of memo components', `import { memo } from 'react';\nexport function MakeRow() { return memo(() => <Row />); }`],
+    ['a constructor function', `export function Point(this: any, x: number) { this.x = x; }`],
+    ['a function the file constructs', `export function Store() { return null; }\nexport const store = new (Store as any)();\nnew Store();`],
+    ['a function with prototype methods', `export function Queue() { return null; }\nQueue.prototype.push = function () {};`],
+    ['a converter to a string', `export const Capitalize = (text: string) => text.toUpperCase();`],
+    ['a converter that calls a global', `export const Price = (value: number) => String(value);`],
+    ['a function that returns nothing', `export function Init() { start(); }`],
+    ['a function that opens JSX and returns nothing', `export function ShowToast() { show(<Toast />); }`],
+    ['a lookup', `import { themes } from './themes';\nexport const ThemeFor = (mode: string) => themes[mode];`],
+    ['a factory exported in a list', `function Api() { return { a: 1 }; }\nexport { Api };`],
+    ['a default factory', `export default function Api() { return { a: 1 }; }`],
+    ['a default factory exported by name', `const Api = () => ({ a: 1 });\nexport default Api;`],
+  ])('leaves %s alone', (_label, code) => {
+    expect(names(code)).toEqual([]);
+    expect(run(code)).not.toContain('__swipe');
+  });
+
+  it.each([
+    ['null', `export function Card() { return null; }`],
+    ['JSX or null', `export function Card({ on }: any) { if (!on) return null; return <b />; }`],
+    ['a conditional', `export const Card = ({ on }: any) => (on ? <b /> : null);`],
+    ['a logical expression', `export const Card = ({ on }: any) => on && <b />;`],
+    ['a fallback', `export const Card = ({ icon }: any) => icon ?? <b />;`],
+    ['an imported component call', `import { Row } from './Row';\nexport function Card(props: any) { return Row(props); }`],
+    ['a local component call', `const Row = () => <b />;\nexport function Card() { return Row(); }`],
+    ['an exported component call', `export function Row() { return <b />; }\nexport function Card() { return Row(); }`],
+    ['a local helper call', `const body = () => <b />;\nexport function Card() { return body(); }`],
+    ['a render helper', `import { renderRow } from './rows';\nexport function Card() { return renderRow(); }`],
+    ['a render prop', `export function Card({ children }: any) { return children(1); }`],
+    ['its children', `export function Card({ children }: any) { return children; }`],
+    ['its children from props', `export function Card(props: any) { return props.children; }`],
+    ['its children taken from props', `export function Card(props: any) { const { children } = props; return children; }`],
+    ['another prop', `export const Card = ({ fallback }: any) => fallback;`],
+    ['createElement', `import { createElement } from 'react';\nexport function Card() { return createElement('b'); }`],
+    ['React.createElement', `import * as React from 'react';\nexport function Card() { return React.createElement('b'); }`],
+    ['a portal', `import { createPortal } from 'react-dom';\nexport function Card(p: any) { return createPortal(p.children, p.host); }`],
+    ['a mapped list', `export const Card = ({ rows }: any) => rows.map((row: any) => <b key={row} />);`],
+    ['a list mapped by name', `const item = () => <b />;\nexport const Card = ({ rows }: any) => rows.map(item);`],
+    ['an array of JSX', `export const Card = () => [<b key="a" />];`],
+    ['a list it filled', `export function Card() { const rows = []; rows.push(<b />); return rows; }`],
+    ['a variable set later', `export function Card({ on }: any) { let body = null; if (on) body = <b />; return body; }`],
+    ['JSX with a type assertion', `export const Card = () => (<b />) as any;`],
+    ['JSX from a switch', `export function Card({ kind }: any) { switch (kind) { case 1: return <b />; default: return undefined; } }`],
+    ['JSX from an object of elements', `const ICONS: any = { a: <b /> };\nexport const Card = ({ name }: any) => ICONS[name];`],
+    ['something unknown after a hook', `import { useCard, read } from './card';\nexport function Card() { const card = useCard(); return read(card); }`],
+    ['something unknown after a React hook', `import * as React from 'react';\nexport function Card() { const [card] = React.useState(1); return card; }`],
+    ['something unknown, typed as an element', `export function Card(): JSX.Element { return load(); }`],
+    ['something unknown, typed as a node', `export function Card(): React.ReactNode | null { return load(); }`],
+    ['something unknown, typed as a component', `export const Card: React.FC<{ a: string }> = () => load();`],
+    ['something unknown, passed to memo', `import { memo } from 'react';\nexport function Card() { return load(); }\nexport default memo(Card);`],
+    ['something unknown, passed to forwardRef', `import * as React from 'react';\nexport const Card = () => load();\nexport default React.forwardRef(Card);`],
+    ['something unknown, rendered in the file', `export function Card() { return load(); }\nconst list = [<Card />];`],
+    ['something unknown, given to a navigator', `export function Card() { return load(); }\nconst screen = <Stack.Screen component={Card} />;`],
+    ['something unknown, with a display name', `export function Card() { return load(); }\nCard.displayName = 'Card';`],
+  ])('wraps a component that returns %s', (_label, code) => {
+    expect(names(code)).toContain('Card');
+  });
+
+  it('leaves a factory callable after the transform', () => {
+    const { exports } = load(`export function Api(url: string) { return { url }; }\nexport function Card() { return <b />; }`);
+    expect((exports.Api as (url: string) => unknown)('x')).toEqual({ url: 'x' });
+    expect(exports.Card).toMatchObject({ wrapped: 'Card' });
+  });
+});
