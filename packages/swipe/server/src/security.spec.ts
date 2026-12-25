@@ -70,6 +70,40 @@ describe('RateLimiter', () => {
   });
 });
 
+describe('RateLimiter memory', () => {
+  const WINDOW_MS = 1_000;
+  const LOCKOUT_MS = 5_000;
+
+  it('forgets addresses whose failures and lockout have expired', () => {
+    let now = 0;
+    const limiter = new RateLimiter({ maxFailures: 2, windowMs: WINDOW_MS, lockoutMs: LOCKOUT_MS, now: () => now });
+    for (let i = 0; i < 100; i += 1) limiter.fail(`one-off-${i}`);
+    limiter.fail('locked');
+    limiter.fail('locked');
+    expect(limiter.size).toBe(101);
+
+    now = WINDOW_MS;
+    limiter.fail('late');
+    expect(limiter.size).toBe(2);
+    expect(limiter.check('locked')).toEqual({ allowed: false, retryAfterMs: LOCKOUT_MS - WINDOW_MS });
+
+    now = LOCKOUT_MS;
+    limiter.fail('later');
+    expect(limiter.size).toBe(1);
+  });
+
+  it('caps the addresses held within one window, dropping the oldest failure first', () => {
+    const limiter = new RateLimiter({ maxFailures: 2, maxAddresses: 3, now: () => 0 });
+    for (const address of ['a', 'b', 'c']) limiter.fail(address);
+    limiter.fail('a');
+    limiter.fail('d');
+    expect(limiter.size).toBe(3);
+    expect(limiter.check('a').allowed).toBe(false);
+    limiter.fail('b');
+    expect(limiter.check('b').allowed).toBe(true);
+  });
+});
+
 describe('clientAddress', () => {
   it('trusts CF-Connecting-IP only from a loopback peer when proxy trust is enabled', () => {
     expect(
