@@ -101,6 +101,7 @@ export async function startGuardedProxy(options: GuardedProxyOptions): Promise<G
       return;
     }
     const decision = await options.resolveTarget(parsed.target.host);
+    if (client.destroyed) return;
     if (decision.kind === 'block') {
       blocked.push(parsed.target.host);
       reply(client, '403 Forbidden');

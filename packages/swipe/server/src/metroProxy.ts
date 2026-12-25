@@ -23,7 +23,16 @@ const HOP_BY_HOP = new Set([
   'transfer-encoding',
   'upgrade',
 ]);
-const BLOCKED_PATHS = new Set(['/swipe-token']);
+// The server token, and the Metro routes that run the debugger or open things on
+// the Mac. Not every Metro checks the forwarding headers before serving those.
+const BLOCKED_PATHS = [
+  '/swipe-token',
+  '/json',
+  '/inspector/debug',
+  '/open-debugger',
+  '/open-url',
+  '/_expo/open',
+];
 
 export type MetroBootstrap = { serverUrl: string; code?: string };
 
@@ -91,7 +100,12 @@ export function transformBundle(
 }
 
 function parsePrefixPath(rawUrl: string): { secret: string; rest: string; search: string } | null {
-  const url = new URL(rawUrl, 'http://127.0.0.1');
+  let url: URL;
+  try {
+    url = new URL(rawUrl, 'http://127.0.0.1');
+  } catch {
+    return null;
+  }
   const match = SECRET_PATTERN.exec(url.pathname);
   if (!match) return null;
   return {
@@ -102,7 +116,8 @@ function parsePrefixPath(rawUrl: string): { secret: string; rest: string; search
 }
 
 function safeRestPath(rest: string): string | null {
-  if (!rest.startsWith('/')) return null;
+  // Metro would read the first segment after `//` as a host and route on the rest.
+  if (!rest.startsWith('/') || rest.startsWith('//')) return null;
   if (rest.includes('\0')) return null;
   const decodedSegments: string[] = [];
   for (const segment of rest.split('/')) {
@@ -125,7 +140,7 @@ function safeRestPath(rest: string): string | null {
   }
   const lower = decodedSegments.join('/').toLowerCase();
   for (const blocked of BLOCKED_PATHS) {
-    if (lower === blocked || lower.startsWith(`${blocked}/`)) return null;
+    if (lower === blocked || lower.startsWith(`${blocked}/`) || lower.startsWith(`${blocked}.`)) return null;
   }
   return rest;
 }
@@ -166,7 +181,9 @@ function responseHeaders(upstream: IncomingMessage, contentLength?: number): Out
   return headers;
 }
 
-function unauthorized(socket: Duplex, status: 400 | 401 | 404 | 429): void {
+const SWITCHING_PROTOCOLS = 'HTTP/1.1 101';
+
+function unauthorized(socket: Duplex, status: 400 | 401 | 404 | 429 | 502): void {
   const text =
     status === 400
       ? 'Bad Request'
@@ -174,7 +191,9 @@ function unauthorized(socket: Duplex, status: 400 | 401 | 404 | 429): void {
         ? 'Too Many Requests'
         : status === 404
           ? 'Not Found'
-          : 'Unauthorized';
+          : status === 502
+            ? 'Bad Gateway'
+            : 'Unauthorized';
   try {
     socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
   } catch {
@@ -385,10 +404,26 @@ export function createMetroProxy(options: MetroProxyOptions): MetroProxy {
     }
     const upstream = connect(options.metroPort, metroHost, () => {
       upstream.write(`${lines.join('\r\n')}\r\n\r\n`);
-      if (head && head.length > 0) upstream.write(head);
+    });
+    // Until Metro switches protocols it would read client bytes as further HTTP
+    // requests, which skip the path checks above.
+    let reply = Buffer.alloc(0);
+    let switched = false;
+    const onReply = (chunk: Buffer) => {
+      reply = Buffer.concat([reply, chunk]);
+      if (reply.length < SWITCHING_PROTOCOLS.length) return;
+      upstream.off('data', onReply);
+      if (!reply.toString('latin1').startsWith(SWITCHING_PROTOCOLS)) {
+        upstream.destroy();
+        return;
+      }
+      switched = true;
+      socket.write(reply);
+      if (head.length > 0) upstream.write(head);
       upstream.pipe(socket);
       socket.pipe(upstream);
-    });
+    };
+    upstream.on('data', onReply);
     sockets.add(upstream);
     const connection = { socket, upstream };
     const connections = secretConnections.get(auth.secret) ?? new Set();
@@ -409,6 +444,7 @@ export function createMetroProxy(options: MetroProxyOptions): MetroProxy {
     upstream.on('close', () => {
       untrack();
       sockets.delete(upstream);
+      if (!switched && !socket.destroyed) unauthorized(socket, 502);
     });
     upstream.on('error', teardown);
     socket.on('error', teardown);

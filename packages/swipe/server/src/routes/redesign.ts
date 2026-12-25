@@ -15,7 +15,7 @@ import { jobLogHooks } from '../jobRunner';
 import { OpenUiError } from '../openUi';
 import { startRedesignJob, type RedesignRequest } from '../redesign';
 import { writeFileAtomic } from '../atomicWrite';
-import { resolveInsideRoot } from '../security';
+import { resolveInsideRoot, resolveSourceFile } from '../security';
 import { countTokenUsage } from '../tokens';
 import {
   MAX_ALLOWED_IMPORTS,
@@ -165,6 +165,8 @@ function parseVersions(value: unknown): NonNullable<RedesignRequest['versions']>
   return entries;
 }
 
+const ASSETS_OUTSIDE_ROOT = 'the assets folder must be inside the project root';
+
 async function handleRedesign(ctx: ServerContext, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const { root } = ctx;
   const read = await readJsonRequest(req, res);
@@ -176,11 +178,12 @@ async function handleRedesign(ctx: ServerContext, req: IncomingMessage, res: Ser
     return;
   }
   const { openUiId, ...request } = parsed;
-  const target = await resolveInsideRoot(root, request.relativeFile);
-  if (!target) {
-    sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
+  const resolved = await resolveSourceFile(root, request.relativeFile);
+  if (!resolved.ok) {
+    sendJson(res, 400, { error: resolved.error });
     return;
   }
+  const { target } = resolved;
   let source: string;
   try {
     source = await readFile(target, 'utf8');
@@ -193,6 +196,10 @@ async function handleRedesign(ctx: ServerContext, req: IncomingMessage, res: Ser
   if (request.addImage && request.image) {
     const assetName = `swipe-image-${jobId.slice(0, 8)}.jpg`;
     const assetPath = resolve(root, 'assets', assetName);
+    if (!(await resolveInsideRoot(root, `assets/${assetName}`))) {
+      sendJson(res, 400, { error: ASSETS_OUTSIDE_ROOT });
+      return;
+    }
     let requirePath = relative(dirname(target), assetPath).split(sep).join('/');
     if (!requirePath.startsWith('.')) requirePath = `./${requirePath}`;
     effectiveRequest = {
@@ -253,15 +260,19 @@ async function keepComponent(
     entry.request.asset && entry.request.image
       ? Buffer.from(entry.request.image.base64, 'base64')
       : null;
+  const assetTarget =
+    entry.request.asset && assetBytes ? await resolveInsideRoot(root, entry.request.asset.relativePath) : undefined;
+  if (assetTarget === null) {
+    sendJson(res, 400, { error: ASSETS_OUTSIDE_ROOT });
+    return;
+  }
   const prClean = await ctx.checkPrClean([
     entry.request.relativeFile,
     ...(entry.request.asset && assetBytes ? [entry.request.asset.relativePath] : []),
   ]);
   const content = version.source.endsWith('\n') ? version.source : `${version.source}\n`;
   let asset: string | undefined;
-  let assetTarget: string | undefined;
-  if (entry.request.asset && assetBytes) {
-    assetTarget = resolve(root, entry.request.asset.relativePath);
+  if (entry.request.asset && assetBytes && assetTarget) {
     await mkdir(dirname(assetTarget), { recursive: true });
     await writeFileAtomic(assetTarget, assetBytes);
     asset = entry.request.asset.relativePath;
