@@ -6,6 +6,8 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ### Fixed
 
+- Delete removes only the usage you tapped, from the file you tapped it in. It removed every usage in the first parent it found. If Swipe cannot tell which one you tapped, it changes nothing and lists the files, or says how many usages there are.
+- The Delete preview marks every item that will go, such as all rows of a list.
 - Delete finds the parent in `app/`, a root `App.tsx` or any other app folder, also through path aliases, index files and renamed imports. It only looked in `src/`, so it failed in apps made by `expo-swipe new`.
 - Delete no longer edits a test file, or a file that renders a different component with the same name.
 - Delete no longer breaks `return<Card />` written without a space, and says that nothing was changed when it has to refuse.
