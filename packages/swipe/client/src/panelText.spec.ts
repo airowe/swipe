@@ -13,7 +13,7 @@ describe('errorMessage', () => {
   ])('explains how to fix an unreachable server for %p', (raw) => {
     const message = errorMessage(new Error(raw), SERVER);
     expect(message).toBe(
-      `Can't reach the Swipe server at ${SERVER}. Is it running? On a phone, start it with npm run server:phone on the same Wi-Fi.`,
+      `Can't reach the Swipe server at ${SERVER}. Is it running? On a phone, start it with npx expo-swipe --lan on the same Wi-Fi.`,
     );
   });
 
@@ -76,7 +76,9 @@ describe('errorMessage', () => {
   it('explains a rejected token', () => {
     expect(
       errorMessage(new Error('Swipe: redesign failed: unauthorized: missing or invalid token'), SERVER),
-    ).toBe('Swipe server rejected the token. Restart npm run server:phone and reload the app.');
+    ).toBe(
+      'Swipe server rejected the token. Restart npx expo-swipe --lan and reload the app. If you paired with a link, open a new link from the Mac.',
+    );
   });
 
   it('falls back to the raw message for unknown errors', () => {

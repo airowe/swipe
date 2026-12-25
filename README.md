@@ -185,7 +185,7 @@ cd example
 npx expo start --lan
 ```
 
-Open the project in Expo Go on the phone by scanning the QR code. The app works out the Mac's address from the Metro bundle URL it loaded from (`http://<mac-ip>:4318`) and reads the token from Metro's `/swipe-token` route (served from `.swipe-token` by `example/metro.config.js`), so nothing is hardcoded. On a simulator it falls back to `127.0.0.1:4318` when the LAN address is not reachable. If the phone cannot reach the server, the panel says so and suggests `npm run server:phone` on the same Wi-Fi. Restarting the server changes the token, and the app fetches the current token from Metro on every request, so no reload is needed after restarting it.
+Open the project in Expo Go on the phone by scanning the QR code. The app works out the Mac's address from the Metro bundle URL it loaded from (`http://<mac-ip>:4318`) and reads the token from Metro's `/swipe-token` route (served from `.swipe-token` by `example/metro.config.js`), so nothing is hardcoded. On a simulator it falls back to `127.0.0.1:4318` when the LAN address is not reachable. If the phone cannot reach the server, the panel says so and suggests `npx expo-swipe --lan` on the same Wi-Fi, which is the command for an installed app; in this repository, use `npm run server:phone`. Restarting the server changes the token, and the app fetches the current token from Metro on every request, so no reload is needed after restarting it.
 
 Run the checks at any time:
 
