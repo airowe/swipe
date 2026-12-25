@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, jest } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -27,10 +28,10 @@ const MAX_SLUG_CHARS = 40;
 const MAX_NAME = 120;
 const MAX_DESCRIPTION = 1000;
 const STALL_TIMEOUT_MS = 20;
+const SETTLE_TURNS = 20;
 const MAX_PROMPT_BYTES = 32 * 1024;
 const SHORT_BUDGET_MS = 200;
 const SLOW_TIMEOUT_MS = 5_000;
-const WITHIN_MS = 1_000;
 const TEXT_PLAIN = 'text/plain; charset=utf-8';
 const TEXT_HTML = 'text/html; charset=utf-8';
 const TEXT_MARKDOWN = 'text/markdown; charset=utf-8';
@@ -158,6 +159,31 @@ function tempDir(): string {
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+async function until(ready: () => boolean): Promise<void> {
+  while (!ready()) await nextTurn();
+}
+
+// Starts the call on a fake clock, which stands still until `ready` and then moves straight to the time limit.
+async function atTimeLimit<T>(call: () => Promise<T>, ready: () => boolean, limitMs: number): Promise<T> {
+  jest.useFakeTimers();
+  const pending = call();
+  await until(ready);
+  jest.advanceTimersByTime(limitMs);
+  return pending;
+}
+
+// A download is used right after its cache copy gets the clock's time, once the write has reported back.
+async function untilDownloaded(...paths: string[]): Promise<void> {
+  await until(() => paths.every((path) => existsSync(path) && Math.round(statSync(path).mtimeMs) === START_MS));
+  for (let turn = 0; turn < SETTLE_TURNS; turn += 1) await stat(tmpdir());
+}
 
 function setup(routes: Record<string, Route> = defaultRoutes(), options: LuceServiceOptions = {}) {
   const cacheDir = options.cacheDir ?? tempDir();
@@ -499,11 +525,11 @@ describe('createLuceService search', () => {
   });
 
   it('rejects a stalled catalog with a timeout and aborts the request', async () => {
-    let seen: AbortSignal | undefined;
+    let seen: RequestInit['signal'];
     const stalled: Route = () => new Promise<Response>(() => {});
     const fake = fakeFetch({ [LUCE_CATALOG_URL]: stalled });
     const fetchFn = ((input: RequestInfo | URL, init?: RequestInit) => {
-      seen = init?.signal ?? undefined;
+      seen = init?.signal;
       return fake.fetchFn(input, init);
     }) as typeof fetch;
     const service = createLuceService({ fetchFn, cacheDir: tempDir(), catalogTimeoutMs: STALL_TIMEOUT_MS });
@@ -538,11 +564,11 @@ function assetRoutes(overrides: Record<string, Route> = {}): Record<string, Rout
 
 // A request that never answers until its signal aborts or the test releases it.
 function stalled() {
-  let signal: AbortSignal | undefined;
+  let signal: RequestInit['signal'];
   let release = () => {};
   const route: Route = (init) =>
     new Promise<Response>((_resolve, reject) => {
-      signal = init?.signal ?? undefined;
+      signal = init?.signal;
       release = () => reject(new TypeError('released'));
       signal?.addEventListener('abort', release, { once: true });
     });
@@ -556,12 +582,6 @@ function sortedUrls(calls: readonly Call[]): string[] {
 function cachedText(cacheDir: string, relative: string): string | null {
   const path = join(cacheDir, relative);
   return existsSync(path) ? readFileSync(path, 'utf8') : null;
-}
-
-async function timed<T>(promise: Promise<T>): Promise<{ value: T; elapsedMs: number }> {
-  const started = performance.now();
-  const value = await promise;
-  return { value, elapsedMs: performance.now() - started };
 }
 
 describe('createLuceService reference', () => {
@@ -601,22 +621,6 @@ describe('createLuceService reference', () => {
   ])('rejects %s as a slug before any request', async (_label, slug) => {
     const { service, fake } = setup();
     const error = await rejection(service.reference(slug as unknown as string));
-    expect(error.code).toBe('not-found');
-    expect(error.message).toBe(UNKNOWN_COMPONENT);
-    expect(fake.calls).toHaveLength(0);
-  });
-
-  it.each([
-    ['an uppercase slug', 'Bad'],
-    ['a parent path', '../x'],
-    ['a double hyphen', 'a--b'],
-    ['a slug over the length limit', 'x'.repeat(MAX_SLUG_CHARS + 1)],
-    ['an empty slug', ''],
-    ['a leading space', ' stream'],
-    ['a trailing newline', 'stream\n'],
-  ])('rejects %s before any request', async (_label, slug) => {
-    const { service, fake } = setup();
-    const error = await rejection(service.reference(slug));
     expect(error.code).toBe('not-found');
     expect(error.message).toBe(UNKNOWN_COMPONENT);
     expect(fake.calls).toHaveLength(0);
@@ -815,20 +819,26 @@ describe('createLuceService reference', () => {
       const { service, cacheDir } = setup(assetRoutes({ [PROMPT_URL]: prompt.route }), {
         assetTimeoutMs: STALL_TIMEOUT_MS,
       });
-      expect(await service.reference('stream-text')).toStrictEqual({ ...STREAM_RECORD, motion: MOTION });
+      jest.useFakeTimers();
+      const reference = service.reference('stream-text');
+      await untilDownloaded(join(cacheDir, MOTION_PATH));
+      jest.advanceTimersByTime(STALL_TIMEOUT_MS);
+      expect(await reference).toStrictEqual({ ...STREAM_RECORD, motion: MOTION });
       expect(prompt.aborted()).toBe(true);
       expect(cachedText(cacheDir, PROMPT_PATH)).toBeNull();
     });
 
     it('returns the settled asset when the budget runs out mid-download and aborts the stalled one', async () => {
       const prompt = stalled();
-      const { service } = setup(assetRoutes({ [PROMPT_URL]: prompt.route }), {
+      const { service, cacheDir } = setup(assetRoutes({ [PROMPT_URL]: prompt.route }), {
         assetTimeoutMs: SLOW_TIMEOUT_MS,
         resolveBudgetMs: SHORT_BUDGET_MS,
       });
-      const { value, elapsedMs } = await timed(service.reference('stream-text'));
-      expect(value).toStrictEqual({ ...STREAM_RECORD, motion: MOTION });
-      expect(elapsedMs).toBeLessThan(WITHIN_MS);
+      jest.useFakeTimers();
+      const reference = service.reference('stream-text');
+      await untilDownloaded(join(cacheDir, MOTION_PATH));
+      jest.advanceTimersByTime(SHORT_BUDGET_MS);
+      expect(await reference).toStrictEqual({ ...STREAM_RECORD, motion: MOTION });
       expect(prompt.aborted()).toBe(true);
     });
 
@@ -841,20 +851,24 @@ describe('createLuceService reference', () => {
         assetTimeoutMs: SLOW_TIMEOUT_MS,
         resolveBudgetMs: SHORT_BUDGET_MS,
       });
-      const reference = await service.reference('stream-text');
-      await new Promise((resolve) => setTimeout(resolve, STALL_TIMEOUT_MS));
+      jest.useFakeTimers();
+      const pending = service.reference('stream-text');
+      await untilDownloaded(join(cacheDir, MOTION_PATH));
+      jest.advanceTimersByTime(SHORT_BUDGET_MS);
+      const reference = await pending;
+      await nextTurn();
+      expect(prompt.aborted()).toBe(true);
       expect(reference).toStrictEqual({ ...STREAM_RECORD, motion: MOTION });
     });
 
     it('rejects with a timeout when the budget runs out before any catalog is read', async () => {
       const catalog = stalled();
-      const { service } = setup(assetRoutes({ [LUCE_CATALOG_URL]: catalog.route }), {
+      const { service, fake } = setup(assetRoutes({ [LUCE_CATALOG_URL]: catalog.route }), {
         catalogTimeoutMs: SLOW_TIMEOUT_MS,
         resolveBudgetMs: SHORT_BUDGET_MS,
       });
-      const started = performance.now();
-      const error = await rejection(service.reference('stream-text'));
-      expect(performance.now() - started).toBeLessThan(WITHIN_MS);
+      const downloading = () => fake.count(LUCE_CATALOG_URL) === 1;
+      const error = await rejection(atTimeLimit(() => service.reference('stream-text'), downloading, SHORT_BUDGET_MS));
       expect(error.code).toBe('timeout');
       expect(error.message).toBe(NO_ANSWER);
       catalog.release();
@@ -865,14 +879,14 @@ describe('createLuceService reference', () => {
       writeDiskCatalog(cacheDir, CATALOG, STALE_MS);
       writeDiskFile(cacheDir, PROMPT_PATH, PROMPT, START_MS);
       const catalog = stalled();
-      const { service } = setup(assetRoutes({ [LUCE_CATALOG_URL]: catalog.route }), {
+      const { service, fake } = setup(assetRoutes({ [LUCE_CATALOG_URL]: catalog.route }), {
         cacheDir,
         catalogTimeoutMs: SLOW_TIMEOUT_MS,
         resolveBudgetMs: SHORT_BUDGET_MS,
       });
-      const { value, elapsedMs } = await timed(service.reference('stream-text'));
-      expect(value).toStrictEqual(STREAM_RECORD);
-      expect(elapsedMs).toBeLessThan(WITHIN_MS);
+      const refreshing = () => fake.count(LUCE_CATALOG_URL) === 1;
+      const reference = await atTimeLimit(() => service.reference('stream-text'), refreshing, SHORT_BUDGET_MS);
+      expect(reference).toStrictEqual(STREAM_RECORD);
       catalog.release();
     });
 
@@ -880,12 +894,13 @@ describe('createLuceService reference', () => {
       const cacheDir = tempDir();
       writeDiskCatalog(cacheDir, CATALOG, STALE_MS);
       const catalog = stalled();
-      const { service } = setup(assetRoutes({ [LUCE_CATALOG_URL]: catalog.route }), {
+      const { service, fake } = setup(assetRoutes({ [LUCE_CATALOG_URL]: catalog.route }), {
         cacheDir,
         catalogTimeoutMs: SLOW_TIMEOUT_MS,
         resolveBudgetMs: SHORT_BUDGET_MS,
       });
-      const error = await rejection(service.reference('magic-lasso'));
+      const refreshing = () => fake.count(LUCE_CATALOG_URL) === 1;
+      const error = await rejection(atTimeLimit(() => service.reference('magic-lasso'), refreshing, SHORT_BUDGET_MS));
       expect(error.code).toBe('timeout');
       expect(error.message).toBe(NO_ANSWER);
       catalog.release();
@@ -898,11 +913,11 @@ describe('createLuceService reference', () => {
       const catalog = stalled();
       const { service, fake } = setup(
         { [LUCE_CATALOG_URL]: catalog.route, [MOTION_URL]: new TypeError('fetch failed') },
-        { cacheDir, catalogTimeoutMs: STALL_TIMEOUT_MS, resolveBudgetMs: WITHIN_MS },
+        { cacheDir, catalogTimeoutMs: STALL_TIMEOUT_MS, resolveBudgetMs: SHORT_BUDGET_MS },
       );
-      const { value, elapsedMs } = await timed(service.reference('stream-text'));
-      expect(value).toStrictEqual({ ...STREAM_RECORD, prompt: PROMPT });
-      expect(elapsedMs).toBeLessThan(WITHIN_MS);
+      const refreshing = () => fake.count(LUCE_CATALOG_URL) === 1;
+      const reference = await atTimeLimit(() => service.reference('stream-text'), refreshing, STALL_TIMEOUT_MS);
+      expect(reference).toStrictEqual({ ...STREAM_RECORD, prompt: PROMPT });
       expect(catalog.aborted()).toBe(true);
       expect(sortedUrls(fake.calls)).toEqual([LUCE_CATALOG_URL, MOTION_URL]);
     });

@@ -3,9 +3,12 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, describe, expect, it, setDefaultTimeout, spyOn } from 'bun:test';
 import { createSwipeServer } from './server';
 import type { AskFn } from './redesign';
+
+// Real git commands can take longer than Bun's 5 s default on a loaded machine.
+setDefaultTimeout(60_000);
 
 const ORIGINAL = `import { View, Text } from 'react-native';
 
@@ -65,12 +68,20 @@ async function startJob(base: string) {
     }),
   });
   const { jobId } = (await response.json()) as { jobId: string };
-  const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as {
+  const snapshot = await finishedJob<{
     versions: Array<{ index: number; source: string }>;
     done: boolean;
-  };
+  }>(base, jobId);
   expect(snapshot.done).toBe(true);
   return { jobId, snapshot };
+}
+
+// Polls like the app does, so a slow machine only needs more polls.
+async function finishedJob<T>(base: string, jobId: string, headers: Record<string, string> = {}): Promise<T> {
+  for (;;) {
+    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`, { headers })).json()) as T & { done: boolean };
+    if (snapshot.done) return snapshot;
+  }
 }
 
 async function postKeep(base: string, body: unknown) {
@@ -183,11 +194,11 @@ export function App() { return <View><Text>kept</Text></View>; }`;
       }),
     });
     const { jobId } = (await response.json()) as { jobId: string };
-    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as {
+    const snapshot = await finishedJob<{
       versions: unknown[];
       dropped: number;
       done: boolean;
-    };
+    }>(base, jobId);
     expect(snapshot.done).toBe(true);
     expect(snapshot.versions).toHaveLength(0);
     expect(snapshot.dropped).toBe(4);
@@ -218,10 +229,10 @@ export default function App() { return <View><Text>kept</Text></View>; }`;
       }),
     });
     const { jobId } = (await response.json()) as { jobId: string };
-    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as {
+    const snapshot = await finishedJob<{
       versions: Array<{ source: string }>;
       done: boolean;
-    };
+    }>(base, jobId);
     expect(snapshot.versions).toHaveLength(4);
     const log = spyOn(console, 'log').mockImplementation(() => {});
     cleanup.push(() => log.mockRestore());

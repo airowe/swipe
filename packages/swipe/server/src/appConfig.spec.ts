@@ -37,8 +37,7 @@ describe('analyzeScheme', () => {
 
   it('says it cannot tell when a dynamic config is used without a static scheme', () => {
     const result = analyzeScheme({ appJson, dynamicConfig: 'app.config.ts', isExpo: true });
-    expect(result.status).toBe('unknown');
-    expect(result.reason).toContain('app.config.ts');
+    expect(result).toMatchObject({ status: 'unknown', reason: expect.stringContaining('app.config.ts') });
   });
 
   it('fails clearly when there is no Expo app config', () => {
@@ -47,8 +46,7 @@ describe('analyzeScheme', () => {
 
   it('says it cannot tell for a bare React Native app without a URL scheme', () => {
     const result = analyzeScheme({ appJson: null, dynamicConfig: null, isExpo: false });
-    expect(result.status).toBe('unknown');
-    expect(result.reason).toContain('Info.plist');
+    expect(result).toMatchObject({ status: 'unknown', reason: expect.stringContaining('Info.plist') });
   });
 
   it('passes for a bare React Native app whose Info.plist registers a scheme', () => {

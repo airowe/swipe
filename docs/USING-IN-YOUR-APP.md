@@ -214,7 +214,7 @@ That is enough for tap-to-select, typed requests, four live versions, and Keep.
 
 Install the Expo packages with `npx expo install <package>` so the versions match your SDK.
 
-Without the optional props, Swipe still selects components, sends typed requests, takes link screenshots, edits styles, and keeps changes. The composer's input modes stay visible and say what is missing: **Speak** shows `Voice input is not available in this app.` and **Image** shows `Images are not available in this app.`; **Link** needs no prop (only Google Chrome on the Mac). **Theme** (in the pill's **Scope → Whole app**) without `applyTheme` still asks Nexus and shows four themes in the strip, but your app does not change and no error appears, so pass `applyTheme` if you want to preview themes.
+Without the optional props, Swipe still selects components, sends typed requests, takes link screenshots, edits styles, and keeps changes. The composer's input icons stay visible: without `voice` the microphone shows `Voice unavailable`, and without `pickImage` the photo and camera icons do nothing. **Link** needs no prop (only Google Chrome on the Mac). **Theme** (in the pill's **Scope → Whole app**) without `applyTheme` still asks Nexus and shows four themes in the strip, but your app does not change and no error appears, so pass `applyTheme` if you want to preview themes.
 
 ### 4. Start the Swipe server for your app
 
@@ -271,6 +271,8 @@ A flag wins over its environment variable:
 | `--pair-scheme <name>` | `SWIPE_PAIR_SCHEME` | `expo.scheme` in `app.json` | App URL scheme used in the pairing link |
 | `--metro-port <n>` | `SWIPE_METRO_PORT` | `8081` | Local Metro port to tunnel in remote mode |
 | `--device-label <name>` | `SWIPE_DEVICE_LABEL` | `device-1` | Label for the first device that pairs in remote mode |
+| `--tokens <path>` | `SWIPE_TOKENS` | found automatically | Design tokens file to use; see [Design tokens](#design-tokens) |
+| `--figma-token-file <path>` | `FIGMA_TOKEN` (the token itself) | none | File to read the Figma access token from; see [Figma links](#figma-links) |
 | `--mobbin` | `SWIPE_MOBBIN=1` | off | Turn on Mobbin inspiration search (needs `npx expo-swipe mobbin login` first; see [Mobbin inspiration](#mobbin-inspiration-optional)) |
 | `--help` | | | Show usage |
 | `--version` | | | Show the version |
@@ -280,8 +282,8 @@ If you change the port, pass the same address to `SwipeProvider` with the `serve
 Subcommands, recognised only as the first argument:
 
 ```sh
-npx expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--mobbin] [--model <name>] [--json]
-npx expo-swipe init [--root <dir>] [--lan] [--remote] [--pr] [--write] [--force]
+npx expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--mobbin] [--metro-port <n>] [--model <name>] [--json]
+npx expo-swipe init [--root <dir>] [--lan] [--remote] [--pr] [--metro-port <n>] [--write] [--force]
 npx expo-swipe mobbin login|status|logout [--json]
 npx expo-swipe new <dir> [--prompt <text>] [--model <name>] [--no-install] [--dry-run] [--force]
 ```
@@ -408,7 +410,7 @@ Start Metro separately if it is not already running (`npm start`). Fast Refresh 
 ### What is different without Expo
 
 - **On-device features are off.** Request chips and transcript cleanup need `expo` and `expo-ai`, which only the `expo-swipe/expo` entry loads. In a bare app the composer shows no chips and voice transcripts stay as written; nothing errors.
-- **Optional props need your own implementations or Expo modules.** `applyTheme` works without Expo (it is a plain callback). `pickImage` and `voice` need image/audio libraries — the copies in `example/src` use `expo-image-picker`, `expo-image-manipulator`, `expo-audio` and `expo-file-system`. Without them, **Speak** shows `Voice input is not available in this app.` and **Image** shows `Images are not available in this app.`
+- **Optional props need your own implementations or Expo modules.** `applyTheme` works without Expo (it is a plain callback). `pickImage` and `voice` need image/audio libraries — the copies in `example/src` use `expo-image-picker`, `expo-image-manipulator`, `expo-audio` and `expo-file-system`. Without them, the microphone shows `Voice unavailable` and the photo and camera icons do nothing.
 - **No Expo Go.** The app is a normal native build, so run it with `npx react-native run-ios` (or Xcode). The CLI flags, LAN mode and token route are the same; LAN mode still needs the `/swipe-token` route in your `metro.config.js` (see the Expo phone section).
 - **Keep writes the component file in place**, as in an Expo app, and the Babel plugin skips `node_modules` including `expo-swipe`.
 
@@ -736,8 +738,8 @@ Keeping `expo-swipe` in `devDependencies` makes it harder to ship by accident.
 | `Cannot find module 'babel-preset-expo'` | Resolve the preset through `expo` as shown in the Expo step 2, or use `module:@react-native/babel-preset` in a bare app |
 | `Unable to resolve module expo` or `expo-ai` | You imported `SwipeProvider` from `expo-swipe/expo` in an app without Expo or without `expo-ai`. Use `'expo-swipe'` (bare app or Expo app without `expo-ai`), or install `expo-ai` with `npx expo install expo-ai` (Expo app with on-device features). `npx expo-swipe doctor` flags this |
 | The Swipe pill says the server cannot be reached | The server is not running, or on a phone it was started without `--lan` / `SWIPE_LAN=1` |
-| Speak says `Voice input is not available in this app.` | Pass `voice` to `SwipeProvider` |
-| Image says `Images are not available in this app.` | Pass `pickImage` to `SwipeProvider` |
+| The microphone shows `Voice unavailable` | Pass `voice` to `SwipeProvider` |
+| The photo and camera icons do nothing | Pass `pickImage` to `SwipeProvider` |
 | Theme shows four themes but your app does not change | Pass `applyTheme` to `SwipeProvider` |
 | Requests return 401 on a phone | The `/swipe-token` Metro route is missing, or `--token-file` does not match the path Metro reads |
 | Versions never arrive | The workers have not finished warming, or the model refused. The server terminal prints the reason, for example `the API rejected your key or login`. With Nexus, check that `nexus claude status` reports `Connection: on` |

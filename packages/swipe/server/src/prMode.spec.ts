@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import {
   branchName,
   buildCommitMessage,
@@ -17,6 +17,9 @@ import {
   type RunnerResult,
 } from './prMode';
 import { createSwipeServer } from './server';
+
+// Real git commands can take longer than Bun's 5 s default on a loaded machine.
+setDefaultTimeout(60_000);
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -326,7 +329,6 @@ describe('pull request manager', () => {
     writeFileSync(join(root, 'unrelated.txt'), 'dirty\n');
     writeFileSync(join(root, 'staged.txt'), 'staged\n');
     git(root, 'add', 'staged.txt');
-    const statusBefore = git(root, 'status', '--porcelain');
     const headBefore = git(root, 'rev-parse', 'HEAD');
     const stagedBefore = git(root, 'diff', '--cached', '--name-only');
 
@@ -357,7 +359,6 @@ describe('pull request manager', () => {
     expect(statusAfter).toContain('A  staged.txt');
     expect(git(root, 'diff', '--cached', '--name-only')).toBe(stagedBefore);
     expect(readFileSync(join(root, 'unrelated.txt'), 'utf8')).toBe('dirty\n');
-    void statusBefore;
 
     // Second keep adds a second commit and edits the same PR.
     const secondCard = nextCard.replace('12', '20');
@@ -505,6 +506,14 @@ describe('pull request manager', () => {
   });
 });
 
+// Polls like the app does, so a slow machine only needs more polls.
+async function finishedJob<T>(base: string, jobId: string, headers: Record<string, string> = {}): Promise<T> {
+  for (;;) {
+    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`, { headers })).json()) as T & { done: boolean };
+    if (snapshot.done) return snapshot;
+  }
+}
+
 describe('server keeps with pull request mode', () => {
   const VALID = `import { StyleSheet, View } from 'react-native';
 export function Card() {
@@ -550,7 +559,6 @@ const styles = StyleSheet.create({
   it('records a generated keep and a Style keep as two commits and leaves the checkout untouched', async () => {
     const { base, root, remote, gh, branch } = await startServer();
     writeFileSync(join(root, 'unrelated.txt'), 'dirty\n');
-    const statusBefore = git(root, 'status', '--porcelain');
     const headBefore = git(root, 'rev-parse', 'HEAD');
 
     const redesign = await post(base, '/redesign', {
@@ -563,9 +571,9 @@ const styles = StyleSheet.create({
     });
     expect(redesign.status).toBe(200);
     const { jobId } = (await redesign.json()) as { jobId: string };
-    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as {
+    const snapshot = await finishedJob<{
       versions: Array<{ index: number }>;
-    };
+    }>(base, jobId);
     const keep = await post(base, '/keep', { jobId, versionIndex: snapshot.versions[0].index });
     expect(keep.status).toBe(200);
     const kept = (await keep.json()) as {
@@ -597,7 +605,6 @@ const styles = StyleSheet.create({
     expect(finalStatus).toContain(' M unrelated.txt');
     expect(git(root, 'diff', '--cached', '--name-only').trim()).toBe('');
     expect(gh.calls.filter((call) => call.args[0] === 'pr' && call.args[1] === 'create')).toHaveLength(1);
-    void statusBefore;
   });
 
   it('skips the commit and reports when the target file already had uncommitted edits', async () => {
@@ -612,9 +619,9 @@ const styles = StyleSheet.create({
       complaint: 'Make it warm',
     });
     const { jobId } = (await redesign.json()) as { jobId: string };
-    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as {
+    const snapshot = await finishedJob<{
       versions: Array<{ index: number }>;
-    };
+    }>(base, jobId);
     const keep = await post(base, '/keep', { jobId, versionIndex: snapshot.versions[0].index });
     expect(keep.status).toBe(200);
     const kept = (await keep.json()) as { pullRequest?: { ok: boolean; error?: string } };

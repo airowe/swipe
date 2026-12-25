@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { describe, expect, it, jest } from 'bun:test';
+import { afterEach, describe, expect, it, jest } from 'bun:test';
 import { askFailureReason } from './failureReason';
 import { askNexus, createNexusPool, DEFAULT_ASK_TIMEOUT_MS, nexusStreamArgs } from './nexus';
 
@@ -10,6 +10,10 @@ type FakeChild = EventEmitter & {
   stderr: PassThrough;
   kill: () => void;
 };
+
+afterEach(() => {
+  jest.useRealTimers();
+});
 
 function fakeClaudeSpawn(options: { warmupDelayMs?: number } = {}) {
   const children: FakeChild[] = [];
@@ -138,7 +142,9 @@ describe('createNexusPool', () => {
   });
 
   it('keeps spare warm workers so a second burst does not wait for replacements', async () => {
-    const fake = fakeClaudeSpawn({ warmupDelayMs: 40 });
+    const warmupDelayMs = 40;
+    const fake = fakeClaudeSpawn({ warmupDelayMs });
+    jest.useFakeTimers();
     const lines: string[] = [];
     const pool = createNexusPool({
       cwd: '/project',
@@ -146,22 +152,23 @@ describe('createNexusPool', () => {
       spawnFn: fake.spawnFn,
       log: (line) => lines.push(line),
     });
+    const warmUp = async () => {
+      await flushStreams();
+      jest.advanceTimersByTime(warmupDelayMs);
+      await flushStreams();
+    };
+    await warmUp();
     await pool.ready();
     const burst = (label: string) =>
       Promise.all([0, 1, 2, 3].map((i) => pool.ask(`prompt ${i}`, `${label}-${i}`)));
-    const startedAt = Date.now();
     await burst('first');
-    const secondStartedAt = Date.now();
     await burst('second');
-    const secondElapsed = Date.now() - secondStartedAt;
-    expect(secondElapsed).toBeLessThan(35);
+    expect(pool.status()).toEqual({ warm: 0, total: 8 });
     const secondWaits = lines
       .filter((line) => line.includes('second-'))
       .map((line) => Number(/wait=(\d+)ms/.exec(line)?.[1] ?? -1));
-    expect(secondWaits).toHaveLength(4);
-    expect(Math.max(...secondWaits)).toBeLessThan(20);
-    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(0);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(secondWaits).toEqual([0, 0, 0, 0]);
+    await warmUp();
     expect(pool.status()).toEqual({ warm: 8, total: 8 });
     pool.close();
   });
@@ -221,9 +228,9 @@ describe('createNexusPool with another model', () => {
   it('logs a repeated warm-up failure once and waits longer between tries', async () => {
     const lines: string[] = [];
     const delays: number[] = [];
-    let backedOff!: () => void;
-    const ninthTry = new Promise<void>((resolve) => {
-      backedOff = resolve;
+    let reachedLastDelay = () => {};
+    const lastDelay = new Promise<void>((resolve) => {
+      reachedLastDelay = resolve;
     });
     const spawnFn = (() => {
       const child = Object.assign(new EventEmitter(), {
@@ -245,10 +252,10 @@ describe('createNexusPool with another model', () => {
       retry: (fn, ms) => {
         delays.push(ms);
         if (delays.length < 9) setTimeout(fn, 0);
-        else backedOff();
+        else reachedLastDelay();
       },
     });
-    await ninthTry;
+    await lastDelay;
     pool.close();
     expect(lines.filter((line) => line.includes('Invalid API key'))).toHaveLength(1);
     expect(delays).toEqual([500, 1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);
@@ -379,7 +386,7 @@ describe('createNexusPool when the API refuses', () => {
       { type: 'system', subtype: 'api_retry', attempt: 1, error_status: status, error: 'authentication_failed' },
       lines,
     );
-    await Bun.sleep(5);
+    await flushStreams();
     pool.close();
     expect(lines).toEqual([
       `[swipe] a model worker could not start, retrying: the API rejected your key or login (${status} authentication_failed)`,
@@ -392,7 +399,7 @@ describe('createNexusPool when the API refuses', () => {
       { type: 'system', subtype: 'api_retry', attempt: 1, error_status: 529, error: 'overloaded' },
       lines,
     );
-    await Bun.sleep(5);
+    await flushStreams();
     pool.close();
     expect(lines).toEqual([]);
   });

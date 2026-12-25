@@ -623,6 +623,7 @@ function checkCloudflared(ctx: CheckContext): CheckResult {
 
 async function checkMetroReachable(ctx: CheckContext): Promise<CheckResult> {
   const port = ctx.options.metroPort ?? 8081;
+  if (!ctx.options.remote) return skipped('metro', `Metro reachable on port ${port}`, ['remote']);
   const status = await ctx.deps.probeMetro(port);
   if (status === 'metro') {
     return makeCheck('metro', `Metro reachable on port ${port}`, ['remote'], {
@@ -645,6 +646,7 @@ async function checkMetroReachable(ctx: CheckContext): Promise<CheckResult> {
 }
 
 async function checkGh(ctx: CheckContext): Promise<CheckResult> {
+  if (!ctx.options.pr) return skipped('gh', 'gh installed and authenticated', ['pr']);
   const found = findOnPath('gh', ctx.deps.env.PATH, ctx.deps.isExecutable);
   if (!found) {
     return makeCheck('gh', 'gh installed and authenticated', ['pr'], {
@@ -674,6 +676,7 @@ async function checkGh(ctx: CheckContext): Promise<CheckResult> {
 }
 
 async function checkPushRemote(ctx: CheckContext): Promise<CheckResult> {
+  if (!ctx.options.pr) return skipped('push-remote', 'git remote for pull requests', ['pr']);
   const git = (args: string[]) => ctx.deps.run('git', args, { cwd: ctx.options.root });
   const head = await git(['rev-parse', 'HEAD']);
   if (head.code === 127) {
@@ -764,6 +767,10 @@ function skipDetail(modes: DoctorMode[]): string {
   return `not applicable (requires ${modes.map((mode) => `--${mode}`).join(' or ')})`;
 }
 
+function skipped(id: string, title: string, modes: DoctorMode[]): CheckResult {
+  return makeCheck(id, title, modes, { status: 'skip', detail: skipDetail(modes) });
+}
+
 export async function runDoctor(
   options: DoctorOptions,
   deps: DoctorDeps,
@@ -790,13 +797,7 @@ export async function runDoctor(
   const filtered = checks.map((check) =>
     isApplicable(check.modes, options)
       ? check
-      : {
-          id: check.id,
-          title: check.title,
-          modes: check.modes,
-          status: 'skip' as const,
-          detail: skipDetail(check.modes),
-        },
+      : skipped(check.id, check.title, check.modes),
   );
   const ok = filtered.every((check) => check.status === 'pass' || check.status === 'skip');
   return { ok, root: options.root, version: options.version, checks: filtered };

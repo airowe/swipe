@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -113,6 +113,12 @@ async function rejection(promise: Promise<unknown>): Promise<MobbinError> {
     return error as MobbinError;
   }
   throw new Error('expected a MobbinError rejection');
+}
+
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+async function until(ready: () => boolean): Promise<void> {
+  while (!ready()) await nextTurn();
 }
 
 // Never settles and ignores the abort signal, like a socket that stalled unnoticed.
@@ -643,6 +649,19 @@ describe('createMobbinToolCaller', () => {
   });
 
   describe('request deadline', () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    async function rejectionAtDeadline(call: () => Promise<unknown>, stalledCall: () => boolean) {
+      jest.useFakeTimers();
+      const pending = rejection(call());
+      await until(stalledCall);
+      await nextTurn();
+      jest.advanceTimersByTime(DEADLINE_MS);
+      return pending;
+    }
+
     it('gives up on an initialize that never answers, aborts it, and starts over on the next call', async () => {
       writeMobbinTokens(tokenPath, TOKENS);
       let initializeCount = 0;
@@ -655,7 +674,10 @@ describe('createMobbinToolCaller', () => {
       });
       const { callTool } = await caller(server, () => NOW, DEADLINE_MS);
 
-      const error = await rejection(callTool('search_screens', SEARCH_ARGS));
+      const error = await rejectionAtDeadline(
+        () => callTool('search_screens', SEARCH_ARGS),
+        () => server.calls.length === 1,
+      );
 
       expect(error.code).toBe('failed');
       expect(error.message).toBe(TIMEOUT_MESSAGE);
@@ -669,10 +691,15 @@ describe('createMobbinToolCaller', () => {
       const server = fakeServer({ initialize: stalled, toolsCall: (call) => rpcResult(call.message.id, TOOL_RESULT) });
       const { callTool } = await caller(server, () => NOW, DEADLINE_MS);
 
-      const errors = await Promise.all([
+      jest.useFakeTimers();
+      const pending = Promise.all([
         rejection(callTool('search_screens', SEARCH_ARGS)),
         rejection(callTool('search_screens', SEARCH_ARGS)),
       ]);
+      await until(() => server.calls.length === 1);
+      await nextTurn();
+      jest.advanceTimersByTime(DEADLINE_MS);
+      const errors = await pending;
 
       expect(errors.map((error) => error.message)).toEqual([TIMEOUT_MESSAGE, TIMEOUT_MESSAGE]);
       expect(server.calls.filter((call) => call.message.method === 'initialize')).toHaveLength(1);
@@ -686,7 +713,10 @@ describe('createMobbinToolCaller', () => {
       const server = fakeServer({ toolsCall: () => endlessBody(contentType, first) });
       const { callTool } = await caller(server, () => NOW, DEADLINE_MS);
 
-      const error = await rejection(callTool('search_screens', SEARCH_ARGS));
+      const error = await rejectionAtDeadline(
+        () => callTool('search_screens', SEARCH_ARGS),
+        () => server.toolCalls().length === 1,
+      );
 
       expect(error.code).toBe('failed');
       expect(error.message).toBe(TIMEOUT_MESSAGE);
@@ -705,7 +735,10 @@ describe('createMobbinToolCaller', () => {
       });
       const { callTool } = await caller(server, () => NOW + HOUR_MS, DEADLINE_MS);
 
-      const error = await rejection(callTool('search_screens', SEARCH_ARGS));
+      const error = await rejectionAtDeadline(
+        () => callTool('search_screens', SEARCH_ARGS),
+        () => server.tokenCalls().length === 1,
+      );
 
       expect(error.code).toBe('failed');
       expect(error.message).toBe(`${TIMEOUT_MESSAGE} (token refresh)`);

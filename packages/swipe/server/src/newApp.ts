@@ -289,7 +289,7 @@ export function createNewAppAsk(dir: string, model: string, spawnFn?: typeof spa
     askNexus(prompt, { cwd: dir, model, timeoutMs: NEW_APP_ASK_TIMEOUT_MS, ...(spawnFn ? { spawnFn } : {}) });
 }
 
-function isDirectory(path: string): boolean {
+export function isDirectory(path: string): boolean {
   try {
     return statSync(path).isDirectory();
   } catch {

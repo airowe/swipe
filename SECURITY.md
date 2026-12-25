@@ -11,7 +11,7 @@ Swipe is a local development tool. While it is running, its server can read and 
 | `GET /healthz` | none | Returns `{"ok":true}` only | nothing |
 | `POST /pair/exchange` | one-time pairing code | Exchanges a code for the server token | `code` (JSON body, 4 KB cap) |
 | `GET /health` | token | Pool warm/total status | nothing |
-| `POST /redesign` | token | Reads a component file, starts Nexus workers | `relativeFile`, component name, signature, allowed imports, request text, history, versions, image, reference notes |
+| `POST /redesign` | token | Reads a component file, starts model workers | `relativeFile`, component name, signature, allowed imports, request text, history, versions, image, reference notes |
 | `GET /jobs/:id` | token | Polls a running job | job id |
 | `POST /keep` | token | Writes the component file (+ optional image asset) or app files, runs `git diff`, and in pull request mode commits/pushes/opens a PR | job id, version index |
 | `POST /adjust/inspect` | token | Reads a component file's styles | `relativeFile`, name |
@@ -19,8 +19,8 @@ Swipe is a local development tool. While it is running, its server can read and 
 | `POST /adjust/keep` | token | Writes style/reorder edits (Nexus fallback for non-literals) | same as preview |
 | `POST /delete` | token | Removes a component's usages from its parent file | `relativeFile`, name |
 | `POST /app/inspect` | token | Finds the theme and root layout files | nothing |
-| `POST /app/theme` | token | Starts Nexus workers for four themes | `relativeFile` |
-| `POST /app/navigation` | token | Starts Nexus workers for four layouts | `relativeFile`, name, allowed imports |
+| `POST /app/theme` | token | Starts model workers for four themes | `relativeFile` |
+| `POST /app/navigation` | token | Starts model workers for four layouts | `relativeFile`, name, allowed imports |
 | `POST /transcribe` | token | Runs `whisper-cli` on uploaded audio (10 MB cap) | audio bytes + content type |
 | `POST /screenshot` | token | Runs headless Chrome on a link, or fetches a Figma frame through `api.figma.com` | `url` |
 | `POST /insert` | token | Reads the parent component and any chosen reference (Open UI, Reusables or Luce), starts model workers for four new components | `relativeFile`, component name, description, reference id/name/slug, image, reference notes |

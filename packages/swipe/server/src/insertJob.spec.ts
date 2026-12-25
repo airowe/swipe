@@ -436,6 +436,7 @@ describe('startInsertJob', () => {
     const { snapshot } = await runJob(() => `${RNU_HEADER}\n${COMPONENT}`, {
       request: applyReusablesReference(REQUEST, RNU_REFERENCE),
     });
+    expect(snapshot.versions).toHaveLength(DIRECTIONS.length);
     for (const version of snapshot.versions) {
       expect(version.added.source.split(RNU_HEADER)).toHaveLength(2);
       expect(version.added.source.startsWith(`${RNU_HEADER}\n`)).toBe(true);
@@ -444,6 +445,7 @@ describe('startInsertJob', () => {
 
   it('leaves the component source alone without a Reusables reference', async () => {
     const { snapshot } = await runJob(() => COMPONENT, { request: applyOpenUiReference(REQUEST, REFERENCE) });
+    expect(snapshot.versions).toHaveLength(DIRECTIONS.length);
     for (const version of snapshot.versions) {
       expect(version.added.source).toBe(COMPONENT.trim());
       expect(version.added.source).not.toContain('React Native Reusables');
@@ -624,6 +626,7 @@ describe('startInsertJob with a Luce reference', () => {
 
   it('leaves the component source alone without a Luce reference', async () => {
     const { snapshot } = await runJob(() => COMPONENT, { request: applyReusablesReference(REQUEST, RNU_REFERENCE) });
+    expect(snapshot.versions).toHaveLength(DIRECTIONS.length);
     for (const version of snapshot.versions) {
       expect(version.added.source).not.toContain('Luce');
     }

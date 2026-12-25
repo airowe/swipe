@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, describe, expect, it, setDefaultTimeout, spyOn } from 'bun:test';
 import { hookSignature } from '../../shared/hookSignature';
 import { MAX_INSERT_PROPS } from '../../shared/insertProps';
 import { createSwipeServer, type SwipeServerOptions } from './server';
@@ -18,6 +18,9 @@ import {
 } from './reusables';
 import type { AskFn } from './redesign';
 import type { KeepRecordInput, PullRequestManager } from './prMode';
+
+// Real git commands can take longer than Bun's 5 s default on a loaded machine.
+setDefaultTimeout(60_000);
 
 const PARENT_FILE = 'src/components/Card.tsx';
 const COMPONENT_FILE = 'src/components/PromoBanner.tsx';
@@ -453,6 +456,8 @@ describe('POST /insert placement and props', () => {
     });
     const { versions, dropped } = await startInsert(base, { placement: 'end', props: {} });
     expect(dropped).toBe(0);
+    expect(versions).toHaveLength(4);
+    expect(prompts).toHaveLength(4);
     for (const prompt of prompts) expect(prompt).toContain('<PromoBanner /> with no props, as the last child');
     for (const version of versions) expect(version.source).toContain('      <PromoBanner />\n    </View>');
   });

@@ -30,8 +30,7 @@ describe('analyzeMetroConfig', () => {
 
   it('says it cannot tell when the file cannot be parsed', () => {
     const result = analyzeMetroConfig('module.exports = (', 'metro.config.js');
-    expect(result.status).toBe('unknown');
-    expect(result.reason).toBeTruthy();
+    expect(result).toMatchObject({ status: 'unknown', reason: 'could not parse metro.config.js' });
   });
 
   it('ignores a decoy /swipe-token string that is not a route comparison', () => {

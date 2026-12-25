@@ -23,8 +23,6 @@ export type CliOptions = {
   deviceLabel: string | undefined;
   mobbin: boolean;
   askTimeoutMs: number;
-  help: boolean;
-  version: boolean;
 };
 
 export type CliParseResult =
@@ -34,8 +32,8 @@ export type CliParseResult =
 type Env = Record<string, string | undefined>;
 
 export const HELP_TEXT = `Usage: expo-swipe [options]
-       expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--mobbin] [--model <name>] [--json]
-       expo-swipe init [--root <dir>] [--lan] [--remote] [--pr] [--write] [--force]
+       expo-swipe doctor [--root <dir>] [--lan] [--remote] [--pr] [--mobbin] [--metro-port <n>] [--model <name>] [--json]
+       expo-swipe init [--root <dir>] [--lan] [--remote] [--pr] [--metro-port <n>] [--write] [--force]
        expo-swipe mobbin login|status|logout [--json]
        expo-swipe new <dir> [--prompt <text>] [--model <name>] [--no-install] [--dry-run] [--force]
 
@@ -112,8 +110,6 @@ export function parseCliArgs(
   let metroPortText = envValue(env, 'SWIPE_METRO_PORT') ?? String(DEFAULT_METRO_PORT);
   let deviceLabel = envValue(env, 'SWIPE_DEVICE_LABEL');
   let mobbin = env.SWIPE_MOBBIN === '1';
-  let help = false;
-  let version = false;
 
   const takeValue = (
     name: string,
@@ -125,7 +121,7 @@ export function parseCliArgs(
       return { value: inline, next: index };
     }
     const next = argv[index + 1];
-    if (next === undefined || next.startsWith('--')) {
+    if (next === undefined || next === '' || next.startsWith('--')) {
       return { error: `${name} needs a value` };
     }
     return { value: next, next: index + 1 };
@@ -133,14 +129,6 @@ export function parseCliArgs(
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === '--help') {
-      help = true;
-      continue;
-    }
-    if (arg === '--version') {
-      version = true;
-      continue;
-    }
     if (arg === '--lan') {
       lan = true;
       continue;
@@ -233,8 +221,6 @@ export function parseCliArgs(
       deviceLabel,
       mobbin,
       askTimeoutMs: askTimeoutSeconds * 1000,
-      help,
-      version,
     },
   };
 }
@@ -248,7 +234,6 @@ function flagValueFrom(argv: readonly string[], name: string): boolean {
   return argv.some((arg) => arg === name || arg.startsWith(`${name}=`));
 }
 
-
 export type DoctorSubcommandOptions = {
   command: 'doctor';
   root: string;
@@ -259,7 +244,6 @@ export type DoctorSubcommandOptions = {
   mobbin: boolean;
   model: string | undefined;
   json: boolean;
-  help: boolean;
 };
 
 export type InitSubcommandOptions = {
@@ -271,7 +255,6 @@ export type InitSubcommandOptions = {
   metroPort: number;
   write: boolean;
   force: boolean;
-  help: boolean;
 };
 
 export type MobbinAction = 'login' | 'status' | 'logout';
@@ -280,7 +263,6 @@ export type MobbinSubcommandOptions = {
   command: 'mobbin';
   action: MobbinAction;
   json: boolean;
-  help: boolean;
 };
 
 export type NewSubcommandOptions = {
@@ -291,7 +273,6 @@ export type NewSubcommandOptions = {
   install: boolean;
   dryRun: boolean;
   force: boolean;
-  help: boolean;
 };
 
 export type SubcommandParseResult =
@@ -308,15 +289,10 @@ function isMobbinAction(value: string): value is MobbinAction {
 function parseMobbinArgs(argv: readonly string[]): SubcommandParseResult {
   let action: MobbinAction | undefined;
   let json = false;
-  let help = false;
   for (let i = 1; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--json') {
       json = true;
-      continue;
-    }
-    if (arg === '--help') {
-      help = true;
       continue;
     }
     if (arg === '--root') {
@@ -337,7 +313,7 @@ function parseMobbinArgs(argv: readonly string[]): SubcommandParseResult {
   if (action === undefined) {
     return { ok: false, error: 'Missing mobbin action: login, status or logout' };
   }
-  return { ok: true, options: { command: 'mobbin', action, json, help } };
+  return { ok: true, options: { command: 'mobbin', action, json } };
 }
 
 function parseNewArgs(argv: readonly string[], env: Env, cwd: string): SubcommandParseResult {
@@ -347,12 +323,10 @@ function parseNewArgs(argv: readonly string[], env: Env, cwd: string): Subcomman
   let install = true;
   let dryRun = false;
   let force = false;
-  let help = false;
 
   for (let i = 1; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === '--help') help = true;
-    else if (arg === '--no-install') install = false;
+    if (arg === '--no-install') install = false;
     else if (arg === '--dry-run') dryRun = true;
     else if (arg === '--force') force = true;
     else if (arg === '--prompt' || arg.startsWith('--prompt=')) {
@@ -378,20 +352,19 @@ function parseNewArgs(argv: readonly string[], env: Env, cwd: string): Subcomman
 
   const modelError = invalidModel(model, argv);
   if (modelError) return { ok: false, error: modelError };
-  if (dir === undefined && !help) {
+  if (!dir) {
     return { ok: false, error: 'new needs a target directory: expo-swipe new <dir>' };
   }
   return {
     ok: true,
     options: {
       command: 'new',
-      dir: resolve(cwd, dir ?? '.'),
+      dir: resolve(cwd, dir),
       prompt,
       model,
       install,
       dryRun,
       force,
-      help,
     },
   };
 }
@@ -418,14 +391,9 @@ export function parseSubcommandArgs(
   let json = false;
   let write = false;
   let force = false;
-  let help = false;
 
   for (let i = 1; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === '--help') {
-      help = true;
-      continue;
-    }
     if (arg === '--lan') {
       lan = true;
       continue;
@@ -468,7 +436,7 @@ export function parseSubcommandArgs(
         value = inline;
       } else {
         const next = argv[i + 1];
-        if (next === undefined || next.startsWith('--')) {
+        if (next === undefined || next === '' || next.startsWith('--')) {
           return { ok: false, error: `${name} needs a value` };
         }
         value = next;
@@ -485,7 +453,8 @@ export function parseSubcommandArgs(
 
   const metroPort = parseInteger(metroPortText, 1, 65535);
   if (metroPort === null) {
-    return { ok: false, error: `Invalid --metro-port: ${metroPortText}` };
+    const source = flagValueFrom(argv, '--metro-port') ? '--metro-port' : 'SWIPE_METRO_PORT';
+    return { ok: false, error: `Invalid ${source}: ${metroPortText}` };
   }
   if (command === 'doctor') {
     const modelError = invalidModel(model, argv);
@@ -502,7 +471,6 @@ export function parseSubcommandArgs(
         mobbin,
         model,
         json,
-        help,
       },
     };
   }
@@ -517,7 +485,6 @@ export function parseSubcommandArgs(
       metroPort,
       write,
       force,
-      help,
     },
   };
 }

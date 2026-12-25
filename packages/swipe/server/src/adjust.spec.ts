@@ -362,6 +362,7 @@ describe('applyChanges', () => {
       allowedImports: ['react-native'],
       expectedSignature: '',
       filename: 'src/components/Card.tsx',
+      originalSource: CARD,
     });
     expect(check.ok).toBe(true);
   });
@@ -435,6 +436,7 @@ describe('applyChanges', () => {
       allowedImports: ['react-native'],
       expectedSignature: '',
       filename: 'src/components/Card.tsx',
+      originalSource: CARD,
     }).ok).toBe(true);
     expect(applyChanges(result.source, 'Card', [{ kind: 'reorder', order: [1, 2, 0] }]).source).toBe(CARD);
   });
