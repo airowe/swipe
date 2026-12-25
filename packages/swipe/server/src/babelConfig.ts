@@ -463,6 +463,12 @@ function findConfigObject(program: any): any | null {
   return result;
 }
 
+// Whether the object spreads anything after the property, or at all without one.
+function spreadsAfter(object: any, property: any | null): boolean {
+  const from = property ? object.properties.indexOf(property) : 0;
+  return object.properties.slice(from).some((entry: any) => entry.type === 'SpreadElement');
+}
+
 function lineIndentAt(source: string, offset: number): string {
   const lineStart = source.lastIndexOf('\n', offset - 1) + 1;
   const line = source.slice(lineStart, offset);
@@ -639,6 +645,12 @@ export function planBabelConfigEdit(input: BabelConfigInput): BabelEditPlan {
       if (prop.type === 'ObjectProperty' && propertyKeyName(prop.key) === 'plugins') {
         pluginsProperty = prop;
       }
+    }
+    if (spreadsAfter(configObject, pluginsProperty)) {
+      return {
+        ok: false,
+        manual: `${input.file} spreads another config, whose plugins could replace the edit or be replaced by it. Load require('expo-swipe/babel') and add [swipePlugin, { root: __dirname }] to the final plugins array manually. See docs/USING-IN-YOUR-APP.md step 2.`,
+      };
     }
     if (pluginsProperty && pluginsProperty.value?.type !== 'ArrayExpression') {
       return {

@@ -358,6 +358,20 @@ describe('planBabelConfigEdit placement', () => {
     expect(content(config(before))).toContain(`plugins: ${after},`);
   });
 
+  it.each([
+    ['plugins would replace the ones it spreads in', '{ ...base, presets: [] }'],
+    ['the spread would replace plugins', '{ presets: [], ...base }'],
+    ['the spread already replaces plugins', "{ plugins: ['a'], ...base }"],
+  ])('leaves a config to the developer when %s', (_label, object) => {
+    const source = `const base = require('./babel.base');\nmodule.exports = ${object};\n`;
+    const result = plan({ file: 'babel.config.js', source });
+    expect(result).toEqual({ ok: false, manual: expect.stringContaining('spreads another config') });
+  });
+
+  it('edits plugins that come after a spread', () => {
+    expect(content(`module.exports = { ...base, plugins: ['a'] };\n`)).toContain(`{ ...base, plugins: ['a', ${ENTRY}] }`);
+  });
+
   it('keeps a strict directive first and CRLF line endings', () => {
     const result = content(`'use strict';\n\n${config("['a']")}`.replace(/\n/g, '\r\n'));
     expect(result.startsWith("'use strict';\r\nconst swipePluginModule")).toBe(true);
