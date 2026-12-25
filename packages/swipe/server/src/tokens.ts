@@ -317,7 +317,7 @@ function unwrapExpression(node: t.Node | null | undefined): t.Node | null {
   return node;
 }
 
-function propertyKey(node: t.Node): string | null {
+export function propertyKey(node: t.Node): string | null {
   if (node.type === 'Identifier') return node.name;
   if (node.type === 'StringLiteral') return node.value;
   if (node.type === 'NumericLiteral') return String(node.value);
@@ -974,7 +974,7 @@ const TOKEN_ELIGIBLE_PROPS = new Set([
   'boxShadow',
 ]);
 
-function isStyleSheetCreate(node: t.CallExpression): boolean {
+export function isStyleSheetCreate(node: t.CallExpression): boolean {
   const callee = node.callee;
   return (
     callee.type === 'MemberExpression' &&

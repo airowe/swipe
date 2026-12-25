@@ -1,4 +1,5 @@
 import { parse } from '@babel/parser';
+import { propertyKeyName } from './babelConfig';
 import { eolOf } from './sourceText';
 
 export type SchemeAnalysis =
@@ -22,13 +23,6 @@ function parseJsonObject(source: string): { object: any; shift: number } | null 
   } catch {
     return null;
   }
-}
-
-function propertyKeyName(node: any): string | null {
-  if (!node) return null;
-  if (node.type === 'Identifier') return node.name;
-  if (node.type === 'StringLiteral') return node.value;
-  return null;
 }
 
 function findProperty(object: any, key: string): any | null {

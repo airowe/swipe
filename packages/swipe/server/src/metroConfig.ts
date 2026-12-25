@@ -1,4 +1,4 @@
-import { parseConfigSource, walkAst } from './babelConfig';
+import { parseConfigSource, propertyKeyName, walkAst } from './babelConfig';
 import { applyTextEdits, topLevelInsertion, type TextEdit } from './sourceText';
 
 export type MetroAnalysis =
@@ -87,13 +87,6 @@ export function analyzeMetroConfig(source: string, file: string): MetroAnalysis 
     }
   });
   return found ? { status: 'present', hasRoute: true } : { status: 'missing', hasRoute: false };
-}
-
-function propertyKeyName(node: any): string | null {
-  if (!node) return null;
-  if (node.type === 'Identifier') return node.name;
-  if (node.type === 'StringLiteral') return node.value;
-  return null;
 }
 
 function topLevelDeclarators(program: any): any[] {

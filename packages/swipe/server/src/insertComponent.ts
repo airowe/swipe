@@ -3,7 +3,7 @@ import type * as t from '@babel/types';
 import { hookSignature } from '../../shared/hookSignature';
 import { insertJsx, type InsertPlacement, type InsertProps } from '../../shared/insertProps';
 import { checkModuleContract, findComponentNode, parseProgram } from './extract';
-import { applyTextEdits, topLevelInsertion, type TextEdit } from './sourceText';
+import { applyTextEdits, lineStartAt, topLevelInsertion, type TextEdit } from './sourceText';
 
 export type InsertComponentInput = {
   parentSource: string;
@@ -118,12 +118,8 @@ function rootJsx(
   return `${name} does not return a JSX element`;
 }
 
-function lineStart(source: string, position: number): number {
-  return source.lastIndexOf('\n', position - 1) + 1;
-}
-
 export function indentBefore(source: string, position: number): string | null {
-  const prefix = source.slice(lineStart(source, position), position);
+  const prefix = source.slice(lineStartAt(source, position), position);
   return /^[ \t]*$/.test(prefix) ? prefix : null;
 }
 
@@ -188,7 +184,7 @@ function isBlankText(node: t.Node): boolean {
 // right at `anchor` when it shares a line with other code.
 function lineEditBefore(source: string, anchor: number, jsx: string, indent: string | null): TextEdit {
   if (indent === null) return { at: anchor, end: anchor, text: jsx };
-  const at = lineStart(source, anchor);
+  const at = lineStartAt(source, anchor);
   return { at, end: at, text: `${indent}${jsx}\n` };
 }
 

@@ -1,5 +1,5 @@
 import type * as t from '@babel/types';
-import { parseProgram } from './extract';
+import { exportedName, parseProgram } from './extract';
 import { indentBefore } from './insertComponent';
 import { isBlankOrComment, lineEndAt, type TextEdit } from './sourceText';
 
@@ -35,20 +35,16 @@ function importOf(program: t.Program, name: string): ParamList | null {
     if (statement.type === 'ImportDeclaration') {
       const specifier = statement.specifiers.find(({ local }) => local.name === name);
       if (specifier?.type !== 'ImportSpecifier') continue;
-      return { kind: 'imported', name: nameOf(specifier.imported), source: statement.source.value };
+      return { kind: 'imported', name: exportedName(specifier.imported), source: statement.source.value };
     }
     if (statement.type !== 'ExportNamedDeclaration' || !statement.source) continue;
     for (const specifier of statement.specifiers) {
-      if (specifier.type === 'ExportSpecifier' && nameOf(specifier.exported) === name) {
+      if (specifier.type === 'ExportSpecifier' && exportedName(specifier.exported) === name) {
         return { kind: 'imported', name: specifier.local.name, source: statement.source.value };
       }
     }
   }
   return null;
-}
-
-function nameOf(node: t.Identifier | t.StringLiteral): string {
-  return node.type === 'Identifier' ? node.name : node.value;
 }
 
 function namedParamList(program: t.Program, name: string, depth = 0): ParamList {
@@ -83,7 +79,7 @@ function hasRoute(members: readonly t.TSTypeElement[], routeName: string): boole
       member.type === 'TSIndexSignature' ||
       (member.type === 'TSPropertySignature' &&
         (member.key.type === 'Identifier' || member.key.type === 'StringLiteral') &&
-        nameOf(member.key) === routeName),
+        exportedName(member.key) === routeName),
   );
 }
 

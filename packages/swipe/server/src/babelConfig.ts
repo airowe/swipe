@@ -68,7 +68,7 @@ export function walkAst(node: any, visit: (node: any) => void): void {
   }
 }
 
-function propertyKeyName(node: any): string | null {
+export function propertyKeyName(node: any): string | null {
   if (!node) return null;
   if (node.type === 'Identifier') return node.name;
   if (node.type === 'StringLiteral') return node.value;
