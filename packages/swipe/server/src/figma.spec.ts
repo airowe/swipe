@@ -603,7 +603,7 @@ describe('fetchFigmaFrame', () => {
   });
 
   it.each(['the image list', 'the image'])('times out when %s starts but its body never ends', async (stalled) => {
-    const stalledResponse = (contentType: string, signal?: AbortSignal | null) =>
+    const stalledResponse = (contentType: string, signal?: RequestInit['signal']) =>
       new Response(
         new ReadableStream({
           start(controller) {

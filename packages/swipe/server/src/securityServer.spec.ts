@@ -205,7 +205,8 @@ describe('browser pages and the token-free localhost server', () => {
   ])('still accepts a simulator, emulator or local web request with %o', async (headers) => {
     const { root } = makeApp();
     const { base } = await start(root);
-    const res = await rawPost(base, '/adjust/keep', edit, { 'content-type': 'application/json', ...headers });
+    const sent = { 'content-type': 'application/json', ...headers } as Record<string, string>;
+    const res = await rawPost(base, '/adjust/keep', edit, sent);
     expect(res.status).toBe(200);
     expect(readFileSync(join(root, 'src/Card.tsx'), 'utf8')).toContain('borderRadius: 99');
   });
