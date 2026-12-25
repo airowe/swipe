@@ -93,7 +93,7 @@ type CheckContext = {
   deps: DoctorDeps;
 };
 
-const BABEL_FILES = [
+export const BABEL_FILES = [
   'babel.config.js',
   'babel.config.cjs',
   'babel.config.mjs',
@@ -105,7 +105,7 @@ const BABEL_FILES = [
   '.babelrc.json',
 ];
 
-const METRO_FILES = ['metro.config.js', 'metro.config.cjs', 'metro.config.mjs', 'metro.config.ts'];
+export const METRO_FILES = ['metro.config.js', 'metro.config.cjs', 'metro.config.mjs', 'metro.config.ts'];
 
 function readPackageJson(ctx: CheckContext): { parsed: any } | null {
   const raw = ctx.deps.readFile(join(ctx.options.root, 'package.json'));
@@ -117,7 +117,7 @@ function readPackageJson(ctx: CheckContext): { parsed: any } | null {
   }
 }
 
-function dependencyNames(parsed: any): Set<string> {
+export function dependencyNames(parsed: any): Set<string> {
   const names = new Set<string>();
   for (const field of ['dependencies', 'devDependencies', 'peerDependencies']) {
     const value = parsed?.[field];
