@@ -31,6 +31,25 @@ export function lineEndAt(source: string, position: number): number {
   return source[newline - 1] === '\r' && newline > position ? newline - 1 : newline;
 }
 
+function nextLineAt(source: string, position: number): number {
+  const newline = source.indexOf('\n', position);
+  return newline === -1 ? source.length : newline + 1;
+}
+
+function isBlankLine(source: string, start: number): boolean {
+  return start < source.length && source.slice(start, nextLineAt(source, start)).trim() === '';
+}
+
+// Removes the span with its lines when nothing else is on them, and one of the
+// two blank lines that would then meet.
+export function lineRemoval(source: string, start: number, end: number): TextEdit {
+  const at = lineStartAt(source, start);
+  const after = nextLineAt(source, end);
+  if (`${source.slice(at, start)}${source.slice(end, after)}`.trim() !== '') return { at: start, end, text: '' };
+  const followsBlank = at === 0 || isBlankLine(source, lineStartAt(source, at - 1));
+  return { at, end: followsBlank && isBlankLine(source, after) ? nextLineAt(source, after) : after, text: '' };
+}
+
 const BLANK_OR_COMMENT = /^[ \t]*(?:\/\*(?:(?!\*\/).)*\*\/[ \t]*)*(?:\/\/.*)?$/;
 
 export function isBlankOrComment(text: string): boolean {
