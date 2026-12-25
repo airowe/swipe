@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -124,7 +124,7 @@ type KeepBody = {
   file: string;
   files: string[];
   diff: string;
-  link?: { file: string; ok: boolean; reason?: string };
+  link?: { file: string; ok: boolean; reason?: string; note?: string };
   pullRequest?: unknown;
 };
 
@@ -589,6 +589,15 @@ describe('POST /keep for a new screen links it from the home screen', () => {
     expect(listFiles(root).filter((file) => file.includes('swipe-tmp'))).toEqual([]);
   });
 
+  it('adds no final newline to a home screen without one', async () => {
+    const root = makeRepo({ 'app/_layout.tsx': LAYOUT, 'app/index.tsx': INDEX_VIEW.trimEnd() });
+    const { base, jobId } = await keep(root);
+    expect((await keepBody(base, jobId)).link).toEqual({ file: HOME, ok: true });
+    const home = readFileSync(join(root, HOME), 'utf8');
+    expect(home).toContain('<Link href="/promo">');
+    expect(home.endsWith('}')).toBe(true);
+  });
+
   it('writes only the route and says why when the home root is <Text>', async () => {
     const root = routerRepo();
     const { base, jobId } = await keep(root);
@@ -735,6 +744,64 @@ describe('New screen in a React Navigation app', () => {
     });
     expect(readFileSync(join(root, RN_LAYOUT_FILE), 'utf8')).toBe(twoNavigators);
     expect(existsSync(join(root, RN_SCREEN_FILE))).toBe(true);
+  });
+
+  describe('with an imported param list', () => {
+    const TYPES_FILE = 'src/navigation/types.ts';
+    const TYPES = `export type RootTabParamList = {\n  Shop: undefined;\n};`;
+    const UPDATED = `export type RootTabParamList = {\n  Shop: undefined;\n  Promo: undefined;\n};`;
+    const typedLayout = (source: string) =>
+      RN_LAYOUT.replace('\nconst Tab', `import type { RootTabParamList } from '${source}';\n\nconst Tab`).replace(
+        'createBottomTabNavigator()',
+        'createBottomTabNavigator<RootTabParamList>()',
+      );
+    const typedRepo = (source: string, files: Record<string, string>) =>
+      makeRepo({ [RN_LAYOUT_FILE]: typedLayout(source), 'src/screens/ShopScreen.tsx': RN_SHOP, ...files });
+
+    it.each([
+      ['a relative import', './navigation/types', {}],
+      ['a path alias', '@/navigation/types', { 'tsconfig.json': `{\n  // aliases\n  "compilerOptions": { "paths": { "@/*": ["./src/*"], } },\n}\n` }],
+      ['a file that re-exports it', './navigation', { 'src/navigation/index.ts': `export type { RootTabParamList } from './types';\n` }],
+    ])('adds the route to the file behind %s', async (_label, source, files) => {
+      const root = typedRepo(source, { [TYPES_FILE]: TYPES, ...files });
+      const { base, jobId } = await generate(root);
+      const body = await keepBody(base, jobId);
+      expect(body.link).toEqual({ file: RN_LAYOUT_FILE, ok: true });
+      expect(body.files).toEqual([RN_SCREEN_FILE, RN_LAYOUT_FILE, TYPES_FILE]);
+      expect(body.diff).toContain('+  Promo: undefined;');
+      expect(readFileSync(join(root, TYPES_FILE), 'utf8')).toBe(UPDATED);
+      expect(readFileSync(join(root, RN_LAYOUT_FILE), 'utf8')).toContain('name="Promo"');
+    });
+
+    it.each([
+      ['a package', '@acme/routes', {}],
+      ['a file outside the project', '../../types', {}],
+      ['a file that is missing', './navigation/types', {}],
+      ['a file it cannot read', './navigation/types', { [TYPES_FILE]: 'export type (' }],
+    ])('registers the screen and says what to add for %s', async (_label, source, files) => {
+      const root = typedRepo(source, files);
+      const { base, jobId } = await generate(root);
+      const body = await keepBody(base, jobId);
+      expect(body.files).toEqual([RN_SCREEN_FILE, RN_LAYOUT_FILE]);
+      expect(body.link).toEqual({
+        file: RN_LAYOUT_FILE,
+        ok: true,
+        note: `add "Promo: undefined" to RootTabParamList in ${source}`,
+      });
+    });
+
+    it.skipIf(process.getuid?.() === 0)('writes nothing when the param list cannot be written', async () => {
+      const root = typedRepo('./navigation/types', { [TYPES_FILE]: TYPES });
+      const { base, jobId } = await generate(root);
+      const folder = join(root, 'src/navigation');
+      chmodSync(folder, 0o555);
+      cleanup.push(() => chmodSync(folder, 0o755));
+      const response = await post(base, '/keep', { jobId, versionIndex: 0 });
+      expect(response.status).toBe(500);
+      expect(existsSync(join(root, RN_SCREEN_FILE))).toBe(false);
+      expect(readFileSync(join(root, RN_LAYOUT_FILE), 'utf8')).toBe(typedLayout('./navigation/types'));
+      expect(readFileSync(join(root, TYPES_FILE), 'utf8')).toBe(TYPES);
+    });
   });
 
   it('registers in the layout as it is at Keep, not as it was at Send', async () => {

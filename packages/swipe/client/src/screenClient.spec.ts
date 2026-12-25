@@ -312,6 +312,10 @@ describe('screenLinkText', () => {
       'Not linked: home screen redirects; add a link where you want it',
     ],
     [{ file: 'src/app/index.tsx', ok: false }, 'Not linked from src/app/index.tsx'],
+    [
+      { file: 'App.tsx', ok: true, note: 'add "Promo: undefined" to Routes' },
+      'Linked from App.tsx; add "Promo: undefined" to Routes',
+    ],
     [undefined, null],
   ])('describes %j as %j', (link, expected) => {
     expect(screenLinkText(link)).toBe(expected);

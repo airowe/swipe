@@ -1,4 +1,5 @@
-import { transformSync } from '@babel/core';
+import { transformSync, type PluginItem } from '@babel/core';
+import transformCommonJs from '@babel/plugin-transform-modules-commonjs';
 import presetReact from '@babel/preset-react';
 import presetTypescript from '@babel/preset-typescript';
 import { parse } from '@babel/parser';
@@ -227,5 +228,247 @@ describe('swipe babel plugin', () => {
     );
     expect(wrapCount(code)).toBe(0);
     expect(code).not.toContain('swipeWrap');
+  });
+});
+
+type ModuleExports = Record<string, unknown>;
+
+// Runs the transformed file the way Metro does, with the given modules.
+function load(code: string, filename = CARD_FILE, modules: Record<string, ModuleExports> = {}) {
+  const compiled = transformSync(run(code, filename), {
+    babelrc: false,
+    configFile: false,
+    plugins: [transformCommonJs as PluginItem],
+  })!.code!;
+  const requested: string[] = [];
+  const known: Record<string, ModuleExports> = {
+    'expo-swipe': { swipeWrap: (component: unknown, meta: { name: string }) => Object.assign(() => component, { wrapped: meta.name }) },
+    'react/jsx-runtime': { jsx: () => null, jsxs: () => null },
+    'react-native': { View: 'View', Text: 'Text' },
+    react: { memo: (inner: unknown) => ({ inner }) },
+    ...modules,
+  };
+  const requireModule = (source: string) => {
+    requested.push(source);
+    if (!known[source]) throw new Error(`Unable to resolve module ${source}`);
+    return known[source];
+  };
+  const module = { exports: {} as ModuleExports };
+  new Function('require', 'module', 'exports', compiled)(requireModule, module, module.exports);
+  return { exports: module.exports, requested };
+}
+
+describe('swipe babel plugin output at runtime', () => {
+  const FUNCTION = `function Card() { return <View />; }`;
+  const IMPORT = `import { View } from 'react-native';\n`;
+
+  it.each([
+    ['a default export above the function', `export default Card;\n${FUNCTION}`],
+    ['an export list above the function', `export { Card as default };\n${FUNCTION}`],
+    ['a static property on a default function', `export default ${FUNCTION}\nCard.options = { title: 'Card' };`],
+    ['a static property above an exported function', `Card.options = { title: 'Card' };\nexport ${FUNCTION}\nexport default Card;`],
+  ])('keeps the function usable with %s', (_label, body) => {
+    const { exports } = load(IMPORT + body);
+    expect(exports.default).toMatchObject({ wrapped: 'Card' });
+    if (body.includes('options')) expect(exports.default).toMatchObject({ options: { title: 'Card' } });
+  });
+
+  it('keeps a function usable by a wrapper above it', () => {
+    const { exports } = load(`import { memo } from 'react';\n${IMPORT}export const Fast = memo(Card);\nexport ${FUNCTION}`);
+    expect(exports.Fast).toEqual({ inner: exports.Card });
+    expect(exports.Card).toMatchObject({ wrapped: 'Card' });
+  });
+
+  it.each([
+    ['import type', `import type { Item } from './types';`],
+    ['only inline type names', `import { type Item } from './types';`],
+  ])('does not load a module the file takes types from with %s', (_label, typeImport) => {
+    const code = `${IMPORT}${typeImport}\nexport function Card({ item }: { item: Item }) { return <View />; }`;
+    expect(load(code).requested).not.toContain('./types');
+    expect(collectWraps(run(code))[0].importSources).toEqual(['react-native', './types']);
+  });
+
+  it.each([['react'], ['react-native']])('still gives versions %s when the file only takes types from it', (source) => {
+    const code = `import type { Item } from '${source}';\nexport function Card(props: Item) { return null; }`;
+    expect(load(code).requested).toContain(source);
+    expect(run(code)).not.toContain('module: {}');
+  });
+
+  it('keeps the runtime module when a type import of the same source follows it', () => {
+    const code = `import { View } from './ui';\nimport type { ViewProps } from './ui';\nexport function Card(props: ViewProps) { return <View />; }`;
+    const compiled = run(code);
+    expect(compiled).not.toContain('module: {}');
+    expect(compiled.match(/from ['"]\.\/ui['"]/g)).toHaveLength(2);
+  });
+
+  it('adds nothing to a file without components', () => {
+    const code = `import { format } from './format';\nexport const price = (value: number) => format(value);`;
+    expect(run(code)).not.toContain('__swipe');
+  });
+});
+
+describe('swipe babel plugin on functions that are not components', () => {
+  it.each([
+    ['an API route', 'app/items+api.ts', `export function GET() { return Response.json([]); }`],
+    ['an async API route', 'app/items+api.ts', `export async function POST() { return Response.json([]); }`],
+    ['server middleware', 'app/+middleware.ts', `export default function middleware() {}`],
+    ['the static HTML shell', 'app/+html.tsx', `export default function Root() { return <html />; }`],
+    ['an async function', 'src/Load.ts', `export async function Load() { return 1; }`],
+    ['a generator', 'src/Steps.ts', `export function* Steps() { yield 1; }`],
+    ['a default utility', 'src/formatPrice.ts', `export default function formatPrice(value: number) { return String(value); }`],
+    ['a default hook', 'src/useTotal.ts', `export default function useTotal() { return 1; }`],
+    ['a default hook that returns JSX', 'src/useBadge.tsx', `export default function useBadge() { return <b />; }`],
+    ['an anonymous default utility', 'src/sum.ts', `export default (a: number, b: number) => a + b;`],
+    ['an async default', 'src/Task.ts', `export default async () => 1;`],
+  ])('leaves %s alone', (_label, file, code) => {
+    const output = run(code, `/project/${file}`);
+    expect(wrapCount(output)).toBe(0);
+    expect(output).not.toContain('swipeWrap');
+  });
+
+  it.each([
+    ['app/index.tsx', `export default () => <b />;`, 'index'],
+    ['app/[id].tsx', `export default function () { return <b />; }`, '[id]'],
+    ['app/+not-found.tsx', `export default function NotFound() { return <b />; }`, 'NotFound'],
+    ['src/header.tsx', `export default function header() { return <b />; }`, 'header'],
+    ['src/Empty.tsx', `export default function Empty() { return null; }`, 'Empty'],
+  ])('still wraps the component in %s', (file, code, name) => {
+    expect(collectWraps(run(code, `/project/${file}`)).map((meta) => meta.name)).toEqual([name]);
+  });
+});
+
+describe('swipe babel plugin on PascalCase functions', () => {
+  const names = (code: string, file = 'src/file.tsx') => collectWraps(run(code, `/project/${file}`)).map((meta) => meta.name);
+
+  it.each([
+    ['a factory that returns an object', `export function ApiClient(url: string) { return { get: () => fetch(url) }; }`],
+    ['a factory that returns an object or null', `export function ParseUser(id: string) { if (!id) return null; return { id }; }`],
+    ['a factory whose object holds JSX', `export const TabOptions = () => ({ icon: () => <Icon /> });`],
+    ['a factory that returns an instance', `export const Client = (url: string) => new HttpClient(url);`],
+    ['a factory that calls another factory', `import { createClient } from './api';\nexport function Client() { return createClient(); }`],
+    ['a style factory', `import { StyleSheet } from 'react-native';\nexport function Styles(size: number) { return StyleSheet.create({ box: { width: size } }); }`],
+    ['a higher-order component', `export function WithTheme(Inner: any) { return function Themed(props: any) { return <Inner {...props} />; }; }`],
+    ['a higher-order component that names its result', `export function WithTheme(Inner: any) { const Themed = () => <Inner />; return Themed; }`],
+    ['a default higher-order component', `export default function withTheme(Inner: any) { return (props: any) => <Inner {...props} />; }`],
+    ['a factory of memo components', `import { memo } from 'react';\nexport function MakeRow() { return memo(() => <Row />); }`],
+    ['a constructor function', `export function Point(this: any, x: number) { this.x = x; }`],
+    ['a function the file constructs', `export function Store() { return null; }\nexport const store = new (Store as any)();\nnew Store();`],
+    ['a function with prototype methods', `export function Queue() { return null; }\nQueue.prototype.push = function () {};`],
+    ['a converter to a string', `export const Capitalize = (text: string) => text.toUpperCase();`],
+    ['a converter that calls a global', `export const Price = (value: number) => String(value);`],
+    ['a function that returns nothing', `export function Init() { start(); }`],
+    ['a function that opens JSX and returns nothing', `export function ShowToast() { show(<Toast />); }`],
+    ['a lookup', `import { themes } from './themes';\nexport const ThemeFor = (mode: string) => themes[mode];`],
+    ['a factory exported in a list', `function Api() { return { a: 1 }; }\nexport { Api };`],
+    ['a default factory', `export default function Api() { return { a: 1 }; }`],
+    ['a default factory exported by name', `const Api = () => ({ a: 1 });\nexport default Api;`],
+  ])('leaves %s alone', (_label, code) => {
+    expect(names(code)).toEqual([]);
+    expect(run(code)).not.toContain('__swipe');
+  });
+
+  it.each([
+    ['null', `export function Card() { return null; }`],
+    ['JSX or null', `export function Card({ on }: any) { if (!on) return null; return <b />; }`],
+    ['a conditional', `export const Card = ({ on }: any) => (on ? <b /> : null);`],
+    ['a logical expression', `export const Card = ({ on }: any) => on && <b />;`],
+    ['a fallback', `export const Card = ({ icon }: any) => icon ?? <b />;`],
+    ['an imported component call', `import { Row } from './Row';\nexport function Card(props: any) { return Row(props); }`],
+    ['a local component call', `const Row = () => <b />;\nexport function Card() { return Row(); }`],
+    ['an exported component call', `export function Row() { return <b />; }\nexport function Card() { return Row(); }`],
+    ['a local helper call', `const body = () => <b />;\nexport function Card() { return body(); }`],
+    ['a render helper', `import { renderRow } from './rows';\nexport function Card() { return renderRow(); }`],
+    ['a render prop', `export function Card({ children }: any) { return children(1); }`],
+    ['its children', `export function Card({ children }: any) { return children; }`],
+    ['its children from props', `export function Card(props: any) { return props.children; }`],
+    ['its children taken from props', `export function Card(props: any) { const { children } = props; return children; }`],
+    ['another prop', `export const Card = ({ fallback }: any) => fallback;`],
+    ['createElement', `import { createElement } from 'react';\nexport function Card() { return createElement('b'); }`],
+    ['React.createElement', `import * as React from 'react';\nexport function Card() { return React.createElement('b'); }`],
+    ['a portal', `import { createPortal } from 'react-dom';\nexport function Card(p: any) { return createPortal(p.children, p.host); }`],
+    ['a mapped list', `export const Card = ({ rows }: any) => rows.map((row: any) => <b key={row} />);`],
+    ['a list mapped by name', `const item = () => <b />;\nexport const Card = ({ rows }: any) => rows.map(item);`],
+    ['an array of JSX', `export const Card = () => [<b key="a" />];`],
+    ['a list it filled', `export function Card() { const rows = []; rows.push(<b />); return rows; }`],
+    ['a variable set later', `export function Card({ on }: any) { let body = null; if (on) body = <b />; return body; }`],
+    ['JSX with a type assertion', `export const Card = () => (<b />) as any;`],
+    ['JSX from a switch', `export function Card({ kind }: any) { switch (kind) { case 1: return <b />; default: return undefined; } }`],
+    ['JSX from an object of elements', `const ICONS: any = { a: <b /> };\nexport const Card = ({ name }: any) => ICONS[name];`],
+    ['something unknown after a hook', `import { useCard, read } from './card';\nexport function Card() { const card = useCard(); return read(card); }`],
+    ['something unknown after a React hook', `import * as React from 'react';\nexport function Card() { const [card] = React.useState(1); return card; }`],
+    ['something unknown, typed as an element', `export function Card(): JSX.Element { return load(); }`],
+    ['something unknown, typed as a node', `export function Card(): React.ReactNode | null { return load(); }`],
+    ['something unknown, typed as a component', `export const Card: React.FC<{ a: string }> = () => load();`],
+    ['something unknown, passed to memo', `import { memo } from 'react';\nexport function Card() { return load(); }\nexport default memo(Card);`],
+    ['something unknown, passed to forwardRef', `import * as React from 'react';\nexport const Card = () => load();\nexport default React.forwardRef(Card);`],
+    ['something unknown, rendered in the file', `export function Card() { return load(); }\nconst list = [<Card />];`],
+    ['something unknown, given to a navigator', `export function Card() { return load(); }\nconst screen = <Stack.Screen component={Card} />;`],
+    ['something unknown, with a display name', `export function Card() { return load(); }\nCard.displayName = 'Card';`],
+  ])('wraps a component that returns %s', (_label, code) => {
+    expect(names(code)).toContain('Card');
+  });
+
+  it('leaves a factory callable after the transform', () => {
+    const { exports } = load(`export function Api(url: string) { return { url }; }\nexport function Card() { return <b />; }`);
+    expect((exports.Api as (url: string) => unknown)('x')).toEqual({ url: 'x' });
+    expect(exports.Card).toMatchObject({ wrapped: 'Card' });
+  });
+});
+
+describe('swipe babel plugin on require calls and side-effect imports', () => {
+  type SwipeRequireEntry = { source: string; load: () => unknown };
+  const metaOf = (code: string, modules: Record<string, ModuleExports> = {}) => {
+    const metas: Array<{ requires?: SwipeRequireEntry[]; imports: Array<{ source: string; module: unknown }> }> = [];
+    const swipeWrap = (component: unknown, meta: (typeof metas)[number]) => {
+      metas.push(meta);
+      return component;
+    };
+    const { requested } = load(code, CARD_FILE, { 'expo-swipe': { swipeWrap }, ...modules });
+    return { metas, requested };
+  };
+  const PHOTO = `const photo = () => require('./photo.png');\n`;
+  const CARD = `export function Card() { return <b />; }`;
+
+  it('gives a component the modules its file requires, and loads them only when asked', () => {
+    const photo = { uri: 'photo' };
+    const { metas, requested } = metaOf(PHOTO + CARD, { './photo.png': photo });
+    expect(requested).not.toContain('./photo.png');
+    expect(metas[0].requires?.map(({ source }) => source)).toEqual(['./photo.png']);
+    expect(metas[0].requires?.[0].load()).toBe(photo);
+    expect(requested).toContain('./photo.png');
+  });
+
+  it('lists each source once and shares the list between components', () => {
+    const code = `${PHOTO}const again = () => [require('./photo.png'), require(\`./icon.png\`)];\n${CARD}\nexport const Row = () => <i />;`;
+    const { metas } = metaOf(code);
+    expect(metas).toHaveLength(2);
+    expect(metas[0].requires?.map(({ source }) => source)).toEqual(['./photo.png', './icon.png']);
+    expect(metas[1].requires).toBe(metas[0].requires!);
+  });
+
+  it.each([
+    ['no require', ''],
+    ['a computed require', 'const get = (name: string) => require(name);\n'],
+    ['a template with a value', 'const get = (name: string) => require(`./${name}.png`);\n'],
+    ['its own require function', `const get = (require: (name: string) => string) => require('./photo.png');\n`],
+    ['another method called require', `const get = (loader: any) => loader.require('./photo.png');\n`],
+  ])('adds nothing for %s', (_label, code) => {
+    expect(metaOf(code + CARD).metas[0]).not.toHaveProperty('requires');
+  });
+
+  it.each([
+    ['only inside try', `let extra; try { extra = require('./extra'); } catch {}\n`, true],
+    ['inside and outside try', `let extra; try { extra = require('./extra'); } catch {}\nconst get = () => require('./extra');\n`, false],
+    ['inside catch', `let extra; try { extra = 1; } catch { extra = require('./extra'); }\n`, false],
+  ])('keeps a module optional for Metro when it is required %s', (_label, code, optional) => {
+    const thunk = /source: "\.\/extra",\s*load: \(\) => (\{\s*try \{\s*return )?require\("\.\/extra"\)/.exec(run(code + CARD));
+    expect(thunk).not.toBeNull();
+    expect(thunk![1] !== undefined).toBe(optional);
+  });
+
+  it('lists a side-effect import without loading it again', () => {
+    const { metas, requested } = metaOf(`import './global.css';\n${CARD}`, { './global.css': {} });
+    expect(metas[0].imports).toEqual([{ source: './global.css', module: {} }]);
+    expect(requested.filter((source) => source === './global.css')).toHaveLength(1);
   });
 });

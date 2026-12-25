@@ -54,7 +54,7 @@ export function screenKeepNote(layoutMeta: SwipeMeta | null, route: string): str
 
 export function screenLinkText(link: HomeLinkResult | undefined): string | null {
   if (!link) return null;
-  if (link.ok) return `Linked from ${link.file}`;
+  if (link.ok) return `Linked from ${link.file}${link.note ? `; ${link.note}` : ''}`;
   return link.reason ? `Not linked: ${link.reason}` : `Not linked from ${link.file}`;
 }
 

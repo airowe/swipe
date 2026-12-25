@@ -86,29 +86,53 @@ describe('parseW3CTokens', () => {
 
   it('reads 2025.10 color objects, dimensions, fonts, weights and shadows', () => {
     const byExpr = new Map(model.tokens.map((token) => [token.expression, token]));
-    expect(byExpr.get('tokens.color.brand')).toMatchObject({
+    expect(model.tokens.find((token) => token.name === 'color.brand')).toMatchObject({
+      expression: 'tokens.color.brand.$value.hex',
       kind: 'color',
       value: '#FF5A1F',
-      name: 'color.brand',
       exportKind: 'default',
-      runtimePath: ['color', 'brand'],
+      runtimePath: ['color', 'brand', '$value', 'hex'],
     });
-    expect(byExpr.get('tokens.color.surface')?.value).toBe('#FFFFFF');
-    expect(byExpr.get('tokens.color.overlay')?.value).toBe('#00000080');
-    expect(byExpr.get('tokens.spacing.sm')).toMatchObject({ kind: 'spacing', value: 8 });
-    expect(byExpr.get('tokens.spacing.md')).toMatchObject({ kind: 'spacing', value: 16 });
-    expect(byExpr.get('tokens.radius.card')).toMatchObject({ kind: 'radius', value: 16 });
-    expect(byExpr.get('tokens.font.sans')).toMatchObject({ kind: 'fontFamily', value: 'Inter' });
-    expect(byExpr.get('tokens.weight.bold')).toMatchObject({ kind: 'fontWeight', value: 700 });
-    expect(byExpr.get('tokens.elevation.card')).toMatchObject({
-      kind: 'shadow',
-      value: '0px 4px 12px 0px #000000',
-    });
+    expect(byExpr.get('tokens.color.surface.$value.hex')?.value).toBe('#FFFFFF');
+    expect(byExpr.get('tokens.spacing.sm.$value.value')).toMatchObject({ kind: 'spacing', value: 8 });
+    expect(byExpr.get('tokens.radius.card.$value.value')).toMatchObject({ kind: 'radius', value: 16 });
+    expect(byExpr.get('tokens.font.sans.$value')).toMatchObject({ kind: 'fontFamily', value: 'Inter' });
+    expect(byExpr.get('tokens.weight.bold.$value')).toMatchObject({ kind: 'fontWeight', value: 700 });
+  });
+
+  it('gives every token an expression that reads its value from the imported JSON', () => {
+    const file = {
+      ...JSON.parse(W3C_TOKENS),
+      plain: { $type: 'color', ink: { $value: '#111827' } },
+      size: { $type: 'number', 'font-size': { $value: 17 } },
+      stack: { $type: 'fontFamily', body: { $value: ['Inter', 'System'] } },
+      lift: { $type: 'shadow', low: { $value: '0px 1px 2px #000000' } },
+      text: {
+        $type: 'typography',
+        title: { $value: { fontFamily: 'Inter', fontSize: { value: 20, unit: 'px' }, fontWeight: 600 } },
+      },
+    };
+    const { tokens } = parseW3CTokens(JSON.stringify(file), '/app/tokens.json');
+    expect(tokens.map((token) => token.name)).toEqual(
+      expect.arrayContaining(['color.alias', 'plain.ink', 'size.font-size', 'stack.body', 'lift.low', 'text.title']),
+    );
+    for (const token of tokens) {
+      const read = new Function('tokens', `return ${token.expression};`)(file);
+      expect([token.name, read]).toEqual([token.name, token.runtimeValue]);
+      expect(typeof read === 'string' ? (normalizeColor(read) ?? read) : read).toBe(token.value);
+    }
+  });
+
+  it('skips values the JSON does not hold in a form a style accepts', () => {
+    const names = model.tokens.map((token) => token.name);
+    expect(names).not.toContain('color.overlay');
+    expect(names).not.toContain('spacing.md');
+    expect(names).not.toContain('elevation.card');
   });
 
   it('resolves aliases to their target value', () => {
-    const alias = model.tokens.find((token) => token.expression === 'tokens.color.alias');
-    expect(alias?.value).toBe('#FF5A1F');
+    const alias = model.tokens.find((token) => token.name === 'color.alias');
+    expect(alias).toMatchObject({ value: '#FF5A1F', expression: 'tokens.color.brand.$value.hex' });
   });
 
   it('skips and counts unresolved aliases, cycles, unsupported colour spaces and untyped tokens', () => {
@@ -215,7 +239,7 @@ describe('discoverTokens', () => {
     });
     const model = await discoverTokens({ root: dir, tokensPath: join(dir, 'custom/my.tokens.json') });
     expect(model.source).toBe('explicit');
-    expect(model.tokens.map((t) => t.expression)).toEqual(['tokens.color.only']);
+    expect(model.tokens.map((t) => t.expression)).toEqual(['tokens.color.only.$value.hex']);
     await rm(dir, { recursive: true, force: true });
   });
 
@@ -407,7 +431,9 @@ export function Card() { return <View style={{ gap: theme.spacing.md }} />; }`;
 
   it('adds one default import line and lists each token once', () => {
     const source = `import { View } from 'react-native';\nexport function Card() { return <View />; }`;
-    expect(ensureTokenImports(source, ['theme.spacing.sm'], context)).toBe(`import theme from '../theme';\n${source}`);
+    expect(ensureTokenImports(source, ['theme.spacing.sm'], context)).toBe(
+      source.replace("'react-native';", "'react-native';\nimport theme from '../theme';"),
+    );
     const block = tokenPromptLines(context).join('\n');
     expect(block.split('theme.spacing.sm = 8')).toHaveLength(2);
     expect(block.split("from '../theme'")).toHaveLength(2);
@@ -434,10 +460,10 @@ describe('W3C runtime module and import path', () => {
     const context = buildTokenContext(model, 'src/components/Card.tsx', '/app')!;
     expect(context.importPath).toBe('../../design/tokens.json');
     expect(context.module.default).toMatchObject({
-      color: { brand: '#FF5A1F' },
-      spacing: { sm: 8 },
+      color: { brand: { $value: { hex: '#ff5a1f' } } },
+      spacing: { sm: { $value: { value: 8 } } },
     });
-    expect(ensureTokenImports('export function Card() { return null; }', ['tokens.color.brand'], context)).toContain(
+    expect(ensureTokenImports('export function Card() { return null; }', ['tokens.color.brand.$value.hex'], context)).toContain(
       "import tokens from '../../design/tokens.json';",
     );
   });
@@ -479,5 +505,113 @@ export function Card() { return <View style={{ backgroundColor: theme.colors.acc
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.reason).toContain('import not allowed');
+  });
+});
+
+describe('token references that are already in the file or are written another way', () => {
+  const model = parseThemeModule(
+    `export const theme = {
+  colors: { accent: '#FF5A1F', 'on-accent': '#FFFFFF' },
+  spacing: { 1: 4, 2: 8 },
+  animation: { fast: 120 },
+};`,
+    '/app/src/theme.ts',
+  );
+  const context = buildTokenContext(model, 'src/components/Card.tsx', '/app')!;
+  const card = (body: string) => `import { theme } from '../theme';
+export function Card({ mode }: { mode: 'accent' }) { return <View style={{ opacity: 1, padding: ${body} }} />; }`;
+
+  it.each(['theme.spacing[2]', "theme.spacing['2']", "theme.colors['accent']", "theme.colors['on-accent']"])(
+    'accepts %s',
+    (expression) => {
+      expect(unknownTokenReference(card(expression), context)).toBeNull();
+    },
+  );
+
+  it.each([
+    ['a value the token list leaves out', 'theme.animation.fast', 'theme.animation.fast'],
+    ['a dynamic key', 'theme.colors[mode]', 'theme'],
+    ['the whole theme', 'space(theme)', 'theme'],
+  ])('accepts %s only when the original has it', (_label, expression, reported) => {
+    const code = card(expression);
+    expect(unknownTokenReference(code, context)).toBe(reported);
+    expect(unknownTokenReference(code, context, card('4'))).toBe(reported);
+    expect(unknownTokenReference(code, context, code)).toBeNull();
+  });
+
+  it('still reports a new unknown token next to one the original has', () => {
+    const code = card('theme.animation.fast + theme.animation.slow');
+    expect(unknownTokenReference(code, context, card('theme.animation.fast'))).toBe('theme.animation.slow');
+  });
+
+  it('ignores types and object keys that share the name of the import', () => {
+    const code = `import { theme } from '../theme';
+type Theme = typeof theme;
+export function Card(props: { theme: Theme }) { return <View {...{ theme: props.theme }} />; }`;
+    expect(unknownTokenReference(code, context)).toBeNull();
+  });
+
+  it('keeps an unknown token of the original valid in validateVersion', () => {
+    const code = card('theme.colors[mode]');
+    const input = {
+      code,
+      name: 'Card',
+      allowedImports: ['../theme'],
+      expectedSignature: '',
+      filename: 'src/components/Card.tsx',
+      tokenContext: context,
+    };
+    expect(validateVersion({ ...input, originalSource: code }).ok).toBe(true);
+    expect(validateVersion({ ...input, originalSource: card('4') }).ok).toBe(false);
+  });
+});
+
+describe('theme exported as default through an export list', () => {
+  it('uses a name that can be imported', () => {
+    const model = parseThemeModule(
+      `const theme = { colors: { accent: '#FF5A1F' } };\nexport { theme as default };`,
+      '/app/src/theme.ts',
+    );
+    expect(model.tokens).toMatchObject([
+      { expression: 'theme.colors.accent', exportKind: 'default', exportName: 'default' },
+    ]);
+  });
+});
+
+describe('ensureTokenImports placement', () => {
+  const context = buildTokenContext(
+    parseThemeModule(`export const theme = { colors: { accent: '#FF5A1F' } };`, '/app/src/theme.ts'),
+    'src/components/Card.tsx',
+    '/app',
+  )!;
+  const LINE = "import { theme } from '../theme';";
+  const add = (source: string) => ensureTokenImports(source, ['theme.colors.accent'], context);
+
+  it.each([
+    [
+      'after the last import and its trailing comment',
+      `import { View } from 'react-native'; // ui\n\nconst a = 1;\n`,
+      `import { View } from 'react-native'; // ui\n${LINE}\n\nconst a = 1;\n`,
+    ],
+    ['after a directive', `'use dom';\n\nconst a = 1;\n`, `'use dom';\n${LINE}\n\nconst a = 1;\n`],
+    ['after a byte order mark', `\uFEFFconst a = 1;\n`, `\uFEFF${LINE}\nconst a = 1;\n`],
+    [
+      'before code on the same line',
+      `import { View } from 'react-native'; const a = 1;\n`,
+      `import { View } from 'react-native';\n${LINE}\n const a = 1;\n`,
+    ],
+    [
+      'with the line endings of the file',
+      `import { View } from 'react-native';\r\nconst a = 1;\r\n`,
+      `import { View } from 'react-native';\r\n${LINE}\r\nconst a = 1;\r\n`,
+    ],
+  ])('adds the import %s', (_label, before, after) => {
+    expect(add(before)).toBe(after);
+  });
+
+  it('counts a renamed import and ignores a type import', () => {
+    const renamed = `import { theme as t } from '../theme';\n`;
+    expect(add(renamed)).toBe(renamed);
+    expect(add(`import type { Theme, theme as T } from '../theme';\n`)).toContain(LINE);
   });
 });

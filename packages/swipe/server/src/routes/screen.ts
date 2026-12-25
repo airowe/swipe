@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { readFile, unlink } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { basename, resolve } from 'node:path';
 import {
@@ -13,10 +14,16 @@ import {
   type ServerContext,
 } from '../http';
 import { generatedPathProblem } from '../generateValidation';
-import { applyOpenUiReference, createNewFile, keepInsertFiles } from '../insertJob';
+import { applyOpenUiReference, createNewFile, type NewFileResult } from '../insertJob';
 import { homeFileFor, planHomeLink } from '../homeLink';
 import { jobLogHooks } from '../jobRunner';
-import { navigationScreenFile, planNavigationRegistration } from '../navigationRegister';
+import {
+  navigationRouteName,
+  navigationScreenFile,
+  planNavigationRegistration,
+  type NavigationRegistrationPlan,
+} from '../navigationRegister';
+import { planParamFile, type ParamFileEdit } from '../navigationParamFile';
 import {
   findScreenTarget,
   ROUTE_SLUG,
@@ -28,6 +35,8 @@ import {
 } from '../screenJob';
 import { OpenUiError } from '../openUi';
 import { resolveInsideRoot } from '../security';
+import { writeFileAtomic } from '../atomicWrite';
+import { writeFilesWithRollback } from '../writeFilesWithRollback';
 import {
   MAX_COMPLAINT_CHARS,
   MAX_NAME_CHARS,
@@ -38,7 +47,7 @@ import {
 } from './fields';
 import { openUiInsertFailure } from './sources';
 
-type HomeLinkOutcome = { file: string; ok: true } | { file: string; ok: false; reason: string };
+type HomeLinkOutcome = { file: string; ok: true; note?: string } | { file: string; ok: false; reason: string };
 
 const NOT_EXPO_ROUTER =
   'New screen needs an Expo Router app (app/_layout.tsx or src/app/_layout.tsx) or a React Navigation root layout that renders a navigator such as <Stack.Navigator>. This project has neither, so no screen was generated.';
@@ -175,10 +184,11 @@ async function handleScreen(ctx: ServerContext, req: IncomingMessage, res: Serve
 // is now, so edits made to it while the versions were generating are kept
 // rather than refused.
 async function planScreenHomeLink(
+  root: string,
   entry: ScreenJobEntry,
-): Promise<{ outcome: HomeLinkOutcome; content?: string }> {
+): Promise<{ outcome: HomeLinkOutcome; edits: ParamFileEdit[] }> {
   const { homeFile, homeTarget } = entry;
-  const skip = (reason: string) => ({ outcome: { file: homeFile, ok: false as const, reason } });
+  const skip = (reason: string) => ({ outcome: { file: homeFile, ok: false as const, reason }, edits: [] });
   if (!homeTarget) return skip(`${homeFile} must be inside the project root`);
   const navigation = entry.screenTarget.kind === 'react-navigation';
   let homeSource: string;
@@ -187,7 +197,7 @@ async function planScreenHomeLink(
   } catch {
     return skip(navigation ? `${homeFile} could not be read` : `no ${homeFile} home route`);
   }
-  const plan = navigation
+  const plan: NavigationRegistrationPlan = navigation
     ? planNavigationRegistration({
         layoutFile: homeFile,
         layoutSource: homeSource,
@@ -196,7 +206,40 @@ async function planScreenHomeLink(
       })
     : planHomeLink({ homeFile, homeSource, route: entry.request.route });
   if (!plan.ok) return skip(plan.reason);
-  return { outcome: { file: homeFile, ok: true }, content: withTrailingNewline(plan.source) };
+  const paramFile = plan.paramList
+    ? await planParamFile({
+        root,
+        layoutFile: homeFile,
+        paramList: plan.paramList,
+        routeName: navigationRouteName(entry.request.route),
+      })
+    : {};
+  const note = paramFile.note ?? plan.note;
+  return {
+    outcome: { file: homeFile, ok: true, ...(note ? { note } : {}) },
+    edits: [
+      { relativeFile: homeFile, target: homeTarget, content: plan.source },
+      ...(paramFile.edit ? [paramFile.edit] : []),
+    ],
+  };
+}
+
+function readExisting(path: string): string | null {
+  return existsSync(path) ? readFileSync(path, 'utf8') : null;
+}
+
+// Creates the screen and edits the other files, or leaves them all as they were.
+async function writeScreen(target: string, content: string, edits: readonly ParamFileEdit[]): Promise<NewFileResult> {
+  const created = await createNewFile(target, content);
+  if (!created.ok) return created;
+  const edited = await writeFilesWithRollback(
+    edits.map((edit) => ({ path: edit.target, content: edit.content })),
+    { readFile: readExisting, writeFile: writeFileAtomic, removeFile: unlink },
+  );
+  if (edited.ok) return created;
+  await created.undo();
+  const undo = edited.rollbackErrors.length > 0 ? `. Could not undo: ${edited.rollbackErrors.join('; ')}` : '';
+  return { ok: false, conflict: false, error: `${edited.error}${undo}` };
 }
 
 // Called by /keep once it has found a screen job and checked the version index.
@@ -219,21 +262,15 @@ export async function keepScreen(
     return;
   }
   const content = withTrailingNewline(version.source);
-  const home = entry.request.link === false ? null : await planScreenHomeLink(entry);
-  const homeContent = home?.content;
-  const written: Array<{ relativeFile: string; content: string }> = [{ relativeFile, content }];
-  if (homeContent !== undefined) written.push({ relativeFile: entry.homeFile, content: homeContent });
+  const home = entry.request.link === false ? null : await planScreenHomeLink(root, entry);
+  const edits = home?.edits ?? [];
+  const written = [
+    { relativeFile, content },
+    ...edits.map((edit) => ({ relativeFile: edit.relativeFile, content: edit.content })),
+  ];
   const files = written.map((file) => file.relativeFile);
   const prClean = await ctx.checkPrClean(files);
-  const created =
-    homeContent !== undefined && entry.homeTarget
-      ? await keepInsertFiles({
-          componentTarget: entry.target,
-          componentContent: content,
-          parentTarget: entry.homeTarget,
-          parentContent: homeContent,
-        })
-      : await createNewFile(entry.target, content);
+  const created = await writeScreen(entry.target, content, edits);
   if (!created.ok) {
     if (created.conflict) sendJson(res, 409, { error: `${relativeFile} already exists` });
     else sendJson(res, 500, { error: `writing ${files.join(' and ')} failed: ${created.error}` });

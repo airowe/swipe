@@ -97,7 +97,7 @@ export function evaluateInsertVersion(
   if (!added) throw new Error('Swipe: insert version is missing the added component');
   const base: ModuleMap = { ...baseModulesFn() };
   if (version.tokenModule) base[version.tokenModule.source] = version.tokenModule.module;
-  const baseRequire = buildRequireMap(meta.imports, base);
+  const baseRequire = buildRequireMap(meta.imports, base, meta.requires);
   const addedExports = evaluateModule(added.code, baseRequire);
   const withAdded = buildRequireMap([], { [added.importSource]: addedExports });
   const parentRequire = (source: string) => (source === added.importSource ? withAdded(source) : baseRequire(source));

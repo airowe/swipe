@@ -120,7 +120,7 @@ async function handleDelete(ctx: ServerContext, req: IncomingMessage, res: Serve
     return;
   }
   const prClean = await ctx.checkPrClean([usageFile]);
-  const content = result.source.endsWith('\n') ? result.source : `${result.source}\n`;
+  const content = result.source;
   try {
     await writeFileAtomic(target, content);
   } catch (error) {

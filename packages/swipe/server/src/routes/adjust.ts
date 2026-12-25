@@ -1,10 +1,17 @@
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { gitDiff, postRoutes, readJsonRequest, sendJson, type ServerContext } from '../http';
-import { analyzeComponent, applyChanges, buildAdjustPrompt, describeChange } from '../adjust';
+import {
+  analyzeComponent,
+  applyChanges,
+  buildAdjustPrompt,
+  describeChange,
+  mergeDuplicateStyleKeys,
+} from '../adjust';
 import { extractCode, validateVersion } from '../extract';
 import { writeFileAtomic } from '../atomicWrite';
 import { resolveSourceFile } from '../security';
+import { matchFileFormat } from '../sourceText';
 import { countTokenUsage } from '../tokens';
 import type { AdjustChange } from '../../../shared/adjust';
 import {
@@ -251,7 +258,7 @@ async function handleAdjustKeep(ctx: ServerContext, req: IncomingMessage, res: S
       sendJson(res, 502, { error: `The model request failed: ${(error as Error).message}` });
       return;
     }
-    const code = extractCode(reply);
+    const code = mergeDuplicateStyleKeys(extractCode(reply), source, request.changes);
     const check = validateVersion({
       code,
       name: request.name,
@@ -265,7 +272,7 @@ async function handleAdjustKeep(ctx: ServerContext, req: IncomingMessage, res: S
       sendJson(res, 422, { error: `The model's edit failed checks: ${check.reason}` });
       return;
     }
-    finalSource = check.source;
+    finalSource = matchFileFormat(source, check.source);
   } else {
     const check = validateVersion({
       code: finalSource,
@@ -283,9 +290,8 @@ async function handleAdjustKeep(ctx: ServerContext, req: IncomingMessage, res: S
     finalSource = check.source;
   }
   const prClean = await ctx.checkPrClean([request.relativeFile]);
-  const content = finalSource.endsWith('\n') ? finalSource : `${finalSource}\n`;
   try {
-    await writeFileAtomic(target, content);
+    await writeFileAtomic(target, finalSource);
   } catch (error) {
     sendJson(res, 500, { error: `writing ${request.relativeFile} failed: ${(error as Error).message}` });
     return;
@@ -298,7 +304,7 @@ async function handleAdjustKeep(ctx: ServerContext, req: IncomingMessage, res: S
     component: request.name,
     request: `Style edit: ${request.changes.map((change) => describeChange(change)).join('; ')}`,
     style: 'Style',
-    files: [{ relativeFile: request.relativeFile, content }],
+    files: [{ relativeFile: request.relativeFile, content: finalSource }],
     ...(tokenUsage ? { tokenUsage } : {}),
     ...(ctx.deviceFor(req) ? { device: ctx.deviceFor(req) } : {}),
   });

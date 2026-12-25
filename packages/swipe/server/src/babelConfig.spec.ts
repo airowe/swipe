@@ -299,3 +299,35 @@ describe('planBabelConfigEdit', () => {
     expect(result.manual).toContain('babel-preset-expo');
   });
 });
+
+describe('planBabelConfigEdit placement', () => {
+  const ENTRY = '[swipePlugin, { root: __dirname }]';
+  const config = (plugins: string) =>
+    `module.exports = function (api) {\n  api.cache(true);\n  return {\n    presets: ['babel-preset-expo'],\n    plugins: ${plugins},\n  };\n};\n`;
+  const content = (source: string) => {
+    const result = plan({ file: 'babel.config.js', source, isExpo: true });
+    if (!result.ok) throw new Error(result.manual);
+    return result.content;
+  };
+
+  it.each([
+    ["['react-native-reanimated/plugin']", `[${ENTRY}, 'react-native-reanimated/plugin']`],
+    ["['a', 'react-native-worklets/plugin']", `['a', ${ENTRY}, 'react-native-worklets/plugin']`],
+    [
+      "['a', ['react-native-reanimated/plugin', { globals: [] }]]",
+      `['a', ${ENTRY}, ['react-native-reanimated/plugin', { globals: [] }]]`,
+    ],
+    [
+      "[\n      'a',\n      // keep last\n      'react-native-reanimated/plugin',\n    ]",
+      `[\n      'a',\n      ${ENTRY},\n      // keep last\n      'react-native-reanimated/plugin',\n    ]`,
+    ],
+  ])('keeps a plugin that has to be last at the end of %s', (before, after) => {
+    expect(content(config(before))).toContain(`plugins: ${after},`);
+  });
+
+  it('keeps a strict directive first and CRLF line endings', () => {
+    const result = content(`'use strict';\n\n${config("['a']")}`.replace(/\n/g, '\r\n'));
+    expect(result.startsWith("'use strict';\r\nconst swipePluginModule")).toBe(true);
+    expect(result.replace(/\r\n/g, '')).not.toContain('\n');
+  });
+});

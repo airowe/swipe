@@ -15,6 +15,7 @@ import { jobLogHooks } from '../jobRunner';
 import { OpenUiError } from '../openUi';
 import { startRedesignJob, type RedesignRequest } from '../redesign';
 import { writeFileAtomic } from '../atomicWrite';
+import { matchFileFormat } from '../sourceText';
 import { resolveInsideRoot, resolveSourceFile } from '../security';
 import { countTokenUsage } from '../tokens';
 import {
@@ -270,7 +271,7 @@ async function keepComponent(
     entry.request.relativeFile,
     ...(entry.request.asset && assetBytes ? [entry.request.asset.relativePath] : []),
   ]);
-  const content = version.source.endsWith('\n') ? version.source : `${version.source}\n`;
+  const content = matchFileFormat(entry.source, version.source);
   let asset: string | undefined;
   if (entry.request.asset && assetBytes && assetTarget) {
     await mkdir(dirname(assetTarget), { recursive: true });

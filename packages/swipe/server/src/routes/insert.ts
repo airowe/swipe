@@ -303,7 +303,7 @@ export async function keepInsert(
   }
   const files = [parentFile, addedFile];
   const prClean = await ctx.checkPrClean(files);
-  const parentContent = withTrailingNewline(version.source);
+  const parentContent = version.source;
   const componentContent = withTrailingNewline(version.added.source);
   const written = await keepInsertFiles({
     componentTarget: entry.componentTarget,

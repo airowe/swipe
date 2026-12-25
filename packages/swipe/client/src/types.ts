@@ -3,6 +3,12 @@ export type SwipeImport = {
   module: Record<string, unknown>;
 };
 
+// A module the file gets with `require('...')`, loaded when a version asks for it.
+export type SwipeRequire = {
+  source: string;
+  load: () => unknown;
+};
+
 export type SwipeMeta = {
   id: string;
   file: string;
@@ -10,6 +16,7 @@ export type SwipeMeta = {
   name: string;
   signature: string;
   imports: readonly SwipeImport[];
+  requires?: readonly SwipeRequire[];
 };
 
 // React components accept arbitrary props; the host forwards them untouched.
