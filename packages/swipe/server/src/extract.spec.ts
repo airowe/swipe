@@ -322,6 +322,30 @@ describe('validateVersion module references', () => {
     expect(validateAgainst(ORIGINAL, code)).toEqual({ ok: false, reason: 'import not allowed: ./made-up.png' });
   });
 
+  it.each([
+    "require!('lodash')",
+    "(require as any)('lodash')",
+    "(require satisfies any)('lodash')",
+    "(0, require)('lodash')",
+    "require.call(null, 'lodash')",
+    "new (require as any)('lodash')",
+    '(require as any)`lodash`',
+    "require.resolveWeak('lodash')",
+    "((load) => load('lodash'))(require)",
+    "({ require }).require('lodash')",
+  ])('rejects %s, which loads a module without a plain require()', (expression) => {
+    const code = `${HEADER}const chunk = ${expression};\n${CARD}`;
+    expect(validateAgainst(ORIGINAL, code)).toEqual({
+      ok: false,
+      reason: 'import not allowed: non-literal require or import()',
+    });
+  });
+
+  it('allows the word require where it is not the module loader', () => {
+    const code = `${HEADER}const rules = { require: true };\nconst strict = rules.require;\ntype Load = typeof require;\n${CARD}`;
+    expect(validateAgainst(ORIGINAL, code)).toMatchObject({ ok: true });
+  });
+
   it('rejects a require whose module cannot be read from the code', () => {
     const code = `${HEADER}const name = 'lodash';\nconst chunk = require(name);\n${CARD}`;
     expect(validateAgainst(ORIGINAL, code)).toEqual({
