@@ -6,6 +6,12 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ### Fixed
 
+- `init --write` applies all of its edits or none; a failed write no longer leaves the app half set up.
+- `init` no longer edits a config that links to a file outside the app folder; it prints a manual step.
+- `init` and `doctor` recognise the Swipe Babel plugin inside conditions, spreads, variables and ES module configs, so `init` no longer adds it twice, which made Babel fail with "Duplicate plugin/preset detected".
+- `init` no longer drops plugins from a Babel config that spreads another one; it prints a manual step.
+- `init` creates `.cjs` configs in apps whose `package.json` sets `"type": "module"`. The `.js` ones it wrote failed with "require is not defined".
+- `init --lan` prints a manual step when `metro.config.js` replaces the server settings the token route needs, instead of adding a route that never answers.
 - The server no longer hangs at start when `nexus claude status` does not answer: after 10 seconds it says so and uses Claude Code. `doctor` and `new --prompt` had the same hang. Stopping the server during start-up leaves no command running.
 - Refused `--port`, `--pool-size`, `--ask-timeout` and `--metro-port` values now name the allowed range.
 - A misspelt subcommand now lists the subcommands and suggests the closest.

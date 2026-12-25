@@ -97,24 +97,38 @@ function containsSwipeRequire(node: any): boolean {
   return found;
 }
 
-function arrayUsesPlugin(array: any, pluginNames: Set<string>): boolean {
-  for (const element of array.elements ?? []) {
-    if (!element) continue;
-    if (element.type === 'StringLiteral' && isSwipeBabelSource(element.value)) return true;
-    if (element.type === 'ArrayExpression') {
-      if (arrayUsesPlugin(element, pluginNames)) return true;
-      continue;
-    }
-    if (element.type === 'Identifier' && pluginNames.has(element.name)) return true;
-    if (containsSwipeRequire(element)) return true;
+function usesPlugin(node: any, pluginNames: Set<string>): boolean {
+  const uses = (child: any): boolean => usesPlugin(child, pluginNames);
+  switch (node?.type) {
+    case undefined:
+      return false;
+    case 'StringLiteral':
+      return isSwipeBabelSource(node.value);
+    case 'Identifier':
+      return pluginNames.has(node.name);
+    case 'ArrayExpression':
+      return node.elements.some(uses);
+    case 'SpreadElement':
+      return uses(node.argument);
+    case 'LogicalExpression':
+      return uses(node.left) || uses(node.right);
+    case 'ConditionalExpression':
+      return uses(node.consequent) || uses(node.alternate);
+    case 'CallExpression':
+      if (node.callee.type === 'MemberExpression') return uses(node.callee.object) || node.arguments.some(uses);
+      return containsSwipeRequire(node);
+    default:
+      return containsSwipeRequire(node);
   }
-  return false;
 }
 
 function collectPluginNames(program: any): Set<string> {
   const resolved = new Set<string>();
   const declarators: any[] = [];
   walkAst(program, (node) => {
+    if (node.type === 'ImportDeclaration' && isSwipeBabelSource(node.source?.value)) {
+      for (const specifier of node.specifiers) resolved.add(specifier.local.name);
+    }
     if (node.type === 'VariableDeclarator' && node.id?.type === 'Identifier' && node.init) {
       declarators.push(node);
     }
@@ -179,17 +193,8 @@ export function analyzeBabelConfig(source: string, file: string): BabelAnalysis 
   let found = false;
   walkAst(program, (node) => {
     if (found) return;
-    if (node.type === 'ImportDeclaration' && isSwipeBabelSource(node.source?.value)) {
-      for (const specifier of node.specifiers ?? []) {
-        if (specifier.local?.name) pluginNames.add(specifier.local.name);
-      }
-    }
-    if (
-      node.type === 'ObjectProperty' &&
-      propertyKeyName(node.key) === 'plugins' &&
-      node.value?.type === 'ArrayExpression'
-    ) {
-      if (arrayUsesPlugin(node.value, pluginNames)) found = true;
+    if (node.type === 'ObjectProperty' && propertyKeyName(node.key) === 'plugins') {
+      if (usesPlugin(node.value, pluginNames)) found = true;
     }
   });
   return found ? { status: 'present', hasPlugin: true } : { status: 'missing', hasPlugin: false };
@@ -458,6 +463,12 @@ function findConfigObject(program: any): any | null {
   return result;
 }
 
+// Whether the object spreads anything after the property, or at all without one.
+function spreadsAfter(object: any, property: any | null): boolean {
+  const from = property ? object.properties.indexOf(property) : 0;
+  return object.properties.slice(from).some((entry: any) => entry.type === 'SpreadElement');
+}
+
 function lineIndentAt(source: string, offset: number): string {
   const lineStart = source.lastIndexOf('\n', offset - 1) + 1;
   const line = source.slice(lineStart, offset);
@@ -634,6 +645,12 @@ export function planBabelConfigEdit(input: BabelConfigInput): BabelEditPlan {
       if (prop.type === 'ObjectProperty' && propertyKeyName(prop.key) === 'plugins') {
         pluginsProperty = prop;
       }
+    }
+    if (spreadsAfter(configObject, pluginsProperty)) {
+      return {
+        ok: false,
+        manual: `${input.file} spreads another config, whose plugins could replace the edit or be replaced by it. Load require('expo-swipe/babel') and add [swipePlugin, { root: __dirname }] to the final plugins array manually. See docs/USING-IN-YOUR-APP.md step 2.`,
+      };
     }
     if (pluginsProperty && pluginsProperty.value?.type !== 'ArrayExpression') {
       return {
