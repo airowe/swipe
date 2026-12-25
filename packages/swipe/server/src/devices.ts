@@ -34,8 +34,6 @@ export type DeviceStore = {
   secretForMetro: (secret: string) => MetroSecretOwner | null;
   revoke: (id: number) => PublicDevice | null;
   revokeAll: () => number;
-  list: () => PublicDevice[];
-  expiresAt: () => number | null;
   onSecretRevoked: (listener: (secret: string) => void) => () => void;
 };
 
@@ -207,14 +205,6 @@ export function createDeviceStore(options: {
       activeLink = null;
       notifyRevoked(revoked);
       return count;
-    },
-    list() {
-      prune();
-      return devices.map(publicDevice);
-    },
-    expiresAt() {
-      prune();
-      return activeLink ? activeLink.expiresAt : null;
     },
     onSecretRevoked(listener) {
       revocationListeners.add(listener);

@@ -108,8 +108,8 @@ describe('buildOneLink and formatOneLinkStartup', () => {
 describe('handleRemoteKey', () => {
   it('prints a new link on p, revokes one device on a number and all on r', () => {
     const devices = createDeviceStore({ now: () => 0 });
-    devices.redeem(devices.createLink().code);
-    devices.redeem(devices.createLink().code);
+    const first = devices.redeem(devices.createLink().code)!;
+    const second = devices.redeem(devices.createLink().code)!;
     const printed: string[] = [];
     const logs: string[] = [];
     const ctx = {
@@ -123,12 +123,13 @@ describe('handleRemoteKey', () => {
     expect(printed).toHaveLength(1);
     expect(handleRemoteKey('1', ctx)).toBe(true);
     expect(logs[logs.length - 1]).toBe('[swipe] revoked device 1 (device-1)');
-    expect(devices.list().map((d) => d.id)).toEqual([2]);
+    expect(devices.authenticate(first.token)).toBeNull();
+    expect(devices.authenticate(second.token)?.id).toBe(2);
     expect(handleRemoteKey('9', ctx)).toBe(true);
     expect(logs[logs.length - 1]).toBe('[swipe] no device 9');
     expect(handleRemoteKey('r', ctx)).toBe(true);
     expect(logs[logs.length - 1]).toBe('[swipe] revoked all devices (1)');
-    expect(devices.list()).toEqual([]);
+    expect(devices.authenticate(second.token)).toBeNull();
     expect(handleRemoteKey('x', ctx)).toBe(false);
   });
 });
