@@ -127,7 +127,7 @@ describe('parseCliArgs flags', () => {
     expect(fromEnv.metroPort).toBe(8083);
     expect(fromEnv.deviceLabel).toBe('Sam');
     expect(parse(['--metro-port=8084'], { SWIPE_METRO_PORT: '8083' }).metroPort).toBe(8084);
-    expect(parseError(['--metro-port', '0'])).toBe('Invalid --metro-port: 0');
+    expect(parseError(['--metro-port', '0'])).toBe('Invalid --metro-port: 0. Use a whole number from 1 to 65535.');
   });
 
   it.each([
@@ -222,22 +222,27 @@ describe('parseCliArgs errors', () => {
 
   it('rejects invalid ports', () => {
     for (const value of ['0', '65536', 'abc', '43.18', '-1']) {
-      expect(parseError(['--port', value])).toContain('port');
+      expect(parseError(['--port', value])).toBe(`Invalid --port: ${value}. Use a whole number from 1 to 65535.`);
     }
-    expect(parseError([], { SWIPE_PORT: 'nope' })).toContain('SWIPE_PORT');
+    expect(parseError([], { SWIPE_PORT: 'nope' })).toBe('Invalid SWIPE_PORT: nope. Use a whole number from 1 to 65535.');
   });
 
   it('rejects an ask timeout outside 10-600 whole seconds', () => {
     for (const value of ['0', '9', '601', 'abc', '1.5', '-30']) {
-      expect(parseError(['--ask-timeout', value])).toBe(`Invalid --ask-timeout: ${value}`);
+      expect(parseError(['--ask-timeout', value])).toBe(
+        `Invalid --ask-timeout: ${value}. Use a whole number of seconds from 10 to 600.`,
+      );
     }
-    expect(parseError([], { SWIPE_ASK_TIMEOUT: '90000' })).toBe('Invalid SWIPE_ASK_TIMEOUT: 90000');
+    expect(parseError([], { SWIPE_ASK_TIMEOUT: '90000' })).toBe(
+      'Invalid SWIPE_ASK_TIMEOUT: 90000. Use a whole number of seconds from 10 to 600.',
+    );
   });
 
   it('rejects invalid pool sizes', () => {
-    for (const value of ['0', 'abc', '-2']) {
-      expect(parseError(['--pool-size', value])).toContain('pool');
+    for (const value of ['0', '65', 'abc', '-2']) {
+      expect(parseError(['--pool-size', value])).toBe(`Invalid --pool-size: ${value}. Use a whole number from 1 to 64.`);
     }
+    expect(parseError([], { SWIPE_POOL_SIZE: '0' })).toBe('Invalid SWIPE_POOL_SIZE: 0. Use a whole number from 1 to 64.');
     expect(parseError([], { SWIPE_POOL_SIZE: 'many' })).toContain('SWIPE_POOL_SIZE');
   });
 });
@@ -307,11 +312,11 @@ describe('parseSubcommandArgs', () => {
   it('names the setting an invalid Metro port came from', () => {
     expect(parseSubcommandArgs(['doctor'], { SWIPE_METRO_PORT: 'abc' }, '/work')).toEqual({
       ok: false,
-      error: 'Invalid SWIPE_METRO_PORT: abc',
+      error: 'Invalid SWIPE_METRO_PORT: abc. Use a whole number from 1 to 65535.',
     });
     expect(parseSubcommandArgs(['init', '--metro-port', 'x'], { SWIPE_METRO_PORT: '9000' }, '/work')).toEqual({
       ok: false,
-      error: 'Invalid --metro-port: x',
+      error: 'Invalid --metro-port: x. Use a whole number from 1 to 65535.',
     });
   });
 
