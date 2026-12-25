@@ -29,6 +29,7 @@ function runtime(overrides: Partial<CliRuntime> = {}): {
     stderr: (line) => stderr.push(line),
     isExecutable: (file) => file === '/usr/local/bin/claude',
     isDirectory: () => true,
+    exists: () => true,
     start: (options) => {
       started.push(options);
     },
@@ -97,6 +98,16 @@ describe('runCli', () => {
     expect(CLAUDE_MISSING_MESSAGE).toContain('Claude Code');
     expect(CLAUDE_MISSING_MESSAGE).toContain('--model apple');
     expect(CLAUDE_MISSING_MESSAGE).not.toContain('\n');
+    expect(started).toEqual([]);
+  });
+
+  it('does not start in a folder without a package.json', () => {
+    const { rt, stdout, stderr, started } = runtime({ exists: (path) => path !== '/apps/shop/package.json' });
+    expect(runCli([], rt)).toBe(1);
+    expect(stdout).toEqual([]);
+    expect(stderr).toEqual([
+      'No package.json in /apps/shop. Run expo-swipe in your app folder, or pass it with --root <dir>.',
+    ]);
     expect(started).toEqual([]);
   });
 
