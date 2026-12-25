@@ -24,10 +24,6 @@ export function pillReducer(state: PillState, action: PillAction): PillState {
   }
 }
 
-export function pillToolVisible(state: PillState, tool: PillTool): boolean {
-  return state.active === tool;
-}
-
 export function pillExpanded(state: PillState): boolean {
   return state.active !== null;
 }
