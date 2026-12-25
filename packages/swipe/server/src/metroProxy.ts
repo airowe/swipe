@@ -1,11 +1,12 @@
 import {
   createServer,
   request as httpRequest,
+  type ClientRequest,
   type IncomingMessage,
   type OutgoingHttpHeaders,
   type Server,
 } from 'node:http';
-import { connect, type Socket } from 'node:net';
+import { connect } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { RateLimiter, clientAddress } from './security';
 
@@ -208,8 +209,19 @@ export function createMetroProxy(options: MetroProxyOptions): MetroProxy {
   const maxRequestBytes = options.maxRequestBytes ?? MAX_PROXY_REQUEST_BYTES;
   const log = options.log ?? (() => {});
   const sockets = new Set<Duplex>();
-  const secretConnections = new Map<string, Set<{ socket: Duplex; upstream: Socket }>>();
+  const secretConnections = new Map<string, Set<{ socket: Duplex; upstream: Duplex | ClientRequest }>>();
   let listeningPort = 0;
+
+  const track = (secret: string, socket: Duplex, upstream: Duplex | ClientRequest): (() => void) => {
+    const connection = { socket, upstream };
+    const connections = secretConnections.get(secret) ?? new Set();
+    connections.add(connection);
+    secretConnections.set(secret, connections);
+    return () => {
+      connections.delete(connection);
+      if (connections.size === 0 && secretConnections.get(secret) === connections) secretConnections.delete(secret);
+    };
+  };
 
   const authenticate = (
     rawUrl: string | undefined,
@@ -364,6 +376,7 @@ export function createMetroProxy(options: MetroProxyOptions): MetroProxy {
             res.end();
           }
         });
+        res.on('close', track(auth.secret, req.socket, upstream));
         if (body) upstream.end(body);
         else upstream.end();
       } catch (error) {
@@ -424,16 +437,7 @@ export function createMetroProxy(options: MetroProxyOptions): MetroProxy {
     };
     upstream.on('data', onReply);
     sockets.add(upstream);
-    const connection = { socket, upstream };
-    const connections = secretConnections.get(auth.secret) ?? new Set();
-    connections.add(connection);
-    secretConnections.set(auth.secret, connections);
-    const untrack = () => {
-      const current = secretConnections.get(auth.secret);
-      if (!current) return;
-      current.delete(connection);
-      if (current.size === 0) secretConnections.delete(auth.secret);
-    };
+    const untrack = track(auth.secret, socket, upstream);
     const teardown = () => {
       untrack();
       sockets.delete(upstream);
@@ -474,7 +478,6 @@ export function createMetroProxy(options: MetroProxyOptions): MetroProxy {
       const connections = secretConnections.get(secret);
       if (!connections) return;
       for (const { socket, upstream } of connections) {
-        sockets.delete(upstream);
         upstream.destroy();
         socket.destroy();
       }
