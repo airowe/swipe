@@ -226,6 +226,7 @@ export async function registerMobbinClient(
     metadata.registrationEndpoint,
     {
       method: 'POST',
+      redirect: 'manual',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({
         client_name: CLIENT_NAME,
@@ -256,6 +257,7 @@ async function requestTokens(
     tokenEndpoint,
     {
       method: 'POST',
+      redirect: 'manual',
       headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
       body: new URLSearchParams(form).toString(),
     },

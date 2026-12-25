@@ -481,8 +481,9 @@ async function readBoundedImage(response: Response, maxBytes: number): Promise<B
   return Buffer.concat(chunks);
 }
 
-function apiHeaders(token: string): Record<string, string> {
-  return { 'X-Figma-Token': token, Accept: 'application/json' };
+// A followed redirect would carry the token to whatever host it names.
+function apiRequest(token: string): RequestInit {
+  return { headers: { 'X-Figma-Token': token, Accept: 'application/json' }, redirect: 'manual' };
 }
 
 export async function fetchFigmaFrame(input: FigmaFrameInput): Promise<FigmaFrameResult> {
@@ -503,7 +504,7 @@ export async function fetchFigmaFrame(input: FigmaFrameInput): Promise<FigmaFram
   const imageResponse = await fetchWithTimeout(
     fetchFn,
     imagesUrl,
-    { headers: apiHeaders(token) },
+    apiRequest(token),
     timeoutMs,
     token,
   );
@@ -568,7 +569,7 @@ export async function fetchFigmaFrame(input: FigmaFrameInput): Promise<FigmaFram
     const nodesResponse = await fetchWithTimeout(
       fetchFn,
       nodesUrl,
-      { headers: apiHeaders(token) },
+      apiRequest(token),
       timeoutMs,
       token,
     );

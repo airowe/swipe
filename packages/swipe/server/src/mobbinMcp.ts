@@ -221,6 +221,7 @@ export async function createMobbinToolCaller(
             method: 'POST',
             headers,
             body: JSON.stringify(message),
+            redirect: 'manual',
             signal: signal as unknown as RequestInit['signal'],
           });
         } catch {

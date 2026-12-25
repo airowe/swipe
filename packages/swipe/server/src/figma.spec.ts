@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import {
   FigmaError,
   fetchFigmaFrame,
@@ -642,5 +642,65 @@ describe('fetchFigmaFrame', () => {
       timeoutMs: 10,
     }).catch((caught: unknown) => caught);
     expect((error as FigmaError).code).toBe('timeout');
+  });
+});
+
+describe('fetchFigmaFrame over the network', () => {
+  const API = 'https://api.figma.com';
+  const IMAGES = 'https://images.example';
+  const servers: Array<{ stop: (force?: boolean) => unknown }> = [];
+  afterEach(() => {
+    for (const server of servers.splice(0)) server.stop(true);
+  });
+
+  function serve(handler: (request: Request) => Response): string {
+    const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: handler });
+    servers.push(server);
+    return `http://127.0.0.1:${server.port}`;
+  }
+
+  function networkFetch(origins: Record<string, string>): typeof fetch {
+    return ((input: string, init?: RequestInit) => {
+      const { origin, pathname, search } = new URL(input);
+      return fetch(`${origins[origin]}${pathname}${search}`, init);
+    }) as unknown as typeof fetch;
+  }
+
+  const redirectTo = (location: string, status: number) => new Response(null, { status, headers: { location } });
+
+  it.each([301, 302, 307, 308])('does not follow an API %d to another host with the token', async (status) => {
+    const seen: Array<string | null> = [];
+    const other = serve((request) => {
+      seen.push(request.headers.get('x-figma-token'));
+      return Response.json({ images: {} });
+    });
+    const api = serve(() => redirectTo(`${other}/elsewhere`, status));
+    const error = await fetchFigmaFrame({ link, token: TOKEN, fetchFn: networkFetch({ [API]: api }) }).catch(
+      (caught: unknown) => caught,
+    );
+    expect(seen).toEqual([]);
+    expect(error).toBeInstanceOf(FigmaError);
+    expect((error as FigmaError).code).toBe('failed');
+  });
+
+  it('still follows a redirect of the image itself, without the token', async () => {
+    const seen: Array<string | null> = [];
+    const png = pngWithSize(720, 440);
+    const storage = serve((request) => {
+      seen.push(request.headers.get('x-figma-token'));
+      return new Response(png, { headers: { 'content-type': 'image/png' } });
+    });
+    const images = serve((request) => {
+      seen.push(request.headers.get('x-figma-token'));
+      return redirectTo(`${storage}/frame.png`, 302);
+    });
+    const api = serve(() => Response.json({ images: { [link.nodeId]: `${IMAGES}/frame.png` } }));
+    const result = await fetchFigmaFrame({
+      link,
+      token: TOKEN,
+      fetchFn: networkFetch({ [API]: api, [IMAGES]: images }),
+    });
+    expect(result.base64).toBe(png.toString('base64'));
+    expect(seen).toEqual([null, null]);
   });
 });
