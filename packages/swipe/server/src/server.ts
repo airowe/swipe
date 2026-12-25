@@ -68,6 +68,14 @@ const ROUTES: readonly RouteHandler[] = [
   sourceRoutes.handle,
 ];
 
+function refuseLockedOut(res: ServerResponse, limiter: RateLimiter, address: string): boolean {
+  const limit = limiter.check(address);
+  if (limit.allowed) return false;
+  res.setHeader('retry-after', String(Math.ceil(limit.retryAfterMs / 1000)));
+  sendJson(res, 429, { error: 'too many failed attempts' });
+  return true;
+}
+
 export function createSwipeServer(options: SwipeServerOptions): Server {
   const { root } = options;
   const pollTimeoutMs = options.pollTimeoutMs ?? DEFAULT_POLL_TIMEOUT_MS;
@@ -162,14 +170,11 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
           trustProxy: options.remote === true,
         });
         if (req.method === 'POST' && url.pathname === '/pair/exchange' && options.devices) {
-          const limit = pairLimiter.check(address);
-          if (!limit.allowed) {
-            res.setHeader('retry-after', String(Math.ceil(limit.retryAfterMs / 1000)));
-            sendJson(res, 429, { error: 'too many failed attempts' });
-            return;
-          }
+          if (refuseLockedOut(res, pairLimiter, address)) return;
           const read = await readJsonRequest(req, res, MAX_PAIR_BODY_BYTES);
           if (!read.ok) return;
+          // Again, because other guesses may have failed while this body was arriving.
+          if (refuseLockedOut(res, pairLimiter, address)) return;
           const record = read.body as { code?: unknown } | null;
           const code = record && typeof record.code === 'string' ? record.code : '';
           const device = code ? options.devices.redeem(code) : null;
@@ -184,12 +189,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
           return;
         }
         if (token !== undefined || options.devices) {
-          const limit = authLimiter.check(address);
-          if (!limit.allowed) {
-            res.setHeader('retry-after', String(Math.ceil(limit.retryAfterMs / 1000)));
-            sendJson(res, 429, { error: 'too many failed attempts' });
-            return;
-          }
+          if (refuseLockedOut(res, authLimiter, address)) return;
           const header = req.headers['x-swipe-token'];
           const provided = Array.isArray(header) ? header[0] : header;
           let device: ReturnType<DeviceStore['authenticate']> = null;
