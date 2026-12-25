@@ -18,11 +18,11 @@ import {
   dispatchRoutes,
   readJsonRequest,
   sendJson,
-  type JobEntry,
   type PoolStatus,
   type RouteHandler,
   type ServerContext,
 } from './http';
+import { JobStore } from './jobStore';
 import * as adjustRoutes from './routes/adjust';
 import * as appRoutes from './routes/app';
 import * as insertRoutes from './routes/insert';
@@ -51,6 +51,7 @@ export type SwipeServerOptions = {
   remote?: boolean;
   authLimiter?: RateLimiter;
   pairLimiter?: RateLimiter;
+  jobs?: JobStore;
   mobbin?: MobbinService;
   openUi?: OpenUiService;
   reusables?: ReusablesService;
@@ -104,7 +105,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     if (model.tokens.length === 0) return null;
     return buildTokenContext(model, relativeFile, root);
   };
-  const jobs = new Map<string, JobEntry>();
+  const jobs = options.jobs ?? new JobStore();
   const openUi = options.openUi ?? createOpenUiService();
   const reusables = options.reusables ?? createReusablesService();
   const luce = options.luce ?? createLuceService();

@@ -6,6 +6,7 @@ import { createSwipeServer, type SwipeServerOptions } from './server';
 import type { AskFn } from './redesign';
 import { TranscribeError } from './transcribe';
 import { LinkScreenshotError } from './linkScreenshot';
+import { JobStore } from './jobStore';
 import { FigmaError, type FigmaFrameResult, type FigmaLink } from './figma';
 import { parseThemeModule } from './tokens';
 
@@ -336,6 +337,40 @@ export function ProductCard() { return <View><Text>current version</Text></View>
       body: JSON.stringify(redesignBody({ relativeFile: '../package.json' })),
     });
     expect(response.status).toBe(400);
+  });
+
+  it('forgets idle finished jobs but not one still in progress', async () => {
+    const IDLE_MS = 1_000;
+    let now = 0;
+    const pending = deferred();
+    const ask: AskFn = (prompt) => (prompt.includes('slow request') ? pending.promise : Promise.resolve(VALID));
+    const { base } = await start(ask, 5, {
+      jobs: new JobStore({ maxFinished: 1, maxIdleMs: IDLE_MS, now: () => now }),
+    });
+    const startJob = async (complaint: string): Promise<string> => {
+      const post = await fetch(`${base}/redesign`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(redesignBody({ complaint })),
+      });
+      return ((await post.json()) as { jobId: string }).jobId;
+    };
+    const poll = async (jobId: string) => {
+      const response = await fetch(`${base}/jobs/${jobId}?since=0`);
+      return { status: response.status, body: (await response.json()) as { done?: boolean } };
+    };
+
+    const slow = await startJob('slow request');
+    const old = await startJob('first');
+    expect(await poll(old)).toMatchObject({ status: 200, body: { done: true } });
+    now = IDLE_MS;
+    const recent = await startJob('second');
+    expect(await poll(recent)).toMatchObject({ status: 200, body: { done: true } });
+
+    expect((await poll(old)).status).toBe(404);
+    expect(await poll(slow)).toMatchObject({ status: 200, body: { done: false } });
+    pending.resolve(VALID);
+    expect((await poll(recent)).status).toBe(200);
   });
 
   it('returns 404 for an unknown job', async () => {
