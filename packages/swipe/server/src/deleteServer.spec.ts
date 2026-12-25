@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { placeWriter } from '../../shared/usagePlace';
 import { createSwipeServer } from './server';
 
 type Files = Record<string, string>;
@@ -37,14 +38,14 @@ const screen = (imports: string, jsx = '<Card />') => `${imports}export default 
 const parent = (from: string) => screen(importing(from));
 const PARENT_AFTER = screen('', '');
 
-async function deleteIn(root: string, files: Files, relativeFile = CARD, name = 'Card') {
+async function deleteIn(root: string, files: Files, relativeFile = CARD, usage?: unknown) {
   const server = createSwipeServer({ root, ask: () => Promise.reject(new Error('not used')) });
   cleanup.push(() => server.close());
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/delete`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ relativeFile, name }),
+    body: JSON.stringify({ relativeFile, name: 'Card', usage }),
   });
   const { file, error } = (await response.json()) as { file?: string; error?: string };
   const now = Object.keys(files).map((path) => [path, readFileSync(join(root, path), 'utf8')] as const);
@@ -80,11 +81,6 @@ describe('POST /delete finds the parent', () => {
     const file = 'apps/mobile/app/index.tsx';
     const files = { [file]: parent('../../../packages/ui/src/Card') };
     expect(await deleteCard(files, 'packages/ui/src/Card.tsx')).toEqual(deletedFrom(file));
-  });
-
-  it('under src first when files inside and outside it render the component', async () => {
-    const files = { 'app/index.tsx': parent('../src/components/Card'), 'src/screens/Home.tsx': parent('../components/Card') };
-    expect(await deleteCard(files)).toEqual(deletedFrom('src/screens/Home.tsx'));
   });
 
   it.each([
@@ -205,5 +201,141 @@ describe('POST /delete writes only code that parses', () => {
       error: expect.stringMatching(/^Removing <Card> would leave code that does not parse, so nothing was changed: /),
       edited: {},
     });
+  });
+});
+
+// The place the Babel plugin records for the nth `tag` in a file.
+function placeOf(files: Files, relativeFile: string, tag = '<Card', index = 0): string {
+  const source = files[relativeFile];
+  const starts = [...source.matchAll(new RegExp(`${tag}\\b`, 'g'))].map((match) => match.index);
+  return placeWriter(relativeFile, source)(starts[index]);
+}
+
+const CARD_IMPORT = importing('../src/components/Card');
+const HOME = 'app/index.tsx';
+const SHOP = 'app/shop.tsx';
+
+function tapped(app: Files, usage?: unknown) {
+  const files = { [CARD]: CARD_SOURCE, ...app };
+  return deleteIn(tempDir(files), files, CARD, usage);
+}
+
+const refused = (error: string) => ({ status: 422, error, edited: {} });
+
+describe('POST /delete with two parents', () => {
+  const app = { [HOME]: parent('../src/components/Card'), [SHOP]: parent('../src/components/Card') };
+
+  it.each([HOME, SHOP])('edits %s when the tapped usage is there', async (file) => {
+    expect(await tapped(app, placeOf(app, file))).toEqual(deletedFrom(file));
+  });
+
+  it('lists the files and changes nothing when the overlay does not say', async () => {
+    expect(await tapped(app)).toEqual(
+      refused(`2 files render <Card> and Swipe cannot tell which one you tapped, so nothing was changed: ${HOME}, ${SHOP}`),
+    );
+  });
+});
+
+describe('POST /delete with several usages in one parent', () => {
+  const page = (...jsx: string[]) => screen(CARD_IMPORT, `<Text />${jsx.join('')}`);
+  const app = { [HOME]: page('<Card a />', '{show && <Card b />}', '{ids.map((id) => <Card key={id} />)}') };
+
+  it.each([
+    ['first', 0, page('{show && <Card b />}', '{ids.map((id) => <Card key={id} />)}')],
+    ['conditional', 1, page('<Card a />', '{show && null}', '{ids.map((id) => <Card key={id} />)}')],
+    ['list', 2, page('<Card a />', '{show && <Card b />}', '{ids.map((id) => null)}')],
+  ])('removes only the %s one', async (_label, index, after) => {
+    expect(await tapped(app, placeOf(app, HOME, '<Card', index))).toEqual(deletedFrom(HOME, after));
+  });
+
+  it('says how many there are and changes nothing when the overlay does not say', async () => {
+    expect(await tapped(app)).toEqual(
+      refused(`${HOME} uses <Card> 3 times and Swipe cannot tell which one you tapped, so nothing was changed.`),
+    );
+  });
+
+  it('counts usages under two names', async () => {
+    const twoNames = { [HOME]: screen(importing('../src/components/Card', '{ Card, Card as Tile }'), '<Card /><Tile />') };
+    expect(await tapped(twoNames)).toMatchObject({ status: 422, error: expect.stringContaining('2 times') });
+    const after = screen(importing('../src/components/Card', '{ Card }'), '<Card />');
+    expect(await tapped(twoNames, placeOf(twoNames, HOME, '<Tile'))).toEqual(deletedFrom(HOME, after));
+  });
+
+  it('refuses a place in an older version of the file', async () => {
+    const place = placeOf(app, HOME, '<Card', 1);
+    const now = { [HOME]: app[HOME].replace('<Card a />', '') };
+    expect(await tapped(now, place)).toEqual(
+      refused(`${HOME} uses <Card> 2 times and it has changed since the app loaded it (reload the app and tap again), so nothing was changed.`),
+    );
+  });
+});
+
+describe('POST /delete with one usage', () => {
+  const app = { [HOME]: parent('../src/components/Card') };
+
+  it('removes it when the file changed since the app loaded it', async () => {
+    const place = placeWriter(HOME, 'something else')(3);
+    expect(await tapped(app, place)).toEqual(deletedFrom(HOME));
+  });
+
+  it('removes it when no element starts at the place', async () => {
+    expect(await tapped(app, placeWriter(HOME, app[HOME])(1))).toEqual(deletedFrom(HOME));
+  });
+
+  it('removes it from the other file when a story renders the component too', async () => {
+    expect(await tapped({ ...app, 'src/Card.stories.tsx': parent('./components/Card') })).toEqual(deletedFrom(HOME));
+  });
+});
+
+describe('POST /delete does not fall back to another usage', () => {
+  const home = { [HOME]: parent('../src/components/Card') };
+
+  it('when the tapped one is drawn by a file that does not name the component', async () => {
+    const app = { ...home, 'src/registry.tsx': `export const Any = ({ type: Type }) => <Type />;\n` };
+    expect(await tapped(app, placeOf(app, 'src/registry.tsx', '<Type'))).toEqual(
+      refused('src/registry.tsx does not import <Card> and render it by name, so nothing was changed.'),
+    );
+  });
+
+  it('when the tapped one has another name in the same file', async () => {
+    const app = { [HOME]: screen(CARD_IMPORT, '<Card /><Any of={Card} />') };
+    expect(await tapped(app, placeOf(app, HOME, '<Any'))).toEqual(
+      refused(`The tapped component is not written as <Card> in ${HOME}, so nothing was changed.`),
+    );
+  });
+
+  it('when the tapped one is in the file of the component', async () => {
+    const app = { ...home, [CARD]: `${CARD_SOURCE}export const Pair = () => <Card />;\n` };
+    expect(await tapped(app, placeOf(app, CARD))).toEqual(refused(`<Card> is used in its own file, ${CARD}, so nothing was changed.`));
+  });
+});
+
+describe('POST /delete checks the place', () => {
+  const app = { [HOME]: parent('../src/components/Card'), '.env': 'KEY=1\n' };
+
+  it.each([
+    ['null', null, 'usage must be a place the Swipe Babel plugin recorded'],
+    ['an object', { relativeFile: HOME }, 'usage must be a place the Swipe Babel plugin recorded'],
+    ['no position', HOME, 'usage must be a place the Swipe Babel plugin recorded'],
+    ['a file outside the project', '../App.tsx:1:abc', 'usage: relativeFile must be inside the project root'],
+    ['an absolute path', '/etc/hosts.ts:1:abc', 'usage: relativeFile must be inside the project root'],
+    ['a package', 'node_modules/kit/index.tsx:1:abc', 'usage: relativeFile must be inside the project root'],
+    ['a file that is not code', '.env:1:abc', 'usage: relativeFile must be a JavaScript or TypeScript source file'],
+  ])('refuses %s', async (_label, usage, error) => {
+    expect(await tapped(app, usage)).toEqual({ status: 400, error, edited: {} });
+  });
+
+  it('refuses a link to a file outside the project', async () => {
+    const outside = tempDir({ 'Page.tsx': 'export {};\n' });
+    const files = { [CARD]: CARD_SOURCE, ...app };
+    const root = tempDir(files);
+    symlinkSync(join(outside, 'Page.tsx'), join(root, 'app/link.tsx'));
+    expect(await deleteIn(root, files, CARD, 'app/link.tsx:1:abc')).toMatchObject({ status: 400, edited: {} });
+  });
+
+  it('refuses a file that is not there', async () => {
+    expect(await tapped(app, 'app/gone.tsx:1:abc')).toEqual(
+      refused('app/gone.tsx does not import <Card> and render it by name, so nothing was changed.'),
+    );
   });
 });

@@ -2,9 +2,9 @@ import { parse } from '@babel/parser';
 import type * as t from '@babel/types';
 import { applyTextEdits, lineRemoval, type TextEdit } from './sourceText';
 
-export type DeleteResult =
-  | { ok: true; source: string; removed: number }
-  | { ok: false; reason: string };
+export type DeleteResult = { ok: true; source: string } | { ok: false; reason: string };
+
+export type JsxUsage = { name: string; start: number };
 
 const PARSE_OPTIONS: Parameters<typeof parse>[1] = {
   sourceType: 'module',
@@ -41,24 +41,35 @@ function nullEdit(source: string, at: number, end: number): TextEdit {
   return { at, end, text: `${before}null${after}` };
 }
 
-function usageEdits(source: string, program: t.Program, name: string): TextEdit[] {
-  const edits: TextEdit[] = [];
-  walk({ node: program, parent: null, key: null }, ({ node, parent, key }) => {
-    if (node.type !== 'JSXElement' || jsxElementName(node) !== name) return true;
-    const inJsxChildren = (parent?.type === 'JSXElement' || parent?.type === 'JSXFragment') && key === 'children';
-    edits.push(inJsxChildren ? lineRemoval(source, node.start!, node.end!) : nullEdit(source, node.start!, node.end!));
-    return false;
+function jsxElements(program: t.Program): Array<VisitedNode & { node: t.JSXElement }> {
+  const elements: Array<VisitedNode & { node: t.JSXElement }> = [];
+  walk({ node: program, parent: null, key: null }, (visited) => {
+    const { node } = visited;
+    if (node.type === 'JSXElement') elements.push({ ...visited, node });
+    return true;
   });
-  return edits;
+  return elements;
 }
 
-export function rendersComponent(program: t.Program, name: string): boolean {
-  let rendered = false;
-  walk({ node: program, parent: null, key: null }, ({ node }) => {
-    if (node.type === 'JSXElement' && jsxElementName(node) === name) rendered = true;
-    return !rendered;
-  });
-  return rendered;
+export function usagesOf(program: t.Program, name: string): JsxUsage[] {
+  return jsxElements(program)
+    .filter(({ node }) => jsxElementName(node) === name)
+    .map(({ node }) => ({ name, start: node.start! }));
+}
+
+// The name of the element that starts there: '' when it is not a plain name,
+// null when no element starts there.
+export function jsxNameAt(program: t.Program, start: number): string | null {
+  const element = jsxElements(program).find(({ node }) => node.start === start);
+  return element ? (jsxElementName(element.node) ?? '') : null;
+}
+
+function usageEdit(source: string, program: t.Program, { name, start }: JsxUsage): TextEdit | null {
+  const element = jsxElements(program).find(({ node }) => node.start === start && jsxElementName(node) === name);
+  if (!element) return null;
+  const { node, parent, key } = element;
+  const inJsxChildren = (parent?.type === 'JSXElement' || parent?.type === 'JSXFragment') && key === 'children';
+  return inJsxChildren ? lineRemoval(source, node.start!, node.end!) : nullEdit(source, node.start!, node.end!);
 }
 
 const NAME_ONLY_KEYS: ReadonlySet<string> = new Set(['exported', 'key', 'property', 'right']);
@@ -129,19 +140,20 @@ function removeUnusedImport(source: string, name: string): string {
   return applyTextEdits(source, edits);
 }
 
-export function removeComponentUsages(source: string, name: string): DeleteResult {
+export function removeUsage(source: string, usage: JsxUsage): DeleteResult {
+  const { name } = usage;
   let program: t.Program;
   try {
     program = parseSource(source);
   } catch (error) {
     return { ok: false, reason: `parse: ${(error as Error).message}` };
   }
-  const edits = usageEdits(source, program, name);
-  if (edits.length === 0) return { ok: false, reason: `${name} is not rendered in this file` };
+  const edit = usageEdit(source, program, usage);
+  if (!edit) return { ok: false, reason: `${name} is not rendered there` };
   try {
-    const output = removeUnusedImport(applyTextEdits(source, edits), name);
+    const output = removeUnusedImport(applyTextEdits(source, [edit]), name);
     parseSource(output);
-    return { ok: true, source: output, removed: edits.length };
+    return { ok: true, source: output };
   } catch (error) {
     const reason = `Removing <${name}> would leave code that does not parse, so nothing was changed: ${(error as Error).message}`;
     return { ok: false, reason };

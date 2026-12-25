@@ -2,15 +2,18 @@ import { readFile } from 'node:fs/promises';
 import { basename, extname, join, posix } from 'node:path';
 import type * as t from '@babel/types';
 import { scanSource } from '../../shared/sourceScanner';
-import { isReferenced, parseSource, rendersComponent } from './deleteUsage';
+import { sourceHash } from '../../shared/sourceHash';
+import type { UsagePlace } from '../../shared/usagePlace';
+import { isReferenced, jsxNameAt, parseSource, usagesOf, type JsxUsage } from './deleteUsage';
 import { isRecord } from './isRecord';
 import { SOURCE_EXTENSIONS, listFiles } from './tokens';
 
-export type Usage = {
-  relativeFile: string;
-  // The name the file imports the component under.
-  name: string;
-};
+export type FoundUsage = { relativeFile: string; source: string; usage: JsxUsage };
+
+export type UsageSearch = { ok: true; found: FoundUsage } | { ok: false; reason: string };
+
+// A file that imports the component, and every place it renders it.
+type Parent = { relativeFile: string; source: string; program: t.Program; usages: JsxUsage[] };
 
 type Project = {
   files: ReadonlySet<string>;
@@ -172,11 +175,6 @@ async function isImportOf(
   return false;
 }
 
-function searchRank(relativeFile: string): number {
-  if (STORY_FILE.test(relativeFile)) return 2;
-  return relativeFile.startsWith('src/') ? 0 : 1;
-}
-
 async function openProject(root: string, component: Component): Promise<Project> {
   const sources = new Map<string, Promise<string | null>>();
   const read = (relativeFile: string) => {
@@ -189,22 +187,73 @@ async function openProject(root: string, component: Component): Promise<Project>
   return { files: new Set([...(await listFiles(root)), component.relativeFile]), read };
 }
 
-// The first file that imports the component and renders it. Files under src/
-// come first, and stories, which the app does not show, last.
-export async function findUsage(root: string, relativeFile: string, name: string): Promise<Usage | null> {
+async function readParent(project: Project, component: Component, relativeFile: string): Promise<Parent | null> {
+  const source = await project.read(relativeFile);
+  const program = programOf(source);
+  if (source === null || !program) return null;
+  const usages: JsxUsage[] = [];
+  for (const [local, imported] of importsOf(program)) {
+    const rendered = usagesOf(program, local);
+    if (rendered.length > 0 && (await isImportOf(project, component, relativeFile, imported))) usages.push(...rendered);
+  }
+  return usages.length > 0 ? { relativeFile, source, program, usages } : null;
+}
+
+// Stories count only when nothing else renders the component: the app does not
+// show them.
+async function findParents(project: Project, component: Component): Promise<Parent[]> {
+  const parents: Parent[] = [];
+  for (const file of project.files) {
+    if (file === component.relativeFile || !SOURCE_EXTENSIONS.has(extname(file)) || TEST_FILE.test(file)) continue;
+    const parent = await readParent(project, component, file);
+    if (parent) parents.push(parent);
+  }
+  const screens = parents.filter(({ relativeFile }) => !STORY_FILE.test(relativeFile));
+  return screens.length > 0 ? screens : parents;
+}
+
+function refuse(reason: string): UsageSearch {
+  return { ok: false, reason };
+}
+
+function onlyUsage({ relativeFile, source, usages }: Parent, name: string, why: string): UsageSearch {
+  if (usages.length === 1) return { ok: true, found: { relativeFile, source, usage: usages[0] } };
+  return refuse(`${relativeFile} uses <${name}> ${usages.length} times and ${why}, so nothing was changed.`);
+}
+
+async function usageAt(project: Project, component: Component, place: UsagePlace): Promise<UsageSearch> {
+  const { name } = component;
+  const relativeFile = posix.normalize(place.relativeFile);
+  if (relativeFile === component.relativeFile) {
+    return refuse(`<${name}> is used in its own file, ${relativeFile}, so nothing was changed.`);
+  }
+  const parent = await readParent(project, component, relativeFile);
+  if (!parent) return refuse(`${relativeFile} does not import <${name}> and render it by name, so nothing was changed.`);
+  if (sourceHash(parent.source) !== place.hash) {
+    return onlyUsage(parent, name, 'it has changed since the app loaded it (reload the app and tap again)');
+  }
+  const usage = parent.usages.find(({ start }) => start === place.start);
+  if (usage) return { ok: true, found: { relativeFile, source: parent.source, usage } };
+  if (jsxNameAt(parent.program, place.start) !== null) {
+    return refuse(`The tapped component is not written as <${name}> in ${relativeFile}, so nothing was changed.`);
+  }
+  return onlyUsage(parent, name, 'Swipe cannot tell which one you tapped');
+}
+
+// The usage to delete: the one at the place the overlay names, or else the only
+// one in the app. It never picks one of several.
+export async function findUsage(
+  root: string,
+  relativeFile: string,
+  name: string,
+  place: UsagePlace | null = null,
+): Promise<UsageSearch> {
   const component = { relativeFile: posix.normalize(relativeFile), name };
   const project = await openProject(root, component);
-  const candidates = [...project.files]
-    .filter((file) => file !== component.relativeFile && SOURCE_EXTENSIONS.has(extname(file)) && !TEST_FILE.test(file))
-    .sort((a, b) => searchRank(a) - searchRank(b));
-  for (const file of candidates) {
-    const program = programOf(await project.read(file));
-    if (!program) continue;
-    for (const [local, imported] of importsOf(program)) {
-      if (rendersComponent(program, local) && (await isImportOf(project, component, file, imported))) {
-        return { relativeFile: file, name: local };
-      }
-    }
-  }
-  return null;
+  if (place) return usageAt(project, component, place);
+  const parents = await findParents(project, component);
+  if (parents.length === 0) return refuse(`No parent file renders <${name}>.`);
+  if (parents.length === 1) return onlyUsage(parents[0], name, 'Swipe cannot tell which one you tapped');
+  const files = parents.map((parent) => parent.relativeFile).join(', ');
+  return refuse(`${parents.length} files render <${name}> and Swipe cannot tell which one you tapped, so nothing was changed: ${files}`);
 }

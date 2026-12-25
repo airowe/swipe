@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import { removeComponentUsages } from './deleteUsage';
+import { jsxNameAt, parseSource, removeUsage, usagesOf } from './deleteUsage';
+
+const startsOf = (source: string, name: string) => usagesOf(parseSource(source), name).map(({ start }) => start);
+
+function removeNth(source: string, name: string, index = 0) {
+  return removeUsage(source, { name, start: startsOf(source, name)[index] });
+}
 
 const LIST = `import { View } from 'react-native';
 import { ProductCard } from '../components/ProductCard';
@@ -29,45 +35,59 @@ export function Page({ show }: { show: boolean }) {
 }
 `;
 
-describe('removeComponentUsages', () => {
+describe('removeUsage', () => {
   it('replaces a component rendered inside a list callback with null so every item disappears', () => {
-    const result = removeComponentUsages(LIST, 'ProductCard');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.removed).toBe(1);
-    expect(result.source).toContain('items.map((item) => (');
-    expect(result.source).toContain('null');
-    expect(result.source).not.toContain('<ProductCard');
-    expect(result.source).not.toContain("import { ProductCard }");
+    expect(removeNth(LIST, 'ProductCard')).toEqual({
+      ok: true,
+      source: LIST.replace(`import { ProductCard } from '../components/ProductCard';\n`, '').replace('<ProductCard key={item.id} item={item} />', 'null'),
+    });
   });
 
-  it('removes direct JSX children and conditional usages', () => {
-    const result = removeComponentUsages(DIRECT, 'ProductCard');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.removed).toBe(2);
-    expect(result.source).not.toContain('<ProductCard');
-    expect(result.source).toContain('<Text>Hello</Text>');
-    expect(result.source).toContain('{show && null}');
+  it.each([
+    ['the direct child', 0, '      <ProductCard />\n', ''],
+    ['the conditional one', 1, '{show && <ProductCard />}', '{show && null}'],
+  ])('removes only %s and keeps the import the other one needs', (_label, index, before, after) => {
+    expect(removeNth(DIRECT, 'ProductCard', index)).toEqual({ ok: true, source: DIRECT.replace(before, after) });
   });
 
-  it('reports when the component is not rendered in the file', () => {
-    const result = removeComponentUsages(DIRECT, 'OtherThing');
-    expect(result).toEqual({ ok: false, reason: 'OtherThing is not rendered in this file' });
+  it('removes the import with the last usage', () => {
+    const once = removeNth(DIRECT, 'ProductCard');
+    const twice = once.ok ? removeNth(once.source, 'ProductCard') : once;
+    expect(twice.ok && twice.source).not.toContain('ProductCard');
   });
 
-  it('leaves the rest of the file untouched and keeps it parseable', () => {
-    const result = removeComponentUsages(DIRECT, 'ProductCard');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    const again = removeComponentUsages(result.source, 'ProductCard');
-    expect(again.ok).toBe(false);
+  it.each([
+    ['another position', 'ProductCard', 1],
+    ['another name', 'OtherThing', DIRECT.indexOf('<ProductCard')],
+  ])('refuses %s', (_label, name, start) => {
+    expect(removeUsage(DIRECT, { name, start })).toEqual({ ok: false, reason: `${name} is not rendered there` });
+  });
+
+  it('refuses a file that does not parse', () => {
+    expect(removeUsage('const = <Card />', { name: 'Card', start: 8 })).toEqual({ ok: false, reason: expect.stringMatching(/^parse: /) });
   });
 });
 
-describe('removeComponentUsages tidies up', () => {
+describe('usages in a file', () => {
+  const NESTED = `const page = <Card icon={<Card />}><Card /><UI.Card /><Row /></Card>;`;
+
+  it('counts nested ones and not those of a namespace', () => {
+    expect(startsOf(NESTED, 'Card')).toEqual([13, 25, 35]);
+  });
+
+  it.each([
+    [13, 'Card'],
+    [NESTED.indexOf('<Row'), 'Row'],
+    [NESTED.indexOf('<UI'), ''],
+    [0, null],
+  ])('at %d is %p', (start, name) => {
+    expect(jsxNameAt(parseSource(NESTED), start)).toBe(name);
+  });
+});
+
+describe('removeUsage tidies up', () => {
   const remove = (source: string, name = 'Card'): string => {
-    const result = removeComponentUsages(source, name);
+    const result = removeNth(source, name);
     if (!result.ok) throw new Error(result.reason);
     return result.source;
   };
@@ -153,29 +173,29 @@ describe('removeComponentUsages tidies up', () => {
   });
 });
 
-describe('removeComponentUsages keeps the code valid', () => {
+describe('removeUsage keeps the code valid', () => {
   const IMPORT = `import { Card } from './Card';\n`;
 
   it.each([
-    ['used twice in one parent', '<View><Card a /><Text /><Card b /></View>', '<View><Text /></View>', 2],
-    ['rendered through map', '<View>{ids.map((id) => <Card key={id} />)}</View>', '<View>{ids.map((id) => null)}</View>', 1],
-    ['returned from a map callback', '<View>{ids.map((id) => { return <Card key={id} />; })}</View>', '<View>{ids.map((id) => { return null; })}</View>', 1],
-    ['returned from a render prop', '<List renderItem={() => <Card />} />', '<List renderItem={() => null} />', 1],
-    ['given as a prop', '<Row icon={<Card />} />', '<Row icon={null} />', 1],
-    ['shown on a condition', '<View>{show && <Card />}</View>', '<View>{show && null}</View>', 1],
-    ['in one branch of a ternary', '<View>{show ? <Card /> : <Text />}</View>', '<View>{show ? null : <Text />}</View>', 1],
-    ['in both branches of a ternary', '<View>{show ? <Card a /> : <Card b />}</View>', '<View>{show ? null : null}</View>', 2],
-    ['wrapped around other elements', '<View><Card><Text /></Card><Row /></View>', '<View><Row /></View>', 1],
-    ['wrapped around itself', '<View><Card><Card /></Card></View>', '<View></View>', 1],
-    ['that is the only child', '<View><Card /></View>', '<View></View>', 1],
-    ['that is the only child of a fragment', '<><Card /></>', '<></>', 1],
-    ['that is all the parent renders', '<Card />', 'null', 1],
-    ['in parentheses', '(\n  <Card />\n)', '(\n  null\n)', 1],
-    ['in an array', '[<Card key="a" />, <Row key="b" />]', '[null, <Row key="b" />]', 1],
-    ['with a type argument', '<View><Card<Item> /></View>', '<View></View>', 1],
-  ])('for a usage %s', (_label, before, after, removed) => {
+    ['used once more in the parent', '<View><Card a /><Text /><Card b /></View>', '<View><Text /><Card b /></View>', IMPORT],
+    ['rendered through map', '<View>{ids.map((id) => <Card key={id} />)}</View>', '<View>{ids.map((id) => null)}</View>', ''],
+    ['returned from a map callback', '<View>{ids.map((id) => { return <Card key={id} />; })}</View>', '<View>{ids.map((id) => { return null; })}</View>', ''],
+    ['returned from a render prop', '<List renderItem={() => <Card />} />', '<List renderItem={() => null} />', ''],
+    ['given as a prop', '<Row icon={<Card />} />', '<Row icon={null} />', ''],
+    ['shown on a condition', '<View>{show && <Card />}</View>', '<View>{show && null}</View>', ''],
+    ['in one branch of a ternary', '<View>{show ? <Card /> : <Text />}</View>', '<View>{show ? null : <Text />}</View>', ''],
+    ['in both branches of a ternary', '<View>{show ? <Card a /> : <Card b />}</View>', '<View>{show ? null : <Card b />}</View>', IMPORT],
+    ['wrapped around other elements', '<View><Card><Text /></Card><Row /></View>', '<View><Row /></View>', ''],
+    ['wrapped around itself', '<View><Card><Card /></Card></View>', '<View></View>', ''],
+    ['that is the only child', '<View><Card /></View>', '<View></View>', ''],
+    ['that is the only child of a fragment', '<><Card /></>', '<></>', ''],
+    ['that is all the parent renders', '<Card />', 'null', ''],
+    ['in parentheses', '(\n  <Card />\n)', '(\n  null\n)', ''],
+    ['in an array', '[<Card key="a" />, <Row key="b" />]', '[null, <Row key="b" />]', ''],
+    ['with a type argument', '<View><Card<Item> /></View>', '<View></View>', ''],
+  ])('for a usage %s', (_label, before, after, importLeft) => {
     const page = (jsx: string) => `export const Page = () => ${jsx};\n`;
-    expect(removeComponentUsages(`${IMPORT}${page(before)}`, 'Card')).toEqual({ ok: true, source: page(after), removed });
+    expect(removeNth(`${IMPORT}${page(before)}`, 'Card')).toEqual({ ok: true, source: `${importLeft}${page(after)}` });
   });
 
   it.each([
@@ -183,15 +203,14 @@ describe('removeComponentUsages keeps the code valid', () => {
     ['export default', 'export default<Card />;', 'export default null;'],
     ['as', 'const card = <Card />as unknown;', 'const card = null as unknown;'],
   ])('for a usage with no space next to %s', (_label, before, after) => {
-    expect(removeComponentUsages(`${IMPORT}${before}\n`, 'Card')).toEqual({ ok: true, source: `${after}\n`, removed: 1 });
+    expect(removeNth(`${IMPORT}${before}\n`, 'Card')).toEqual({ ok: true, source: `${after}\n` });
   });
 
   it.each([
     ['in a comment', '<View>{/* <Card /> */}</View>'],
     ['given as a component', '<Stack.Screen component={Card} />'],
     ['of a namespace', '<UI.Card />'],
-  ])('and refuses a usage %s', (_label, jsx) => {
-    const reason = 'Card is not rendered in this file';
-    expect(removeComponentUsages(`${IMPORT}export const Page = () => ${jsx};\n`, 'Card')).toEqual({ ok: false, reason });
+  ])('and finds no usage %s', (_label, jsx) => {
+    expect(startsOf(`${IMPORT}export const Page = () => ${jsx};\n`, 'Card')).toEqual([]);
   });
 });
