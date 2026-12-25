@@ -35,7 +35,7 @@ function makeApp() {
 
 async function start(
   root: string,
-  extra: Omit<Parameters<typeof createSwipeServer>[0], 'root' | 'ask'>,
+  extra: Omit<Parameters<typeof createSwipeServer>[0], 'root'>,
 ) {
   const server = createSwipeServer({
     root,
