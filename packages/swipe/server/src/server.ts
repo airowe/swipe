@@ -192,7 +192,8 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
           const globalMatch = token !== undefined && constantTimeEqual(token, provided);
           if (!globalMatch && options.devices) device = options.devices.authenticate(provided);
           if (!globalMatch && !device) {
-            authLimiter.fail(address);
+            // A web page can send a request with no token from this Mac, never one with a guess.
+            if (provided !== undefined) authLimiter.fail(address);
             sendJson(res, 401, { error: 'unauthorized' });
             return;
           }
