@@ -7,7 +7,7 @@ import {
   exportsComponent,
   parseProgram,
 } from './extract';
-import { createJobRunner, runDirections, withRetryNote, type Candidate, type JobHooks, type JobSnapshot, type VersionJob } from './jobRunner';
+import { createJobRunner, runDirections, withRetryNote, type Candidate, type JobHooks, type VersionJob } from './jobRunner';
 import type { AskFn } from './redesign';
 import type { CandidateFileBase } from '../../shared/app';
 
@@ -30,8 +30,6 @@ export type AppVersionEvent = {
   direction: string;
   files: CandidateFileBase[];
 };
-
-export type AppJobSnapshot = JobSnapshot<AppVersionEvent>;
 
 export type AppJob = VersionJob<AppVersionEvent>;
 
