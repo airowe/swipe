@@ -62,17 +62,30 @@ export function isNode(value: unknown): value is t.Node {
   return typeof value === 'object' && value !== null && typeof (value as { type?: unknown }).type === 'string';
 }
 
-function walk(node: t.Node, visit: (node: t.Node) => void): void {
-  visit(node);
+type Place = { parent: t.Node; key: string };
+
+function walk(node: t.Node, visit: (node: t.Node, place: Place | null) => void, place: Place | null = null): void {
+  visit(node, place);
   for (const [key, value] of Object.entries(node)) {
     if (key === 'loc' || key === 'leadingComments' || key === 'trailingComments' || key === 'innerComments') continue;
     if (Array.isArray(value)) {
-      for (const item of value) if (isNode(item)) walk(item, visit);
+      for (const item of value) if (isNode(item)) walk(item, visit, { parent: node, key });
     } else if (isNode(value)) {
-      walk(value, visit);
+      walk(value, visit, { parent: node, key });
     }
   }
 }
+
+// Whether `require` here is the loader itself, handed on or called in a way that hides the module it loads.
+function hidesRequire(node: t.Node, place: Place | null): boolean {
+  if (node.type !== 'Identifier' || node.name !== 'require' || !place) return false;
+  const { parent, key } = place;
+  if (key === 'callee') return parent.type !== 'CallExpression' && parent.type !== 'OptionalCallExpression';
+  if (key === 'key' || key === 'property') return 'computed' in parent && parent.computed === true;
+  return parent.type !== 'TSTypeQuery';
+}
+
+const UNREADABLE_MODULE = 'import not allowed: non-literal require or import()';
 
 // Every module the file can load: static imports, re-exports, import = require(),
 // require() and import() calls. A non-literal require/import() cannot be
@@ -91,15 +104,16 @@ export function moduleSources(program: t.Program): { sources: string[]; problem:
       sources.push(statement.source.value);
     }
   }
-  walk(program, (node) => {
+  walk(program, (node, place) => {
     if (node.type === 'TSExternalModuleReference') sources.push(node.expression.value);
+    if (hidesRequire(node, place)) problem ??= UNREADABLE_MODULE;
     if (node.type !== 'CallExpression' && node.type !== 'OptionalCallExpression') return;
     const isRequire = node.callee.type === 'Identifier' && node.callee.name === 'require';
     const isDynamicImport = node.callee.type === 'Import';
     if (!isRequire && !isDynamicImport) return;
     const [argument] = node.arguments;
     if (argument?.type === 'StringLiteral') sources.push(argument.value);
-    else problem ??= 'import not allowed: non-literal require or import()';
+    else problem ??= UNREADABLE_MODULE;
   });
   return { sources, problem };
 }

@@ -35,24 +35,27 @@ function findClosingParen({ text, literals }: ScannedSource, openIndex: number):
   return text.length - 1;
 }
 
-// The index after `<...>` at `index`, or `index` when there are no complete
-// type arguments there.
-function skipTypeArguments({ text, literals, jsxStarts }: ScannedSource, index: number): number {
-  if (text[index] !== '<') return index;
-  let depth = 0;
-  let i = index;
-  while (i < text.length && !jsxStarts.has(i)) {
+// The index after each complete `<...>`, by the index it starts at. Read in one
+// pass, because a source may hold thousands of < that never close.
+function typeArgumentEnds({ text, literals, jsxStarts }: ScannedSource): ReadonlyMap<number, number> {
+  const ends = new Map<number, number>();
+  const open: number[] = [];
+  let i = 0;
+  while (i < text.length) {
     const literal = literals.get(i);
     if (literal) {
       i = literal.end;
       continue;
     }
-    if (text[i] === '<') depth += 1;
-    if (text[i] === '>' && text[i - 1] !== '=') depth -= 1;
+    if (jsxStarts.has(i)) open.length = 0;
+    else if (text[i] === '<') open.push(i);
+    else if (text[i] === '>' && text[i - 1] !== '=') {
+      const start = open.pop();
+      if (start !== undefined) ends.set(start, i + 1);
+    }
     i += 1;
-    if (depth === 0) return i;
   }
-  return index;
+  return ends;
 }
 
 type HookCall = { name: string; openIndex: number };
@@ -62,10 +65,11 @@ function memberCall({ text }: ScannedSource, index: number): HookCall | null {
   return match && { name: match[1], openIndex: index + match[0].length - 1 };
 }
 
-function directCall(scanned: ScannedSource, index: number): HookCall | null {
+function directCall(scanned: ScannedSource, typeEnds: ReadonlyMap<number, number>, index: number): HookCall | null {
   const reference = matchAt(HOOK_REFERENCE, scanned.text, index);
   if (!reference) return null;
-  const afterTypes = skipTypeArguments(scanned, index + reference[0].length);
+  const afterName = index + reference[0].length;
+  const afterTypes = typeEnds.get(afterName) ?? afterName;
   const openIndex = afterTypes + matchAt(SPACE, scanned.text, afterTypes)![0].length;
   return scanned.text[openIndex] === '(' ? { name: reference[1], openIndex } : null;
 }
@@ -73,6 +77,7 @@ function directCall(scanned: ScannedSource, index: number): HookCall | null {
 export function hookSignature(source: string): string {
   const scanned = scanSource(source);
   const { text, literals } = scanned;
+  const typeEnds = typeArgumentEnds(scanned);
   const calls: string[] = [];
   let i = 0;
   while (i < text.length) {
@@ -83,7 +88,7 @@ export function hookSignature(source: string): string {
     }
     const previous = i > 0 ? text[i - 1] : '';
     const startsToken = !IDENT_CHAR.test(previous) && previous !== '.';
-    const call = startsToken ? (memberCall(scanned, i) ?? directCall(scanned, i)) : null;
+    const call = startsToken ? (memberCall(scanned, i) ?? directCall(scanned, typeEnds, i)) : null;
     if (!call) {
       i += 1;
       continue;

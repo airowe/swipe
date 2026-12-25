@@ -7,6 +7,7 @@ export type FiberLike = {
   child?: FiberLike | null;
   sibling?: FiberLike | null;
   stateNode?: unknown;
+  memoizedProps?: unknown;
 };
 
 function readMeta(value: unknown): SwipeMeta | null {
@@ -20,7 +21,7 @@ function readMeta(value: unknown): SwipeMeta | null {
   return null;
 }
 
-function findSwipeFiber(start: FiberLike | null | undefined): FiberLike | null {
+export function findSwipeFiber(start: FiberLike | null | undefined): FiberLike | null {
   const visited = new Set<FiberLike>();
   let current: FiberLike | null | undefined = start;
   while (current && !visited.has(current)) {

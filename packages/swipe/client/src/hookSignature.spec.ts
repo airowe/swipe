@@ -132,3 +132,12 @@ describe('hooks after text that only looks like code', () => {
     expect(hookSignature(version('useState(0);'))).not.toBe(hookSignature(version('')));
   });
 });
+
+describe('hookSignature on long sources', () => {
+  it('reads many comparisons against a use* name in linear time', () => {
+    const comparisons = 'useA<1;\n'.repeat(50_000);
+    const started = performance.now();
+    expect(hookSignature(`${comparisons}useState<Map<string, number>>(0);`)).toBe('useState(0)');
+    expect(performance.now() - started).toBeLessThan(4_000);
+  });
+});

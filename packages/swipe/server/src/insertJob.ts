@@ -4,7 +4,7 @@ import { dirname, posix } from 'node:path';
 import type * as t from '@babel/types';
 import { defaultComponentFile } from '../../shared/componentFile';
 import type { InsertPlacement, InsertProps } from '../../shared/insertProps';
-import { writeFileAtomic, type AtomicWriteFs } from './atomicWrite';
+import { writeResolvedFile, type AtomicWriteFs } from './atomicWrite';
 import { parseCandidateFiles } from './candidateFiles';
 import { describeModuleExports, findComponentNode, parseProgram } from './extract';
 import { loadedModules, validateGeneratedFiles } from './generateValidation';
@@ -437,7 +437,7 @@ export async function keepInsertFiles(
   const created = await createNewFile(input.componentTarget, input.componentContent, fs);
   if (!created.ok) return created;
   try {
-    await writeFileAtomic(input.parentTarget, input.parentContent, fs);
+    await writeResolvedFile(input.parentTarget, input.parentContent, fs);
   } catch (error) {
     await created.undo();
     return { ok: false, conflict: false, error: (error as Error).message };

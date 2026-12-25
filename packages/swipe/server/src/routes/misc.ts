@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   BodyTooLargeError,
@@ -9,9 +8,11 @@ import {
   sendJson,
   type ServerContext,
 } from '../http';
-import { findUsageFile, removeComponentUsages } from '../deleteUsage';
-import { writeFileAtomic } from '../atomicWrite';
-import { resolveInsideRoot } from '../security';
+import { removeUsage } from '../deleteUsage';
+import { findUsage } from '../findUsage';
+import { writeResolvedFile } from '../atomicWrite';
+import { resolveInsideRoot, resolveSourceFile } from '../security';
+import { parsePlace } from '../../../shared/usagePlace';
 import { TranscribeError, type AudioFormat } from '../transcribe';
 import { LinkScreenshotError, type LinkScreenshotResult } from '../linkScreenshot';
 import { FigmaError, parseFigmaLink, type FigmaErrorCode, type FigmaFrameResult } from '../figma';
@@ -88,7 +89,7 @@ async function handleDelete(ctx: ServerContext, req: IncomingMessage, res: Serve
   const read = await readJsonRequest(req, res);
   if (!read.ok) return;
   const body = read.body;
-  const record = (body ?? {}) as { relativeFile?: unknown; name?: unknown };
+  const record = (body ?? {}) as { relativeFile?: unknown; name?: unknown; usage?: unknown };
   if (typeof record.relativeFile !== 'string' || typeof record.name !== 'string') {
     sendJson(res, 400, { error: 'relativeFile and name are required' });
     return;
@@ -97,24 +98,28 @@ async function handleDelete(ctx: ServerContext, req: IncomingMessage, res: Serve
     sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
     return;
   }
-  const usageFile = await findUsageFile(root, record.relativeFile, record.name);
-  if (!usageFile) {
-    sendJson(res, 422, { error: `No parent file renders <${record.name}>.` });
+  const place = record.usage === undefined ? null : parsePlace(record.usage);
+  if (record.usage !== undefined && !place) {
+    sendJson(res, 400, { error: 'usage must be a place the Swipe Babel plugin recorded' });
     return;
   }
+  const placeFile = place ? await resolveSourceFile(root, place.relativeFile) : null;
+  if (placeFile && !placeFile.ok) {
+    sendJson(res, 400, { error: `usage: ${placeFile.error}` });
+    return;
+  }
+  const search = await findUsage(root, record.relativeFile, record.name, place);
+  if (!search.ok) {
+    sendJson(res, 422, { error: search.reason });
+    return;
+  }
+  const { relativeFile: usageFile, source, usage } = search.found;
   const target = await resolveInsideRoot(root, usageFile);
   if (!target) {
     sendJson(res, 400, { error: 'usage file must be inside the project root' });
     return;
   }
-  let source: string;
-  try {
-    source = await readFile(target, 'utf8');
-  } catch {
-    sendJson(res, 404, { error: `source file not found: ${usageFile}` });
-    return;
-  }
-  const result = removeComponentUsages(source, record.name);
+  const result = removeUsage(source, usage);
   if (!result.ok) {
     sendJson(res, 422, { error: result.reason });
     return;
@@ -122,7 +127,7 @@ async function handleDelete(ctx: ServerContext, req: IncomingMessage, res: Serve
   const prClean = await ctx.checkPrClean([usageFile]);
   const content = result.source;
   try {
-    await writeFileAtomic(target, content);
+    await writeResolvedFile(target, content);
   } catch (error) {
     sendJson(res, 500, { error: `writing ${usageFile} failed: ${(error as Error).message}` });
     return;
@@ -132,7 +137,7 @@ async function handleDelete(ctx: ServerContext, req: IncomingMessage, res: Serve
   const pr = await ctx.recordPr(prClean, {
     kind: 'delete',
     component: record.name,
-    request: 'Delete component usages',
+    request: 'Delete component usage',
     style: 'Delete',
     files: [{ relativeFile: usageFile, content }],
     ...(ctx.deviceFor(req) ? { device: ctx.deviceFor(req) } : {}),

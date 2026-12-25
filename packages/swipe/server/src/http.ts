@@ -153,8 +153,11 @@ export async function readJsonRequest(
   limit = MAX_BODY_BYTES,
 ): Promise<JsonReadResult> {
   try {
-    return { ok: true, body: JSON.parse((await readRawBody(req, limit)).toString('utf8')) };
+    const body: unknown = JSON.parse((await readRawBody(req, limit)).toString('utf8'));
+    // Answered already: the device was revoked while it was sending the body.
+    return res.headersSent ? { ok: false } : { ok: true, body };
   } catch (error) {
+    if (res.headersSent) return { ok: false };
     if (error instanceof BodyTooLargeError) {
       sendJson(res, 413, { error: 'request body too large' });
     } else {

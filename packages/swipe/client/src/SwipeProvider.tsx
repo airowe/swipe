@@ -32,7 +32,7 @@ import { countSwipeInstances } from './fiberWalk';
 import { BrandIcon } from './BrandIcon';
 import { MenuBubble } from './MenuBubble';
 import { useBehindSheet } from './modalSheet';
-import { SwipeOverlay, type InstanceRect } from './Overlay';
+import { SwipeOverlay } from './Overlay';
 import { AppPanel } from './AppPanel';
 import { ScreenPanel } from './ScreenPanel';
 import { inspectApp } from './appClient';
@@ -54,6 +54,7 @@ import {
   measureOtherInstanceFrames,
   scrollIntoView,
   type DragScroll,
+  type InstanceFrame,
 } from './scrollIntoView';
 import { frameMoved, outlineFrame, SELECTION_FRAME_POLL_MS } from './selectionFrame';
 import type { AppAction, AppFilesInspection } from '../../shared/app';
@@ -201,9 +202,9 @@ export function SwipeProvider({
   const [adjustShowing, setAdjustShowing] = useState(false);
   const [pillExpanded, setPillExpanded] = useState(false);
   const [instanceCount, setInstanceCount] = useState(1);
-  const [otherFrames, setOtherFrames] = useState<InstanceRect[]>([]);
+  const [otherFrames, setOtherFrames] = useState<InstanceFrame[]>([]);
   const [deleteSignal, setDeleteSignal] = useState(0);
-  const otherFramesRef = useRef<InstanceRect[]>([]);
+  const otherFramesRef = useRef<InstanceFrame[]>([]);
   const [panelKept, setPanelKept] = useState(false);
   // The panel remounts per component, so each component's Ask conversation is
   // kept here, in memory only: it lasts until Swipe is turned off or the app reloads.
@@ -543,6 +544,8 @@ export function SwipeProvider({
             onPillExpandedChange={setPillExpanded}
             instanceCount={instanceCount}
             deleteSignal={deleteSignal}
+            usage={selection.usage}
+            otherFrames={otherFrames}
             onSwipeOff={disableSwipe}
             onAppAction={startAppAction}
             appLoading={appLoading}
