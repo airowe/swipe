@@ -6,6 +6,11 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ### Fixed
 
+- The server no longer hangs at start when `nexus claude status` does not answer: after 10 seconds it says so and uses Claude Code. `doctor` and `new --prompt` had the same hang. Stopping the server during start-up leaves no command running.
+- Refused `--port`, `--pool-size`, `--ask-timeout` and `--metro-port` values now name the allowed range.
+- A misspelt subcommand now lists the subcommands and suggests the closest.
+- `--help` now describes `--remote` and `--device-label` correctly.
+- `doctor --pr` says when the app folder is not in a git repository.
 - Delete removes only the usage you tapped, from the file you tapped it in. It removed every usage in the first parent it found. If Swipe cannot tell which one you tapped, it changes nothing and lists the files, or says how many usages there are.
 - The Delete preview marks every item that will go, such as all rows of a list.
 - Delete finds the parent in `app/`, a root `App.tsx` or any other app folder, also through path aliases, index files and renamed imports. It only looked in `src/`, so it failed in apps made by `expo-swipe new`.

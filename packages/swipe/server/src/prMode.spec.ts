@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -33,6 +33,70 @@ function git(cwd: string, ...args: string[]): string {
     { encoding: 'utf8' },
   );
 }
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function until(condition: () => boolean): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error('waited 10 seconds for nothing');
+    await Bun.sleep(10);
+  }
+}
+
+describe('spawnRunner with a command that never returns', () => {
+  function hangingCommand() {
+    const dir = mkdtempSync(join(tmpdir(), 'swipe-runner-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const pidFile = join(dir, 'pid');
+    const readPid = () => (existsSync(pidFile) ? Number(readFileSync(pidFile, 'utf8')) : 0);
+    cleanup.push(() => {
+      if (readPid() > 0 && isRunning(readPid())) process.kill(readPid(), 'SIGKILL');
+    });
+    return { args: ['-c', `echo $$ > '${pidFile}'; exec sleep 1000`], readPid };
+  }
+
+  it('stops the command and says so when the time is up', async () => {
+    const { args, readPid } = hangingCommand();
+    const result = await spawnRunner('/bin/sh', args, { timeoutMs: 1_000 });
+    expect(result).toEqual({ code: 124, stdout: '', stderr: '', timedOut: true });
+    expect(readPid()).toBeGreaterThan(0);
+    await until(() => !isRunning(readPid()));
+  });
+
+  it('stops the command when the signal aborts', async () => {
+    const { args, readPid } = hangingCommand();
+    const controller = new AbortController();
+    const running = spawnRunner('/bin/sh', args, { signal: controller.signal });
+    await until(() => readPid() > 0);
+    expect(isRunning(readPid())).toBe(true);
+    controller.abort();
+    expect(await running).toEqual({ code: 1, stdout: '', stderr: 'stopped' });
+    await until(() => !isRunning(readPid()));
+  });
+
+  it('does not start a command after the signal aborted', async () => {
+    const { args, readPid } = hangingCommand();
+    expect(await spawnRunner('/bin/sh', args, { signal: AbortSignal.abort() })).toEqual({
+      code: 1,
+      stdout: '',
+      stderr: 'stopped',
+    });
+    expect(readPid()).toBe(0);
+  });
+
+  it('returns the output of a command that ends in time', async () => {
+    const options = { timeoutMs: 30_000, signal: new AbortController().signal };
+    expect(await spawnRunner('/bin/sh', ['-c', 'echo done'], options)).toEqual({ code: 0, stdout: 'done\n', stderr: '' });
+  });
+});
 
 const CARD = `import { StyleSheet, View } from 'react-native';
 

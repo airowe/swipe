@@ -271,7 +271,7 @@ A flag wins over its environment variable:
 | `--remote` | `SWIPE_REMOTE=1` | off | Expose the server and Metro through `cloudflared` quick tunnels with QR/link pairing; always requires a token |
 | `--pair-scheme <name>` | `SWIPE_PAIR_SCHEME` | `expo.scheme` in `app.json` | App URL scheme used in the pairing link |
 | `--metro-port <n>` | `SWIPE_METRO_PORT` | `8081` | Local Metro port to tunnel in remote mode |
-| `--device-label <name>` | `SWIPE_DEVICE_LABEL` | `device-1` | Label for the first device that pairs in remote mode |
+| `--device-label <name>` | `SWIPE_DEVICE_LABEL` | `device-1` | Label for the first device that pairs in remote mode; later ones get `-2`, `-3` |
 | `--tokens <path>` | `SWIPE_TOKENS` | found automatically | Design tokens file to use; see [Design tokens](#design-tokens) |
 | `--figma-token-file <path>` | `FIGMA_TOKEN` (the token itself) | none | File to read the Figma access token from; see [Figma links](#figma-links) |
 | `--mobbin` | `SWIPE_MOBBIN=1` | off | Turn on Mobbin inspiration search (needs `npx expo-swipe mobbin login` first; see [Mobbin inspiration](#mobbin-inspiration-optional)) |

@@ -175,10 +175,10 @@ npx expo-swipe new <dir> [--prompt <text>] [--model <name>] [--no-install] [--dr
   --figma-token-file <path>  Read the Figma access token from a file (default: FIGMA_TOKEN env)
   --tokens <path>      Design tokens file to use (default: auto-discover; env SWIPE_TOKENS)
   --pr                 Record every Keep as one commit on a session branch and one pull request (env SWIPE_PR=1)
-  --remote             Expose the server through a cloudflared tunnel with QR/link pairing (env SWIPE_REMOTE=1)
+  --remote             Expose the server and Metro through two cloudflared tunnels with QR/link pairing (env SWIPE_REMOTE=1)
   --pair-scheme <name> App URL scheme for the pairing link (default: expo.scheme in app.json; env SWIPE_PAIR_SCHEME)
   --metro-port <n>     Local Metro port to tunnel in remote mode (default: 8081; env SWIPE_METRO_PORT)
-  --device-label <name> Label for the first device that pairs in remote mode (default: device-1; env SWIPE_DEVICE_LABEL)
+  --device-label <name> Label for the first device that pairs in remote mode; later ones get -2, -3 (default: device-1; env SWIPE_DEVICE_LABEL)
   --mobbin             Turn on Mobbin inspiration search (env SWIPE_MOBBIN=1)
   --help               Show help
   --version            Show the version
