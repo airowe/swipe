@@ -1,4 +1,4 @@
-import { notifyPairingRejected } from './pairing';
+import { readRefusal } from './serverRefusal';
 
 export type ReusablesKind = 'component' | 'block';
 
@@ -27,16 +27,6 @@ function isString(value: unknown): value is string {
 
 function isKind(value: unknown): value is ReusablesKind {
   return value === 'component' || value === 'block';
-}
-
-async function readError(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as { error?: string };
-    if (body.error) return body.error;
-  } catch {
-    // fall through to the status code
-  }
-  return `HTTP ${response.status}`;
 }
 
 function toSearchEntry(raw: unknown): ReusablesSearchEntry | null {
@@ -73,8 +63,7 @@ export async function searchReusables(
     body: JSON.stringify(input),
   });
   if (!response.ok) {
-    notifyPairingRejected(serverUrl, response);
-    throw new Error(`${SEARCH_FAILED}: ${await readError(response)}`);
+    throw new Error(`${SEARCH_FAILED}: ${await readRefusal(response, { serverUrl, token })}`);
   }
   const body: unknown = await response.json();
   if (!isRecord(body) || !Array.isArray(body.entries)) {

@@ -1,12 +1,11 @@
 import type { ReferenceImage } from './referenceImage';
-import { notifyPairingRejected } from './pairing';
+import { readRefusal } from './serverRefusal';
 
 export type LinkMessage = {
   url: string;
   rest: string;
 };
 
-const UNAUTHORIZED = 'unauthorized';
 const LINK_PATTERN = /[a-z][a-z0-9+.-]*:\/\/[^\s]+/i;
 const TRAILING_PUNCTUATION = /[.,;:!?)\]}'"]$/;
 const OPENING_BRACKET: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
@@ -42,16 +41,6 @@ export function linkHost(url: string): string {
   }
 }
 
-async function readError(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as { error?: string };
-    if (body.error) return body.error;
-  } catch {
-    // fall through to the status code
-  }
-  return `HTTP ${response.status}`;
-}
-
 export async function fetchLinkScreenshot(
   serverUrl: string,
   url: string,
@@ -66,10 +55,7 @@ export async function fetchLinkScreenshot(
     body: JSON.stringify({ url }),
   });
   if (!response.ok) {
-    const message = await readError(response);
-    // /screenshot also answers 401 when Figma refuses its own token.
-    if (message === UNAUTHORIZED) notifyPairingRejected(serverUrl, response);
-    throw new Error(`Swipe: link failed: ${message}`);
+    throw new Error(`Swipe: link failed: ${await readRefusal(response, { serverUrl, token })}`);
   }
   const body = (await response.json()) as {
     image?: { base64?: unknown; mimeType?: unknown; width?: unknown; height?: unknown };

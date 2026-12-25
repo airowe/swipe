@@ -1,4 +1,4 @@
-import { notifyPairingRejected } from './pairing';
+import { readRefusal } from './serverRefusal';
 
 export type LuceSearchInput = { query?: string; limit?: number };
 
@@ -20,16 +20,6 @@ function isRecord(value: unknown): value is UnknownRecord {
 
 function isString(value: unknown): value is string {
   return typeof value === 'string';
-}
-
-async function readError(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as { error?: string };
-    if (body.error) return body.error;
-  } catch {
-    // fall through to the status code
-  }
-  return `HTTP ${response.status}`;
 }
 
 function toSearchEntry(raw: unknown): LuceSearchEntry | null {
@@ -65,8 +55,7 @@ export async function searchLuce(
     body: JSON.stringify(input),
   });
   if (!response.ok) {
-    notifyPairingRejected(serverUrl, response);
-    throw new Error(`${SEARCH_FAILED}: ${await readError(response)}`);
+    throw new Error(`${SEARCH_FAILED}: ${await readRefusal(response, { serverUrl, token })}`);
   }
   const body: unknown = await response.json();
   if (!isRecord(body) || !Array.isArray(body.entries)) {

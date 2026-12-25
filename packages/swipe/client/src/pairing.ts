@@ -47,7 +47,6 @@ export function getPairingStorage(): PairingStorage | null {
 export function getPairing(now: number = Date.now()): Pairing | null {
   if (current && isExpired(current, now)) {
     current = null;
-    persist(null);
     return null;
   }
   return current;
@@ -73,7 +72,6 @@ export async function hydratePairing(
   const stored = await storage.load();
   if (!stored) return null;
   if (stored.serverUrl !== expectedServerUrl || (stored.expiresAt !== undefined && stored.expiresAt <= now)) {
-    await storage.save(null).catch(() => {});
     return null;
   }
   const pairing: Pairing = {
@@ -87,12 +85,16 @@ export async function hydratePairing(
   return pairing;
 }
 
-export function notifyPairingRejected(
-  serverUrl: string,
-  response: { status: number },
-): boolean {
-  if (response.status !== 401) return false;
-  if (!current || current.serverUrl !== serverUrl) return false;
+export type Refusal = { status: number; error: string; token: string | undefined };
+
+const SERVER_UNAUTHORIZED = 'unauthorized';
+
+// Only the Swipe server's own refusal of the current credential unpairs. A proxy
+// in front of it, a service behind it and a request sent with another credential
+// can all end in a 401 too.
+export function notifyPairingRejected(serverUrl: string, { status, error, token }: Refusal): boolean {
+  if (status !== 401 || error !== SERVER_UNAUTHORIZED) return false;
+  if (!current || current.serverUrl !== serverUrl || current.token !== token) return false;
   clearPairing();
   return true;
 }
