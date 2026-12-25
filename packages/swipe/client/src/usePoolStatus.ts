@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { getPairing } from './pairing';
 import { errorMessage } from './panelText';
 import { fetchPoolStatus, fetchSwipeToken, type PoolStatus } from './redesignClient';
-import { DEFAULT_SERVER_URL } from './serverUrl';
+import { localServerUrl } from './serverUrl';
 
 export type PoolStatusState = {
   pool: PoolStatus | null;
@@ -33,11 +33,12 @@ export function usePoolStatus(
         timer = setTimeout(check, status.ready ? 2000 : 800);
       } catch (error) {
         if (cancelled) return;
-        if (serverUrl !== DEFAULT_SERVER_URL && getPairing()?.serverUrl !== serverUrl) {
+        const local = localServerUrl();
+        if (serverUrl !== local && getPairing()?.serverUrl !== serverUrl) {
           try {
-            const localStatus = await fetchPoolStatus(DEFAULT_SERVER_URL, fetch, token ?? undefined);
+            const localStatus = await fetchPoolStatus(local, fetch, token ?? undefined);
             if (cancelled) return;
-            onServerUrlChange(DEFAULT_SERVER_URL);
+            onServerUrlChange(local);
             setPool(localStatus);
             setUnreachable(null);
             return;

@@ -40,6 +40,20 @@ describe('usePoolStatus when the server stops answering', () => {
     expect(changes).toEqual([DEFAULT_SERVER_URL]);
   });
 
+  it('falls back to the address an Android emulator has for the Mac', async () => {
+    const platform = reactNativeStub.Platform as { OS: string; constants?: { Fingerprint: string } };
+    platform.OS = 'android';
+    platform.constants = { Fingerprint: 'google/sdk_gphone64_arm64/emu64a:16/BP22/1:userdebug/dev-keys' };
+    const changes: string[] = [];
+    const onServerUrlChange = (url: string) => void changes.push(url);
+    const hook = renderHook(() => usePoolStatus(REMOTE, null, onServerUrlChange));
+    await settle();
+    hook.unmount();
+    platform.OS = 'ios';
+    delete platform.constants;
+    expect(changes).toEqual(['http://10.0.2.2:4318']);
+  });
+
   it('stays with the server the app is paired with and says it is unreachable', async () => {
     setPairing({ serverUrl: REMOTE, token: 'test-token' });
     const changes: string[] = [];
