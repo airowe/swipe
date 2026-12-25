@@ -76,6 +76,19 @@ describe('runCli', () => {
     expect(stderr).toEqual([]);
   });
 
+  it.each([
+    [['doctor', '--version']],
+    [['init', '--version']],
+    [['mobbin', '--version']],
+    [['mobbin', 'login', '--version']],
+    [['new', '--version']],
+  ])('prints the version for %p without running the subcommand', async (argv) => {
+    const { rt, stdout, stderr } = runtime();
+    expect(await runCli(argv, rt)).toBe(0);
+    expect(stdout).toEqual(['0.1.0']);
+    expect(stderr).toEqual([]);
+  });
+
   it('exits with one clear line when claude is not on PATH', () => {
     const { rt, stdout, stderr, started } = runtime({ isExecutable: () => false });
     expect(runCli([], rt)).toBe(1);

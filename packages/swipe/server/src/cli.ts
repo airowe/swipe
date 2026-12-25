@@ -83,12 +83,12 @@ export function runCli(argv: readonly string[], runtime: CliRuntime): number | P
     runtime.stdout(HELP_TEXT.trimEnd());
     return 0;
   }
-  if (argv[0] === 'doctor' || argv[0] === 'init' || argv[0] === 'mobbin' || argv[0] === 'new') {
-    return runSubcommand(argv, runtime);
-  }
   if (argv.includes('--version')) {
     runtime.stdout(runtime.version);
     return 0;
+  }
+  if (argv[0] === 'doctor' || argv[0] === 'init' || argv[0] === 'mobbin' || argv[0] === 'new') {
+    return runSubcommand(argv, runtime);
   }
   const parsed = parseCliArgs(argv, runtime.env, runtime.cwd);
   if (!parsed.ok) {
