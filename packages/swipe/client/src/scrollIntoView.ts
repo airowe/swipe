@@ -69,6 +69,11 @@ function uiManager(): typeof import('react-native').UIManager {
   return (require('react-native') as typeof import('react-native')).UIManager;
 }
 
+function reducesMotion(): Promise<boolean> {
+  const { AccessibilityInfo } = require('react-native') as typeof import('react-native');
+  return AccessibilityInfo.isReduceMotionEnabled().catch(() => false);
+}
+
 function measureInWindow(tag: number): Promise<Rect | null> {
   return new Promise((resolve) => {
     uiManager().measureInWindow(tag, (x, y, width, height) => resolve({ x, y, width, height }));
@@ -126,10 +131,11 @@ export async function scrollIntoView(
   const resolved = resolveScroll(fiber);
   if (!resolved) return false;
   const { scroll, tag, innerTag, scrollTag } = resolved;
-  const [content, frame, viewport] = await Promise.all([
+  const [content, frame, viewport, reduceMotion] = await Promise.all([
     measureInContent(tag, innerTag),
     measureInWindow(tag),
     measureInWindow(scrollTag),
+    reducesMotion(),
   ]);
   if (!content || !frame || !viewport) return false;
   const currentOffset = content.y - (frame.y - viewport.y);
@@ -140,7 +146,7 @@ export async function scrollIntoView(
     visibleBottom: options.visibleBottom,
   });
   if (Math.abs(delta) < 2) return false;
-  scroll.scrollTo?.({ x: 0, y: Math.max(0, currentOffset + delta), animated: true });
+  scroll.scrollTo?.({ x: 0, y: Math.max(0, currentOffset + delta), animated: !reduceMotion });
   return true;
 }
 
