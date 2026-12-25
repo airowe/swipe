@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createNodeInitDeps, planInit, runInit, type InitDeps, type InitOptions } from './init';
@@ -433,5 +433,18 @@ describe('runInit on disk', () => {
     expect(readdirSync(root).sort()).toEqual(['App.tsx', 'babel.config.js', 'package.json']);
     expect(readFileSync(join(root, 'App.tsx'), 'utf8')).toContain('<SwipeRoot>');
     expect(statSync(join(root, 'App.tsx')).ino).not.toBe(inode);
+  });
+
+  it('leaves a config that links outside the app folder to the developer', async () => {
+    const root = appFolder();
+    const shared = join(dir, 'babel.config.js');
+    writeFileSync(shared, BABEL_EXPO);
+    symlinkSync(shared, join(root, 'babel.config.js'));
+    const { plan, written } = await runInit(options({ root, write: true }), nodeDeps());
+    expect(readFileSync(shared, 'utf8')).toBe(BABEL_EXPO);
+    expect(written).toEqual(['App.tsx']);
+    expect(plan.manual).toEqual([
+      { file: 'babel.config.js', message: expect.stringContaining(`links to a file outside ${root}`) },
+    ]);
   });
 });

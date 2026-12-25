@@ -26,6 +26,7 @@ import {
   type DoctorDeps,
   type DoctorReport,
 } from './doctor';
+import { resolveInsideRoot } from './security';
 import { writeFilesWithRollback } from './writeFilesWithRollback';
 
 export type InitOptions = {
@@ -42,6 +43,7 @@ export type InitOptions = {
 export type InitDeps = DoctorDeps & {
   writeFile: (path: string, content: string) => void | Promise<void>;
   removeFile?: (path: string) => void;
+  resolveTarget?: (root: string, relativeFile: string) => Promise<string | null>;
 };
 
 export type PlanChange = {
@@ -287,7 +289,27 @@ export async function planInit(options: InitOptions, deps: InitDeps): Promise<In
     }
   }
 
-  return { changes, manual, installCommands };
+  const outside = await filesOutside(root, changes, deps);
+  return {
+    changes: changes.filter((change) => !outside.has(change.file)),
+    manual: [
+      ...manual,
+      ...[...outside].map((file) => ({
+        file,
+        message: `${file} links to a file outside ${root}, which init does not edit. Replace the link with a file in the app folder and run init again, or edit the linked file yourself (see docs/USING-IN-YOUR-APP.md).`,
+      })),
+    ],
+    installCommands,
+  };
+}
+
+async function filesOutside(root: string, changes: readonly PlanChange[], deps: InitDeps): Promise<Set<string>> {
+  const outside = new Set<string>();
+  if (!deps.resolveTarget) return outside;
+  for (const { file } of changes) {
+    if ((await deps.resolveTarget(root, file)) === null) outside.add(file);
+  }
+  return outside;
 }
 
 async function dirtyFiles(
@@ -389,5 +411,6 @@ export function createNodeInitDeps(): InitDeps {
     ...createNodeDoctorDeps(),
     writeFile: (path, content) => writeFileAtomic(path, content),
     removeFile: (path) => rmSync(path, { force: true }),
+    resolveTarget: resolveInsideRoot,
   };
 }
