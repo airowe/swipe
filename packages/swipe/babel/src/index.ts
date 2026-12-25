@@ -23,6 +23,10 @@ type WrapContext = {
 const DEFAULT_RUNTIME = 'expo-swipe';
 const RUNTIME_LOCAL = '__swipeWrap';
 const COMPONENT_NAME = /^[A-Z]/;
+// CommonJS modules that nearly every file imports. A namespace import of one
+// makes Metro copy all its exports again in each file, so these are required.
+// Other packages keep the import: require can resolve to a second copy of them.
+const REQUIRED_MODULES = new Set(['react', 'react-native']);
 
 function toPosix(path: string): string {
   return path.split(sep).join('/');
@@ -41,6 +45,12 @@ function signatureOf(node: t.Node, code: string): string {
   return hookSignature(code.slice(node.start, node.end));
 }
 
+function moduleReference(entry: SwipeImportEntry): t.Expression {
+  return REQUIRED_MODULES.has(entry.source)
+    ? t.callExpression(t.identifier('require'), [t.stringLiteral(entry.source)])
+    : t.identifier(entry.identifier);
+}
+
 function buildMetaObject(
   name: string,
   signature: string,
@@ -53,7 +63,7 @@ function buildMetaObject(
     context.imports.map((entry) =>
       t.objectExpression([
         stringProp('source', entry.source),
-        t.objectProperty(t.identifier('module'), t.identifier(entry.identifier)),
+        t.objectProperty(t.identifier('module'), moduleReference(entry)),
       ]),
     ),
   );
@@ -180,7 +190,7 @@ export default function swipeBabelPlugin(api: ConfigAPI): PluginObj {
           }
           if (wrapImported) return;
 
-          // Namespace imports for every imported module, so the host receives them.
+          // Namespace imports for the other modules, so the host receives them.
           let index = 0;
           for (const statement of programPath.get('body')) {
             if (statement.node.type !== 'ImportDeclaration') continue;
@@ -189,6 +199,7 @@ export default function swipeBabelPlugin(api: ConfigAPI): PluginObj {
             const identifier = `__swipe_import_${index}`;
             entry.identifier = identifier;
             index += 1;
+            if (REQUIRED_MODULES.has(entry.source)) continue;
             statement.insertAfter(
               t.importDeclaration(
                 [t.importNamespaceSpecifier(t.identifier(identifier))],
