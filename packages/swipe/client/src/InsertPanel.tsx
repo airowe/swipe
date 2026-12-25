@@ -372,6 +372,7 @@ export function InsertPanel({
         <>
           <TextInput
             testID="insert-description"
+            accessibilityLabel="Describe the new component"
             style={styles.input}
             value={description}
             onChangeText={(value) => dispatchForm({ type: 'editDescription', value })}
@@ -456,6 +457,7 @@ export function InsertPanel({
             <>
               <TextInput
                 testID="insert-props"
+                accessibilityLabel="Props, one name=value per line"
                 style={styles.input}
                 value={options.propsText}
                 onChangeText={(propsText) => setOptions((current) => ({ ...current, propsText }))}

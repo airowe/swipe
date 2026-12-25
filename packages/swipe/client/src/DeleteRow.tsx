@@ -20,7 +20,7 @@ export function DeleteRow({ keeping, error, onUndo, onKeep }: DeleteRowProps) {
         <Pressable
           testID="delete-undo"
           accessibilityRole="button"
-          accessibilityLabel="Undo"
+          accessibilityLabel="Undo delete"
           style={[panelStyles.actionIcon, panelStyles.discardButton]}
           onPress={() => onUndo()}
         >
@@ -29,7 +29,7 @@ export function DeleteRow({ keeping, error, onUndo, onKeep }: DeleteRowProps) {
         <Pressable
           testID="delete-keep"
           accessibilityRole="button"
-          accessibilityLabel="Keep"
+          accessibilityLabel="Keep delete"
           style={[panelStyles.actionIcon, panelStyles.keepButton, keeping && panelStyles.sendDisabled]}
           disabled={keeping}
           onPress={() => onKeep()}

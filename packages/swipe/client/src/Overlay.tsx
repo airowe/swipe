@@ -142,7 +142,7 @@ export function SwipeOverlay({
               <Pressable
                 testID="tag-delete"
                 accessibilityRole="button"
-                accessibilityLabel="Delete"
+                accessibilityLabel={`Delete ${selection.meta.name}`}
                 style={styles.tagDelete}
                 onPress={onDelete}
               >

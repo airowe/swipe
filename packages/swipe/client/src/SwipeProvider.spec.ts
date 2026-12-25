@@ -85,6 +85,19 @@ afterEach(() => {
   setPairingStorage(null);
 });
 
+describe('SwipeProvider toggle', () => {
+  it('says what the round button does while Swipe is off', async () => {
+    const { provider, press } = openProvider();
+    await settle();
+    const toggle = () => findElement(provider.current, (item) => item.testID === 'swipe-toggle');
+    expect(toggle()?.accessibilityLabel).toBe('Turn on Swipe');
+    press('swipe-toggle');
+    await settle();
+    expect(toggle()).toBeNull();
+    provider.unmount();
+  });
+});
+
 describe('SwipeProvider selection', () => {
   it('keeps the latest tap selected when an earlier tap is answered last', async () => {
     const { provider, context, press } = openProvider();

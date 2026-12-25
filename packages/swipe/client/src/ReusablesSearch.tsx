@@ -58,6 +58,7 @@ export function ReusablesSearch({ onSearch, onChoose }: ReusablesSearchProps) {
       <View style={styles.searchBox}>
         <TextInput
           testID="reusables-query"
+          accessibilityLabel="React Native Reusables search words"
           style={styles.input}
           value={query}
           onChangeText={setQuery}

@@ -120,6 +120,7 @@ export function MobbinSearch({ onSearch, onChoose }: MobbinSearchProps) {
       <View style={styles.searchBox}>
         <TextInput
           testID="mobbin-query"
+          accessibilityLabel="Mobbin search words"
           style={styles.input}
           value={query}
           onChangeText={setQuery}
@@ -161,12 +162,12 @@ export function MobbinSearch({ onSearch, onChoose }: MobbinSearchProps) {
           keyboardShouldPersistTaps="handled"
           testID="mobbin-results"
         >
-          {results.map((screen) => (
+          {results.map((screen, index) => (
             <Pressable
               key={screen.id}
               testID={`mobbin-result-${screen.id}`}
               accessibilityRole="button"
-              accessibilityLabel={`Use ${screen.appName}${screen.title ? ` ${screen.title}` : ''} as reference`}
+              accessibilityLabel={`Use ${screen.appName}${screen.title ? ` ${screen.title}` : ''} as reference, ${index + 1} of ${results.length}`}
               style={[styles.resultRow, loading && choosingId !== screen.id && styles.disabled]}
               disabled={loading}
               onPress={() => void choose(screen)}

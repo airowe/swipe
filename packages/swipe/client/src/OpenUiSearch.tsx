@@ -52,6 +52,7 @@ export function OpenUiSearch({ onSearch, onChoose }: OpenUiSearchProps) {
       <View style={styles.searchBox}>
         <TextInput
           testID="openui-query"
+          accessibilityLabel="Open UI search words"
           style={styles.input}
           value={query}
           onChangeText={setQuery}

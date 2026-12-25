@@ -210,6 +210,7 @@ export function ReferenceInputs({
         <View style={styles.row}>
           <TextInput
             testID={id('url-input')}
+            accessibilityLabel="Link to screenshot"
             style={[styles.input, styles.linkInput]}
             value={linkInput}
             onChangeText={setLinkInput}

@@ -94,6 +94,7 @@ export function AskInputBox({
       <TextInput
         ref={inputRef}
         testID="redesign-input"
+        accessibilityLabel={linkMode ? 'Link to screenshot' : 'Describe the change'}
         style={styles.input}
         value={linkMode ? linkInput : complaint}
         onChangeText={linkMode ? onLinkInputChange : onComplaintChange}

@@ -580,7 +580,7 @@ export function SwipeProvider({
             <Pressable
               testID="swipe-toggle"
               accessibilityRole="button"
-              accessibilityLabel="Swipe off"
+              accessibilityLabel="Turn on Swipe"
               style={styles.toggle}
               onPress={() => setEnabled(true)}
             >

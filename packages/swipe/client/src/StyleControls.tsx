@@ -188,7 +188,7 @@ export function StyleControls({ model, values, onChange, disabled }: StyleContro
           <Pressable
             testID="style-shadow-toggle"
             accessibilityRole="button"
-            accessibilityLabel="Shadow"
+            accessibilityLabel="Show shadow"
             accessibilityState={{ selected: shadowOn }}
             style={[styles.controlButton, shadowOn && styles.controlButtonActive, disabled && styles.disabled]}
             disabled={disabled || !model.shadow}

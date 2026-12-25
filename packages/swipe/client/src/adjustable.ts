@@ -21,3 +21,17 @@ export function adjustableProps(onStep: (direction: StepDirection) => void, disa
     },
   };
 }
+
+// A button drawn as a plain view: VoiceOver taps it with onAccessibilityTap, TalkBack with the activate action.
+export function activateProps(label: string, onActivate: () => void): ViewProps {
+  return {
+    accessible: true,
+    accessibilityRole: 'button',
+    accessibilityLabel: label,
+    onAccessibilityTap: onActivate,
+    accessibilityActions: [{ name: 'activate', label }],
+    onAccessibilityAction: (event: AccessibilityActionEvent) => {
+      if (event.nativeEvent.actionName === 'activate') onActivate();
+    },
+  };
+}

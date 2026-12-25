@@ -42,6 +42,7 @@ export function LuceSearch({ onSearch, onChoose }: LuceSearchProps) {
       <View style={styles.searchBox}>
         <TextInput
           testID="luce-query"
+          accessibilityLabel="Luce search words"
           style={styles.input}
           value={query}
           onChangeText={setQuery}

@@ -379,6 +379,7 @@ export function ScreenPanel({
               <Text style={styles.routePrefix}>/</Text>
               <TextInput
                 testID="screen-route"
+                accessibilityLabel="Screen route"
                 style={[styles.input, styles.routeInput]}
                 value={route}
                 onChangeText={setRoute}
@@ -391,6 +392,7 @@ export function ScreenPanel({
             <View style={styles.composer}>
               <TextInput
                 testID="screen-prompt"
+                accessibilityLabel="Describe the new screen"
                 style={[styles.input, styles.promptInput]}
                 value={prompt}
                 onChangeText={(value) => dispatchForm({ type: 'editPrompt', value })}

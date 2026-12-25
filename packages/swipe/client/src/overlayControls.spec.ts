@@ -4,7 +4,7 @@ import type { AdjustModel } from '../../shared/adjust';
 import { initialAdjustValues } from '../../shared/adjust';
 import { reactNativeStub } from '../../testing/reactNativeStub';
 import { renderHook } from '../../testing/renderHook';
-import { dispatchMenu, resetMenuState } from './menuState';
+import { dispatchMenu, getMenuState, resetMenuState } from './menuState';
 import { initialState } from './previewState';
 import type { ReferenceImage } from './referenceImage';
 import { registerComponent } from './registry';
@@ -16,6 +16,7 @@ const { AskInputBox, InputModeBar, InputModeExtra, RequestChips } = await import
 const { AttachedPreview, ImageModeSwitch, OpenUiChip } = await import('./AskReference');
 const { AskStatusLines } = await import('./AskStatus');
 const { AppPanel } = await import('./AppPanel');
+const { ChatLog } = await import('./ChatLog');
 const { ColorWheel } = await import('./ColorWheel');
 const { DeleteRow } = await import('./DeleteRow');
 const { ResizeHandles } = await import('./FrameOverlays');
@@ -271,6 +272,11 @@ const CASES: Case[] = [
     element: () => createElement(InsertPanel, { ...scope, onDismiss: ignore, pickImage: async () => null }),
     prepare: chooseOpenUi('insert-openui-toggle'),
   },
+  {
+    name: 'Add component options',
+    element: () => createElement(InsertPanel, { ...scope, onDismiss: ignore, pickImage: async () => null }),
+    prepare: (surface) => press(surface, 'insert-options'),
+  },
   ...STYLE_PROPS.map((prop) => ({
     name: `Style ${prop}`,
     element: () => createElement(StyleControls, { model, values: initialAdjustValues(), onChange: ignore, disabled: false }),
@@ -407,6 +413,56 @@ describe('overlay controls', () => {
       return !(props.accessible && props.accessibilityLabel && props.onAccessibilityAction && steps);
     });
     expect(missing.map(idOf)).toEqual([]);
+  });
+
+  it.each(CASES)('gives every control a role and a name of its own: $name', async (surface) => {
+    const controls = await controlsOf(surface);
+    const names = controls.map(({ props }) => props.accessibilityLabel);
+    const unnamed = controls.filter(
+      ({ type, props }) => !props.accessibilityLabel || (type === 'Pressable' && !props.accessibilityRole),
+    );
+    expect(unnamed.map(idOf)).toEqual([]);
+    expect(names.filter((name, index) => names.indexOf(name) !== index)).toEqual([]);
+  });
+
+  it.each([
+    { surface: 'bubble', id: 'swipe-bubble', name: 'Turn off Swipe' },
+    { surface: 'More', id: 'swipe-toggle', name: 'Turn off Swipe' },
+    { surface: 'selection tag', id: 'tag-delete', name: 'Delete Card' },
+    { surface: 'delete', id: 'delete-undo', name: 'Undo delete' },
+    { surface: 'delete', id: 'delete-keep', name: 'Keep delete' },
+  ])('says what $id does', async ({ surface, id, name }) => {
+    const controls = await controlsOf(CASES.find((item) => item.name === surface) as Case);
+    expect(controls.find((host) => idOf(host) === id)?.props.accessibilityLabel).toBe(name);
+  });
+
+  it.each([
+    { id: 'swipe-bubble', prepare: () => dispatchMenu({ type: 'collapse', side: 'right', bubbleY: 100 }) },
+    { id: 'swipe-edge-tab', prepare: () => dispatchMenu({ type: 'hide', side: 'right', bubbleY: 100, from: 'pill' }) },
+  ])('opens the menu from $id with a TalkBack double tap', ({ id, prepare }) => {
+    prepare();
+    const surface = open(createElement(MenuBubble, { hasSelection: true, onToggleOff: ignore }));
+    const control = byTestID(surface, id);
+    surface.close();
+    expect((control.accessibilityActions as { name: string }[]).map(({ name }) => name)).toEqual(['activate']);
+    (control.onAccessibilityAction as (event: unknown) => void)({ nativeEvent: { actionName: 'activate' } });
+    const menu = getMenuState();
+    resetMenuState();
+    expect(menu.mode).toBe('pill');
+  });
+
+  it('says who wrote each chat message', () => {
+    const surface = open(
+      createElement(ChatLog, {
+        messages: [
+          { id: 1, role: 'user', text: 'make it bold' },
+          { id: 2, role: 'assistant', text: 'Bolder title' },
+        ],
+      }),
+    );
+    const spoken = surface.hosts().filter(({ type }) => type === 'Text').map(({ props }) => props.accessibilityLabel);
+    surface.close();
+    expect(spoken).toEqual(['You: make it bold', 'Swipe: Bolder title']);
   });
 
   // A ScrollView cuts off touches outside itself, so the space a hit slop needs must be inside it.

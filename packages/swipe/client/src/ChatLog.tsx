@@ -25,7 +25,12 @@ export function ChatLog({ messages }: ChatLogProps) {
           style={[styles.bubble, message.role === 'user' ? styles.userBubble : styles.assistantBubble]}
         >
           {message.imageUri ? <Image source={{ uri: message.imageUri }} style={styles.bubbleImage} /> : null}
-          <Text style={message.role === 'user' ? styles.userText : styles.assistantText}>{message.text}</Text>
+          <Text
+            accessibilityLabel={`${message.role === 'user' ? 'You' : 'Swipe'}: ${message.text}`}
+            style={message.role === 'user' ? styles.userText : styles.assistantText}
+          >
+            {message.text}
+          </Text>
         </View>
       ))}
     </ScrollView>
