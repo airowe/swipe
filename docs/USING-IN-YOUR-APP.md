@@ -267,7 +267,7 @@ A flag wins over its environment variable:
 | `--pool-size <n>` | `SWIPE_POOL_SIZE` | `8` | Number of warm model workers |
 | `--ask-timeout <s>` | `SWIPE_ASK_TIMEOUT` | `90` | Seconds a request to `claude` (Nexus or a Claude Code model) may take before it is dropped (10–600); `--model apple` keeps its own 120 s limit. With `--remote`, keep it under 100: Cloudflare ends a tunnelled request that waits longer, and a Keep that needs the model waits for its reply |
 | `--pr` | `SWIPE_PR=1` | off | Record every Keep on a session branch and one pull request (needs git, a remote and signed-in `gh`) |
-| `--remote` | `SWIPE_REMOTE=1` | off | Expose the server through a `cloudflared` quick tunnel with QR/link pairing; always requires a token |
+| `--remote` | `SWIPE_REMOTE=1` | off | Expose the server and Metro through `cloudflared` quick tunnels with QR/link pairing; always requires a token |
 | `--pair-scheme <name>` | `SWIPE_PAIR_SCHEME` | `expo.scheme` in `app.json` | App URL scheme used in the pairing link |
 | `--metro-port <n>` | `SWIPE_METRO_PORT` | `8081` | Local Metro port to tunnel in remote mode |
 | `--device-label <name>` | `SWIPE_DEVICE_LABEL` | `device-1` | Label for the first device that pairs in remote mode |
@@ -420,7 +420,7 @@ Start the server with `--lan --pr` (or `SWIPE_PR=1`) when handing a build to a d
 
 ### From anywhere (remote mode)
 
-If the designer's phone is not on your Wi-Fi, add `--remote` to the server (`npx expo-swipe --remote --pr`). Swipe keeps the server on `127.0.0.1`, starts a Cloudflare quick tunnel with `cloudflared` (`brew install cloudflared`; no account or sign-in), and prints a plain warning, the public address, a pairing link with a single-use 10-minute code in the URL fragment, and a QR code. The app exchanges the code for the token over HTTPS (the token is never in a URL) and shows `Paired with Swipe at <host>`. `--remote` always requires the token, applies the hardening in [SECURITY.md](../SECURITY.md) (constant-time token check, per-address lockout, realpath path checks, body and text caps), and works together with `--pr`. Stopping the server stops the tunnel. Metro still has to be reachable from the phone (Expo's `npx expo start --tunnel` or Tailscale); see [HANDOFF.md](HANDOFF.md#from-anywhere-remote-mode). Only `GET /healthz` (returns `{"ok":true}`) and `POST /pair/exchange` are reachable without the token.
+If the designer's phone is not on your Wi-Fi, run Metro (`npx expo start --dev-client`) and add `--remote` to the server (`npx expo-swipe --remote --pr`). Swipe keeps the server and Metro on `127.0.0.1`, starts one Cloudflare quick tunnel for each with `cloudflared` (`brew install cloudflared`; no account or sign-in), and prints a plain warning and one hand-off link with a QR code. Opening the link loads your development build from the tunnelled Metro and pairs it: the app exchanges a single-use 10-minute code for its own credential over HTTPS (the token is never in a URL) and shows `Paired with Swipe at <host>`. If Metro is not running or its tunnel cannot start, Swipe prints a pairing link for the Swipe server only. `--remote` always requires the token, applies the hardening in [SECURITY.md](../SECURITY.md) (constant-time token check, per-address lockout, realpath path checks, body and text caps), and works together with `--pr`. Stopping the server stops both tunnels. See [HANDOFF.md](HANDOFF.md#from-anywhere-remote-mode). Only `GET /healthz` (returns `{"ok":true}`) and `POST /pair/exchange` are reachable without the token.
 
 ## Design tokens
 
