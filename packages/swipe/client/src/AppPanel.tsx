@@ -13,6 +13,7 @@ import { useAnnounce, usePreviewAnnouncements } from './announce';
 import { streamAppJob, type AppStartPayload } from './appClient';
 import { buildRequireMap, evaluateModule } from './evaluate';
 import { Icon } from './Icon';
+import { useModalSheet } from './modalSheet';
 import { noVersionsReason } from './noVersions';
 import { appStatusText, showNavigationNote } from './panelChrome';
 import { errorMessage } from './panelText';
@@ -262,6 +263,7 @@ export function AppPanel({
     }
   }, [commit, kind, metroOrigin, serverUrl]);
 
+  const modal = useModalSheet(diffOpen);
   usePreviewAnnouncements(preview, 'versions');
   useAnnounce(renderError);
   const readyCount = preview.versions.length;
@@ -280,7 +282,7 @@ export function AppPanel({
     : '';
 
   return (
-    <View style={styles.bottomChrome} testID="app-panel">
+    <View style={styles.bottomChrome} testID="app-panel" {...modal}>
       {!kept ? (
         <>
           <View style={styles.sheet} testID="app-sheet">

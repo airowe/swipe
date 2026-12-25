@@ -31,6 +31,7 @@ import { menuInsets } from './menuHooks';
 import { countSwipeInstances } from './fiberWalk';
 import { BrandIcon } from './BrandIcon';
 import { MenuBubble } from './MenuBubble';
+import { useBehindSheet } from './modalSheet';
 import { SwipeOverlay, type InstanceRect } from './Overlay';
 import { AppPanel } from './AppPanel';
 import { ScreenPanel } from './ScreenPanel';
@@ -375,6 +376,7 @@ export function SwipeProvider({
 
   const liveFrame = outlineFrame(selection?.frame, componentFrame);
 
+  const behindSheet = useBehindSheet();
   const contextValue = useMemo<SwipeContextValue>(
     () => ({ enabled, selection, versionsShowing, inspect }),
     [enabled, selection, versionsShowing, inspect],
@@ -496,7 +498,7 @@ export function SwipeProvider({
   return (
     <SwipeContext.Provider value={contextValue}>
       <View style={styles.root}>
-        <View ref={rootRef} style={styles.root} collapsable={false}>
+        <View ref={rootRef} style={styles.root} collapsable={false} {...behindSheet}>
           {children}
         </View>
         {pairNotice ? (

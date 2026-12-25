@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { announcements, reactNativeStub } from '../../testing/reactNativeStub';
 import { findElement, renderHook } from '../../testing/renderHook';
 import type { DevToolsHook, InspectorViewData } from './inspector';
+import { useModalSheet } from './modalSheet';
 import { clearPairing, setPairing, setPairingStorage } from './pairing';
 import { registerComponent } from './registry';
 import type { SwipeContextValue } from './SwipeProvider';
@@ -96,6 +97,22 @@ describe('SwipeProvider toggle', () => {
     press('swipe-toggle');
     await settle();
     expect(toggle()).toBeNull();
+    provider.unmount();
+  });
+});
+
+describe('SwipeProvider behind a sheet', () => {
+  it('hides the app from TalkBack while a sheet is open', async () => {
+    const { provider } = openProvider();
+    await settle();
+    const app = () => findElement(provider.current, (item) => item.collapsable === false)?.importantForAccessibility;
+    expect(app()).toBe('auto');
+    const sheet = renderHook(() => useModalSheet(true));
+    await settle();
+    expect(app()).toBe('no-hide-descendants');
+    sheet.unmount();
+    await settle();
+    expect(app()).toBe('auto');
     provider.unmount();
   });
 });

@@ -13,6 +13,7 @@ import { keptAnnouncement, useAnnounce, usePreviewAnnouncements } from './announ
 import { silenceRenderErrorDialog } from './errorDialog';
 import { Icon } from './Icon';
 import { keptScreenFrom, keptScreenStore, type KeptScreen } from './keptScreen';
+import { useModalSheet } from './modalSheet';
 import { OpenUiSearch } from './OpenUiSearch';
 import { searchOpenUi, type OpenUiSearchEntry, type OpenUiSearchInput } from './openUiClient';
 import { openUiChipLabel } from './openUiPanel';
@@ -252,6 +253,7 @@ export function ScreenPanel({
   }, []);
 
   const chosen: VersionPayload | null = currentVersion(preview);
+  const modal = useModalSheet(!kept || diffOpen);
   usePreviewAnnouncements(preview, 'screens');
   useAnnounce(renderError);
   useAnnounce(kept ? keptAnnouncement(kept.result) : null);
@@ -268,7 +270,7 @@ export function ScreenPanel({
     const routePath = screenRoutePath(kept.route);
     const linkText = screenLinkText(kept.result.link);
     return (
-      <View style={styles.keptChrome} testID="screen-panel">
+      <View style={styles.keptChrome} testID="screen-panel" {...modal}>
         {diffOpen ? (
           <View style={styles.diffSheet} testID="screen-diff">
             <ScrollView style={styles.diffScroll}>
@@ -345,7 +347,7 @@ export function ScreenPanel({
       (slug.length > 0 && !slugValid ? 'Use lowercase letters, digits and dashes, like promo.' : null);
     const noteOpen = screenNoteOpen(layoutMeta, noteToggled);
     return (
-      <View style={styles.formChrome} testID="screen-panel">
+      <View style={styles.formChrome} testID="screen-panel" {...modal}>
         <View style={styles.card} testID="screen-form">
           <View style={styles.header}>
             <Text style={styles.title} numberOfLines={1}>
@@ -492,7 +494,7 @@ export function ScreenPanel({
       : '';
 
   return (
-    <View style={styles.previewRoot} testID="screen-panel">
+    <View style={styles.previewRoot} testID="screen-panel" {...modal}>
       <View style={styles.screen} testID="screen-preview">
         {chosen && Screen && !chosenFailed ? (
           <ScreenBoundary key={chosen.index} onError={() => markFailed(chosen.index)}>

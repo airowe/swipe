@@ -35,6 +35,7 @@ const { ScopeContent } = await import('./ScopeContent');
 const { ScreenPanel } = await import('./ScreenPanel');
 const { StyleControls, STYLE_PROPS } = await import('./StyleControls');
 const { PillToolbar, SwipePill } = await import('./SwipePill');
+const { VersionProbe } = await import('./VersionProbe');
 const { VersionStrip } = await import('./VersionStrip');
 
 const MIN_TARGET = 44;
@@ -475,6 +476,54 @@ describe('overlay controls', () => {
     const spoken = surface.hosts().filter(({ type }) => type === 'Text').map(({ props }) => props.accessibilityLabel);
     surface.close();
     expect(spoken).toEqual(['You: make it bold', 'Swipe: Bolder title']);
+  });
+
+  const modalsOf = async ({ element, prepare }: Case) => {
+    const surface = open(element());
+    surface.hosts();
+    await prepare?.(surface);
+    await settle();
+    const modals = surface.hosts().filter(({ props }) => props.accessibilityViewIsModal === true);
+    surface.close();
+    return modals.map(({ props }) => props.testID);
+  };
+  it.each([
+    { name: 'diff', modal: ['swipe-diff'] },
+    { name: 'New screen form', modal: ['screen-panel'] },
+    { name: 'kept screen', modal: [] },
+    { name: 'kept card', modal: [] },
+    { name: 'Theme panel', modal: [] },
+  ])('keeps a screen reader inside $name: $modal', async ({ name, modal }) => {
+    expect(await modalsOf(CASES.find((item) => item.name === name) as Case)).toEqual([...modal]);
+  });
+
+  it('keeps a screen reader inside the diff of a kept screen', async () => {
+    const screen = CASES.find(({ name }) => name === 'kept screen') as Case;
+    expect(await modalsOf({ ...screen, prepare: (surface) => press(surface, 'screen-view-diff') })).toEqual(['screen-panel']);
+  });
+
+  it('hides the selection behind an open sheet from TalkBack', () => {
+    const tag = CASES.find(({ name }) => name === 'selection tag') as Case;
+    const reach = () => {
+      const surface = open(tag.element());
+      const overlay = byTestID(surface, 'swipe-overlay');
+      surface.close();
+      return overlay.importantForAccessibility;
+    };
+    expect(reach()).toBe('auto');
+    const sheet = open(createElement(DiffSheet, { kept, onClose: ignore }));
+    sheet.hosts();
+    const behind = reach();
+    sheet.close();
+    expect(behind).toBe('no-hide-descendants');
+  });
+
+  it('keeps the offscreen check of a version away from screen readers', () => {
+    const probe = VersionProbe({ impl: () => null, props: {}, onResult: ignore });
+    expect(probe.props).toMatchObject({
+      accessibilityElementsHidden: true,
+      importantForAccessibility: 'no-hide-descendants',
+    });
   });
 
   const never = () => new Promise<never>(() => {});
