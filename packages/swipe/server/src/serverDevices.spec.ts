@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createSwipeServer } from './server';
 import { createDeviceStore } from './devices';
-import { RateLimiter } from './security';
 import type { KeepRecordInput, PullRequestManager } from './prMode';
 
 const cleanup: Array<() => void> = [];
@@ -129,12 +128,12 @@ describe('multiple paired devices', () => {
 
   it('counts wrong codes towards the lockout and starts again after a correct one', async () => {
     const devices = createDeviceStore({ now: () => 0 });
-    const { base } = await start(makeApp(), { devices, pairLimiter: new RateLimiter({ maxFailures: 2 }) });
+    const allowedFailures = 5;
+    const { base } = await start(makeApp(), { devices });
     const statusOf = async (code: string) => (await post(base, '/pair/exchange', { code })).status;
-    expect(await statusOf('wrong')).toBe(401);
+    for (let i = 0; i < allowedFailures - 1; i += 1) expect(await statusOf('wrong')).toBe(401);
     expect(await statusOf(devices.createLink().code)).toBe(200);
-    expect(await statusOf('wrong')).toBe(401);
-    expect(await statusOf('wrong')).toBe(401);
+    for (let i = 0; i < allowedFailures; i += 1) expect(await statusOf('wrong')).toBe(401);
     expect(await statusOf(devices.createLink().code)).toBe(429);
   });
 

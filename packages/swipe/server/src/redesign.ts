@@ -1,6 +1,6 @@
 import { extractCode, validateVersion } from './extract';
 import { tokenPromptLines, type TokenContext } from './tokens';
-import { createJobRunner, runDirections, withRetryNote, type Candidate, type JobHooks, type JobSnapshot as RunnerSnapshot, type VersionJob } from './jobRunner';
+import { createJobRunner, runDirections, withRetryNote, type Candidate, type JobHooks, type VersionJob } from './jobRunner';
 import type { NexusImage } from './nexus';
 import {
   buildPlanPrompt,
@@ -52,8 +52,6 @@ export type AddedComponent = {
   code: string;
   importSource: string;
 };
-
-export type JobSnapshot = RunnerSnapshot<VersionEvent>;
 
 export type AskFn = (prompt: string, direction: string, image?: NexusImage) => Promise<string>;
 

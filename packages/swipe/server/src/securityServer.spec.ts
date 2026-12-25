@@ -5,8 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createSwipeServer, type SwipeServerOptions } from './server';
-import { createPairingStore } from './pairing';
-import { RateLimiter } from './security';
+import { createDeviceStore } from './devices';
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -74,6 +73,9 @@ async function finishedJob<T>(base: string, jobId: string, headers: Record<strin
   }
 }
 
+// The server locks an address out after this many wrong tokens or codes.
+const ALLOWED_FAILURES = 5;
+
 describe('token hardening', () => {
   it('gives missing and wrong tokens the same response and keeps /healthz minimal', async () => {
     const { root } = makeApp();
@@ -134,13 +136,13 @@ describe('token hardening', () => {
 
   it('forgets earlier wrong tokens after a correct one', async () => {
     const { root } = makeApp();
-    const { base } = await start(root, { token: TOKEN, authLimiter: new RateLimiter({ maxFailures: 2 }) });
+    const { base } = await start(root, { token: TOKEN });
     const statusWith = async (token: string) =>
       (await fetch(`${base}/health`, { headers: { 'x-swipe-token': token } })).status;
-    expect(await statusWith('wrong')).toBe(401);
-    expect(await statusWith(TOKEN)).toBe(200);
-    expect(await statusWith('wrong')).toBe(401);
-    expect(await statusWith(TOKEN)).toBe(200);
+    for (let round = 0; round < 2; round += 1) {
+      for (let i = 0; i < ALLOWED_FAILURES - 1; i += 1) expect(await statusWith('wrong')).toBe(401);
+      expect(await statusWith(TOKEN)).toBe(200);
+    }
   });
 
   it('does not let a client rotate CF-Connecting-IP to bypass the lockout', async () => {
@@ -268,26 +270,12 @@ describe('browser pages and the token-free localhost server', () => {
 });
 
 describe('pairing exchange', () => {
-  it('exchanges a single-use code for the token without accepting it twice', async () => {
-    const { root } = makeApp();
-    const pairing = createPairingStore({ now: () => 1_000 });
-    const { base } = await start(root, { token: TOKEN, pairing });
-    const code = pairing.createCode();
-    const wrong = await post(base, '/pair/exchange', { code: 'nope' });
-    expect(wrong.status).toBe(401);
-    const ok = await post(base, '/pair/exchange', { code });
-    expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({ token: TOKEN });
-    const reused = await post(base, '/pair/exchange', { code });
-    expect(reused.status).toBe(401);
-  });
-
   it('rejects expired codes and rate limits repeated failures', async () => {
     const { root } = makeApp();
     let now = 0;
-    const pairing = createPairingStore({ ttlMs: 100, now: () => now });
-    const { base } = await start(root, { token: TOKEN, pairing });
-    const code = pairing.createCode();
+    const devices = createDeviceStore({ pairingTtlMs: 100, now: () => now });
+    const { base } = await start(root, { token: TOKEN, devices });
+    const { code } = devices.createLink();
     now = 200;
     expect((await post(base, '/pair/exchange', { code })).status).toBe(401);
     for (let i = 0; i < 4; i += 1) await post(base, '/pair/exchange', { code: 'bad' });
@@ -296,20 +284,10 @@ describe('pairing exchange', () => {
     expect(Number(locked.headers.get('retry-after'))).toBeWithin(1, 61);
   });
 
-  it('forgets earlier wrong codes after a correct one', async () => {
-    const { root } = makeApp();
-    const pairing = createPairingStore();
-    const { base } = await start(root, { token: TOKEN, pairing, pairLimiter: new RateLimiter({ maxFailures: 2 }) });
-    expect((await post(base, '/pair/exchange', { code: 'bad' })).status).toBe(401);
-    expect((await post(base, '/pair/exchange', { code: pairing.createCode() })).status).toBe(200);
-    expect((await post(base, '/pair/exchange', { code: 'bad' })).status).toBe(401);
-    expect((await post(base, '/pair/exchange', { code: pairing.createCode() })).status).toBe(200);
-  });
-
   it('rejects an oversized pairing body', async () => {
     const { root } = makeApp();
-    const pairing = createPairingStore();
-    const { base } = await start(root, { token: TOKEN, pairing });
+    const devices = createDeviceStore();
+    const { base } = await start(root, { token: TOKEN, devices });
     const res = await fetch(`${base}/pair/exchange`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

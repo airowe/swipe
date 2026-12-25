@@ -145,18 +145,6 @@ export async function readRawBody(req: IncomingMessage, limit: number): Promise<
   return Buffer.concat(chunks);
 }
 
-async function readJsonBody(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    size += buffer.length;
-    if (size > limit) throw new BodyTooLargeError('request body too large');
-    chunks.push(buffer);
-  }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-}
-
 type JsonReadResult = { ok: true; body: unknown } | { ok: false };
 
 export async function readJsonRequest(
@@ -165,7 +153,7 @@ export async function readJsonRequest(
   limit = MAX_BODY_BYTES,
 ): Promise<JsonReadResult> {
   try {
-    return { ok: true, body: await readJsonBody(req, limit) };
+    return { ok: true, body: JSON.parse((await readRawBody(req, limit)).toString('utf8')) };
   } catch (error) {
     if (error instanceof BodyTooLargeError) {
       sendJson(res, 413, { error: 'request body too large' });

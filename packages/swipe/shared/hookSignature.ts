@@ -1,14 +1,9 @@
-import { scanSource, type ScannedSource } from './sourceScanner';
+import { matchAt, scanSource, type ScannedSource } from './sourceScanner';
 
 const IDENT_CHAR = /[\w$]/;
 const MEMBER_CALL = /\(\s*0\s*,\s*[\w$]+(?:\.[\w$]+)*\.(use[A-Z][\w$]*)\s*\)\s*\(/y;
 const HOOK_REFERENCE = /(?:[\w$]+\.)*(use[A-Z][\w$]*)\s*/y;
 const SPACE = /\s*/y;
-
-function matchAt(pattern: RegExp, text: string, index: number): RegExpExecArray | null {
-  pattern.lastIndex = index;
-  return pattern.exec(text);
-}
 
 function normalizeArgs({ text, literals }: ScannedSource, start: number, end: number): string {
   let output = '';

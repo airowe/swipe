@@ -1,6 +1,7 @@
 import { mkdir, readFile, stat, utimes } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { writeFileAtomic } from './atomicWrite';
+import { discardBody, readCappedBody } from './boundedBody';
 import { withDeadline } from './deadline';
 
 export type RemoteFileErrorCode = 'network' | 'timeout' | 'invalid';
@@ -31,46 +32,6 @@ function fail(input: FetchCappedBytesInput, code: RemoteFileErrorCode, message: 
   const error = input.makeError(code, message);
   issued.add(error);
   return error;
-}
-
-async function discardBody(response: Response): Promise<void> {
-  try {
-    await response.body?.cancel();
-  } catch {}
-}
-
-// The abort listener also stops a body whose stream is not tied to the fetch signal.
-async function readCappedBody(input: FetchCappedBytesInput, response: Response, signal: AbortSignal): Promise<Buffer> {
-  const { maxBytes, messages } = input;
-  const body = response.body;
-  if (!body) {
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.byteLength > maxBytes) throw fail(input, 'invalid', messages.tooLarge);
-    return bytes;
-  }
-  const reader = body.getReader();
-  const cancel = () => {
-    reader.cancel().catch(() => {});
-  };
-  signal.addEventListener('abort', cancel, { once: true });
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (signal.aborted) throw fail(input, 'timeout', messages.timeout);
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => {});
-        throw fail(input, 'invalid', messages.tooLarge);
-      }
-      chunks.push(value);
-    }
-  } finally {
-    signal.removeEventListener('abort', cancel);
-  }
-  return Buffer.concat(chunks);
 }
 
 function normalizeMediaType(value: string): string {
@@ -106,7 +67,10 @@ async function requestBytes(input: FetchCappedBytesInput, signal: AbortSignal): 
     throw fail(input, 'invalid', messages.tooLarge);
   }
   try {
-    return await readCappedBody(input, response, signal);
+    return await readCappedBody(response, signal, maxBytes, {
+      tooLarge: () => fail(input, 'invalid', messages.tooLarge),
+      timedOut: () => fail(input, 'timeout', messages.timeout),
+    });
   } catch (error) {
     if (error instanceof Error && issued.has(error)) throw error;
     throw fail(input, 'network', messages.broken);

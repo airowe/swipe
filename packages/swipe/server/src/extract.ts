@@ -58,7 +58,7 @@ export function parseProgram(code: string): t.Program {
   return parse(code, { sourceType: 'module', plugins: ['jsx', 'typescript'] }).program;
 }
 
-function isNode(value: unknown): value is t.Node {
+export function isNode(value: unknown): value is t.Node {
   return typeof value === 'object' && value !== null && typeof (value as { type?: unknown }).type === 'string';
 }
 
@@ -237,7 +237,7 @@ type ExportInfo = {
   hasExportAll: boolean;
 };
 
-function exportedName(node: t.Identifier | t.StringLiteral): string {
+export function exportedName(node: t.Identifier | t.StringLiteral): string {
   return node.type === 'Identifier' ? node.name : node.value;
 }
 

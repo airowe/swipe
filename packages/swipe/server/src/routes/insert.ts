@@ -14,7 +14,7 @@ import {
   type ServerContext,
 } from '../http';
 import { generatedPathProblem } from '../generateValidation';
-import { componentNameForFile, insertComponentIntoParent, relativeImportPath } from '../insertComponent';
+import { COMPONENT_NAME, componentNameForFile, insertComponentIntoParent, relativeImportPath } from '../insertComponent';
 import {
   applyLuceReference,
   applyOpenUiReference,
@@ -28,9 +28,9 @@ import {
 import { parseInsertOptions } from '../../../shared/insertProps';
 import { jobLogHooks } from '../jobRunner';
 import { resolveInsideRoot, resolveSourceFile } from '../security';
-import { LuceError } from '../luce';
+import { LuceError, isLuceSlug } from '../luce';
 import { OpenUiError } from '../openUi';
-import { ReusablesError } from '../reusables';
+import { ReusablesError, isReusablesName } from '../reusables';
 import {
   MAX_ALLOWED_IMPORTS,
   MAX_COMPLAINT_CHARS,
@@ -44,17 +44,11 @@ import {
 } from './fields';
 import { luceInsertFailure, openUiInsertFailure, reusablesInsertFailure } from './sources';
 
-const REUSABLES_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const MAX_REUSABLES_NAME_CHARS = 40;
-const LUCE_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const MAX_LUCE_SLUG_CHARS = 40;
-const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]*$/;
-
 function parseReusablesSelection(value: unknown): { name: string } | { error: string } | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'object' || Array.isArray(value)) return { error: 'reusables must be an object' };
   const { name } = value as Record<string, unknown>;
-  if (typeof name !== 'string' || name.length > MAX_REUSABLES_NAME_CHARS || !REUSABLES_NAME.test(name)) {
+  if (!isReusablesName(name)) {
     return { error: 'reusables.name must be a lowercase component name (for example button)' };
   }
   return { name };
@@ -64,7 +58,7 @@ function parseLuceSelection(value: unknown): { slug: string } | { error: string 
   if (value === undefined || value === null) return null;
   if (typeof value !== 'object' || Array.isArray(value)) return { error: 'luce must be an object' };
   const { slug } = value as Record<string, unknown>;
-  if (typeof slug !== 'string' || slug.length > MAX_LUCE_SLUG_CHARS || !LUCE_SLUG.test(slug)) {
+  if (!isLuceSlug(slug)) {
     return { error: 'luce.slug must be a lowercase component name (for example stream-text)' };
   }
   return { slug };

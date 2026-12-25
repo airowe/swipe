@@ -1,5 +1,6 @@
-import { readdir, readFile } from 'node:fs/promises';
-import { basename, extname, join, relative, sep } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { basename, extname, join } from 'node:path';
+import { SOURCE_EXTENSIONS, listFiles } from './tokens';
 import { parse } from '@babel/parser';
 import type * as t from '@babel/types';
 
@@ -17,19 +18,6 @@ export type AppFilesInspection = {
   layout: FoundLayout | null;
 };
 
-const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx']);
-const SKIP_DIRS = new Set([
-  'node_modules',
-  '.git',
-  '.expo',
-  '.swipe',
-  'dist',
-  'build',
-  'ios',
-  'android',
-  'assets',
-  'coverage',
-]);
 const THEME_NAME = /(theme|colors|colours|palette)/i;
 const COLOR_LITERAL = /#[0-9a-fA-F]{3,8}\b/;
 const LAYOUT_SCORES: Array<{ pattern: RegExp; score: number }> = [
@@ -38,33 +26,10 @@ const LAYOUT_SCORES: Array<{ pattern: RegExp; score: number }> = [
   { pattern: /^App$/, score: 2 },
 ];
 
-function toPosix(path: string): string {
-  return path.split(sep).join('/');
-}
-
-async function listSourceFiles(root: string, dir = root, depth = 0): Promise<string[]> {
-  if (depth > 8) return [];
-  let entries;
-  try {
-    entries = await readdir(dir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  const files: string[] = [];
-  for (const entry of entries) {
-    if (entry.name.startsWith('.')) continue;
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (SKIP_DIRS.has(entry.name)) continue;
-      files.push(...(await listSourceFiles(root, full, depth + 1)));
-      continue;
-    }
-    if (!entry.isFile()) continue;
-    if (!SOURCE_EXTENSIONS.has(extname(entry.name))) continue;
-    if (entry.name.endsWith('.d.ts') || /\.(spec|test)\./.test(entry.name)) continue;
-    files.push(toPosix(relative(root, full)));
-  }
-  return files.sort();
+async function listSourceFiles(root: string): Promise<string[]> {
+  return (await listFiles(root)).filter(
+    (file) => SOURCE_EXTENSIONS.has(extname(file)) && !file.endsWith('.d.ts') && !/\.(spec|test)\./.test(basename(file)),
+  );
 }
 
 async function readText(root: string, relativeFile: string): Promise<string | null> {

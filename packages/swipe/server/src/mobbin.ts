@@ -1,5 +1,7 @@
+import { discardBody, readCappedBody } from './boundedBody';
 import { withDeadline } from './deadline';
 import { toInspiration } from './inspiration';
+import { isRecord } from './isRecord';
 import {
   MobbinError,
   createMobbinToolCaller,
@@ -40,10 +42,6 @@ export type MobbinServiceOptions = {
   callTool?: MobbinToolCaller;
   imageTimeoutMs?: number;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value : undefined;
@@ -175,48 +173,8 @@ export function readImageDimensions(bytes: Uint8Array, mimeType: string): { widt
   return dimensions && dimensions.width > 0 && dimensions.height > 0 ? dimensions : null;
 }
 
-async function discardBody(response: Response): Promise<void> {
-  try {
-    await response.body?.cancel();
-  } catch {}
-}
-
 function imageFailure(reason: string): MobbinError {
   return new MobbinError('failed', `Could not use the Mobbin screen image: ${reason}`);
-}
-
-// The abort listener also stops a body whose stream is not tied to the fetch signal.
-async function readCappedBody(response: Response, signal: AbortSignal): Promise<Uint8Array> {
-  const tooLarge = () => imageFailure('it is larger than 4 MB');
-  const body = response.body;
-  if (!body) {
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength > MAX_IMAGE_BYTES) throw tooLarge();
-    return bytes;
-  }
-  const reader = body.getReader();
-  const cancel = () => {
-    reader.cancel().catch(() => {});
-  };
-  signal.addEventListener('abort', cancel, { once: true });
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (signal.aborted) throw imageFailure('the download timed out');
-      if (done) break;
-      total += value.byteLength;
-      if (total > MAX_IMAGE_BYTES) {
-        await reader.cancel().catch(() => {});
-        throw tooLarge();
-      }
-      chunks.push(value);
-    }
-  } finally {
-    signal.removeEventListener('abort', cancel);
-  }
-  return Buffer.concat(chunks);
 }
 
 // One deadline covers both the request and the body read.
@@ -257,7 +215,10 @@ async function fetchImage(url: URL, fetchFn: typeof fetch, signal: AbortSignal):
   }
   let bytes: Uint8Array;
   try {
-    bytes = await readCappedBody(response, signal);
+    bytes = await readCappedBody(response, signal, MAX_IMAGE_BYTES, {
+      tooLarge: () => imageFailure('it is larger than 4 MB'),
+      timedOut: () => imageFailure('the download timed out'),
+    });
   } catch (error) {
     if (error instanceof MobbinError) throw error;
     throw imageFailure('the download was interrupted');

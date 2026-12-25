@@ -224,7 +224,7 @@ describe('createMobbinToolCaller', () => {
   it('initializes a session, sends the session id and bearer token, and parses a JSON tool result', async () => {
     writeMobbinTokens(tokenPath, TOKENS);
     const server = fakeServer({ toolsCall: (call) => rpcResult(call.message.id, TOOL_RESULT) });
-    const { callTool, close } = await caller(server);
+    const { callTool } = await caller(server);
 
     const result = await callTool('search_screens', SEARCH_ARGS);
 
@@ -255,7 +255,6 @@ describe('createMobbinToolCaller', () => {
       params: { name: 'search_screens', arguments: SEARCH_ARGS },
     });
     expect(toolCall?.message.id).not.toBe(initialize?.message.id);
-    close();
   });
 
   it('initializes once and reuses the session for later calls', async () => {

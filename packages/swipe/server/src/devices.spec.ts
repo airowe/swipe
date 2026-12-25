@@ -51,7 +51,6 @@ describe('DeviceStore', () => {
     now = 200;
     expect(store.authenticate(device!.token)).toBeNull();
     expect(store.secretForMetro(fresh.metroSecret)).toBeNull();
-    expect(store.list()).toEqual([]);
   });
 
   it('replaces an unredeemed link without disturbing paired devices', () => {
@@ -82,7 +81,7 @@ describe('DeviceStore', () => {
     expect(b.label).toBe('Designer-2');
     expect(store.authenticate(a.token)?.id).toBe(a.id);
     expect(store.authenticate(b.token)?.id).toBe(b.id);
-    expect(store.list().map((device) => device.id)).toEqual([1, 2]);
+    expect([a.id, b.id]).toEqual([1, 2]);
   });
 
   it('revokes one device or all devices and invalidates their tokens and metro secrets', () => {
@@ -103,7 +102,6 @@ describe('DeviceStore', () => {
     expect(store.authenticate(b.token)).toBeNull();
     expect(store.secretForMetro(b.metroSecret)).toBeNull();
     expect(store.secretForMetro(pending.metroSecret)).toBeNull();
-    expect(store.list()).toEqual([]);
   });
 
   it('notifies listeners when metro secrets stop being valid', () => {
@@ -133,15 +131,5 @@ describe('DeviceStore', () => {
     unsubscribe();
     store.revokeAll();
     expect(revoked).toHaveLength(4);
-  });
-
-  it('reports the active link expiry', () => {
-    let now = 0;
-    const store = createDeviceStore({ now: () => now, pairingTtlMs: 500 });
-    expect(store.expiresAt()).toBeNull();
-    store.createLink();
-    expect(store.expiresAt()).toBe(500);
-    now = 501;
-    expect(store.expiresAt()).toBeNull();
   });
 });

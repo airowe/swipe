@@ -9,6 +9,7 @@ import { connect, type Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { RateLimiter, clientAddress } from './security';
 
+const METRO_HOST = '127.0.0.1';
 export const MAX_PROXY_REQUEST_BYTES = 1024 * 1024;
 export const MAX_BUNDLE_BYTES = 128 * 1024 * 1024;
 
@@ -38,7 +39,6 @@ export type MetroBootstrap = { serverUrl: string; code?: string };
 
 export type MetroProxyOptions = {
   metroPort: number;
-  metroHost?: string;
   publicHost: () => string | null;
   authorize: (secret: string) => boolean;
   bootstrapFor: (secret: string) => MetroBootstrap | null;
@@ -46,12 +46,11 @@ export type MetroProxyOptions = {
   trustProxy?: boolean;
   log?: (line: string) => void;
   maxRequestBytes?: number;
-  maxBundleBytes?: number;
 };
 
 export type MetroProxy = {
   server: Server;
-  listen: (port?: number, host?: string) => Promise<number>;
+  listen: () => Promise<number>;
   port: () => number;
   closeSecret: (secret: string) => void;
   close: () => Promise<void>;
@@ -148,7 +147,6 @@ function safeRestPath(rest: string): string | null {
 function upstreamHeaders(
   req: IncomingMessage,
   publicHost: string | null,
-  metroHost: string,
   metroPort: number,
 ): OutgoingHttpHeaders {
   const headers: OutgoingHttpHeaders = {};
@@ -159,7 +157,7 @@ function upstreamHeaders(
     if (lower.startsWith('x-forwarded-') || HOP_BY_HOP.has(lower)) continue;
     headers[lower] = value;
   }
-  headers.host = `${metroHost}:${metroPort}`;
+  headers.host = `${METRO_HOST}:${metroPort}`;
   headers['accept-encoding'] = 'identity';
   if (publicHost) {
     headers.forwarded = `host=${publicHost};proto=https`;
@@ -202,11 +200,9 @@ function unauthorized(socket: Duplex, status: 400 | 401 | 404 | 429 | 502): void
 }
 
 export function createMetroProxy(options: MetroProxyOptions): MetroProxy {
-  const metroHost = options.metroHost ?? '127.0.0.1';
   const authLimiter = options.authLimiter ?? new RateLimiter();
   const rootLimiter = new RateLimiter();
   const maxRequestBytes = options.maxRequestBytes ?? MAX_PROXY_REQUEST_BYTES;
-  const maxBundleBytes = options.maxBundleBytes ?? MAX_BUNDLE_BYTES;
   const log = options.log ?? (() => {});
   const sockets = new Set<Duplex>();
   const secretConnections = new Map<string, Set<{ socket: Duplex; upstream: Socket }>>();
@@ -286,13 +282,13 @@ export function createMetroProxy(options: MetroProxyOptions): MetroProxy {
 
         const publicHost = options.publicHost();
         const targetPath = `${auth.rest}${auth.search}`;
-        const headers = upstreamHeaders(req, publicHost, metroHost, options.metroPort);
+        const headers = upstreamHeaders(req, publicHost, options.metroPort);
         if (body) headers['content-length'] = body.length;
 
         const isBundlePath = req.method === 'GET' && auth.rest.endsWith('.bundle');
         const upstream = httpRequest(
           {
-            host: metroHost,
+            host: METRO_HOST,
             port: options.metroPort,
             method: req.method,
             path: targetPath,
@@ -315,7 +311,7 @@ export function createMetroProxy(options: MetroProxyOptions): MetroProxy {
             upRes.on('data', (chunk: Buffer) => {
               if (tooLarge) return;
               size += chunk.length;
-              if (size > maxBundleBytes) {
+              if (size > MAX_BUNDLE_BYTES) {
                 tooLarge = true;
                 upRes.destroy();
                 if (!res.headersSent) {
@@ -393,7 +389,7 @@ export function createMetroProxy(options: MetroProxyOptions): MetroProxy {
       return;
     }
     const publicHost = options.publicHost();
-    const headers = upstreamHeaders(req, publicHost, metroHost, options.metroPort);
+    const headers = upstreamHeaders(req, publicHost, options.metroPort);
     headers.connection = 'Upgrade';
     headers.upgrade = req.headers.upgrade ?? 'websocket';
     const targetPath = `${auth.rest}${auth.search}`;
@@ -402,7 +398,7 @@ export function createMetroProxy(options: MetroProxyOptions): MetroProxy {
       if (value === undefined) continue;
       lines.push(`${key}: ${Array.isArray(value) ? value.join(', ') : String(value)}`);
     }
-    const upstream = connect(options.metroPort, metroHost, () => {
+    const upstream = connect(options.metroPort, METRO_HOST, () => {
       upstream.write(`${lines.join('\r\n')}\r\n\r\n`);
     });
     // Until Metro switches protocols it would read client bytes as further HTTP
@@ -457,13 +453,13 @@ export function createMetroProxy(options: MetroProxyOptions): MetroProxy {
 
   return {
     server,
-    listen(port = 0, host = '127.0.0.1') {
+    listen() {
       return new Promise<number>((resolve, reject) => {
         server.once('error', reject);
-        server.listen(port, host, () => {
+        server.listen(0, '127.0.0.1', () => {
           server.removeListener('error', reject);
           const address = server.address();
-          listeningPort = typeof address === 'object' && address ? address.port : port;
+          listeningPort = typeof address === 'object' && address ? address.port : 0;
           resolve(listeningPort);
         });
       });

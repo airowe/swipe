@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { outputTail } from './outputTail';
 
 export type AudioFormat = 'wav' | 'flac' | 'mp3' | 'ogg';
 
@@ -52,11 +53,6 @@ export async function findWhisperModel(modelsDir: string): Promise<string | null
     if (files.includes(name)) return join(modelsDir, name);
   }
   return null;
-}
-
-function tail(text: string, max = 200): string {
-  const trimmed = text.trim();
-  return trimmed.length > max ? `…${trimmed.slice(-max)}` : trimmed;
 }
 
 const defaultRunner: WhisperRunner = ({ cli, args, timeoutMs }) =>
@@ -133,7 +129,7 @@ export async function transcribeAudio(input: TranscribeInput): Promise<Transcrib
           `Transcription timed out after ${Math.round(timeoutMs / 1000)}s.`,
         );
       }
-      throw new TranscribeError('failed', `whisper-cli failed: ${tail(caught.message)}`);
+      throw new TranscribeError('failed', `whisper-cli failed: ${outputTail(caught.message)}`);
     }
     const text = stdout.replace(/\s+/g, ' ').trim();
     const durationMs = Math.max(0, now() - started);

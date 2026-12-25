@@ -198,7 +198,6 @@ export type NexusPoolOptions = {
   cwd: string;
   size?: number;
   spawnFn?: typeof spawn;
-  warmupPrompt?: string;
   log?: (line: string) => void;
   now?: () => number;
   model?: string;
@@ -217,7 +216,6 @@ type Slot = {
 export function createNexusPool(options: NexusPoolOptions): NexusPool {
   const size = options.size ?? 4;
   const spawnFn = options.spawnFn ?? spawn;
-  const warmupPrompt = options.warmupPrompt ?? 'Reply with OK';
   const log = options.log ?? ((line: string) => console.log(line));
   const now = options.now ?? Date.now;
   const model = options.model ?? NEXUS_MODEL;
@@ -279,7 +277,7 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
     slot.state = 'warming';
     const startedAt = now();
     worker
-      .run(warmupPrompt, undefined, timeoutMs)
+      .run('Reply with OK', undefined, timeoutMs)
       .then(
         (result) => {
           if (closed || slot.worker !== worker) return;
