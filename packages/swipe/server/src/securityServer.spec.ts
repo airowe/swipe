@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createSwipeServer, type SwipeServerOptions } from './server';
 import { createDeviceStore } from './devices';
+import type { PullRequestManager } from './prMode';
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -24,6 +25,18 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
 });
+`;
+
+const HOME = `import { View } from 'react-native';
+import { Card } from './Card';
+
+export function Home() {
+  return (
+    <View>
+      <Card />
+    </View>
+  );
+}
 `;
 
 function makeApp() {
@@ -449,6 +462,44 @@ describe('path safety on writing and reading routes', () => {
     expect(keep.status).toBe(400);
     expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('secret');
   });
+
+  it.each(['/keep', '/delete'])(
+    'does not write %s through an outside link that appears during the Git check',
+    async (path) => {
+      const { root, outside } = makeApp();
+      const outsideFile = join(outside, 'Outside.tsx');
+      writeFileSync(join(root, 'src/Home.tsx'), HOME);
+      const written = path === '/keep' ? 'src/Card.tsx' : 'src/Home.tsx';
+      writeFileSync(outsideFile, 'outside');
+      const pullRequest: PullRequestManager = {
+        baseBranch: 'main',
+        branch: 'swipe/test',
+        checkClean: async () => {
+          rmSync(join(root, written));
+          symlinkSync(outsideFile, join(root, written));
+          return { clean: true };
+        },
+        recordKeep: async () => ({ ok: false, error: 'not used' }),
+      };
+      const { base } = await start(root, { token: TOKEN, pullRequest });
+      const component = { relativeFile: 'src/Card.tsx', name: 'Card' };
+      let body: unknown = component;
+      if (path === '/keep') {
+        const request = {
+          ...component,
+          componentId: 'src/Card.tsx#Card',
+          signature: '',
+          allowedImports: ['react-native'],
+          complaint: 'make it pop',
+        };
+        const { jobId } = (await (await post(base, '/redesign', request, headers)).json()) as { jobId: string };
+        const snapshot = await finishedJob<{ versions: Array<{ index: number }> }>(base, jobId, headers);
+        body = { jobId, versionIndex: snapshot.versions[0].index };
+      }
+      expect((await post(base, path, body, headers)).status).toBe(500);
+      expect(readFileSync(outsideFile, 'utf8')).toBe('outside');
+    },
+  );
 
   it('rejects a keep when the target file is swapped for a link to an identical file in the project', async () => {
     const { root } = makeApp();

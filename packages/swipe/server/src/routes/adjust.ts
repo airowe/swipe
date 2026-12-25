@@ -9,7 +9,7 @@ import {
   mergeDuplicateStyleKeys,
 } from '../adjust';
 import { extractCode, validateVersion } from '../extract';
-import { writeFileAtomic } from '../atomicWrite';
+import { writeResolvedFile } from '../atomicWrite';
 import { resolveSourceFile } from '../security';
 import { matchFileFormat } from '../sourceText';
 import { countTokenUsage } from '../tokens';
@@ -299,7 +299,7 @@ async function handleAdjustKeep(ctx: ServerContext, req: IncomingMessage, res: S
   }
   const prClean = await ctx.checkPrClean([request.relativeFile]);
   try {
-    await writeFileAtomic(target, finalSource);
+    await writeResolvedFile(target, finalSource);
   } catch (error) {
     sendJson(res, 500, { error: `writing ${request.relativeFile} failed: ${(error as Error).message}` });
     return;

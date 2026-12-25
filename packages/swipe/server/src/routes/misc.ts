@@ -10,7 +10,7 @@ import {
   type ServerContext,
 } from '../http';
 import { findUsageFile, removeComponentUsages } from '../deleteUsage';
-import { writeFileAtomic } from '../atomicWrite';
+import { writeResolvedFile } from '../atomicWrite';
 import { resolveInsideRoot } from '../security';
 import { TranscribeError, type AudioFormat } from '../transcribe';
 import { LinkScreenshotError, type LinkScreenshotResult } from '../linkScreenshot';
@@ -122,7 +122,7 @@ async function handleDelete(ctx: ServerContext, req: IncomingMessage, res: Serve
   const prClean = await ctx.checkPrClean([usageFile]);
   const content = result.source;
   try {
-    await writeFileAtomic(target, content);
+    await writeResolvedFile(target, content);
   } catch (error) {
     sendJson(res, 500, { error: `writing ${usageFile} failed: ${(error as Error).message}` });
     return;

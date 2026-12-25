@@ -14,7 +14,7 @@ import { applyOpenUiReference } from '../insertJob';
 import { jobLogHooks } from '../jobRunner';
 import { OpenUiError } from '../openUi';
 import { startRedesignJob, type RedesignRequest } from '../redesign';
-import { writeFileAtomic } from '../atomicWrite';
+import { writeResolvedFile } from '../atomicWrite';
 import { matchFileFormat } from '../sourceText';
 import { resolveInsideRoot, resolveSourceFile } from '../security';
 import { countTokenUsage } from '../tokens';
@@ -275,11 +275,11 @@ async function keepComponent(
   let asset: string | undefined;
   if (entry.request.asset && assetBytes && assetTarget) {
     await mkdir(dirname(assetTarget), { recursive: true });
-    await writeFileAtomic(assetTarget, assetBytes);
+    await writeResolvedFile(assetTarget, assetBytes);
     asset = entry.request.asset.relativePath;
   }
   try {
-    await writeFileAtomic(entry.target, content);
+    await writeResolvedFile(entry.target, content);
   } catch (error) {
     if (assetTarget) await unlink(assetTarget).catch(() => {});
     sendJson(res, 500, { error: `writing ${entry.request.relativeFile} failed: ${(error as Error).message}` });
