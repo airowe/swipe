@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { Server as HttpServer } from 'node:http';
 import { connect, createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -74,6 +75,23 @@ describe('startServer when it cannot start', () => {
     const reused = createServer();
     await new Promise<void>((resolve, reject) => reused.once('error', reject).listen(port, '0.0.0.0', resolve));
     reused.close();
+  });
+});
+
+describe('startServer on a port it may not use', () => {
+  it('suggests another port', async () => {
+    const root = tempDir();
+    const refused = Object.assign(new Error('listen EACCES: permission denied 0.0.0.0:80'), { code: 'EACCES' });
+    const listen = spyOn(HttpServer.prototype, 'listen').mockImplementation(function (this: HttpServer) {
+      queueMicrotask(() => this.emit('error', refused));
+      return this;
+    });
+    cleanup.push(() => listen.mockRestore());
+    expect(await start({ root, port: 80, tokenFile: join(root, '.swipe-token') })).toEqual(
+      new Error(
+        'Could not listen on 0.0.0.0:80: listen EACCES: permission denied 0.0.0.0:80. Pass another port with --port <n>.',
+      ),
+    );
   });
 });
 

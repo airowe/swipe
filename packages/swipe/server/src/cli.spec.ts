@@ -348,6 +348,19 @@ export default function App() { return <SwipeRoot><View /></SwipeRoot>; }
     ]);
   });
 
+  it('init --write says what to check when the folder cannot be written', async () => {
+    const f = fixture();
+    f.files[`${ROOT}/App.tsx`] = `import { View } from 'react-native';\nexport default function App() { return <View />; }\n`;
+    f.deps.writeFile = (path) => {
+      throw Object.assign(new Error(`EACCES: permission denied, open '${path}'`), { code: 'EACCES' });
+    };
+    const { rt, stderr } = subRuntime(f);
+    expect(await runCli(['init', '--write'], rt)).toBe(1);
+    expect(stderr).toEqual([
+      "Could not write the setup changes: EACCES: permission denied, open '/apps/shop/App.tsx'. Check that you can write to /apps/shop, then run init again.",
+    ]);
+  });
+
   it('init --write applies the changes and prints the doctor result', async () => {
     const f = fixture();
     f.files[`${ROOT}/App.tsx`] = `import { View } from 'react-native';\nexport default function App() { return <View />; }\n`;

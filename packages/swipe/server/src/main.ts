@@ -123,7 +123,7 @@ async function listen(server: Server, port: number, host: string): Promise<void>
         new Error(
           error.code === 'EADDRINUSE'
             ? `Port ${port} is already in use. Stop the other server, or pass --port <n>.`
-            : `Could not listen on ${host}:${port}: ${error.message}`,
+            : `Could not listen on ${host}:${port}: ${error.message}. Pass another port with --port <n>.`,
         ),
       );
     server.once('error', onError);

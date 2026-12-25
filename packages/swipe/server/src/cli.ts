@@ -199,7 +199,14 @@ async function runSubcommand(argv: readonly string[], runtime: CliRuntime): Prom
       metroPort: options.metroPort,
     },
     deps,
-  );
+  ).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === undefined) throw error;
+    runtime.stderr(
+      `Could not write the setup changes: ${error.message}. Check that you can write to ${options.root}, then run init again.`,
+    );
+    return null;
+  });
+  if (!result) return 1;
   for (const line of formatInitPlan(result.plan, { write: options.write })) {
     runtime.stdout(line);
   }
