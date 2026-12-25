@@ -2,6 +2,8 @@ import { basename, extname, isAbsolute, relative, sep } from 'node:path';
 import type { ConfigAPI, NodePath, PluginObj } from '@babel/core';
 import * as t from '@babel/types';
 import { hookSignature } from '../../shared/hookSignature';
+import { componentFunctions, rendersJsx, type FunctionNode } from './componentShape';
+import { requiresDeclaration } from './requireCalls';
 
 export type SwipeBabelOptions = {
   root?: string;
@@ -10,8 +12,8 @@ export type SwipeBabelOptions = {
 
 type SwipeImportEntry = {
   source: string;
-  // null when the file only takes types from the module: it may not exist at
-  // runtime, so the wrapper must not load it.
+  // null when the file only takes types from the module, or nothing at all: it
+  // may not exist at runtime, so the wrapper must not load it.
   identifier: string | null;
   statement: t.ImportDeclaration;
 };
@@ -21,6 +23,8 @@ type WrapContext = {
   root: string;
   imports: readonly SwipeImportEntry[];
   code: string;
+  components: ReadonlySet<t.Node>;
+  requires: t.VariableDeclaration | null;
   // Wrapped function declarations, moved above the module's own statements so
   // code before the declaration can still use the function.
   hoisted: t.VariableDeclaration[];
@@ -28,6 +32,7 @@ type WrapContext = {
 
 const DEFAULT_RUNTIME = 'expo-swipe';
 const RUNTIME_LOCAL = '__swipeWrap';
+const REQUIRES_LOCAL = '__swipe_requires';
 const COMPONENT_NAME = /^[A-Z]/;
 const HOOK_NAME = /^use[A-Z]/;
 // Every app has these, and a version may use more of them than the file does.
@@ -78,6 +83,7 @@ function buildMetaObject(
     stringProp('name', name),
     stringProp('signature', signature),
     t.objectProperty(t.identifier('imports'), importsArray),
+    ...(context.requires ? [t.objectProperty(t.identifier('requires'), t.identifier(REQUIRES_LOCAL))] : []),
   ]);
 }
 
@@ -103,8 +109,7 @@ function isTypeOnly(statement: t.ImportDeclaration): boolean {
 
 function collectImports(program: t.Program): SwipeImportEntry[] {
   const statements = program.body.filter(
-    (statement): statement is t.ImportDeclaration =>
-      statement.type === 'ImportDeclaration' && statement.specifiers.length > 0,
+    (statement): statement is t.ImportDeclaration => statement.type === 'ImportDeclaration',
   );
   const runtime = new Map<string, string>();
   statements.forEach((statement, index) => {
@@ -119,24 +124,15 @@ function collectImports(program: t.Program): SwipeImportEntry[] {
   }));
 }
 
-type FunctionNode = t.FunctionDeclaration | t.FunctionExpression | t.ArrowFunctionExpression;
-
-function rendersJsx(node: t.Node): boolean {
-  let found = false;
-  t.traverseFast(node, (child) => {
-    if (child.type === 'JSXElement' || child.type === 'JSXFragment') found = true;
-  });
-  return found;
-}
-
-function isPlainFunction(node: FunctionNode): boolean {
-  return !node.async && !node.generator;
-}
-
 // A default export may have any name or none, so a function without a
 // component name counts only when it renders something.
-function isDefaultComponent(node: FunctionNode, ownName: string | undefined, name: string): boolean {
-  if (!isPlainFunction(node)) return false;
+function isDefaultComponent(
+  node: FunctionNode,
+  ownName: string | undefined,
+  name: string,
+  { components }: WrapContext,
+): boolean {
+  if (!components.has(node)) return false;
   if (ownName && COMPONENT_NAME.test(ownName)) return true;
   return !HOOK_NAME.test(name) && rendersJsx(node);
 }
@@ -199,6 +195,7 @@ function addToProgram(program: t.Program, runtime: string, context: WrapContext)
       t.stringLiteral(runtime),
     ),
     ...body.slice(0, afterImports),
+    ...(context.requires ? [context.requires] : []),
     ...context.hoisted,
     ...body.slice(afterImports),
   ];
@@ -211,7 +208,7 @@ function wrapLocalBinding(
 ): boolean {
   if (bindingPath.isFunctionDeclaration()) {
     const { node } = bindingPath;
-    if (node.id?.name !== name || !isPlainFunction(node)) return false;
+    if (node.id?.name !== name || !context.components.has(node)) return false;
     hoistWrapped(name, node, context);
     if (bindingPath.parentPath.isExportNamedDeclaration()) {
       bindingPath.parentPath.replaceWith(
@@ -225,8 +222,7 @@ function wrapLocalBinding(
   if (bindingPath.isVariableDeclarator()) {
     const init = bindingPath.node.init;
     if (!init || isWrappedCall(init)) return false;
-    if (init.type !== 'ArrowFunctionExpression' && init.type !== 'FunctionExpression') return false;
-    if (!isPlainFunction(init)) return false;
+    if (!context.components.has(init)) return false;
     bindingPath.node.init = buildWrapCall(name, init, context);
     return true;
   }
@@ -255,6 +251,8 @@ export default function swipeBabelPlugin(api: ConfigAPI): PluginObj {
             root,
             imports: collectImports(programPath.node),
             code: state.file.code ?? '',
+            components: componentFunctions(programPath),
+            requires: requiresDeclaration(programPath, REQUIRES_LOCAL),
             hoisted: [],
           };
           const runtime = opts.runtime ?? DEFAULT_RUNTIME;
@@ -327,7 +325,7 @@ export default function swipeBabelPlugin(api: ConfigAPI): PluginObj {
               const ownName =
                 declaration.type === 'ArrowFunctionExpression' ? undefined : declaration.id?.name;
               const name = ownName ?? fileComponentName(filename);
-              if (!isDefaultComponent(declaration, ownName, name)) continue;
+              if (!isDefaultComponent(declaration, ownName, name, context)) continue;
               if (declaration.type === 'FunctionDeclaration' && ownName) {
                 hoistWrapped(ownName, declaration, context);
                 statement.replaceWith(t.exportDefaultDeclaration(t.identifier(ownName)));

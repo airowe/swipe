@@ -418,7 +418,7 @@ export function SwipeProvider({
           if (version.tokenModule) {
             base[version.tokenModule.source] = version.tokenModule.module;
           }
-          const baseRequire = buildRequireMap(meta.imports, base);
+          const baseRequire = buildRequireMap(meta.imports, base, meta.requires);
           const requireFn = version.assetRequire
             ? (source: string) =>
                 source === version.assetRequire

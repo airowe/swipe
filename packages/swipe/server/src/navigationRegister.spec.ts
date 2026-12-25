@@ -267,3 +267,95 @@ export function RootLayout() {
     expect(result.replace(/\r\n/g, '')).not.toContain('\n');
   });
 });
+
+describe('planNavigationRegistration with a typed navigator', () => {
+  const typed = (list: string, type = 'RootStackParamList') =>
+    `${layout(
+      '<Stack.Navigator>\n        <Stack.Screen name="Shop" component={ShopScreen} />\n      </Stack.Navigator>',
+      `${list}\n\nconst Stack = createNativeStackNavigator<${type}>();`,
+    )}`;
+  const NAME = 'RootStackParamList';
+
+  it.each([
+    [
+      'a type alias',
+      `type ${NAME} = {\n  Shop: undefined;\n  Item: { id: string };\n};`,
+      `type ${NAME} = {\n  Shop: undefined;\n  Item: { id: string };\n  WeeklyPlan: undefined;\n};`,
+    ],
+    [
+      'an exported interface',
+      `export interface ${NAME} {\n  Shop: undefined;\n}`,
+      `export interface ${NAME} {\n  Shop: undefined;\n  WeeklyPlan: undefined;\n}`,
+    ],
+    [
+      'members separated by commas',
+      `type ${NAME} = {\n    Shop: undefined,\n};`,
+      `type ${NAME} = {\n    Shop: undefined,\n    WeeklyPlan: undefined,\n};`,
+    ],
+    [
+      'members without separators',
+      `type ${NAME} = {\n  Shop: undefined\n}`,
+      `type ${NAME} = {\n  Shop: undefined\n  WeeklyPlan: undefined\n}`,
+    ],
+    [
+      'a comment after the last member',
+      `type ${NAME} = {\n  Shop: undefined; // home\n};`,
+      `type ${NAME} = {\n  Shop: undefined; // home\n  WeeklyPlan: undefined;\n};`,
+    ],
+    ['one line', `type ${NAME} = { Shop: undefined };`, `type ${NAME} = { Shop: undefined; WeeklyPlan: undefined };`],
+    ['one line with a separator', `type ${NAME} = { Shop: undefined; };`, `type ${NAME} = { Shop: undefined; WeeklyPlan: undefined; };`],
+    ['an empty list', `type ${NAME} = {};`, `type ${NAME} = { WeeklyPlan: undefined };`],
+    ['an empty list over two lines', `type ${NAME} = {\n};`, `type ${NAME} = {\n  WeeklyPlan: undefined;\n};`],
+    [
+      'an alias of another alias',
+      `type Routes = {\n  Shop: undefined;\n};\ntype ${NAME} = Routes;`,
+      `type Routes = {\n  Shop: undefined;\n  WeeklyPlan: undefined;\n};\ntype ${NAME} = Routes;`,
+    ],
+    [
+      'an intersection',
+      `type ${NAME} = AuthRoutes & {\n  Shop: undefined;\n};`,
+      `type ${NAME} = AuthRoutes & {\n  Shop: undefined;\n  WeeklyPlan: undefined;\n};`,
+    ],
+  ])('adds the route to %s', (_label, before, after) => {
+    const result = plan(typed(before));
+    expect(planned(result)).toBe(planned(plan(typed(after))));
+    expect(planned(result)).toContain(after);
+    expect(result).not.toHaveProperty('note');
+  });
+
+  it('adds the route to a list written in the type argument', () => {
+    expect(planned(plan(typed('', '{ Shop: undefined }')))).toContain(
+      'createNativeStackNavigator<{ Shop: undefined; WeeklyPlan: undefined }>()',
+    );
+  });
+
+  it.each([
+    ['ParamListBase', `import type { ParamListBase } from '@react-navigation/native';`, 'ParamListBase'],
+    ['a record', '', 'Record<string, undefined>'],
+    ['an index signature', `type ${NAME} = { [name: string]: undefined };`, NAME],
+    ['a list that has the route', `type ${NAME} = { WeeklyPlan: undefined };`, NAME],
+  ])('leaves %s alone', (_label, list, type) => {
+    const source = typed(list, type);
+    const result = plan(source);
+    const routes = (text: string) => text.match(/WeeklyPlan: undefined/g);
+    expect(result).toEqual({ ok: true, source: planned(result) });
+    expect(routes(planned(result))).toEqual(routes(source));
+  });
+
+  it.each([
+    ['import type', `import type { ${NAME} } from './navigation/types';`, NAME],
+    ['a renamed import', `import { Routes as ${NAME} } from './navigation/types';`, 'Routes'],
+  ])('names the file to update for %s', (_label, list, name) => {
+    expect(plan(typed(list))).toMatchObject({ ok: true, paramList: { name, source: './navigation/types' } });
+  });
+
+  it.each([
+    ['a type it cannot read', `type ${NAME} = StaticParamList<typeof tree>;`, NAME],
+    ['a type that is not in the file', '', NAME],
+    ['a default import', `import ${NAME} from './types';`, NAME],
+    ['a record of named routes', `type ${NAME} = Record<'Shop' | 'About', undefined>;`, NAME],
+    ['types that name each other', `type ${NAME} = Routes;\ntype Routes = ${NAME};`, 'Routes'],
+  ])('asks for the route to be added by hand to %s', (_label, list, name) => {
+    expect(plan(typed(list))).toMatchObject({ ok: true, note: `add "WeeklyPlan: undefined" to ${name}` });
+  });
+});

@@ -286,6 +286,12 @@ describe('evaluateInsertVersion', () => {
     expect(impl({})).toMatchObject({ child: { label: '$5' } });
   });
 
+  it('gives the parent the images its file requires', () => {
+    const version = { ...insertVersion(ADDED_CODE), code: `exports.${meta.name} = () => require('./photo.png');` };
+    const withPhoto = { ...meta, requires: [{ source: './photo.png', load: () => 7 }] };
+    expect(evaluateInsertVersion(withPhoto, version, baseModulesFn)({})).toBe(7);
+  });
+
   it('throws when the version has no added component', () => {
     const { added: _added, ...plain } = insertVersion(ADDED_CODE);
     expect(() => evaluateInsertVersion(meta, plain, baseModulesFn)).toThrow(
