@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ON_DEVICE_TIMEOUT_MS } from './onDevice';
+import { CHIPS_SCHEMA, ON_DEVICE_TIMEOUT_MS } from './onDevice';
 import {
   NO_ON_DEVICE_RUNTIME,
   detectOnDeviceAssistant,
@@ -95,7 +95,7 @@ describe('detectOnDeviceAssistant', () => {
     expect(await assistant?.cleanupTranscript('um make the price bigger')).toBe('Make the price bigger.');
     expect(calls.length).toBe(1);
     expect(calls[0].input).toBe('um make the price bigger');
-    expect(calls[0].options.instructions).toBeTruthy();
+    expect(calls[0].options.instructions).toMatch(/transcript/i);
     expect(calls[0].options.timeoutMs).toBe(ON_DEVICE_TIMEOUT_MS);
     expect(calls[0].options.schema).toBeUndefined();
   });
@@ -110,7 +110,7 @@ describe('detectOnDeviceAssistant', () => {
     expect(
       await assistant?.suggestRequests({ name: 'ProductCard', file: 'src/components/ProductCard.tsx' }),
     ).toEqual(chips);
-    expect(calls[0].options.schema).toBeDefined();
+    expect(calls[0].options.schema).toEqual(CHIPS_SCHEMA);
   });
 });
 

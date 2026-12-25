@@ -117,13 +117,10 @@ describe('countSwipeInstances', () => {
     const instance3 = fiber(wrapper.type, null, [fiber('View')]);
     const otherInstance = fiber(otherWrapper.type, null, [fiber('View')]);
     const list = fiber('View', null, [instance1, instance2, instance3, otherInstance]);
-    const root = fiber('View', null, [list]);
-    const tapped = (instance2.child as FiberLike).child ?? instance2;
+    fiber('View', null, [list]);
     expect(countSwipeInstances(instance2, card.id)).toBe(3);
     expect(countSwipeInstances(instance1, card.id)).toBe(3);
     expect(countSwipeInstances(otherInstance, other.id)).toBe(1);
-    expect(root.type).toBe('View');
-    expect(tapped).toBeDefined();
   });
 
   it('returns zero for a missing fiber', () => {
