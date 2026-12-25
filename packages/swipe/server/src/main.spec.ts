@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -30,9 +31,9 @@ function tempDir(): string {
   return dir;
 }
 
-async function takenPort(): Promise<number> {
+async function takenPort(host = '0.0.0.0'): Promise<number> {
   const server: Server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, '0.0.0.0', resolve));
+  await new Promise<void>((resolve) => server.listen(0, host, resolve));
   cleanup.push(() => server.close());
   return (server.address() as AddressInfo).port;
 }
@@ -196,4 +197,30 @@ describe('startServer stopped while a remote tunnel is starting', () => {
     expect(await exited).toBe(0);
     expect(fake.tunnels).toHaveLength(1);
   });
+});
+
+function runMainDirectly(env: Record<string, string>): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [join(import.meta.dir, 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    cleanup.push(() => child.kill('SIGKILL'));
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')));
+    child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')));
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+describe('main.ts run directly', () => {
+  it(
+    'prints one line and exits 1 when it cannot start',
+    async () => {
+      const root = tempDir();
+      const port = await takenPort('127.0.0.1');
+      const result = await runMainDirectly({ PATH: root, HOME: root, SWIPE_ROOT: root, SWIPE_PORT: String(port) });
+      expect(result.stderr).toBe(`Port ${port} is already in use. Stop the other server, or pass --port <n>.\n`);
+      expect(result.code).toBe(1);
+    },
+    30_000,
+  );
 });

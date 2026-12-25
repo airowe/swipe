@@ -282,5 +282,10 @@ if (require.main === module) {
     console.error(parsed.error);
     process.exit(1);
   }
-  void startServer({ ...parsed.options, figmaToken: process.env.FIGMA_TOKEN?.trim() || undefined });
+  startServer({ ...parsed.options, figmaToken: process.env.FIGMA_TOKEN?.trim() || undefined }).catch(
+    (error: unknown) => {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exitCode = 1;
+    },
+  );
 }
