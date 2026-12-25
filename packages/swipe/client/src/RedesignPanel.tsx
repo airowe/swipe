@@ -78,6 +78,7 @@ import { PillToolbar, SwipePill } from './SwipePill';
 import type { SwipeImpl, SwipeMeta } from './types';
 import { useAdjustGestures } from './useAdjustGestures';
 import { useAdjustSession } from './useAdjustSession';
+import { useBackButton } from './useBackButton';
 import { useKeyboardHeight } from './useKeyboardHeight';
 import { usePillDrag } from './usePillDrag';
 import { usePoolStatus } from './usePoolStatus';
@@ -893,6 +894,19 @@ export function RedesignPanel({
       Keyboard.dismiss();
     }
   };
+
+  const goBack = () => {
+    if (diffOpen) setDiffOpen(false);
+    else if (kept) onDismiss();
+    else if (keeping || adjustKeeping || deleteKeeping) return;
+    else if (deleteMode) {
+      setDeleteMode(false);
+      setDeleteError(null);
+    } else if (expanded) pillDispatch({ type: 'collapse' });
+    else if (versionsActive) discard();
+    else onDismiss();
+  };
+  useBackButton(kept || menu.mode !== 'hidden' ? goBack : null);
 
   const pickInput = (mode: InputMode) => {
     setInputMode(mode);

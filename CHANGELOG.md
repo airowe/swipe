@@ -6,6 +6,11 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ### Fixed
 
+- Swipe finds the server on your Mac from an Android emulator without `--lan`.
+- Swipe no longer fails with "Invalid URL" when the app runs from a bundle built into it.
+- Pairing links work in React Native apps that do not use Expo.
+- On Android, the back button closes what is open in Swipe instead of leaving the screen.
+- Diffs and code use a fixed-width font on Android.
 - Ctrl-C always stops the server: within 5 seconds if a request is still open, at once if pressed twice. An open connection could keep it running indefinitely.
 - If the `--remote` tunnel fails to start for an unexpected reason, Swipe says so in one line and keeps running.
 - Starting Swipe in a folder with no `package.json` now says so instead of starting.

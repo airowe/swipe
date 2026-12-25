@@ -2,6 +2,7 @@ import { useMemo, useRef } from 'react';
 import { PanResponder, StyleSheet, Text, View } from 'react-native';
 import { Icon } from './Icon';
 import { hexToHsv, hsvToHex, wheelColorAt, wheelPositionFor } from './colorWheelMath';
+import { monoFont } from './monoFont';
 import { Slider } from './Slider';
 
 type ColorWheelProps = {
@@ -164,6 +165,6 @@ const styles = StyleSheet.create({
     textAlign: 'right',
     color: '#E5E7EB',
     fontSize: 11,
-    fontFamily: 'Menlo',
+    fontFamily: monoFont(),
   },
 });

@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
-import { emitKeyboard, reactNativeStub } from '../../testing/reactNativeStub';
+import { emitKeyboard, pressBack, reactNativeStub } from '../../testing/reactNativeStub';
 import { findElement, renderHook } from '../../testing/renderHook';
 import { pillContentMaxHeight } from './redesignPanelLayout';
 import { getCurrentImpl, registerComponent } from './registry';
 import type { SwipeImpl, SwipeMeta } from './types';
 
 mock.module('react-native', () => reactNativeStub);
+const { dispatchMenu, resetMenuState } = await import('./menuState');
 const { RedesignPanel } = await import('./RedesignPanel');
 
 type PanelProps = Parameters<typeof RedesignPanel>[0];
@@ -258,6 +259,44 @@ describe('RedesignPanel', () => {
     panel.unmount();
     expect(pill?.contentMaxHeight).toBe(expected);
     expect(pill?.anchorStyle).toEqual({ bottom: keyboardHeight + 8 });
+  });
+
+  it('closes the open tool and then the panel with the back button', async () => {
+    const onDismiss = mock(() => {});
+    const { panel, press } = openPanel({ onDismiss });
+    press('More');
+    await settle();
+    expect(pressBack()).toBe(true);
+    await settle();
+    expect(findElement(panel.current, (item) => 'activeTool' in item)?.activeTool).toBeNull();
+    expect(onDismiss).not.toHaveBeenCalled();
+    expect(pressBack()).toBe(true);
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    panel.unmount();
+    expect(pressBack()).toBe(false);
+  });
+
+  it('discards the versions showing with the back button and keeps the component selected', async () => {
+    const onDismiss = mock(() => {});
+    const { panel, ask } = openPanel({ onDismiss });
+    await ask('make it bold');
+    answerPoll({ versions: [version], dropped: 0, done: true });
+    await settle();
+    expect(pressBack()).toBe(true);
+    await settle();
+    expect(getCurrentImpl(meta.id)).toBe(original);
+    expect(onDismiss).not.toHaveBeenCalled();
+    panel.unmount();
+  });
+
+  it('leaves the back button to the app while the menu is hidden', async () => {
+    const { panel } = openPanel();
+    dispatchMenu({ type: 'hide', side: 'right', bubbleY: 0, from: 'pill' });
+    await settle();
+    const taken = pressBack();
+    resetMenuState();
+    panel.unmount();
+    expect(taken).toBe(false);
   });
 
   it('limits the pill content to the window it is in', () => {
