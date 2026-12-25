@@ -92,6 +92,55 @@ describe('babel.config.js snippets', () => {
   });
 });
 
+const REPO_URL = 'https://github.com/airowe/swipe/blob/main/';
+
+const withoutCode = (doc: string) => read(doc).replace(/^( *)```[\s\S]*?^\1```$/gm, '');
+
+// The ids GitHub gives headings.
+function headingIds(doc: string): string[] {
+  const seen = new Map<string, number>();
+  return [...withoutCode(doc).matchAll(/^#{1,6} (.+)$/gm)].map(([, heading]) => {
+    const id = heading.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-');
+    const count = seen.get(id) ?? 0;
+    seen.set(id, count + 1);
+    return count === 0 ? id : `${id}-${count}`;
+  });
+}
+
+type RepoLink = { target: string; file: string; anchor: string };
+
+function repoLinks(doc: string): RepoLink[] {
+  return [...withoutCode(doc).matchAll(/\]\(([^)\s]+)\)/g)]
+    .map(([, target]) => target)
+    .filter((target) => target.startsWith(REPO_URL) || !/^(https?|mailto):/.test(target))
+    .map((target) => {
+      const [path, anchor = ''] = target.replace(REPO_URL, '').split('#');
+      if (path === '') return { target, file: doc, anchor };
+      return { target, file: target.startsWith(REPO_URL) ? path : join(dirname(doc), path), anchor };
+    });
+}
+
+function brokenLinks(links: readonly RepoLink[]): string[] {
+  return links
+    .filter(({ file, anchor }) => !existsSync(join(REPO, file)) || (anchor !== '' && !headingIds(file).includes(anchor)))
+    .map(({ target }) => target);
+}
+
+describe('links inside the repository', () => {
+  it.each(DOCS)('point at files and headings that exist in %s', (doc) => {
+    expect(brokenLinks(repoLinks(doc))).toEqual([]);
+  });
+
+  it('reports a missing file and a missing heading', () => {
+    const links = [
+      { target: 'a', file: 'docs/NONE.md', anchor: '' },
+      { target: 'b', file: GUIDE, anchor: 'no-such-heading' },
+      { target: 'c', file: GUIDE, anchor: 'before-you-ship' },
+    ];
+    expect(brokenLinks(links)).toEqual(['a', 'b']);
+  });
+});
+
 describe('command line docs', () => {
   it.each(helpOptions())('describes $flag in the package README and the guide', ({ flag, env, defaultValue }) => {
     const readmeLine = read(PACKAGE_README).split('\n').find((line) => line.startsWith(`  ${flag} `)) ?? '';
@@ -109,6 +158,27 @@ describe('command line docs', () => {
     expect(read(doc).split('\n').filter((line) => usage.includes(line.replace(/^npx /, '')))).toHaveLength(usage.length);
   });
 
+  it('lists no flag in the package README that --help does not have', () => {
+    const readmeFlags = [...read(PACKAGE_README).matchAll(/^ {2}(--[a-z-]+) /gm)].map(([, flag]) => flag);
+    expect(readmeFlags.sort()).toEqual(helpOptions().map(({ flag }) => flag).sort());
+  });
+
+  it('lists no flag in the guide that --help does not have', () => {
+    const known = new Set(HELP_TEXT.match(/--[a-z-]+/g));
+    const guideFlags = [...read(GUIDE).matchAll(/^\| `(--[a-z-]+)/gm)].map(([, flag]) => flag);
+    expect(guideFlags.length).toBeGreaterThan(known.size / 2);
+    expect(guideFlags.filter((flag) => !known.has(flag))).toEqual([]);
+  });
+
+  it.each(['README.md', GUIDE])('explains every flag of new in %s', (doc) => {
+    const usage = helpUsageLines().find((line) => line.startsWith('expo-swipe new ')) ?? '';
+    const flags = usage.match(/--[a-z-]+/g) ?? [];
+    expect(flags).toContain('--model');
+    const table = read(doc).split('\n').slice(read(doc).split('\n').findIndex((line) => line.startsWith('| `--prompt')));
+    const rows = table.slice(0, table.findIndex((line) => !line.startsWith('|')));
+    expect(rows.map((row) => /--[a-z-]+/.exec(row)?.[0]).sort()).toEqual([...flags].sort());
+  });
+
   it('shows only commands the parser accepts', () => {
     const commands = DOCS.flatMap(documentedCommands);
     expect(commands.length).toBeGreaterThan(20);
@@ -124,12 +194,5 @@ describe('command line docs', () => {
     const names = new Set(DOCS.flatMap((doc) => read(doc).match(/\bSWIPE_[A-Z_]+[A-Z]\b/g) ?? []));
     expect(names.size).toBeGreaterThan(10);
     expect([...names].filter((name) => !source.includes(name))).toEqual([]);
-  });
-
-  it.each(DOCS)('links only to files that exist in %s', (doc) => {
-    const targets = [...read(doc).matchAll(/\]\(([^)#\s]+)(?:#[^)]*)?\)/g)]
-      .map(([, target]) => target)
-      .filter((target) => !/^(https?|mailto):/.test(target));
-    expect(targets.filter((target) => !existsSync(join(REPO, dirname(doc), target)))).toEqual([]);
   });
 });

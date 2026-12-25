@@ -39,7 +39,7 @@ Mode flags add what those modes need: `--lan` adds the Metro `/swipe-token` rout
 
 `init` never installs packages, runs a package manager, edits native folders, stages or commits. A second run plans no changes. Shapes it cannot edit with confidence are left untouched and printed as manual steps instead: `.babelrc`/JSON Babel configs, `babel.config.mjs`/`.ts`, ESM `metro.config.js`, computed `app.config.js`/`.ts`, an already-mounted unguarded `SwipeProvider`, a component with several returns, and bare React Native URL schemes in `Info.plist`.
 
-`doctor` checks the app folder and changes nothing. It prints `PASS`, `FAIL`, `N/A` (not applicable for the flags given), or `UNKNOWN` (could not tell, with the reason) per check, and for each failure the exact fix. Local checks: `expo-swipe` installed in `node_modules`, with its version compared against the version `package.json` expects (and against the running CLI when it is a different install); the Babel plugin, with every preset and plugin it names resolved from the app folder the way Babel resolves them; `SwipeProvider` mounted behind `__DEV__` with the right entry; the git repository; `claude` on `PATH`; and the Nexus connection reported by `nexus claude status` (it reports only `Connection`, `Provider` and `Model`, never keys or tokens). With `--lan`: the Metro `/swipe-token` route and `.swipe-token` ignored by git. With `--remote`: the URL scheme, `expo-dev-client`, `cloudflared` on `PATH`, and Metro answering its `/status` route on the Metro port (default `8081`; a non-Metro process on the port is reported as something else listening). With `--pr`: `gh` installed and authenticated, and a git remote that can be reached. `--json` prints the same results as JSON. Exit code is 0 when every applicable check passes and 1 otherwise.
+`doctor` checks the app folder and changes nothing. It prints `PASS`, `FAIL`, `N/A` (not applicable for the flags given), or `UNKNOWN` (could not tell, with the reason) per check, and for each failure the exact fix. Local checks: `expo-swipe` installed in `node_modules`, with its version compared against the version `package.json` expects (and against the running CLI when it is a different install); the Babel plugin, with every preset and plugin it names resolved from the app folder the way Babel resolves them; `SwipeProvider` mounted behind `__DEV__` with the right entry; the git repository; `claude` on `PATH` (with `--model apple`, `xcrun` instead); and the Nexus connection reported by `nexus claude status` (it reports only `Connection`, `Provider` and `Model`, never keys or tokens). Nexus is optional: a missing connection fails only with `--model auto`, and the check is `N/A` with any other `--model`. With `--lan`: the Metro `/swipe-token` route and `.swipe-token` ignored by git. With `--remote`: the URL scheme, `expo-dev-client`, `cloudflared` on `PATH`, and Metro answering its `/status` route on the Metro port (default `8081`; a non-Metro process on the port is reported as something else listening). With `--pr`: `gh` installed and authenticated, and a git remote that can be reached. With `--mobbin`: a saved Mobbin login. `--json` prints the same results as JSON. Exit code is 0 when every applicable check passes and 1 otherwise.
 
 The server also uses the same checks at startup: when a required piece for the chosen mode (`--lan`, `--remote`, `--pr`) is missing, it prints the same one-line fix before starting.
 
@@ -72,6 +72,7 @@ Flags:
 | Flag | What it does |
 | --- | --- |
 | `--prompt <text>` | Generate the first screens, theme and components after scaffolding. Without it you get the scaffold with its placeholder screen |
+| `--model <name>` | Model used for `--prompt` (env `SWIPE_MODEL`; same default as the server, see [Choose a model](#choose-a-model)). `apple` is refused, because its context is too small |
 | `--no-install` | Skip `npm install`; it is added to the printed next steps. Generation still works, because the checks read `package.json`, not `node_modules` |
 | `--dry-run` | Print the files and the commands `new` would write and run (including the model call when `--prompt` is given); writes nothing, runs nothing and does not call Nexus (with `--prompt` it still checks that `claude` is on your `PATH`) |
 | `--force` | Write the scaffold files into a folder that is not empty; other files in it are kept and only the scaffold files (and `package-lock.json`) are committed. Without it, `new` refuses a non-empty folder |
@@ -174,7 +175,7 @@ module.exports = function (api) {
 
 Resolving `babel-preset-expo` through `expo` matters in a fresh Expo app, where `babel-preset-expo` is nested under `node_modules/expo/node_modules` and is not directly resolvable from your `babel.config.js` (Babel would fail with `Cannot find module 'babel-preset-expo'`). It also works when the preset is hoisted or listed in your `package.json`.
 
-The plugin wraps each exported component in your project so Swipe can map a tap back to its source file. It skips `node_modules` (including `expo-swipe`'s own compiled files) and anything outside `root`. Restart Metro with a clean cache after adding it:
+The plugin wraps each exported component in your project so Swipe can map a tap back to its source file. It leaves exported hooks and other functions alone, and skips Expo Router `+api`, `+middleware` and `+html` files, `node_modules` (including `expo-swipe`'s own compiled files) and anything outside `root`. Restart Metro with a clean cache after adding it:
 
 ```sh
 npx expo start --clear
@@ -292,7 +293,7 @@ npx expo-swipe new <dir> [--prompt <text>] [--model <name>] [--no-install] [--dr
 
 ### 5. On a real phone (optional)
 
-By default the server only listens on `127.0.0.1`. To use a phone on the same Wi-Fi, start it in LAN mode from your app's folder:
+By default the server only listens on `127.0.0.1`. The server does not need a token in this mode, but it answers `403` to requests from web pages, unless the page itself is served from `localhost`. To use a phone on the same Wi-Fi, start it in LAN mode from your app's folder:
 
 ```sh
 npx expo-swipe --lan
