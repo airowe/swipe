@@ -41,8 +41,11 @@ import {
 import { fetchSwipeToken, keepVersion, type VersionPayload } from './redesignClient';
 import { ReferenceInputs, type PickImage } from './ReferenceInputs';
 import { searchReusables, type ReusablesSearchEntry, type ReusablesSearchInput } from './reusablesClient';
+import { panelStyles } from './redesignPanelStyles';
 import { resetComponent, swapComponent } from './registry';
+import { isAccessibilityText, linesAtScale } from './textScale';
 import type { SwipeImpl, SwipeMeta } from './types';
+import { useFontScale } from './useFontScale';
 
 type InsertPanelProps = {
   meta: SwipeMeta;
@@ -74,6 +77,9 @@ export function InsertPanel({
   pickImage,
   mobbinEnabled = false,
 }: InsertPanelProps) {
+  const fontScale = useFontScale();
+  const wrapped = isAccessibilityText(fontScale);
+  const wrappedLines = linesAtScale(1, fontScale);
   const [form, dispatchForm] = useReducer(insertFormReducer, initialInsertForm);
   const { componentName, description, selection } = form;
   const [browsing, setBrowsing] = useState<InsertSource | null>(null);
@@ -333,7 +339,7 @@ export function InsertPanel({
           Kept {files.length} file{files.length === 1 ? '' : 's'}
         </Text>
         {files.map((file) => (
-          <Text key={file} style={styles.path} numberOfLines={1}>
+          <Text key={file} style={styles.path} numberOfLines={wrappedLines}>
             {file}
           </Text>
         ))}
@@ -356,7 +362,7 @@ export function InsertPanel({
   return (
     <View style={styles.container} testID="insert-panel">
       <View style={styles.header}>
-        <Text style={styles.title} numberOfLines={1}>
+        <Text style={styles.title} numberOfLines={wrappedLines}>
           {insertTitle(meta.name)}
         </Text>
         {!previewing ? (
@@ -491,7 +497,7 @@ export function InsertPanel({
           ) : null}
         </>
       ) : (
-        <Text style={styles.path} testID="insert-destination" numberOfLines={1}>
+        <Text style={styles.path} testID="insert-destination" numberOfLines={wrappedLines}>
           Writes {destination}
         </Text>
       )}
@@ -554,7 +560,7 @@ export function InsertPanel({
             >
               <Text allowFontScaling={false} style={styles.arrowText}>‹</Text>
             </Pressable>
-            <Text testID="insert-label" style={styles.label} numberOfLines={1}>
+            <Text testID="insert-label" style={styles.label} numberOfLines={wrappedLines}>
               {readyCount > 0 ? stripLabel(preview) : 'Waiting for the first version…'}
             </Text>
             <Pressable
@@ -568,12 +574,12 @@ export function InsertPanel({
               <Text allowFontScaling={false} style={styles.arrowText}>›</Text>
             </Pressable>
           </View>
-          <View style={styles.row}>
+          <View style={[styles.row, wrapped && panelStyles.wrappedRow]}>
             <Pressable
               testID="insert-discard"
               accessibilityRole="button"
               accessibilityLabel="Discard"
-              style={[styles.button, styles.secondary, keeping && styles.disabled]}
+              style={[styles.button, wrapped && panelStyles.wrappedButton, styles.secondary, keeping && styles.disabled]}
               disabled={keeping}
               onPress={discard}
             >
@@ -584,7 +590,7 @@ export function InsertPanel({
               accessibilityRole="button"
               accessibilityLabel="Keep"
               accessibilityState={{ busy: keeping }}
-              style={[styles.button, styles.primary, (keeping || readyCount === 0) && styles.disabled]}
+              style={[styles.button, wrapped && panelStyles.wrappedButton, styles.primary, (keeping || readyCount === 0) && styles.disabled]}
               disabled={keeping || readyCount === 0}
               onPress={() => {
                 void keep();
@@ -690,7 +696,7 @@ const styles = StyleSheet.create({
   },
   button: {
     flex: 1,
-    height: ROW_HEIGHT,
+    minHeight: ROW_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 12,
@@ -708,6 +714,7 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '700',
+    textAlign: 'center',
   },
   arrow: {
     width: 56,

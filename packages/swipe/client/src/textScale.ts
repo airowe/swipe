@@ -10,3 +10,10 @@ export function textHeight(fontSize: number, fontScale: number, lines = 1): numb
 export function linesAtScale(lines: number, fontScale: number): number {
   return Math.max(lines, Math.ceil(lines * fontScale));
 }
+
+// Between iOS's largest ordinary text size (1.353) and its smallest accessibility size (1.786).
+const ACCESSIBILITY_TEXT_SCALE = 1.7;
+
+export function isAccessibilityText(fontScale: number): boolean {
+  return fontScale >= ACCESSIBILITY_TEXT_SCALE;
+}

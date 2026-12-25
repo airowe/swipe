@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { linesAtScale, textHeight } from './textScale';
+import { isAccessibilityText, linesAtScale, textHeight } from './textScale';
 
 // Line height over font size: San Francisco, and Roboto with Android's font padding.
 const TALLEST_LINE = 1.33;
@@ -26,5 +26,16 @@ describe('linesAtScale', () => {
     { lines: 2, fontScale: 3.1, expected: 7 },
   ])('text cut at $lines line(s) gets $expected at $fontScale', ({ lines, fontScale, expected }) => {
     expect(linesAtScale(lines, fontScale)).toBe(expected);
+  });
+});
+
+describe('isAccessibilityText', () => {
+  it.each([
+    [1, false],
+    [1.353, false],
+    [1.786, true],
+    [3.571, true],
+  ])('%p: %p', (fontScale, expected) => {
+    expect(isAccessibilityText(fontScale)).toBe(expected);
   });
 });

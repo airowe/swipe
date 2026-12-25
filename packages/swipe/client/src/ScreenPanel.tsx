@@ -37,6 +37,7 @@ import {
   SCREEN_FORM_TOP,
   screenFormMaxHeight,
 } from './redesignPanelLayout';
+import { panelStyles } from './redesignPanelStyles';
 import { ReferenceInputs, useMobbinEnabled, type PickImage } from './ReferenceInputs';
 import { baseModules } from './runtimeModules';
 import {
@@ -55,8 +56,10 @@ import {
   screenNoteOpen,
   screenOpenUiPayload,
 } from './screenForm';
+import { isAccessibilityText, linesAtScale } from './textScale';
 import type { SwipeImpl, SwipeMeta } from './types';
 import { useBackButton } from './useBackButton';
+import { useFontScale } from './useFontScale';
 import { useKeyboardHeight } from './useKeyboardHeight';
 import { useScrollWhenTall } from './useScrollWhenTall';
 
@@ -105,6 +108,9 @@ export function ScreenPanel({
   onKeptChange,
   pickImage,
 }: ScreenPanelProps) {
+  const fontScale = useFontScale();
+  const wrapped = isAccessibilityText(fontScale);
+  const wrappedLines = linesAtScale(1, fontScale);
   const [route, setRoute] = useState(DEFAULT_ROUTE);
   const [form, dispatchForm] = useReducer(screenFormReducer, initialScreenForm);
   const { prompt, selection } = form;
@@ -310,29 +316,29 @@ export function ScreenPanel({
             <Text style={styles.error}>{kept.result.pullRequest.error}</Text>
           ) : null}
           {router ? (
-            <View style={styles.row}>
+            <View style={[styles.row, wrapped && panelStyles.wrappedRow]}>
               <Pressable
                 testID="screen-open"
                 accessibilityRole="button"
                 accessibilityLabel={`Open ${routePath}`}
-                style={[styles.button, styles.primary]}
+                style={[styles.button, wrapped && panelStyles.wrappedButton, styles.primary]}
                 onPress={() => {
                   onDismiss();
                   router.push(routePath);
                 }}
               >
-                <Text style={styles.buttonText} numberOfLines={1}>
+                <Text style={styles.buttonText} numberOfLines={wrappedLines}>
                   Open {routePath}
                 </Text>
               </Pressable>
             </View>
           ) : null}
-          <View style={styles.row}>
+          <View style={[styles.row, wrapped && panelStyles.wrappedRow]}>
             <Pressable
               testID="screen-view-diff"
               accessibilityRole="button"
               accessibilityLabel={diffOpen ? 'Hide diff' : 'View diff'}
-              style={[styles.button, styles.secondary]}
+              style={[styles.button, wrapped && panelStyles.wrappedButton, styles.secondary]}
               onPress={() => setDiffOpen((open) => !open)}
             >
               <Text style={styles.buttonText}>{diffOpen ? 'Hide diff' : 'View diff'}</Text>
@@ -341,7 +347,7 @@ export function ScreenPanel({
               testID="screen-close"
               accessibilityRole="button"
               accessibilityLabel="Close"
-              style={[styles.button, router ? styles.secondary : styles.primary]}
+              style={[styles.button, wrapped && panelStyles.wrappedButton, router ? styles.secondary : styles.primary]}
               onPress={onDismiss}
             >
               <Text style={styles.buttonText}>Close</Text>
@@ -549,7 +555,7 @@ export function ScreenPanel({
             >
               <Text allowFontScaling={false} style={styles.arrowText}>‹</Text>
             </Pressable>
-            <Text testID="screen-label" style={styles.label} numberOfLines={1}>
+            <Text testID="screen-label" style={styles.label} numberOfLines={wrappedLines}>
               {readyCount > 0 ? stripLabel(preview) : 'Waiting for the first version…'}
             </Text>
             <Pressable
@@ -563,12 +569,12 @@ export function ScreenPanel({
               <Text allowFontScaling={false} style={styles.arrowText}>›</Text>
             </Pressable>
           </View>
-          <View style={styles.row}>
+          <View style={[styles.row, wrapped && panelStyles.wrappedRow]}>
             <Pressable
               testID="screen-discard"
               accessibilityRole="button"
               accessibilityLabel="Discard"
-              style={[styles.button, styles.secondary, keeping && styles.disabled]}
+              style={[styles.button, wrapped && panelStyles.wrappedButton, styles.secondary, keeping && styles.disabled]}
               disabled={keeping}
               onPress={discard}
             >
@@ -579,7 +585,7 @@ export function ScreenPanel({
               accessibilityRole="button"
               accessibilityLabel="Keep"
               accessibilityState={{ busy: keeping }}
-              style={[styles.button, styles.primary, (keeping || !Screen || chosenFailed) && styles.disabled]}
+              style={[styles.button, wrapped && panelStyles.wrappedButton, styles.primary, (keeping || !Screen || chosenFailed) && styles.disabled]}
               disabled={keeping || !Screen || chosenFailed}
               onPress={() => {
                 void keep();
@@ -740,7 +746,7 @@ const styles = StyleSheet.create({
   },
   button: {
     flex: 1,
-    height: ROW_HEIGHT,
+    minHeight: ROW_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 12,
@@ -799,6 +805,7 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '700',
+    textAlign: 'center',
   },
   arrow: {
     width: 56,

@@ -779,7 +779,6 @@ describe('overlay controls', () => {
       'Scope, whole app true',
       ...STYLE_PROPS.map((prop) => `Style ${prop}`),
       'selection tag',
-      'kept screen',
     ];
     const atEachScale = <T>(items: T[]) => items.flatMap((item) => TEXT_SCALES.map((fontScale) => ({ ...item, fontScale })));
 
@@ -820,6 +819,30 @@ describe('overlay controls', () => {
     it.each(PANELS)('keeps the arrows beside the versions of $id at their own size', async (panel) => {
       const drawn = await withVersions(panel, async (surface) => drawnText(surface.hosts()));
       expect(drawn.map(({ props }) => props.allowFontScaling)).toEqual([false, false]);
+    });
+
+    it.each(atEachScale(PANELS))('cuts off no text beside the versions of $id at $fontScale', async (panel) => {
+      setWindow({ fontScale: panel.fontScale });
+      const clipped = await withVersions(panel, async (surface) => clippedTexts(surface.hosts(), panel.fontScale));
+      expect(clipped).toEqual([]);
+    });
+
+    it.each(
+      ['insert', 'screen'].flatMap((prefix) => [
+        { prefix, fontScale: 1, lines: 1, wraps: false },
+        { prefix, fontScale: 1.353, lines: 2, wraps: false },
+        { prefix, fontScale: 3.1, lines: 4, wraps: true },
+      ]),
+    )('gives the $prefix version buttons and name the room they need at $fontScale', async (input) => {
+      const { prefix, fontScale, lines, wraps } = input;
+      setWindow({ fontScale });
+      const panel = PANELS.find(({ id }) => id === `${prefix}-keep`) as Panel;
+      await withVersions(panel, async (surface) => {
+        expect(byTestID(surface, `${prefix}-label`).numberOfLines).toBe(lines);
+        const button = surface.hosts().find(({ props }) => props.testID === `${prefix}-discard`) as Host;
+        expect(flatStyle(button.props.style)).toMatchObject({ minHeight: 44, flex: wraps ? 0 : 1 });
+        expect(flatStyle(button.parents.at(-1)?.props.style).flexWrap).toBe(wraps ? 'wrap' : undefined);
+      });
     });
 
     it.each(TEXT_SCALES)('grows the version strip with its text at %p', (fontScale) => {

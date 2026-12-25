@@ -3,7 +3,7 @@ import type { InputMode } from './inputModes';
 import { bottomOffset } from './panelText';
 import type { PillTool } from './pillState';
 import type { PreviewState, PreviewStatus } from './previewState';
-import { textHeight } from './textScale';
+import { isAccessibilityText, textHeight } from './textScale';
 
 export const PILL_BOTTOM = 92;
 export const STRIP_PADDING = 8;
@@ -14,8 +14,6 @@ export const STRIP_TIME_SIZE = 11;
 export const STRIP_TEXT_GAP = 1;
 // A strip that grew past this would leave a small phone no room for the pill while the keyboard is up.
 export const STRIP_MAX_TEXT_SCALE = 2;
-// Between iOS's largest ordinary text size (1.353) and its smallest accessibility size (1.786).
-const ACCESSIBILITY_TEXT_SCALE = 1.7;
 export const STRIP_GAP = 6;
 export const PILL_PADDING = 8;
 export const PILL_GAP = 8;
@@ -54,7 +52,7 @@ export const PILL_TOOL_BUTTONS: ReadonlyArray<PillToolButton> = [
 
 // Room is kept for both lines even when a name needs one, so the strip holds still between versions.
 export function stripLabelLines(fontScale: number): number {
-  return fontScale >= ACCESSIBILITY_TEXT_SCALE ? 2 : 1;
+  return isAccessibilityText(fontScale) ? 2 : 1;
 }
 
 export function stripNavHeight(fontScale: number): number {
