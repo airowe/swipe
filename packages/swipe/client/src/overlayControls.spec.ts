@@ -775,8 +775,6 @@ describe('overlay controls', () => {
     afterEach(() => setWindow());
 
     const STILL_CLIPPED = [
-      'Scope, whole app false',
-      'Scope, whole app true',
       ...STYLE_PROPS.map((prop) => `Style ${prop}`),
       'selection tag',
     ];
@@ -843,6 +841,23 @@ describe('overlay controls', () => {
         expect(flatStyle(button.props.style)).toMatchObject({ minHeight: 44, flex: wraps ? 0 : 1 });
         expect(flatStyle(button.parents.at(-1)?.props.style).flexWrap).toBe(wraps ? 'wrap' : undefined);
       });
+    });
+
+    it.each([
+      { name: 'Scope, whole app false', ids: ['scope-add-component'] },
+      { name: 'Scope, whole app true', ids: ['app-action-theme', 'app-action-navigation', 'app-action-screen'] },
+    ])('moves controls that no longer fit beside each other to another line: $name', ({ name, ids }) => {
+      setWindow({ fontScale: 3.1 });
+      const surface = open((CASES.find((item) => item.name === name) as Case).element());
+      const controls = surface.hosts().filter((host) => ids.includes(idOf(host)));
+      surface.close();
+      expect(controls.map(idOf)).toEqual(ids);
+      for (const control of controls) {
+        expect(flatStyle(control.parents.at(-1)?.props.style).flexWrap).toBe('wrap');
+        expect(targetSize(control.props).width ?? MIN_TARGET).toBeGreaterThanOrEqual(MIN_TARGET);
+      }
+      const icons = controls.filter(({ props }) => String(props.testID).match(/theme|navigation/));
+      expect(icons.map(({ props }) => flatStyle(props.style).minWidth)).toEqual(icons.map(() => MIN_TARGET));
     });
 
     it('scrolls a long error above the version buttons of a new screen', async () => {
