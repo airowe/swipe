@@ -11,6 +11,14 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - Delete finds the parent in `app/`, a root `App.tsx` or any other app folder, also through path aliases, index files and renamed imports. It only looked in `src/`, so it failed in apps made by `expo-swipe new`.
 - Delete no longer edits a test file, or a file that renders a different component with the same name.
 - Delete no longer breaks `return<Card />` written without a space, and says that nothing was changed when it has to refuse.
+- Theme and layout versions can no longer add or replace Git, tool or config files such as `.git/config` or `babel.config.js`.
+- Theme and layout versions are refused if they load a module that is not allowed, however it is written (`require`, `import()`, `import x = require`). Component versions that hide a `require` call are refused too.
+- Revoking a phone ends its open requests and app downloads immediately. A request already in progress could still write a file.
+- Remote mode blocks three more Metro developer routes that open the editor, open a debugger or create a file.
+- A style edit no longer overwrites changes made to the file while it was being prepared.
+- Swipe never writes through a link that appears after its path check.
+- The pairing lockout also holds when guesses arrive at the same time.
+- Very long files no longer freeze the server while hooks are checked.
 - Every control in the Swipe menu has a touch target of at least 44 points. Slider rows and the request-chip row are a little taller.
 - VoiceOver and TalkBack can adjust sliders and the colour wheel, move the menu, resize and reorder. These were drag-only.
 - Screen readers name every Swipe control by what it does and say when it is open, checked, unavailable or busy. The on and off buttons are now labelled "Turn on Swipe" and "Turn off Swipe".

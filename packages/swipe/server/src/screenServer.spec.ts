@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -660,6 +660,21 @@ describe('POST /keep for a new screen links it from the home screen', () => {
     expect(body.link).toEqual({ file: HOME, ok: true });
     const home = readFileSync(join(root, HOME), 'utf8');
     expect(home).toContain('<Text>Home, edited</Text>\n      <Link href="/promo">Promo →</Link>');
+  });
+
+  it('writes only the route when the home screen became a link out of the project after Send', async () => {
+    const root = linkRepo();
+    const outside = mkdtempSync(join(tmpdir(), 'swipe-outside-'));
+    cleanup.push(() => rmSync(outside, { recursive: true, force: true }));
+    const outsideFile = join(outside, 'index.tsx');
+    writeFileSync(outsideFile, INDEX_VIEW);
+    const { base, jobId } = await keep(root);
+    rmSync(join(root, HOME));
+    symlinkSync(outsideFile, join(root, HOME));
+    const body = await keepBody(base, jobId);
+    expect(body.files).toEqual([TARGET]);
+    expect(body.link).toEqual({ file: HOME, ok: false, reason: `${HOME} must be inside the project root` });
+    expect(readFileSync(outsideFile, 'utf8')).toBe(INDEX_VIEW);
   });
 });
 

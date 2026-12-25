@@ -4,6 +4,7 @@ import {
   buildThemePrompt,
   parseCandidateFiles,
   startAppJob,
+  validateExtraFileCode,
   validateLayoutCode,
   validateThemeCode,
   type CandidateValidation,
@@ -238,6 +239,42 @@ export function RootLayout() {
     const helper = `import { Text } from 'react-native';\nexport const MenuItem = () => <Text>Menu</Text>;\n`;
     const result = validateLayoutCode({ ...options, code: helper, requireComponent: false });
     expect(result.ok).toBe(true);
+  });
+});
+
+describe('modules a theme or layout loads without an import statement', () => {
+  const LOADS = ["require('lodash')", "import('lodash')", 'require(`lodash`)', "(require as any)('lodash')"];
+  const FONT = "require('../assets/Inter.ttf')";
+
+  it.each([...LOADS, FONT])('rejects %s in a theme', (load) => {
+    const code = `${THEME}const extra = ${load};\n`;
+    const result = validateThemeCode({ code, originalSource: THEME, filename: 'src/theme.ts' });
+    expect(result).toMatchObject({ ok: false, reason: expect.stringContaining('import not allowed') });
+  });
+
+  it.each([...LOADS, FONT])('rejects %s in a layout', (load) => {
+    const input = { name: 'RootLayout', allowedImports: LAYOUT_IMPORTS, installed: INSTALLED, filename: 'src/RootLayout.tsx' };
+    const result = validateLayoutCode({ ...input, code: `${LAYOUT}const extra = ${load};\n`, originalSource: LAYOUT });
+    expect(result).toMatchObject({ ok: false, reason: expect.stringContaining('import not allowed') });
+  });
+
+  it('rejects import = require() in an extra file', () => {
+    const result = validateExtraFileCode({
+      code: "import extra = require('lodash');\nexport const a = extra;\n",
+      filename: 'src/Menu.tsx',
+      extraFiles: [],
+      allowedPackages: ['react', 'react-native'],
+      installed: [],
+    });
+    expect(result).toEqual({ ok: false, reason: 'import not allowed: lodash' });
+  });
+
+  it('keeps a font the original theme or layout already loads', () => {
+    const theme = `${THEME}const font = ${FONT};\n`;
+    expect(validateThemeCode({ code: theme, originalSource: theme, filename: 'src/theme.ts' })).toMatchObject({ ok: true });
+    const layout = `${LAYOUT}const font = ${FONT};\n`;
+    const input = { name: 'RootLayout', allowedImports: LAYOUT_IMPORTS, installed: INSTALLED, filename: 'src/RootLayout.tsx' };
+    expect(validateLayoutCode({ ...input, code: layout, originalSource: layout })).toMatchObject({ ok: true });
   });
 });
 

@@ -9,7 +9,7 @@ import {
   mergeDuplicateStyleKeys,
 } from '../adjust';
 import { extractCode, validateVersion } from '../extract';
-import { writeFileAtomic } from '../atomicWrite';
+import { writeResolvedFile } from '../atomicWrite';
 import { resolveSourceFile } from '../security';
 import { matchFileFormat } from '../sourceText';
 import { countTokenUsage } from '../tokens';
@@ -289,9 +289,17 @@ async function handleAdjustKeep(ctx: ServerContext, req: IncomingMessage, res: S
     }
     finalSource = check.source;
   }
+  // A model edit can take a minute: the device may have been revoked, and the file edited or replaced by a link.
+  if (res.headersSent) return;
+  const latest = await resolveSourceFile(root, request.relativeFile);
+  const current = latest.ok && latest.target === target ? await readFile(target, 'utf8').catch(() => null) : null;
+  if (current !== source) {
+    sendJson(res, 409, { error: `${request.relativeFile} changed while the edit was being made` });
+    return;
+  }
   const prClean = await ctx.checkPrClean([request.relativeFile]);
   try {
-    await writeFileAtomic(target, finalSource);
+    await writeResolvedFile(target, finalSource);
   } catch (error) {
     sendJson(res, 500, { error: `writing ${request.relativeFile} failed: ${(error as Error).message}` });
     return;

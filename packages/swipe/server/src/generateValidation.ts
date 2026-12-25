@@ -53,6 +53,29 @@ export function generatedPathProblem(relativeFile: string): string | null {
   return null;
 }
 
+const EXTRA_FILE_PATH = /^[\w()[\]@-][\w()[\]@.-]*(\/[\w()[\]@-][\w()[\]@.-]*)*\.(tsx?|jsx?)$/;
+const TOOL_CONFIG = /\.config\.[^/]+$/i;
+
+// A file a theme or layout reply adds next to the one that was asked for. Tools
+// on the developer's machine run or read dotfiles, *.config.* files and Expo
+// Router's + files, so only plain app modules qualify.
+function extraFileProblem(relativeFile: string): string | null {
+  const inNodeModules = relativeFile.toLowerCase().split('/').includes('node_modules');
+  if (!EXTRA_FILE_PATH.test(relativeFile) || TOOL_CONFIG.test(relativeFile) || inNodeModules) {
+    return `extra file not allowed: ${relativeFile}`;
+  }
+  return null;
+}
+
+export function candidateFilesProblem(files: readonly GeneratedFile[], mainFile: string): string | null {
+  if (files.length > MAX_GENERATED_FILES) return `too many files (${files.length}, max ${MAX_GENERATED_FILES})`;
+  for (const { relativeFile } of files) {
+    const problem = relativeFile === mainFile ? null : extraFileProblem(relativeFile);
+    if (problem) return problem;
+  }
+  return null;
+}
+
 function packageName(source: string): string {
   const parts = source.split('/');
   return source.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
