@@ -4,7 +4,7 @@ import { IMAGE_FOCUS_OPTIONS, type ImageFocus } from './imageFocus';
 import { OpacitySlider } from './OpacitySlider';
 import { inspirationLabel, type ImageMode, type ReferenceImage } from './referenceImage';
 import { panelStyles } from './redesignPanelStyles';
-import { isAccessibilityText, linesAtScale, textWidth } from './textScale';
+import { isAccessibilityText, linesAtScale, scaledSize } from './textScale';
 import { useFontScale } from './useFontScale';
 
 const SWITCH_SLOP = { top: 5, bottom: 5 };
@@ -145,7 +145,7 @@ export function AttachedPreview({
           <View style={[styles.overlaySlider, wrapped && styles.overlaySliderWrapped]}>
             <OpacitySlider value={overlayOpacity} onChange={onOpacityChange} />
           </View>
-          <Text testID="overlay-opacity" style={[styles.overlayPercent, { width: textWidth(PERCENT_WIDTH, fontScale) }]}>
+          <Text testID="overlay-opacity" style={[styles.overlayPercent, { width: scaledSize(PERCENT_WIDTH, fontScale) }]}>
             {Math.round(overlayOpacity * 100)}%
           </Text>
           <Pressable

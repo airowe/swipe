@@ -11,7 +11,7 @@ import {
 import { ColorWheel } from './ColorWheel';
 import { Icon, type IconName } from './Icon';
 import { Slider } from './Slider';
-import { textWidth } from './textScale';
+import { scaledSize } from './textScale';
 import { useFontScale } from './useFontScale';
 
 export const STYLE_PROPS = ['fill', 'text', 'border', 'radius', 'shadow'] as const;
@@ -114,7 +114,7 @@ export function StyleControls({ model, values, onChange, disabled }: StyleContro
               <View style={[styles.tokenSwatchDot, { backgroundColor: option.value }]} />
               <Text
                 testID={`token-swatch-name-${index}`}
-                style={[styles.tokenSwatchLabel, { maxWidth: textWidth(TOKEN_NAME_WIDTH, fontScale) }]}
+                style={[styles.tokenSwatchLabel, { maxWidth: scaledSize(TOKEN_NAME_WIDTH, fontScale) }]}
                 numberOfLines={1}
               >
                 {shortName}
@@ -219,7 +219,7 @@ export function StyleControls({ model, values, onChange, disabled }: StyleContro
             accessibilityLabel="Corner radius slider"
             onChange={(value) => onChange({ ...values, radius: value })}
           />
-          <Text testID="adjust-value-radius" style={[styles.value, { width: textWidth(VALUE_WIDTH, fontScale) }]}>
+          <Text testID="adjust-value-radius" style={[styles.value, { width: scaledSize(VALUE_WIDTH, fontScale) }]}>
             {radiusShown}
           </Text>
         </View>
@@ -249,7 +249,7 @@ export function StyleControls({ model, values, onChange, disabled }: StyleContro
               accessibilityLabel="Border width slider"
               onChange={(value) => onChange({ ...values, borderWidth: value })}
             />
-            <Text testID="adjust-value-border-width" style={[styles.value, { width: textWidth(VALUE_WIDTH, fontScale) }]}>
+            <Text testID="adjust-value-border-width" style={[styles.value, { width: scaledSize(VALUE_WIDTH, fontScale) }]}>
               {borderWidth}
             </Text>
           </View>

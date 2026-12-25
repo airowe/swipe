@@ -11,9 +11,9 @@ export function linesAtScale(lines: number, fontScale: number): number {
   return Math.max(lines, Math.ceil(lines * fontScale));
 }
 
-// Width of a column of text that is this wide at the normal text size.
-export function textWidth(width: number, fontScale: number): number {
-  return Math.round(width * Math.max(1, fontScale));
+// A box that has this size around text at the normal text size, and never a smaller one.
+export function scaledSize(size: number, fontScale: number): number {
+  return Math.round(size * Math.max(1, fontScale));
 }
 
 // Between iOS's largest ordinary text size (1.353) and its smallest accessibility size (1.786).

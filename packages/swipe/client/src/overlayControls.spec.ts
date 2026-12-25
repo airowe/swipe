@@ -937,6 +937,18 @@ describe('overlay controls', () => {
       expect(flatStyle(label.props.style).width).toBe(percent);
     });
 
+    it.each([
+      { fontScale: 1, height: 64 },
+      { fontScale: 1.353, height: 87 },
+      { fontScale: 2, height: 128 },
+      { fontScale: 3.1, height: 128 },
+    ])('shows whole messages in the chat log at $fontScale', ({ fontScale, height }) => {
+      setWindow({ fontScale });
+      const surface = open(createElement(ChatLog, { messages: [{ id: 'm1', role: 'user', text: 'Bolder' }] as never }));
+      expect(flatStyle(byTestID(surface, 'chat-log').style).maxHeight).toBe(height);
+      surface.close();
+    });
+
     it('scrolls a long error above the version buttons of a new screen', async () => {
       setWindow({ height: 667, fontScale: 3.1 });
       const panel = PANELS.find(({ id }) => id === 'screen-keep') as Panel;

@@ -6,7 +6,7 @@ import { Icon } from './Icon';
 import { useBehindSheet } from './modalSheet';
 import { instanceTag } from './panelText';
 import type { InspectResult, InspectorFrame } from './inspector';
-import { textHeight, textWidth } from './textScale';
+import { textHeight, scaledSize } from './textScale';
 
 export type InstanceRect = { x: number; y: number; width: number; height: number };
 
@@ -51,7 +51,7 @@ export function SwipeOverlay({
   const behindSheet = useBehindSheet();
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const tagHeight = Math.max(TAG_HEIGHT, textHeight(TAG_NAME_SIZE, fontScale) + 2 * TAG_BORDER);
-  const tagWidth = Math.min(textWidth(TAG_WIDTH, fontScale), windowWidth - 2 * SCREEN_MARGIN);
+  const tagWidth = Math.min(scaledSize(TAG_WIDTH, fontScale), windowWidth - 2 * SCREEN_MARGIN);
   const startRef = useRef<TouchStart | null>(null);
   const handleTouch = (event: GestureResponderEvent) => {
     const touch = event.nativeEvent.touches[0] ?? event.nativeEvent;
