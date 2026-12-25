@@ -332,3 +332,48 @@ describe('RedesignPanel', () => {
     panel.unmount();
   });
 });
+
+describe('RedesignPanel delete', () => {
+  const usage = 'app/index.tsx:10:abc';
+  const row = { x: 0, y: 200, width: 100, height: 100 };
+
+  async function openDelete(overrides: Partial<PanelProps>) {
+    const bodies: unknown[] = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (!String(input).endsWith('/delete')) return Response.json({ ready: true, warm: 4, total: 4 });
+      bodies.push(JSON.parse(String(init?.body)));
+      return Response.json({ file: 'app/index.tsx', diff: '' });
+    }) as typeof fetch;
+    const props = { meta, frame: { left: 0, top: 0, width: 100, height: 100 }, serverUrl: SERVER, metroOrigin: null, onServerUrlChange: () => {}, prepareVersion: async () => redesigned, onDismiss: () => {}, onVersionsShowingChange: () => {}, onVersionShown: () => {}, ...overrides };
+    const panel = renderHook(() => RedesignPanel(props));
+    panel.rerender(() => RedesignPanel({ ...props, deleteSignal: 1 }));
+    await settle();
+    const ghosts: unknown[] = [];
+    findElement(panel.current, (item) => {
+      const keys = Object.keys(item);
+      if (keys.length === 1 && keys[0] === 'frame') ghosts.push(item.frame);
+      return false;
+    });
+    const keep = async () => {
+      (findElement(panel.current, (item) => 'onUndo' in item && 'onKeep' in item)?.onKeep as () => void)();
+      await settle();
+    };
+    return { panel, ghosts, keep, bodies };
+  }
+
+  it('sends the tapped usage and marks what goes with it', async () => {
+    const { panel, ghosts, keep, bodies } = await openDelete({ usage, otherFrames: [{ ...row, usage }, { ...row, y: 400, usage: 'app/index.tsx:90:abc' }] });
+    expect(ghosts).toEqual([{ left: 0, top: 0, width: 100, height: 100 }, { left: 0, top: 200, width: 100, height: 100 }]);
+    await keep();
+    expect(bodies).toEqual([{ relativeFile: meta.relativeFile, name: meta.name, usage }]);
+    panel.unmount();
+  });
+
+  it('sends no usage when the overlay does not know it', async () => {
+    const { panel, ghosts, keep, bodies } = await openDelete({ otherFrames: [row] });
+    expect(ghosts).toHaveLength(1);
+    await keep();
+    expect(bodies).toEqual([{ relativeFile: meta.relativeFile, name: meta.name }]);
+    panel.unmount();
+  });
+});

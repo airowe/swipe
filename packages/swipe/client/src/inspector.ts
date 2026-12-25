@@ -1,5 +1,6 @@
-import { findNearestSwipeMeta, findSwipeRootHost, type FiberLike } from './fiberWalk';
+import { findNearestSwipeMeta, findSwipeFiber, findSwipeRootHost, type FiberLike } from './fiberWalk';
 import type { SwipeMeta } from './types';
+import { usagePlaceOf } from './usage';
 
 export type InspectorFrame = {
   left: number;
@@ -35,6 +36,8 @@ export type InspectResult = {
   frame: InspectorFrame;
   hierarchy: string[];
   fiber?: FiberLike;
+  // Where the tapped instance is written, when the app's code says so.
+  usage?: string;
 };
 
 export type InspectOptions = {
@@ -178,13 +181,15 @@ export function inspectAtPoint(
         const hierarchy = viewData.hierarchy
           .map((item) => item.name)
           .filter((name): name is string => typeof name === 'string');
+        const usage = usagePlaceOf(findSwipeFiber(instance));
+        const found = { meta, hierarchy, fiber: instance, ...(usage ? { usage } : {}) };
         const fallbackFrame = viewData.frame;
         const fallbackTimer = setTimeout(() => {
-          finish({ meta, frame: fallbackFrame, hierarchy, fiber: instance });
+          finish({ ...found, frame: fallbackFrame });
         }, MEASURE_FALLBACK_MS);
         void measureRootFrame(instance).then((measured) => {
           clearTimeout(fallbackTimer);
-          finish({ meta, frame: measured ?? fallbackFrame, hierarchy, fiber: instance });
+          finish({ ...found, frame: measured ?? fallbackFrame });
         });
         return true;
       });
