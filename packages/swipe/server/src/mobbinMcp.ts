@@ -1,5 +1,6 @@
 import { readBoundedText } from './boundedBody';
 import { withDeadline } from './deadline';
+import { isRecord } from './isRecord';
 import {
   MOBBIN_MCP_URL,
   MOBBIN_REQUEST_TIMEOUT_MS,
@@ -52,10 +53,6 @@ export type MobbinToolCallerOptions = {
 };
 
 type JsonRpcMessage = Record<string, unknown>;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function isJsonRpcResponse(value: unknown): value is JsonRpcMessage {
   return isRecord(value) && !('method' in value) && ('result' in value || 'error' in value);

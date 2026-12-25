@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { withDeadline } from './deadline';
+import { isRecord } from './isRecord';
 import { CATALOG_TTL_MS, cleanText, createRemoteCatalog, normalizeQuery, searchLimit } from './remoteCatalog';
 import {
   fetchCappedBytes,
@@ -117,10 +118,6 @@ export function reusablesItemUrl(name: string): string {
 
 export function reusablesDocsUrl(name: string, kind: ReusablesKind): string {
   return kind === 'component' ? `${DOCS_BASE}components/${name}` : `${DOCS_BASE}blocks/authentication/${name}`;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isItemName(value: unknown): value is string {

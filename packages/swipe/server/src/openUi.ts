@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { withDeadline } from './deadline';
+import { isRecord } from './isRecord';
 import { readImageDimensions } from './mobbin';
 import { cleanText, createRemoteCatalog, normalizeQuery, searchLimit } from './remoteCatalog';
 import {
@@ -144,10 +145,6 @@ function toImage(bytes: Uint8Array): OpenUiPreview | undefined {
   const mimeType = sniffImageType(bytes);
   if (!mimeType || !readImageDimensions(bytes, mimeType)) return undefined;
   return { base64: Buffer.from(bytes).toString('base64'), mimeType };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isSafeMediaFile(file: unknown): file is string {

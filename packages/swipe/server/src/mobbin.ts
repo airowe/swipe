@@ -1,5 +1,6 @@
 import { withDeadline } from './deadline';
 import { toInspiration } from './inspiration';
+import { isRecord } from './isRecord';
 import {
   MobbinError,
   createMobbinToolCaller,
@@ -40,10 +41,6 @@ export type MobbinServiceOptions = {
   callTool?: MobbinToolCaller;
   imageTimeoutMs?: number;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value : undefined;
