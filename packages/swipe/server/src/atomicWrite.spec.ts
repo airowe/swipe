@@ -135,6 +135,19 @@ describe('writeFileAtomic', () => {
     expect(readdirSync(dir).sort()).toEqual(['Card.tsx', 'First.tsx', 'Middle.tsx']);
   });
 
+  it('writes nothing when the target cannot be inspected', async () => {
+    const written: string[] = [];
+    const denied = Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    const deps: AtomicWriteFs = {
+      lstat: () => Promise.reject(denied),
+      writeFile: async (path) => void written.push(path),
+      rename: async () => {},
+      unlink: async () => {},
+    };
+    await expect(writeFileAtomic('/app/Card.tsx', 'new', deps)).rejects.toBe(denied);
+    expect(written).toEqual([]);
+  });
+
   it('writes to the destination of a dangling symlink and keeps the link', async () => {
     const dir = tempDir();
     const link = join(dir, 'Card.tsx');

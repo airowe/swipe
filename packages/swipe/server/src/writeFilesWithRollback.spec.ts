@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { writeFilesWithRollback, type RollbackFs } from './writeFilesWithRollback';
+import { writeFilesWithRollback, writeProjectFiles, type RollbackFs } from './writeFilesWithRollback';
 
 function fakeFs(initial: Record<string, string> = {}, failOn: Record<string, string> = {}) {
   const files: Record<string, string> = { ...initial };
@@ -97,5 +97,25 @@ describe('writeFilesWithRollback', () => {
     const result = await writeFilesWithRollback(WRITES, fs);
     expect(result.ok).toBe(false);
     expect(files).toEqual({});
+  });
+});
+
+describe('writeProjectFiles', () => {
+  it('writes nothing when one of the files is outside the project', async () => {
+    const f = fakeFs();
+    const failure = await writeProjectFiles(
+      '/app',
+      [
+        { relativeFile: 'a.ts', source: 'new a' },
+        { relativeFile: '../b.ts', source: 'new b' },
+      ],
+      {
+        ...f.fs,
+        mkdir: () => {},
+        resolveTarget: async (dir, file) => (file.startsWith('..') ? null : `${dir}/${file}`),
+      },
+    );
+    expect(failure).toEqual({ kind: 'outside', relativeFile: '../b.ts' });
+    expect(f.log).toEqual([]);
   });
 });

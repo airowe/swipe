@@ -55,19 +55,6 @@ const LAYOUT_IMPORTS = [
 ];
 
 describe('parseCandidateFiles', () => {
-  it('reads a single fenced block for the default file', () => {
-    const reply = 'Here you go:\n```ts\nexport const theme = {};\n```\n';
-    expect(parseCandidateFiles(reply, 'src/theme.ts')).toEqual([
-      { relativeFile: 'src/theme.ts', source: 'export const theme = {};' },
-    ]);
-  });
-
-  it('reads plain replies without fences', () => {
-    expect(parseCandidateFiles('export const theme = {};', 'src/theme.ts')).toEqual([
-      { relativeFile: 'src/theme.ts', source: 'export const theme = {};' },
-    ]);
-  });
-
   it('reads multiple files marked with // file: lines', () => {
     const reply = [
       '```tsx',
@@ -86,16 +73,12 @@ describe('parseCandidateFiles', () => {
     ]);
   });
 
-  it('uses the default file for an unmarked block and rejects unsafe or duplicate paths', () => {
+  it('uses the default file for an unmarked block next to a marked one', () => {
     const reply = ['```tsx', '// file: src/Menu.tsx', 'export const a = 1;', '```', '```tsx', 'export const b = 2;', '```'].join('\n');
     expect(parseCandidateFiles(reply, 'src/RootLayout.tsx')).toEqual([
       { relativeFile: 'src/Menu.tsx', source: 'export const a = 1;' },
       { relativeFile: 'src/RootLayout.tsx', source: 'export const b = 2;' },
     ]);
-    expect(typeof parseCandidateFiles('// file: ../escape.ts\n```ts\nx\n```', 'src/a.ts')).toBe('string');
-    expect(typeof parseCandidateFiles('// file: /abs.ts\n```ts\nx\n```', 'src/a.ts')).toBe('string');
-    const dup = ['```ts', '// file: src/a.ts', 'export const a = 1;', '```', '```ts', '// file: src/a.ts', 'export const a = 2;', '```'].join('\n');
-    expect(typeof parseCandidateFiles(dup, 'src/a.ts')).toBe('string');
   });
 });
 

@@ -6,6 +6,12 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ### Fixed
 
+- Ctrl-C always stops the server: within 5 seconds if a request is still open, at once if pressed twice. An open connection could keep it running indefinitely.
+- If the `--remote` tunnel fails to start for an unexpected reason, Swipe says so in one line and keeps running.
+- Starting Swipe in a folder with no `package.json` now says so instead of starting.
+- Passing a folder to `--token-file` no longer changes that folder's permissions.
+- `--version` works on every subcommand.
+- Clearer messages when `init` cannot write or the port is refused.
 - Apps using the Swipe Babel plugin start faster and use less memory. Every file that imports `react` or `react-native` got a namespace import of it, which made Metro copy all of that package's exports again in each file.
 - Wrapped components add less work to each render while Swipe is idle: one store subscription instead of two.
 - The first redesign after starting the server no longer waits for the compiler to load.
@@ -89,11 +95,6 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - An Ask or Adjust version can no longer bring in a module the file does not already use through `require('x')`, `import('x')`, `import x = require('x')`, `export { y } from 'x'` or `export * from 'x'`. Only `import` lines were checked, so such a version could be kept and break the app.
 - The server no longer rejects an edit for keeping a line the file already had: `import './global.css'` in Ask and Adjust, or `require('./photo.png')` in the parent component in Add component.
 - A model reply that fences its code with `~~~` instead of backticks is read like any other. The fence line was taken as code, so the version failed to compile and was asked for again or dropped.
-
-### Changed
-
-- The server log shows when a version is asked for again and how that ended, so retries can be counted: `[swipe] redesign asked again (<direction>): <reason>`, then `[swipe] redesign retry accepted (<direction>)` or `[swipe] redesign retry dropped (<direction>): <reason>`, each with a timestamp. Add component, New screen, and Theme and Navigation log the same with `insert`, `screen` and `app`. The existing `candidate dropped` line is unchanged.
-||||||| aaed9f9
 - **A web page can no longer drive the Swipe server on your Mac.** Without `--lan` or `--remote` the server has no token, so a page open in your browser could post to `127.0.0.1:4318` and change source files, or read them through DNS rebinding. Such requests now get `403`; the simulator, the Android emulator and a local web build work as before.
 - **A paired device can no longer read secrets out of the project.** The Style preview route returned the content of any file in the app folder, including `.env` and the server's own `.swipe-token`, so a revoked device could have kept access. Requests may now only name JavaScript and TypeScript files.
 - The `.swipe-token` file is readable only by you (mode 0600). It was readable by every user account on the Mac.
@@ -105,6 +106,12 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - A Figma link no longer hangs forever when Figma starts an answer and then stops sending it. It now times out like any other slow Figma call.
 - `--pr` commits to the right file when the app is a folder inside a larger repository and is opened through a symlink. The keep was committed under the wrong path.
 - Mobbin login no longer stops when something on the Mac sends its callback address a malformed request.
+- The guide's production-guarded `babel.config.js` examples now load. They stopped Babel with "Caching has already been configured".
+- The remote-mode guide matches the one-link hand-off the server prints, and the docs cover `new --model`, the refusal of web pages in default mode and `doctor`'s Nexus rules.
+
+### Changed
+
+- The server log shows when a version is asked for again and how that ended, so retries can be counted: `[swipe] redesign asked again (<direction>): <reason>`, then `[swipe] redesign retry accepted (<direction>)` or `[swipe] redesign retry dropped (<direction>): <reason>`, each with a timestamp. Add component, New screen, and Theme and Navigation log the same with `insert`, `screen` and `app`. The existing `candidate dropped` line is unchanged.
 
 ## [0.10.0] - 2026-12-23
 

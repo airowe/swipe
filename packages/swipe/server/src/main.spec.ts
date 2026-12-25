@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, type AddressInfo, type Server } from 'node:net';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { Server as HttpServer } from 'node:http';
+import { connect, createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DoctorDeps } from './doctor';
-import { startServer } from './main';
+import { startServer, type StartServerOptions } from './main';
 import type { NexusPool } from './nexus';
 import type { TunnelRunner } from './remote';
 
@@ -38,6 +39,12 @@ async function takenPort(host = '0.0.0.0'): Promise<number> {
   return (server.address() as AddressInfo).port;
 }
 
+async function freePort(): Promise<number> {
+  const port = await takenPort('127.0.0.1');
+  cleanup.pop()!();
+  return port;
+}
+
 function start(options: { port: number; tokenFile: string; root: string }): Promise<unknown> {
   return startServer({ ...options, poolSize: 1, model: 'apple', lan: true, doctorDeps }).then(
     () => null,
@@ -68,6 +75,34 @@ describe('startServer when it cannot start', () => {
     const reused = createServer();
     await new Promise<void>((resolve, reject) => reused.once('error', reject).listen(port, '0.0.0.0', resolve));
     reused.close();
+  });
+});
+
+describe('startServer on a port it may not use', () => {
+  it('suggests another port', async () => {
+    const root = tempDir();
+    const refused = Object.assign(new Error('listen EACCES: permission denied 0.0.0.0:80'), { code: 'EACCES' });
+    const listen = spyOn(HttpServer.prototype, 'listen').mockImplementation(function (this: HttpServer) {
+      queueMicrotask(() => this.emit('error', refused));
+      return this;
+    });
+    cleanup.push(() => listen.mockRestore());
+    expect(await start({ root, port: 80, tokenFile: join(root, '.swipe-token') })).toEqual(
+      new Error(
+        'Could not listen on 0.0.0.0:80: listen EACCES: permission denied 0.0.0.0:80. Pass another port with --port <n>.',
+      ),
+    );
+  });
+});
+
+describe('startServer with a folder as the token file', () => {
+  it('says so and leaves the permissions of the folder alone', async () => {
+    const root = tempDir();
+    const tokenFile = join(root, 'app');
+    mkdirSync(tokenFile, { mode: 0o755 });
+    const error = await start({ root, port: await freePort(), tokenFile });
+    expect(error).toEqual(new Error(`The token file ${tokenFile} is a folder. Pass a file with --token-file <path>.`));
+    expect(statSync(tokenFile).mode & 0o777).toBe(0o755);
   });
 });
 
@@ -128,7 +163,7 @@ function fakeTunnelRunner(urlFor: (index: number) => string | null) {
   return { runner, tunnels, started, checked };
 }
 
-async function startRemote(options: { runner: TunnelRunner; metroRunning: boolean }) {
+async function startObserved(extra: Partial<StartServerOptions>) {
   const signals = ['SIGINT', 'SIGTERM'] as const;
   const before = new Map(signals.map((signal) => [signal, process.listeners(signal)]));
   cleanup.push(() => {
@@ -141,6 +176,16 @@ async function startRemote(options: { runner: TunnelRunner; metroRunning: boolea
   const lines: string[] = [];
   const log = spyOn(console, 'log').mockImplementation((line: string) => void lines.push(line));
   cleanup.push(() => log.mockRestore());
+  const errors: string[] = [];
+  let onError = () => {};
+  const errorLog = spyOn(console, 'error').mockImplementation((line: string) => {
+    errors.push(line);
+    onError();
+  });
+  cleanup.push(() => errorLog.mockRestore());
+  const errorPrinted = new Promise<void>((resolve) => {
+    onError = resolve;
+  });
   let exitWith: (code: number | string | null | undefined) => void = () => {};
   const exited = new Promise<number | string | null | undefined>((resolve) => {
     exitWith = resolve;
@@ -154,15 +199,21 @@ async function startRemote(options: { runner: TunnelRunner; metroRunning: boolea
     poolSize: 1,
     model: 'auto',
     lan: false,
-    remote: true,
     tokenFile: join(root, '.swipe-token'),
     terminalKeys: false,
     doctorDeps,
     pool: idlePool,
+    ...extra,
+  });
+  return { exited, lines, errors, errorPrinted };
+}
+
+function startRemote(options: { runner: TunnelRunner; metroRunning: boolean }) {
+  return startObserved({
+    remote: true,
     tunnelRunner: options.runner,
     metroProbe: async () => options.metroRunning,
   });
-  return { exited, lines };
 }
 
 describe('startServer stopped while a remote tunnel is starting', () => {
@@ -196,6 +247,88 @@ describe('startServer stopped while a remote tunnel is starting', () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(await exited).toBe(0);
     expect(fake.tunnels).toHaveLength(1);
+  });
+});
+
+const LONGER_THAN_TEST_MS = 600_000;
+
+async function openHalfSentRequest(port: number): Promise<void> {
+  const socket = connect(port, '127.0.0.1');
+  socket.on('error', () => {});
+  cleanup.push(() => socket.destroy());
+  await new Promise<void>((resolve) => {
+    socket.write('POST /redesign HTTP/1.1\r\nhost: 127.0.0.1\r\ncontent-length: 1000\r\n\r\n{', () => resolve());
+  });
+  await (await fetch(`http://127.0.0.1:${port}/healthz`)).text();
+}
+
+describe('startServer stopped while a request is still open', () => {
+  it.each(['SIGINT', 'SIGTERM'] as const)('closes the connection after the grace period on %s', async (signal) => {
+    const port = await freePort();
+    const { exited } = await startObserved({ port, shutdownGraceMs: 20 });
+    await openHalfSentRequest(port);
+
+    process.emit(signal);
+
+    expect(await exited).toBe(0);
+  });
+
+  it('closes the connection at once on a second Ctrl-C', async () => {
+    const port = await freePort();
+    const { exited, errors } = await startObserved({ port, shutdownGraceMs: LONGER_THAN_TEST_MS });
+    await openHalfSentRequest(port);
+
+    process.emit('SIGINT');
+    process.emit('SIGINT');
+
+    expect(await exited).toBe(0);
+    expect(errors).toEqual([]);
+  });
+});
+
+describe('startServer when stopping goes wrong', () => {
+  it('prints one line and exits 1', async () => {
+    const pool: NexusPool = {
+      ...idlePool,
+      close: () => {
+        throw new Error('workers would not stop');
+      },
+    };
+    const { exited, errors } = await startObserved({ pool });
+
+    process.emit('SIGINT');
+
+    expect(await exited).toBe(1);
+    expect(errors).toEqual(['[swipe] could not stop cleanly: workers would not stop']);
+  });
+});
+
+describe('startServer when the remote start-up fails unexpectedly', () => {
+  it.each([
+    ['before any tunnel is up', false, 1, 0],
+    ['after the Metro tunnel is up', true, 2, 1],
+  ])('prints one line, stops the tunnels and keeps serving locally: %s', async (_label, metroRunning, failingCheck, tunnelCount) => {
+    const fake = fakeTunnelRunner(() => 'https://metro.trycloudflare.com');
+    let checks = 0;
+    const runner: TunnelRunner = {
+      ...fake.runner,
+      available: async () => {
+        checks += 1;
+        if (checks === failingCheck) throw new Error('tunnel lookup broke');
+        return true;
+      },
+    };
+    const { exited, errors, errorPrinted } = await startRemote({ runner, metroRunning });
+
+    await errorPrinted;
+
+    expect(errors).toEqual([
+      '[swipe] remote mode is off: tunnel lookup broke. The server keeps running without a tunnel; start it again to retry.',
+    ]);
+    expect(fake.tunnels.map((tunnel) => tunnel.stops > 0)).toEqual(Array(tunnelCount).fill(true));
+    expect(process.exit).not.toHaveBeenCalled();
+    process.emit('SIGINT');
+    expect(await exited).toBe(0);
   });
 });
 

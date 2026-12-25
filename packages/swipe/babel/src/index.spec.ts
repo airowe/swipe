@@ -370,6 +370,7 @@ describe('swipe babel plugin on functions that are not components', () => {
     ['a default hook that returns JSX', 'src/useBadge.tsx', `export default function useBadge() { return <b />; }`],
     ['an anonymous default utility', 'src/sum.ts', `export default (a: number, b: number) => a + b;`],
     ['an async default', 'src/Task.ts', `export default async () => 1;`],
+    ['an anonymous default that renders nothing', 'src/nothing.ts', `export default () => null;`],
   ])('leaves %s alone', (_label, file, code) => {
     const output = run(code, `/project/${file}`);
     expect(wrapCount(output)).toBe(0);
@@ -402,6 +403,11 @@ describe('swipe babel plugin on PascalCase functions', () => {
     ['a default higher-order component', `export default function withTheme(Inner: any) { return (props: any) => <Inner {...props} />; }`],
     ['a factory of memo components', `import { memo } from 'react';\nexport function MakeRow() { return memo(() => <Row />); }`],
     ['a constructor function', `export function Point(this: any, x: number) { this.x = x; }`],
+    ['a constructor function that returns null', `export function Point(this: any, x: number) { this.x = x; return null; }`],
+    ['an async function that returns JSX', `export async function Page() { return <b />; }`],
+    ['a function that returns JSX or an object', `export function Cell(on: any) { if (on) return <b />; return { on }; }`],
+    ['a search that returns null or something unknown', `export function Find(id: string) { if (!id) return null; return lookup(id); }`],
+    ['a function that calls itself', `export function Last(node: any): any { return node ? Last(node.next) : null; }`],
     ['a function the file constructs', `export function Store() { return null; }\nexport const store = new (Store as any)();\nnew Store();`],
     ['a function with prototype methods', `export function Queue() { return null; }\nQueue.prototype.push = function () {};`],
     ['a converter to a string', `export const Capitalize = (text: string) => text.toUpperCase();`],
@@ -422,6 +428,8 @@ describe('swipe babel plugin on PascalCase functions', () => {
     ['JSX or null', `export function Card({ on }: any) { if (!on) return null; return <b />; }`],
     ['a conditional', `export const Card = ({ on }: any) => (on ? <b /> : null);`],
     ['a logical expression', `export const Card = ({ on }: any) => on && <b />;`],
+    ['JSX behind an imported flag', `import { flags } from './flags';\nexport const Card = () => flags.on && <b />;`],
+    ['JSX next to a callback that returns an object', `export function Card() { const style = () => { return { a: 1 }; }; return <b style={style()} />; }`],
     ['a fallback', `export const Card = ({ icon }: any) => icon ?? <b />;`],
     ['an imported component call', `import { Row } from './Row';\nexport function Card(props: any) { return Row(props); }`],
     ['a local component call', `const Row = () => <b />;\nexport function Card() { return Row(); }`],
@@ -509,6 +517,7 @@ describe('swipe babel plugin on require calls and side-effect imports', () => {
   it.each([
     ['only inside try', `let extra; try { extra = require('./extra'); } catch {}\n`, true],
     ['inside and outside try', `let extra; try { extra = require('./extra'); } catch {}\nconst get = () => require('./extra');\n`, false],
+    ['outside try and then inside it', `const get = () => require('./extra');\nlet extra; try { extra = require('./extra'); } catch {}\n`, false],
     ['inside catch', `let extra; try { extra = 1; } catch { extra = require('./extra'); }\n`, false],
   ])('keeps a module optional for Metro when it is required %s', (_label, code, optional) => {
     const thunk = /source: "\.\/extra",\s*load: \(\) => (\{\s*try \{\s*return )?require\("\.\/extra"\)/.exec(run(code + CARD));

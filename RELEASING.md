@@ -93,8 +93,8 @@ to npm with provenance. Nothing depends on the state of a local checkout.
 
 ## Backfilling tags and releases for 0.4.0–0.6.0
 
-GitHub tags and releases stop at `v0.3.0`, while npm has 0.4.0, 0.5.0, 0.5.1
-0.6.0 and 0.6.1. Each tag belongs on the `main` commit that was the manifest's
+GitHub has no tags for 0.4.0 to 0.6.2 (it has `v0.1.0` to `v0.3.0`, and `v0.7.0`
+and later), while npm has 0.4.0, 0.5.0, 0.5.1, 0.6.0 and 0.6.1. Each tag belongs on the `main` commit that was the manifest's
 version when npm accepted the publish (publish times from the registry's
 `time` field):
 

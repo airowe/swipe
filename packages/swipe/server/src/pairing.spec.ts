@@ -35,6 +35,8 @@ describe('readPairScheme', () => {
       const emptyDir = join(dir, 'empty');
       mkdirSync(emptyDir);
       expect(await readPairScheme(emptyDir)).toBeNull();
+      writeFileSync(join(emptyDir, 'app.json'), JSON.stringify({ expo: { scheme: ' ' } }));
+      expect(await readPairScheme(emptyDir)).toBeNull();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
