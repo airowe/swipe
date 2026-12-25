@@ -22,6 +22,12 @@ describe('PairingStore', () => {
     expect(store.redeem(code)).toBe(false);
   });
 
+  it('expires codes 10 minutes after they are made, as the documentation says', () => {
+    const store = createPairingStore({ now: () => 0 });
+    store.createCode();
+    expect(store.expiresAt()).toBe(10 * 60_000);
+  });
+
   it('replaces the previous code when a new one is created', () => {
     const store = createPairingStore({ now: () => 0 });
     const first = store.createCode();
@@ -62,6 +68,8 @@ describe('readPairScheme', () => {
       expect(await readPairScheme(arrayDir)).toBe('first');
       const emptyDir = join(dir, 'empty');
       mkdirSync(emptyDir);
+      expect(await readPairScheme(emptyDir)).toBeNull();
+      writeFileSync(join(emptyDir, 'app.json'), JSON.stringify({ expo: { scheme: ' ' } }));
       expect(await readPairScheme(emptyDir)).toBeNull();
     } finally {
       rmSync(dir, { recursive: true, force: true });
