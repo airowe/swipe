@@ -30,8 +30,7 @@ describe('analyzeMetroConfig', () => {
 
   it('says it cannot tell when the file cannot be parsed', () => {
     const result = analyzeMetroConfig('module.exports = (', 'metro.config.js');
-    expect(result.status).toBe('unknown');
-    expect(result.reason).toBeTruthy();
+    expect(result).toMatchObject({ status: 'unknown', reason: 'could not parse metro.config.js' });
   });
 
   it('ignores a decoy /swipe-token string that is not a route comparison', () => {
@@ -118,5 +117,53 @@ describe('planMetroConfigEdit bare React Native mergeConfig shape', () => {
     expect(result.content).toContain("url === '/swipe-token'");
     expect(result.content).toContain('module.exports = mergeConfig(getDefaultConfig(__dirname), config);');
     expect(analyzeMetroConfig(result.content, 'metro.config.js').hasRoute).toBe(true);
+  });
+});
+
+describe('planMetroConfigEdit leaves a config that still loads', () => {
+  const run = (content: string) => {
+    const module = { exports: {} as Record<string, unknown> };
+    const requireModule = (name: string) => {
+      if (name === 'expo/metro-config') return { getDefaultConfig: () => ({ server: {}, resolver: {} }) };
+      if (name.endsWith('fs')) return { readFileSync: () => 'token' };
+      return { resolve: (...parts: string[]) => parts.join('/'), join: (...parts: string[]) => parts.join('/') };
+    };
+    new Function('module', 'require', '__dirname', content)(module, requireModule, '/app');
+    return module.exports as { server?: { enhanceMiddleware?: unknown } };
+  };
+  const DEFAULT = "const { getDefaultConfig } = require('expo/metro-config');\n";
+  const CONFIG = 'const config = getDefaultConfig(__dirname);\nmodule.exports = config;\n';
+
+  it.each([
+    ['destructured path and fs', `const { resolve } = require('path');\nconst { existsSync } = require('fs');\n${DEFAULT}${CONFIG}`],
+    ['node: specifiers', `const path = require('node:path');\nconst fs = require('node:fs');\n${DEFAULT}${CONFIG}`],
+    ['a path required inside a function', `${DEFAULT}function root() { const path = require('path'); return path.resolve('.'); }\n${CONFIG}`],
+    ['a strict directive', `'use strict';\n${DEFAULT}${CONFIG}`],
+  ])('with %s', (_label, source) => {
+    const result = planMetroConfigEdit({ file: 'metro.config.js', source });
+    if (!result.ok) throw new Error(result.manual);
+    expect(run(result.content).server?.enhanceMiddleware).toBeFunction();
+    expect(result.content.startsWith("'use strict'")).toBe(source.startsWith("'use strict'"));
+  });
+
+  it.each([
+    [
+      'config is local to a function',
+      `${DEFAULT}module.exports = (() => {\n  const config = getDefaultConfig(__dirname);\n  return config;\n})();\n`,
+    ],
+    ['the export does not use config', `${DEFAULT}const config = {};\nmodule.exports = getDefaultConfig(__dirname);\n`],
+    ['a name the route needs is taken', `${DEFAULT}const enhance = (value) => value;\n${CONFIG}`],
+    ['path is something else', `${DEFAULT}const path = '/app';\n${CONFIG}`],
+  ])('leaves the file to the developer when %s', (_label, source) => {
+    const result = planMetroConfigEdit({ file: 'metro.config.js', source });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.manual).toContain('/swipe-token');
+  });
+
+  it('writes CRLF into a CRLF file', () => {
+    const source = `${DEFAULT}${CONFIG}`.replace(/\n/g, '\r\n');
+    const result = planMetroConfigEdit({ file: 'metro.config.js', source });
+    if (!result.ok) throw new Error(result.manual);
+    expect(result.content.replace(/\r\n/g, '')).not.toContain('\n');
   });
 });

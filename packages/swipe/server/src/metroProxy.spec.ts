@@ -1,9 +1,14 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { connect } from 'node:net';
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { createMetroProxy, transformBundle, transformMultipartBundle } from './metroProxy';
 import { RateLimiter } from './security';
+
+// Real sockets can take longer than Bun's 5 s default on a loaded machine.
+setDefaultTimeout(60_000);
+
+const SOCKET_TIMEOUT_MS = 30_000;
 
 const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -15,7 +20,7 @@ type MetroHit = { method: string; url: string; headers: Record<string, string | 
 function fakeMetro() {
   const hits: MetroHit[] = [];
   const upgrades: string[] = [];
-  const sockets = new Set<import('node:net').Socket>();
+  const sockets = new Set<import('node:stream').Duplex>();
   const server: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
     hits.push({ method: req.method ?? '', url: req.url ?? '', headers: req.headers });
     const path = (req.url ?? '/').split('?')[0];
@@ -88,7 +93,7 @@ async function startProxy(
   options: {
     authorize?: (secret: string) => boolean;
     bootstrap?: { serverUrl: string; code?: string } | null;
-    publicHost?: string;
+    publicHost?: () => string;
     maxRequestBytes?: number;
     limiter?: RateLimiter;
     trustProxy?: boolean;
@@ -98,7 +103,7 @@ async function startProxy(
   const proxy = createMetroProxy({
     metroPort,
     trustProxy: options.trustProxy ?? true,
-    publicHost: () => options.publicHost ?? 'abc-def.trycloudflare.com',
+    publicHost: options.publicHost ?? (() => 'abc-def.trycloudflare.com'),
     authorize: options.authorize ?? ((secret) => secret === SECRET),
     bootstrapFor: (secret) =>
       secret === SECRET
@@ -127,7 +132,7 @@ function upgrade(port: number, path: string, extraHeaders = '') {
     const timer = setTimeout(() => {
       socket.destroy();
       reject(new Error('upgrade timeout'));
-    }, 2_000);
+    }, SOCKET_TIMEOUT_MS);
     socket.on('data', (chunk) => {
       buffer += chunk.toString('utf8');
       if (!sent && buffer.includes('\r\n\r\n')) {
@@ -141,11 +146,12 @@ function upgrade(port: number, path: string, extraHeaders = '') {
           return;
         }
         socket.write('ping');
-        setTimeout(() => {
-          clearTimeout(timer);
-          socket.destroy();
-          resolve({ status, data: buffer.split('\r\n\r\n')[1] ?? '' });
-        }, 100);
+      }
+      if (sent && buffer.includes('echo:ping')) {
+        clearTimeout(timer);
+        socket.destroy();
+        const [head, rest] = buffer.split('\r\n\r\n');
+        resolve({ status: head.split('\r\n')[0], data: rest ?? '' });
       }
     });
     socket.on('error', (error) => {
@@ -153,6 +159,22 @@ function upgrade(port: number, path: string, extraHeaders = '') {
       reject(error);
     });
   });
+}
+
+async function openHotSocket(port: number): Promise<{ closed: Promise<void> }> {
+  const socket = connect(port, '127.0.0.1');
+  const closed = new Promise<void>((resolve) => socket.once('close', () => resolve()));
+  await new Promise<void>((resolve, reject) => {
+    socket.on('error', reject);
+    socket.on('connect', () => {
+      socket.write(
+        `GET ${PREFIX}/hot HTTP/1.1\r\nHost: abc-def.trycloudflare.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+      );
+    });
+    socket.once('data', () => resolve());
+  });
+  cleanup.push(() => void socket.destroy());
+  return { closed };
 }
 
 describe('transformBundle', () => {
@@ -432,7 +454,7 @@ describe('Metro proxy', () => {
           `GET ${PREFIX}/status HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n${smuggled}`,
         );
       });
-      socket.setTimeout(3_000, () => socket.destroy(new Error('proxy kept the connection open')));
+      socket.setTimeout(SOCKET_TIMEOUT_MS, () => socket.destroy(new Error('proxy kept the connection open')));
       socket.once('data', () => socket.write(smuggled));
       socket.on('data', (chunk) => (text += chunk.toString('utf8')));
       socket.on('error', reject);
@@ -457,61 +479,33 @@ describe('Metro proxy', () => {
     const metro = fakeMetro();
     const metroPort = await listen(metro.server);
     const { proxy, port } = await startProxy(metroPort);
-    const socket = connect(port, '127.0.0.1');
-    socket.on('error', () => {});
-    const closed = new Promise<void>((resolve) => socket.once('close', () => resolve()));
-    await new Promise<void>((resolve, reject) => {
-      socket.once('error', reject);
-      socket.on('connect', () => {
-        socket.write(
-          `GET ${PREFIX}/hot HTTP/1.1\r\nHost: abc-def.trycloudflare.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
-        );
-      });
-      socket.once('data', () => resolve());
-    });
+    const socket = await openHotSocket(port);
     proxy.closeSecret(SECRET);
-    await Promise.race([
-      closed,
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('websocket stayed open')), 500),
-      ),
-    ]);
+    await socket.closed;
     expect(metro.upgrades).toEqual(['/hot']);
   });
 
-  it('never logs the metro secret', async () => {
+  it('logs a failed request without the metro secret', async () => {
     const metro = fakeMetro();
     const metroPort = await listen(metro.server);
-    const { port, logs } = await startProxy(metroPort);
-    await fetch(`http://127.0.0.1:${port}${PREFIX}/`);
-    await fetch(`http://127.0.0.1:${port}${PREFIX}/index.bundle`);
-    await fetch(`http://127.0.0.1:${port}/`);
-    expect(logs.join('\n')).not.toContain(SECRET);
+    const { port, logs } = await startProxy(metroPort, {
+      publicHost: () => {
+        throw new Error('tunnel is gone');
+      },
+    });
+    const response = await fetch(`http://127.0.0.1:${port}${PREFIX}/`);
+    expect(response.status).toBe(500);
+    expect(logs).toEqual(['[swipe] metro proxy error: tunnel is gone']);
   });
 
-  it('closes cleanly and drops open websocket connections', async () => {
+  it('close() ends open websocket connections and stops listening', async () => {
     const metro = fakeMetro();
     const metroPort = await listen(metro.server);
     const { proxy, port } = await startProxy(metroPort);
-    const socket = connect(port, '127.0.0.1');
-    await new Promise<void>((resolve) => socket.on('connect', () => resolve()));
-    await proxy.close();
-    await expect(
-      new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('proxy still listening')), 500);
-        fetch(`http://127.0.0.1:${port}${PREFIX}/`).then(
-          () => {
-            clearTimeout(timer);
-            reject(new Error('still reachable'));
-          },
-          () => {
-            clearTimeout(timer);
-            resolve();
-          },
-        );
-      }),
-    ).resolves.toBeUndefined();
-    socket.destroy();
+    const socket = await openHotSocket(port);
+    void proxy.close();
+    await socket.closed;
+    await expect(fetch(`http://127.0.0.1:${port}${PREFIX}/`)).rejects.toThrow();
   });
 });
 

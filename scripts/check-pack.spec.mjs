@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'bun:test';
-import { execFileSync } from 'node:child_process';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expectedDistFiles, expectedPackageFiles, verifyTarball } from './check-pack.mjs';
+
+// Real npm pack runs can take longer than Bun's 5 s default on a loaded machine.
+setDefaultTimeout(60_000);
 
 const manifest = {
   files: ['dist', 'bin', 'README.md', 'LICENSE'],
@@ -138,18 +141,9 @@ describe('check-pack CLI negative control', () => {
       writeFileSync(join(pkg, 'dist/server/src/stale.js'), 'exports.stale = 1;\n');
 
       const script = join(import.meta.dir, 'check-pack.mjs');
-      let failure;
-      try {
-        execFileSync('node', [script, '--package-dir', pkg, '--skip-build'], {
-          encoding: 'utf8',
-          stdio: 'pipe',
-        });
-      } catch (error) {
-        failure = error;
-      }
-      expect(failure).toBeDefined();
+      const failure = spawnSync('node', [script, '--package-dir', pkg, '--skip-build'], { encoding: 'utf8' });
       expect(failure.status).toBe(1);
-      expect(String(failure.stderr)).toContain(
+      expect(failure.stderr).toContain(
         'compiled file without a matching source: dist/server/src/stale.js',
       );
 
@@ -186,18 +180,9 @@ describe('check-pack CLI negative control', () => {
       writeFileSync(join(pkg, 'bin/stale.js'), 'exports.stale = 1;\n');
 
       const script = join(import.meta.dir, 'check-pack.mjs');
-      let failure;
-      try {
-        execFileSync('node', [script, '--package-dir', pkg, '--skip-build'], {
-          encoding: 'utf8',
-          stdio: 'pipe',
-        });
-      } catch (error) {
-        failure = error;
-      }
-      expect(failure).toBeDefined();
+      const failure = spawnSync('node', [script, '--package-dir', pkg, '--skip-build'], { encoding: 'utf8' });
       expect(failure.status).toBe(1);
-      expect(String(failure.stderr)).toContain('unexpected file in tarball: bin/stale.js');
+      expect(failure.stderr).toContain('unexpected file in tarball: bin/stale.js');
 
       rmSync(join(pkg, 'bin/stale.js'));
       const ok = execFileSync('node', [script, '--package-dir', pkg, '--skip-build'], {

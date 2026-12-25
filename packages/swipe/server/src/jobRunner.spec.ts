@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { createJobRunner, runDirections, withRetryNote, type Candidate, type Retry } from './jobRunner';
+import { createJobRunner, jobLogHooks, runDirections, withRetryNote, type Candidate, type Retry, type RetryEvent } from './jobRunner';
 
 type Version = { index: number; direction: string; text: string };
 
@@ -102,7 +102,7 @@ describe('runDirections', () => {
       plan: null,
       question: null,
     });
-    expect(drops.toSorted(([, a], [, b]) => a.localeCompare(b))).toEqual([
+    expect([...drops].sort(([, a], [, b]) => a.localeCompare(b))).toEqual([
       ['bad reply', 'one'],
       ['ask failed: offline', 'three'],
     ]);
@@ -122,6 +122,7 @@ describe('runDirections retry', () => {
     const directions = options.directions ?? DIRECTIONS;
     const asks: Ask[] = [];
     const drops: Array<[string, string]> = [];
+    const retries: Array<[RetryEvent, string]> = [];
     const runner = createJobRunner<Version>(directions.length);
     if (options.question) runner.setQuestion(options.question);
     runDirections(runner, {
@@ -132,8 +133,9 @@ describe('runDirections retry', () => {
       },
       accept,
       onDrop: (reason, direction) => drops.push([reason, direction]),
+      onRetry: (event, direction) => retries.push([event, direction]),
     });
-    return { runner, asks, drops };
+    return { runner, asks, drops, retries };
   }
 
   it('re-asks a rejected direction once with the rejection reason and keeps the corrected reply', async () => {
@@ -191,11 +193,185 @@ describe('runDirections retry', () => {
 
   it('does not retry once a question has replaced the versions', async () => {
     const question = 'Which part should change?';
-    const { runner, asks, drops } = run(() => Promise.resolve('bad reply'), { directions: ['one'], question });
+    const { runner, asks, drops, retries } = run(() => Promise.resolve('bad reply'), { directions: ['one'], question });
     await runner.job.finished;
+    expect(retries).toEqual([]);
     expect(asks).toEqual([{ direction: 'one' }]);
     expect(drops).toEqual([['bad reply reason', 'one']]);
     expect(runner.job.snapshot()).toMatchObject({ versions: [], dropped: 0, question, done: true });
+  });
+});
+
+describe('runDirections retry events', () => {
+  const REASON = 'bad first reason';
+
+  it.each([
+    ['accepted', () => Promise.resolve('fixed'), { type: 'accepted' }],
+    ['rejected again', () => Promise.resolve('bad second'), { type: 'dropped', reason: 'bad second reason' }],
+    ['a failed ask', () => Promise.reject(new Error('offline')), { type: 'dropped', reason: 'ask failed: offline' }],
+  ] as Array<[string, () => Promise<string>, RetryEvent]>)(
+    'reports the second ask with the first reason, then its one outcome: %s',
+    async (_name, second, outcome) => {
+      const retries: Array<[RetryEvent, string]> = [];
+      const runner = createJobRunner<Version>(1);
+      let asks = 0;
+      runDirections(runner, {
+        directions: ['one'],
+        ask: () => {
+          asks += 1;
+          return asks === 1 ? Promise.resolve('bad first') : second();
+        },
+        accept: (reply, direction): Candidate<Version> =>
+          reply.startsWith('bad')
+            ? { ok: false, reason: `${reply} reason` }
+            : { ok: true, version: { direction, text: reply } },
+        onRetry: (event, direction) => retries.push([event, direction]),
+      });
+      await runner.job.finished;
+      expect(asks).toBe(2);
+      expect(retries).toEqual([
+        [{ type: 'asked', reason: REASON }, 'one'],
+        [outcome, 'one'],
+      ]);
+    },
+  );
+
+  it('finishes the job without an unhandled rejection when a hook throws', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const runner = createJobRunner<Version>(1);
+      runDirections(runner, {
+        directions: ['one'],
+        ask: () => Promise.reject(new Error('offline')),
+        accept: (reply, direction): Candidate<Version> => ({ ok: true, version: { direction, text: reply } }),
+        onDrop: () => {
+          throw new Error('log stream closed');
+        },
+      });
+      await runner.job.finished;
+      await new Promise((resolve) => setTimeout(resolve, SHORT_WAIT_MS));
+      expect(runner.job.snapshot()).toMatchObject({ dropped: 1, done: true });
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('reports nothing for a direction that was asked only once', async () => {
+    const retries: RetryEvent[] = [];
+    const runner = createJobRunner<Version>(2);
+    runDirections(runner, {
+      directions: ['one', 'two'],
+      ask: (direction) => (direction === 'one' ? Promise.resolve('good') : Promise.reject(new Error('offline'))),
+      accept: (reply, direction): Candidate<Version> => ({ ok: true, version: { direction, text: reply } }),
+      onRetry: (event) => retries.push(event),
+    });
+    await runner.job.finished;
+    expect(runner.job.snapshot()).toMatchObject({ dropped: 1, done: true });
+    expect(retries).toEqual([]);
+  });
+});
+
+describe('the failure reason in a snapshot', () => {
+  type Reply = string | Error;
+
+  const NOT_ALLOWED = 'import not allowed: expo-blur';
+  const NOT_ALLOWED_TEXT = 'A version used a module that is not allowed: expo-blur.';
+  const TIMED_OUT = new Error('claude timed out after 90000ms');
+  const TIMED_OUT_TEXT = 'The model did not answer within 90 seconds.';
+
+  function start(replies: Record<string, Promise<Reply>>, question?: string) {
+    const directions = Object.keys(replies);
+    const runner = createJobRunner<Version>(directions.length);
+    if (question) runner.setQuestion(question);
+    runDirections(runner, {
+      directions,
+      ask: async (direction) => {
+        const reply = await replies[direction];
+        if (reply instanceof Error) throw reply;
+        return reply;
+      },
+      accept: (reply, direction): Candidate<Version> =>
+        reply === 'good' ? { ok: true, version: { direction, text: reply } } : { ok: false, reason: reply },
+    });
+    return runner.job;
+  }
+
+  async function finished(replies: Record<string, Reply>, question?: string) {
+    const job = start(
+      Object.fromEntries(Object.entries(replies).map(([direction, reply]) => [direction, Promise.resolve(reply)])),
+      question,
+    );
+    await job.finished;
+    return job.snapshot();
+  }
+
+  it('says why when every version was rejected', async () => {
+    expect(await finished({ one: NOT_ALLOWED })).toMatchObject({ dropped: 1, failureReason: NOT_ALLOWED_TEXT });
+  });
+
+  it('gives the last reason when versions were rejected for different ones', async () => {
+    const last = deferred<Reply>();
+    const job = start({ one: last.promise, two: Promise.resolve('reply was empty') });
+    await Bun.sleep(SHORT_WAIT_MS);
+    last.resolve(NOT_ALLOWED);
+    await job.finished;
+    expect(job.snapshot().failureReason).toBe(NOT_ALLOWED_TEXT);
+  });
+
+  it.each(['the failed ask first', 'the failed ask last'])('prefers a failed ask over a rejected version: %s', async (order) => {
+    const last = deferred<Reply>();
+    const [early, late] = order.endsWith('first') ? [TIMED_OUT, NOT_ALLOWED] : [NOT_ALLOWED, TIMED_OUT];
+    const job = start({ one: Promise.resolve(early), two: last.promise });
+    await Bun.sleep(SHORT_WAIT_MS);
+    last.resolve(late);
+    await job.finished;
+    expect(job.snapshot().failureReason).toBe(TIMED_OUT_TEXT);
+  });
+
+  it('hands the reason to a client that was waiting', async () => {
+    const reply = deferred<Reply>();
+    const waiting = start({ one: reply.promise }).waitForVersions(0, LONG_WAIT_MS);
+    reply.resolve(TIMED_OUT);
+    expect(await waiting).toMatchObject({ done: true, failureReason: TIMED_OUT_TEXT });
+  });
+
+  it('leaves the field out when a version came back, or a question replaced them', async () => {
+    expect(await finished({ one: NOT_ALLOWED, two: 'good' })).not.toHaveProperty('failureReason');
+    expect(await finished({ one: TIMED_OUT }, 'Which part?')).not.toHaveProperty('failureReason');
+  });
+
+  it('leaves the field out while versions can still arrive', async () => {
+    const job = start({ one: Promise.resolve(TIMED_OUT), two: deferred<Reply>().promise });
+    await Bun.sleep(SHORT_WAIT_MS);
+    expect(job.snapshot()).toMatchObject({ dropped: 1, done: false });
+    expect(job.snapshot()).not.toHaveProperty('failureReason');
+  });
+});
+
+describe('jobLogHooks', () => {
+  const DIRECTION = 'Warm and editorial';
+  const CODE_FRAME = 'compile: Unexpected token (3:4)\n\n  1 | import\n> 3 |   ^';
+
+  it('writes one line per retry event and keeps a code frame out of it', () => {
+    const lines: string[] = [];
+    const hooks = jobLogHooks((line) => lines.push(line), 'redesign');
+    hooks.onRetry({ type: 'asked', reason: CODE_FRAME }, DIRECTION);
+    hooks.onRetry({ type: 'accepted' }, DIRECTION);
+    hooks.onRetry({ type: 'dropped', reason: CODE_FRAME }, DIRECTION);
+    expect(lines).toEqual([
+      '[swipe] redesign asked again (Warm and editorial): compile: Unexpected token (3:4)',
+      '[swipe] redesign retry accepted (Warm and editorial)',
+      '[swipe] redesign retry dropped (Warm and editorial): compile: Unexpected token (3:4)',
+    ]);
+  });
+
+  it('keeps the dropped-candidate line as it was', () => {
+    const lines: string[] = [];
+    jobLogHooks((line) => lines.push(line), 'app').onDrop('bad reply');
+    expect(lines).toEqual(['[swipe] app candidate dropped: bad reply']);
   });
 });
 

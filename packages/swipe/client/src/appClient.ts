@@ -1,6 +1,6 @@
 import type { AppFilesInspection } from '../../shared/app';
-import { pollRedesign, type StreamEvent, type StreamOptions } from './redesignClient';
-import { notifyPairingRejected } from './pairing';
+import { doneEvent, pollRedesign, type StreamEvent, type StreamOptions } from './redesignClient';
+import { readRefusal } from './serverRefusal';
 
 export type AppStartPayload =
   | { kind: 'theme'; relativeFile: string }
@@ -8,16 +8,6 @@ export type AppStartPayload =
 
 function authHeaders(token?: string): Record<string, string> {
   return token ? { 'x-swipe-token': token } : {};
-}
-
-async function readError(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as { error?: string };
-    if (body.error) return body.error;
-  } catch {
-    // fall through to the status code
-  }
-  return `HTTP ${response.status}`;
 }
 
 export async function inspectApp(
@@ -31,8 +21,7 @@ export async function inspectApp(
     body: JSON.stringify({}),
   });
   if (!response.ok) {
-    notifyPairingRejected(serverUrl, response);
-    throw new Error(`Swipe: app inspect failed: ${await readError(response)}`);
+    throw new Error(`Swipe: app inspect failed: ${await readRefusal(response, { serverUrl, token })}`);
   }
   return (await response.json()) as AppFilesInspection;
 }
@@ -58,8 +47,7 @@ export async function startAppJob(
     body: JSON.stringify(body),
   });
   if (!response.ok) {
-    notifyPairingRejected(serverUrl, response);
-    throw new Error(`Swipe: app job failed: ${await readError(response)}`);
+    throw new Error(`Swipe: app job failed: ${await readRefusal(response, { serverUrl, token })}`);
   }
   const parsed = (await response.json()) as { jobId?: string };
   if (!parsed.jobId) throw new Error('Swipe: server did not return a job id');
@@ -82,7 +70,7 @@ export async function* streamAppJob(
       yield { type: 'version', jobId, version, readyCount: since, dropped };
     }
     if (snapshot.done) {
-      yield { type: 'done', jobId, readyCount: since, dropped };
+      yield doneEvent(jobId, since, snapshot);
       return;
     }
   }

@@ -37,8 +37,7 @@ describe('analyzeScheme', () => {
 
   it('says it cannot tell when a dynamic config is used without a static scheme', () => {
     const result = analyzeScheme({ appJson, dynamicConfig: 'app.config.ts', isExpo: true });
-    expect(result.status).toBe('unknown');
-    expect(result.reason).toContain('app.config.ts');
+    expect(result).toMatchObject({ status: 'unknown', reason: expect.stringContaining('app.config.ts') });
   });
 
   it('fails clearly when there is no Expo app config', () => {
@@ -47,8 +46,7 @@ describe('analyzeScheme', () => {
 
   it('says it cannot tell for a bare React Native app without a URL scheme', () => {
     const result = analyzeScheme({ appJson: null, dynamicConfig: null, isExpo: false });
-    expect(result.status).toBe('unknown');
-    expect(result.reason).toContain('Info.plist');
+    expect(result).toMatchObject({ status: 'unknown', reason: expect.stringContaining('Info.plist') });
   });
 
   it('passes for a bare React Native app whose Info.plist registers a scheme', () => {
@@ -92,5 +90,30 @@ describe('planAppJsonSchemeEdit', () => {
   it('leaves unparseable app.json to the developer', () => {
     const result = planAppJsonSchemeEdit('{ not json');
     expect(result.ok).toBe(false);
+  });
+});
+
+describe('an app.json that already has a scheme key', () => {
+  it('uses the first scheme of a list and leaves the file alone', () => {
+    const source = `{"expo":{"slug":"my-app","scheme":["shop","shop-dev"]}}`;
+    expect(analyzeScheme({ appJson: source, dynamicConfig: null, isExpo: true })).toEqual({
+      status: 'present',
+      scheme: 'shop',
+      file: 'app.json',
+    });
+    expect(planAppJsonSchemeEdit(source)).toEqual({ ok: true, content: source, scheme: 'shop' });
+  });
+
+  it.each([['""'], ['[]'], ['null'], ['42']])('does not add a second scheme key next to %s', (value) => {
+    const result = planAppJsonSchemeEdit(`{"expo":{"slug":"my-app","scheme":${value}}}`);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.manual).toContain('expo.scheme');
+  });
+
+  it('writes CRLF into a CRLF file', () => {
+    const result = planAppJsonSchemeEdit(appJson.replace(/\n/g, '\r\n'));
+    if (!result.ok) throw new Error(result.manual);
+    expect(result.content.replace(/\r\n/g, '')).not.toContain('\n');
+    expect(JSON.parse(result.content).expo.scheme).toBe('myapp');
   });
 });

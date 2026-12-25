@@ -1,11 +1,14 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { connect, createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import { startGuardedProxy, type Dial, type GuardedProxy, type TargetDecision } from './linkProxy';
+
+// Real sockets can take longer than Bun's 5 s default on a loaded machine.
+setDefaultTimeout(60_000);
 
 const PUBLIC_ADDRESS = '93.184.216.34';
 const HTTPS_PORT = 443;
 const HTTP_PORT = 80;
-const READ_TIMEOUT_MS = 2_000;
+const READ_TIMEOUT_MS = 30_000;
 
 const DECISIONS: Record<string, TargetDecision> = {
   'public.example.test': { kind: 'allow', address: PUBLIC_ADDRESS },

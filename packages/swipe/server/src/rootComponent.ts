@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { parseConfigSource, walkAst } from './babelConfig';
+import { applyTextEdits, topLevelInsertion, type TextEdit } from './sourceText';
 
 export type RootAnalysis =
   | { status: 'present'; guarded: true; entry: string; file: string }
@@ -49,6 +50,11 @@ export function findRootComponent(
 
 type Ancestor = any;
 
+function runtimeSpecifiers(statement: any): any[] {
+  if (statement.importKind === 'type') return [];
+  return (statement.specifiers ?? []).filter((specifier: any) => specifier.importKind !== 'type');
+}
+
 function referencesDev(node: any): boolean {
   let found = false;
   walkAst(node, (child) => {
@@ -62,7 +68,7 @@ function isProviderImport(node: any, localNames: Set<string>, entries: Set<strin
   const source = node.source?.value;
   if (source !== 'expo-swipe' && source !== 'expo-swipe/expo') return null;
   let found = false;
-  for (const specifier of node.specifiers ?? []) {
+  for (const specifier of runtimeSpecifiers(node)) {
     if (specifier.type === 'ImportSpecifier') {
       const imported = specifier.imported?.name ?? specifier.imported?.value;
       if (imported === 'SwipeProvider') {
@@ -297,19 +303,18 @@ export function planRootComponentEdit(input: {
   }
   const entry = input.isExpo && (input.hasExpoAi ?? true) ? 'expo-swipe/expo' : 'expo-swipe';
   const imports = (program.body ?? []).filter((s: any) => s.type === 'ImportDeclaration');
-  const lastImport = imports[imports.length - 1] ?? null;
-  const edits: Array<{ start: number; end: number; text: string }> = [];
+  const edits: TextEdit[] = [];
 
   let reactImport: any = null;
   for (const statement of imports) {
-    if (statement.source?.value === 'react') reactImport = statement;
+    if (statement.source?.value === 'react' && statement.importKind !== 'type') reactImport = statement;
   }
   let fragmentExpr = 'Fragment';
   const extraImports: string[] = [];
   if (reactImport) {
-    const defaultSpec = (reactImport.specifiers ?? []).find((s: any) => s.type === 'ImportDefaultSpecifier');
-    const namespaceSpec = (reactImport.specifiers ?? []).find((s: any) => s.type === 'ImportNamespaceSpecifier');
-    const named = (reactImport.specifiers ?? []).find(
+    const defaultSpec = runtimeSpecifiers(reactImport).find((s: any) => s.type === 'ImportDefaultSpecifier');
+    const namespaceSpec = runtimeSpecifiers(reactImport).find((s: any) => s.type === 'ImportNamespaceSpecifier');
+    const named = runtimeSpecifiers(reactImport).find(
       (s: any) =>
         s.type === 'ImportSpecifier' &&
         (s.imported?.name ?? s.imported?.value) === 'Fragment',
@@ -321,19 +326,14 @@ export function planRootComponentEdit(input: {
     } else if (named) {
       fragmentExpr = named.local.name;
     } else {
-      const namedSpecs = (reactImport.specifiers ?? []).filter(
+      const namedSpecs = runtimeSpecifiers(reactImport).filter(
         (s: any) => s.type === 'ImportSpecifier',
       );
       if (namedSpecs.length > 0) {
         const last = namedSpecs[namedSpecs.length - 1];
-        edits.push({ start: last.end, end: last.end, text: ', Fragment' });
+        edits.push({ at: last.end, end: last.end, text: ', Fragment' });
       } else {
-        // import 'react' with no specifiers; add a named import
-        edits.push({
-          start: reactImport.end,
-          end: reactImport.end,
-          text: `\nimport { Fragment } from 'react';`,
-        });
+        extraImports.push("import { Fragment } from 'react';");
       }
     }
   } else {
@@ -341,7 +341,7 @@ export function planRootComponentEdit(input: {
   }
 
   const existingSwipeImport = imports.find(
-    (s: any) => s.source?.value === entry,
+    (s: any) => s.source?.value === entry && s.importKind !== 'type',
   );
   if (!existingSwipeImport) {
     const otherEntry = imports.find(
@@ -357,7 +357,7 @@ export function planRootComponentEdit(input: {
     }
     extraImports.push(`import { SwipeProvider } from '${entry}';`);
   } else {
-    const hasProvider = (existingSwipeImport.specifiers ?? []).some(
+    const hasProvider = runtimeSpecifiers(existingSwipeImport).some(
       (s: any) =>
         s.type === 'ImportSpecifier' &&
         (s.imported?.name ?? s.imported?.value) === 'SwipeProvider',
@@ -365,13 +365,9 @@ export function planRootComponentEdit(input: {
     if (!hasProvider) {
       const last = existingSwipeImport.specifiers?.[existingSwipeImport.specifiers.length - 1];
       if (last) {
-        edits.push({ start: last.end, end: last.end, text: ', SwipeProvider' });
+        edits.push({ at: last.end, end: last.end, text: ', SwipeProvider' });
       } else {
-        edits.push({
-          start: existingSwipeImport.end,
-          end: existingSwipeImport.end,
-          text: `\nimport { SwipeProvider } from '${entry}';`,
-        });
+        extraImports.push(`import { SwipeProvider } from '${entry}';`);
       }
     }
   }
@@ -385,24 +381,12 @@ export function planRootComponentEdit(input: {
   const guardLine = `const ${alias} = __DEV__ ? SwipeProvider : ${fragmentExpr};`;
 
   const blockLines = [...extraImports, guardLine];
-  if (lastImport) {
-    const after = input.source.slice(lastImport.end);
-    const text = after.startsWith('\n')
-      ? `\n${blockLines.join('\n')}`
-      : `\n${blockLines.join('\n')}\n`;
-    edits.push({ start: lastImport.end, end: lastImport.end, text });
-  } else {
-    edits.push({ start: 0, end: 0, text: `${blockLines.join('\n')}\n\n` });
-  }
+  edits.push(topLevelInsertion(program, input.source, blockLines.join('\n') + (imports.length > 0 ? '' : '\n')));
   const returnArg = component.returnArg;
-  edits.push({ start: returnArg.start, end: returnArg.start, text: `<${alias}>` });
-  edits.push({ start: returnArg.end, end: returnArg.end, text: `</${alias}>` });
+  edits.push({ at: returnArg.start, end: returnArg.start, text: `<${alias}>` });
+  edits.push({ at: returnArg.end, end: returnArg.end, text: `</${alias}>` });
 
-  let content = input.source;
-  const sorted = edits.sort((a, b) => b.start - a.start || b.end - a.end);
-  for (const edit of sorted) {
-    content = `${content.slice(0, edit.start)}${edit.text}${content.slice(edit.end)}`;
-  }
+  const content = applyTextEdits(input.source, edits);
   const check = analyzeRootComponent({
     source: content,
     file: input.file,

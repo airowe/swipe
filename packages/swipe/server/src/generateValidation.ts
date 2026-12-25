@@ -6,6 +6,7 @@ import {
   compileSource,
   defaultExportIsComponent,
   findComponentNode,
+  moduleSources,
   parseProgram,
 } from './extract';
 
@@ -55,51 +56,6 @@ export function generatedPathProblem(relativeFile: string): string | null {
 function packageName(source: string): string {
   const parts = source.split('/');
   return source.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
-}
-
-function isNode(value: unknown): value is t.Node {
-  return typeof value === 'object' && value !== null && typeof (value as { type?: unknown }).type === 'string';
-}
-
-function walk(node: t.Node, visit: (node: t.Node) => void): void {
-  visit(node);
-  for (const [key, value] of Object.entries(node)) {
-    if (key === 'loc' || key === 'leadingComments' || key === 'trailingComments' || key === 'innerComments') continue;
-    if (Array.isArray(value)) {
-      for (const item of value) if (isNode(item)) walk(item, visit);
-    } else if (isNode(value)) {
-      walk(value, visit);
-    }
-  }
-}
-
-// Every module the file can load: static imports, re-exports, require() and
-// import() calls. A non-literal require/import() cannot be checked, so it is
-// reported as a problem.
-function moduleSources(program: t.Program): { sources: string[]; problem: string | null } {
-  const sources: string[] = [];
-  let problem: string | null = null;
-  for (const statement of program.body) {
-    if (statement.type === 'ImportDeclaration' && statement.importKind !== 'type') {
-      sources.push(statement.source.value);
-    }
-    if (statement.type === 'ExportNamedDeclaration' && statement.source && statement.exportKind !== 'type') {
-      sources.push(statement.source.value);
-    }
-    if (statement.type === 'ExportAllDeclaration' && statement.exportKind !== 'type') {
-      sources.push(statement.source.value);
-    }
-  }
-  walk(program, (node) => {
-    if (node.type !== 'CallExpression') return;
-    const isRequire = node.callee.type === 'Identifier' && node.callee.name === 'require';
-    const isDynamicImport = node.callee.type === 'Import';
-    if (!isRequire && !isDynamicImport) return;
-    const [argument] = node.arguments;
-    if (argument?.type === 'StringLiteral') sources.push(argument.value);
-    else problem ??= 'import not allowed: non-literal require or import()';
-  });
-  return { sources, problem };
 }
 
 // The modules a source file loads at run time, as the validator sees them; an unparsable file loads none.
@@ -260,7 +216,7 @@ export function validateGeneratedFiles(input: ValidateGeneratedInput): Generated
     return fail(`mainFile must be the parent file (${input.parent.relativeFile})`);
   }
 
-  const allowed = new Set(input.allowedImports);
+  const allowed = new Set([...input.allowedImports, ...(input.parent ? loadedModules(input.parent.originalSource) : [])]);
   const installed = new Set(input.installedPackages);
   const known = new Set([...seen, ...(input.existingFiles ?? [])]);
   const compiled: Record<string, string> = {};

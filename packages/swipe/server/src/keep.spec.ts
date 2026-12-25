@@ -3,9 +3,12 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, describe, expect, it, setDefaultTimeout, spyOn } from 'bun:test';
 import { createSwipeServer } from './server';
 import type { AskFn } from './redesign';
+
+// Real git commands can take longer than Bun's 5 s default on a loaded machine.
+setDefaultTimeout(60_000);
 
 const ORIGINAL = `import { View, Text } from 'react-native';
 
@@ -31,11 +34,11 @@ function git(cwd: string, ...args: string[]): string {
   });
 }
 
-function makeRepo(): string {
+function makeRepo(card = ORIGINAL): string {
   const root = mkdtempSync(join(tmpdir(), 'swipe-keep-'));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, 'src/components'), { recursive: true });
-  writeFileSync(join(root, 'src/components/Card.tsx'), ORIGINAL);
+  writeFileSync(join(root, 'src/components/Card.tsx'), card);
   writeFileSync(join(root, 'src/components/Other.tsx'), OTHER);
   git(root, 'init', '-q');
   git(root, 'add', '-A');
@@ -65,12 +68,20 @@ async function startJob(base: string) {
     }),
   });
   const { jobId } = (await response.json()) as { jobId: string };
-  const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as {
+  const snapshot = await finishedJob<{
     versions: Array<{ index: number; source: string }>;
     done: boolean;
-  };
+  }>(base, jobId);
   expect(snapshot.done).toBe(true);
   return { jobId, snapshot };
+}
+
+// Polls like the app does, so a slow machine only needs more polls.
+async function finishedJob<T>(base: string, jobId: string, headers: Record<string, string> = {}): Promise<T> {
+  for (;;) {
+    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`, { headers })).json()) as T & { done: boolean };
+    if (snapshot.done) return snapshot;
+  }
 }
 
 async function postKeep(base: string, body: unknown) {
@@ -105,6 +116,37 @@ describe('keep', () => {
 
     const printed = log.mock.calls.map((call) => call.map(String).join(' ')).join('\n');
     expect(printed).toContain(body.diff);
+  });
+
+  it.each([
+    ['no final newline', ORIGINAL.trimEnd(), REDESIGN],
+    ['Windows line endings', ORIGINAL.replace(/\n/g, '\r\n'), `${REDESIGN}\n`.replace(/\n/g, '\r\n')],
+    ['a byte order mark', `\uFEFF${ORIGINAL}`, `\uFEFF${REDESIGN}\n`],
+  ])('writes a version of a file with %s in the same format', async (_label, original, expected) => {
+    const root = makeRepo(original);
+    const { base } = await start(root);
+    const { jobId } = await startJob(base);
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    cleanup.push(() => log.mockRestore());
+    expect((await postKeep(base, { jobId, versionIndex: 0 })).status).toBe(200);
+    expect(readFileSync(join(root, 'src/components/Card.tsx'), 'utf8')).toBe(expected);
+  });
+
+  it('deletes a usage from a file without a final newline and adds none', async () => {
+    const root = makeRepo();
+    const page = (imports: string, jsx: string) =>
+      `import { View } from 'react-native';\n${imports}\nexport const Page = () => (\n  <View>\n${jsx}  </View>\n);`;
+    writeFileSync(join(root, 'src/Page.tsx'), page(`import { Card } from './components/Card';\n`, '    <Card />\n'));
+    const { base } = await start(root);
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    cleanup.push(() => log.mockRestore());
+    const response = await fetch(`${base}/delete`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ relativeFile: 'src/components/Card.tsx', name: 'Card' }),
+    });
+    expect(response.status).toBe(200);
+    expect(readFileSync(join(root, 'src/Page.tsx'), 'utf8')).toBe(page('', ''));
   });
 
   it('refuses to write when the file changed since the versions were made', async () => {
@@ -152,11 +194,11 @@ export function App() { return <View><Text>kept</Text></View>; }`;
       }),
     });
     const { jobId } = (await response.json()) as { jobId: string };
-    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as {
+    const snapshot = await finishedJob<{
       versions: unknown[];
       dropped: number;
       done: boolean;
-    };
+    }>(base, jobId);
     expect(snapshot.done).toBe(true);
     expect(snapshot.versions).toHaveLength(0);
     expect(snapshot.dropped).toBe(4);
@@ -187,10 +229,10 @@ export default function App() { return <View><Text>kept</Text></View>; }`;
       }),
     });
     const { jobId } = (await response.json()) as { jobId: string };
-    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as {
+    const snapshot = await finishedJob<{
       versions: Array<{ source: string }>;
       done: boolean;
-    };
+    }>(base, jobId);
     expect(snapshot.versions).toHaveLength(4);
     const log = spyOn(console, 'log').mockImplementation(() => {});
     cleanup.push(() => log.mockRestore());

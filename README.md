@@ -190,7 +190,7 @@ Run the checks at any time:
 
 ```sh
 npm test          # Bun unit and integration tests
-npm run typecheck # TypeScript across all workspaces
+npm run typecheck # TypeScript across all workspaces, their specs and scripts/
 ```
 
 ## How it works
@@ -221,10 +221,10 @@ The example app also has a `Stage 1 checks` button that re-runs the tap-to-sourc
 
 ## Model settings
 
-Swipe always runs `claude` with `--model auto` and no tools:
+Swipe runs `claude` with no tools. The model is `auto` when Nexus is connected and `haiku` otherwise, unless you pass `--model`:
 
 ```
-claude -p --model auto --tools "" --strict-mcp-config --no-session-persistence \
+claude -p --model <model> --tools "" --strict-mcp-config --no-session-persistence \
   --no-chrome --disable-slash-commands --input-format stream-json --output-format stream-json --verbose
 ```
 
@@ -271,7 +271,7 @@ For handing a build to a designer: `npx expo-swipe --lan --pr` (or `SWIPE_PR=1`)
 Swipe looks for the app's design tokens so generated versions and Style edits use them instead of hard-coded values. No configuration is needed; a project with no tokens behaves exactly as before.
 
 - **Discovery order:** `--tokens <path>` on the CLI (or `SWIPE_TOKENS` env var) wins; then a W3C Design Tokens file (`*.tokens.json` or `tokens.json`, following the [Design Tokens Format Module 2025.10](https://www.designtokens.org/TR/2025.10/format/) and [Color module](https://www.designtokens.org/TR/2025.10/color/): `$value`/`$type` groups, srgb color objects with `hex` fallback, `dimension` px/rem, `fontFamily`, `fontWeight`, `shadow`, `typography`, `{alias}` references); then a theme module in a conventional location (`theme.ts|js`, `tokens.ts|js`, `colors.ts`, `colours.ts`, `palette.ts`, `constants/theme.ts`, `constants/Colors.ts` and similar, parsed with the Babel parser and never executed).
-- **What is read:** named colours, spacing, radii, font families/sizes/weights and shadows, each with its value, the expression a component would write (for example `theme.colors.accent` or `tokens.spacing.lg`) and the import it needs. Light/dark variants are kept as pairs. The model is capped at 120 tokens. Values that are not static (computed calls, imports, spreads, unresolved aliases) are skipped and counted; nothing is executed or guessed.
+- **What is read:** named colours, spacing, radii, font families/sizes/weights and shadows, each with its value, the expression a component would write (for example `theme.colors.accent` or `tokens.spacing.lg.$value.value`) and the import it needs. Light/dark variants are kept as pairs. The model is capped at 120 tokens. Values that are not static (computed calls, imports, spreads, unresolved aliases) are skipped and counted, and so is a W3C value the JSON does not hold in a form a style accepts (a `rem` dimension, a transparent or hex-less color object, a shadow object); nothing is executed or guessed.
 - **Generation:** the plan and version prompts get the token block as labelled data inside `<<<DESIGN_TOKENS … DESIGN_TOKENS>>>` with the rule to use a token when a value matches or is close, and a literal otherwise. The only import added to the existing allowed-imports check is the detected token module itself; a version that references an unknown token expression is rejected like any other invalid version. Live previews receive a static copy of the token module.
 - **Direct edits:** the Style colour strip shows the app's colours first as named swatches (then the existing swatches and wheel). Picking a token writes its expression and adds the import; the wheel writes a literal. The radius slider snaps within 1 px of a radius token and writes the token expression (the change builder does the same for padding/gap spacing tokens). Editing a value that is already a token expression rewrites the whole expression cleanly. After Keep the card reports `N of M values from your theme`.
 - **CLI:** `--tokens <path>` (env `SWIPE_TOKENS`) picks an explicit tokens JSON or theme file; discovery logs `[swipe] tokens: source=… tokens=… skipped=…`.
@@ -522,7 +522,7 @@ Swipe was built in Claude Code through [Fireworks Nexus](https://ultra-fast-buil
 
 ### Dec 16–17 prototype
 
-Before this repo, a throwaway prototype measured the risky parts on Dec 16–17, 2026 (recorded in [`SWIPE-PLAN.md`](SWIPE-PLAN.md)):
+Before this repo, a throwaway prototype measured the risky parts on Dec 16–17, 2026:
 
 | Question | Result |
 |---|---|

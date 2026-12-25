@@ -8,7 +8,7 @@
   ],
   "scripts": {
     "test": "bun test",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p scripts/tsconfig.json",
     "build:babel": "tsc -p packages/swipe/babel/tsconfig.json",
     "build:server": "tsc -p packages/swipe/server/tsconfig.json",
     "build:client": "tsc -p packages/swipe/client/tsconfig.build.json",

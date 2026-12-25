@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, jest } from 'bun:test';
 import {
   FigmaError,
   fetchFigmaFrame,
@@ -7,12 +7,23 @@ import {
   parseFigmaLink,
   redactToken,
   summarizeFigmaNode,
+  type FigmaErrorCode,
   type FigmaNode,
 } from './figma';
 
 const KEY = 'BAZsTPbh6W1r66Bdo';
 const BRANCH = 'BRANCHabcdefghij1234';
 const TOKEN = 'figd_super_secret_token_123';
+
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+async function until(ready: () => boolean): Promise<void> {
+  while (!ready()) await nextTurn();
+}
 
 function pngWithSize(width: number, height: number): Buffer {
   const buffer = Buffer.alloc(33);
@@ -418,7 +429,7 @@ function fakeFigmaFetch(options: {
   imageBytes?: Buffer;
   imageType?: string;
   imageStatus?: number;
-  imageBody?: BodyInit;
+  imageBody?: ConstructorParameters<typeof Response>[0];
   nodes?: unknown;
   nodesStatus?: number;
   apiStatus?: number;
@@ -551,7 +562,7 @@ describe('fetchFigmaFrame', () => {
   });
 
   it('maps API failures without leaking the token', async () => {
-    const cases: Array<{ options: Parameters<typeof fakeFigmaFetch>[0]; code: string }> = [
+    const cases: Array<{ options: Parameters<typeof fakeFigmaFetch>[0]; code: FigmaErrorCode }> = [
       { options: { apiStatus: 403, apiBody: { err: `Invalid token ${TOKEN}` } }, code: 'token-rejected' },
       { options: { apiStatus: 404, apiBody: { err: 'Not found' } }, code: 'frame-not-found' },
       { options: { apiStatus: 429, apiBody: { err: 'Rate limited' } }, code: 'rate-limited' },
@@ -602,8 +613,10 @@ describe('fetchFigmaFrame', () => {
   });
 
   it.each(['the image list', 'the image'])('times out when %s starts but its body never ends', async (stalled) => {
-    const stalledResponse = (contentType: string, signal?: AbortSignal | null) =>
-      new Response(
+    let bodyStarted = false;
+    const stalledResponse = (contentType: string, signal?: RequestInit['signal']) => {
+      bodyStarted = true;
+      return new Response(
         new ReadableStream({
           start(controller) {
             controller.enqueue(new TextEncoder().encode('{'));
@@ -614,6 +627,7 @@ describe('fetchFigmaFrame', () => {
         }),
         { headers: { 'content-type': contentType } },
       );
+    };
     const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
       const isImageList = String(input).includes('/v1/images/');
       if (isImageList && stalled === 'the image') {
@@ -621,10 +635,18 @@ describe('fetchFigmaFrame', () => {
       }
       return stalledResponse(isImageList ? 'application/json' : 'image/png', init?.signal);
     }) as unknown as typeof fetch;
-    const outcome = await Promise.race([
-      fetchFigmaFrame({ link, token: TOKEN, fetchFn, timeoutMs: 20 }).catch((caught: FigmaError) => caught.code),
-      Bun.sleep(1_000).then(() => 'still waiting'),
-    ]);
+    jest.useFakeTimers();
+    let outcome: unknown = 'still waiting';
+    void fetchFigmaFrame({ link, token: TOKEN, fetchFn, timeoutMs: 20 }).catch((caught: FigmaError) => {
+      outcome = caught.code;
+    });
+    await until(() => bodyStarted);
+    await nextTurn();
+    jest.advanceTimersByTime(19);
+    await nextTurn();
+    expect(outcome).toBe('still waiting');
+    jest.advanceTimersByTime(1);
+    await nextTurn();
     expect(outcome).toBe('timeout');
   });
 
@@ -642,5 +664,118 @@ describe('fetchFigmaFrame', () => {
       timeoutMs: 10,
     }).catch((caught: unknown) => caught);
     expect((error as FigmaError).code).toBe('timeout');
+  });
+});
+
+describe('fetchFigmaFrame over the network', () => {
+  const API = 'https://api.figma.com';
+  const IMAGES = 'https://images.example';
+  const servers: Array<{ stop: (force?: boolean) => unknown }> = [];
+  afterEach(() => {
+    for (const server of servers.splice(0)) server.stop(true);
+  });
+
+  function serve(handler: (request: Request) => Response): string {
+    const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: handler });
+    servers.push(server);
+    return `http://127.0.0.1:${server.port}`;
+  }
+
+  function networkFetch(origins: Record<string, string>): typeof fetch {
+    return ((input: string, init?: RequestInit) => {
+      const { origin, pathname, search } = new URL(input);
+      return fetch(`${origins[origin]}${pathname}${search}`, init);
+    }) as unknown as typeof fetch;
+  }
+
+  const redirectTo = (location: string, status: number) => new Response(null, { status, headers: { location } });
+
+  it.each([301, 302, 307, 308])('does not follow an API %d to another host with the token', async (status) => {
+    const seen: Array<string | null> = [];
+    const other = serve((request) => {
+      seen.push(request.headers.get('x-figma-token'));
+      return Response.json({ images: {} });
+    });
+    const api = serve(() => redirectTo(`${other}/elsewhere`, status));
+    const error = await fetchFigmaFrame({ link, token: TOKEN, fetchFn: networkFetch({ [API]: api }) }).catch(
+      (caught: unknown) => caught,
+    );
+    expect(seen).toEqual([]);
+    expect(error).toBeInstanceOf(FigmaError);
+    expect((error as FigmaError).code).toBe('failed');
+  });
+
+  it('still follows a redirect of the image itself, without the token', async () => {
+    const seen: Array<string | null> = [];
+    const png = pngWithSize(720, 440);
+    const storage = serve((request) => {
+      seen.push(request.headers.get('x-figma-token'));
+      return new Response(png, { headers: { 'content-type': 'image/png' } });
+    });
+    const images = serve((request) => {
+      seen.push(request.headers.get('x-figma-token'));
+      return redirectTo(`${storage}/frame.png`, 302);
+    });
+    const api = serve(() => Response.json({ images: { [link.nodeId]: `${IMAGES}/frame.png` } }));
+    const result = await fetchFigmaFrame({
+      link,
+      token: TOKEN,
+      fetchFn: networkFetch({ [API]: api, [IMAGES]: images }),
+    });
+    expect(result.base64).toBe(png.toString('base64'));
+    expect(seen).toEqual([null, null]);
+  });
+});
+
+describe('Figma response size', () => {
+  const OVERSIZED_PADDING = ' '.repeat(33 * 1024 * 1024);
+
+  function paddedFetch(paddedPath: string): typeof fetch {
+    const { fetchFn } = fakeFigmaFetch();
+    return (async (input: string, init?: RequestInit) => {
+      const response = await fetchFn(input, init);
+      return input.includes(paddedPath) ? new Response(`${await response.text()}${OVERSIZED_PADDING}`) : response;
+    }) as unknown as typeof fetch;
+  }
+
+  it('refuses an oversized image list', async () => {
+    const error = await fetchFigmaFrame({ link, token: TOKEN, fetchFn: paddedFetch('/v1/images/') }).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(FigmaError);
+    expect((error as FigmaError).code).toBe('too-large');
+    expect((error as FigmaError).message).toBe('The Figma response is too large (max 32 MB).');
+  });
+
+  it('carries on with the image alone when the node details are oversized', async () => {
+    const logs: string[] = [];
+    const result = await fetchFigmaFrame({
+      link,
+      token: TOKEN,
+      fetchFn: paddedFetch('/nodes?'),
+      log: (line) => logs.push(line),
+    });
+    expect(result.width).toBe(720);
+    expect(result.notes).toBeUndefined();
+    expect(logs[0]).toContain('The Figma response is too large (max 32 MB).');
+  });
+
+  it('stops reading an endless error body', async () => {
+    let sent = 0;
+    const chunk = new Uint8Array(64 * 1024).fill(120);
+    const fetchFn = (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            sent += 1;
+            if (sent > 100) controller.close();
+            else controller.enqueue(chunk);
+          },
+        }),
+        { status: 500 },
+      )) as unknown as typeof fetch;
+    const error = await fetchFigmaFrame({ link, token: TOKEN, fetchFn }).catch((caught: unknown) => caught);
+    expect((error as FigmaError).message).toBe('Could not load that Figma frame from Figma (HTTP 500)');
+    expect(sent).toBeLessThan(10);
   });
 });

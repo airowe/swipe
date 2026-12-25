@@ -3,11 +3,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, describe, expect, it, setDefaultTimeout, spyOn } from 'bun:test';
 import { analyzeComponent } from './adjust';
 import { parseThemeModule } from './tokens';
 import { createSwipeServer } from './server';
 import type { AskFn } from './redesign';
+
+// Real git commands can take longer than Bun's 5 s default on a loaded machine.
+setDefaultTimeout(60_000);
 
 const CARD = `import { StyleSheet, Text, View } from 'react-native';
 
@@ -435,6 +438,59 @@ const styles = StyleSheet.create({
     expect(readFileSync(join(root, 'src/App.tsx'), 'utf8')).toBe(app);
   });
 
+  it('writes one key when the reply adds the changed key next to the old one', async () => {
+    const root = makeRepo();
+    const edited = TOKENS.replace('  pill: {\n', "  pill: {\n    backgroundColor: '#FF5A1F',\n");
+    const { base } = await start(root, { ask: () => Promise.resolve(edited) });
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    cleanup.push(() => log.mockRestore());
+    const response = await post(base, '/adjust/keep', {
+      relativeFile: 'src/components/Pill.tsx',
+      name: 'Pill',
+      signature: '',
+      allowedImports: ['react-native', './tokens'],
+      changes: [{ kind: 'style', styleName: 'pill', property: 'backgroundColor', value: '#FF5A1F' }],
+      baseSource: TOKENS,
+    });
+    expect(response.status).toBe(200);
+    expect(readFileSync(join(root, 'src/components/Pill.tsx'), 'utf8')).toBe(
+      TOKENS.replace('backgroundColor: colors.brand,', "backgroundColor: '#FF5A1F',"),
+    );
+  });
+
+  const asWindowsFile = (source: string) => `\uFEFF${source.trimEnd().replace(/\n/g, '\r\n')}`;
+
+  it.each([
+    ['an edited literal', 'Card', CARD, 'padding: 16', { styleName: 'card', property: 'padding', value: 24 }, 'padding: 24'],
+    [
+      'a model reply',
+      'Pill',
+      TOKENS,
+      'colors.brand',
+      { styleName: 'pill', property: 'backgroundColor', value: '#FF5A1F' },
+      "'#FF5A1F'",
+    ],
+  ] as const)(
+    'keeps the byte order mark, CRLF and missing final newline with %s',
+    async (_label, name, source, from, change, to) => {
+      const root = makeRepo();
+      const relativeFile = `src/components/${name}.tsx`;
+      writeFileSync(join(root, relativeFile), asWindowsFile(source));
+      const { base } = await start(root, { ask: () => Promise.resolve(source.replace(from, to)) });
+      const log = spyOn(console, 'log').mockImplementation(() => {});
+      cleanup.push(() => log.mockRestore());
+      const response = await post(base, '/adjust/keep', {
+        relativeFile,
+        name,
+        signature: '',
+        allowedImports: ['react-native', './tokens'],
+        changes: [{ kind: 'style', ...change }],
+      });
+      expect(response.status).toBe(200);
+      expect(readFileSync(join(root, relativeFile), 'utf8')).toBe(asWindowsFile(source.replace(from, to)));
+    },
+  );
+
   it('rejects a malformed keep body', async () => {
     const root = makeRepo();
     const { base } = await start(root);
@@ -468,9 +524,9 @@ describe('token-aware adjust', () => {
     });
     const body = (await response.json()) as {
       model: {
-        tokenColors: Array<{ expression: string; value: string }>;
-        tokenSpacing: Array<{ expression: string; value: number }>;
-        tokenRadius: Array<{ expression: string; value: number }>;
+        tokenColors: Array<{ name: string; expression: string; value: string }>;
+        tokenSpacing: Array<{ name: string; expression: string; value: number }>;
+        tokenRadius: Array<{ name: string; expression: string; value: number }>;
       };
     };
     expect(body.model.tokenColors).toEqual([

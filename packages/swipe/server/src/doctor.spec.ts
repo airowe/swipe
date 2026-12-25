@@ -165,6 +165,29 @@ async function checkById(
 }
 
 describe('runDoctor', () => {
+  it('does not contact GitHub, the git remote or Metro for modes that are off', async () => {
+    const calls: string[] = [];
+    const fixture: Fixture = {
+      ...baseFixture(),
+      run: (cmd, args) => {
+        calls.push([cmd, ...args].join(' '));
+        return defaultRun(cmd, args);
+      },
+      probeMetro: async (port) => {
+        calls.push(`probe ${port}`);
+        return 'metro';
+      },
+    };
+    const report = await runDoctor(options(), makeDeps(fixture));
+    expect(calls).toEqual(['git rev-parse --is-inside-work-tree', 'nexus claude status']);
+    expect(report.checks.slice(-4).map(({ id, status, detail }) => [id, status, detail])).toEqual([
+      ['metro', 'skip', 'not applicable (requires --remote)'],
+      ['gh', 'skip', 'not applicable (requires --pr)'],
+      ['push-remote', 'skip', 'not applicable (requires --pr)'],
+      ['mobbin', 'skip', 'not applicable (requires --mobbin)'],
+    ]);
+  });
+
   it('passes local checks and skips mode checks when no mode flag is given', async () => {
     const report = await runDoctor(options(), makeDeps(baseFixture()));
     expect(report.ok).toBe(true);

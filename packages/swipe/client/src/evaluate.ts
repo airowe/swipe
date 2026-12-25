@@ -1,4 +1,4 @@
-import type { SwipeImpl, SwipeImport } from './types';
+import type { SwipeImpl, SwipeImport, SwipeRequire } from './types';
 
 export type ModuleMap = Record<string, Record<string, unknown>>;
 export type RequireFn = (source: string) => Record<string, unknown>;
@@ -15,7 +15,9 @@ function wrapModule(module: Record<string, unknown>): Record<string, unknown> {
 export function buildRequireMap(
   imports: readonly SwipeImport[],
   base: ModuleMap,
+  requires: readonly SwipeRequire[] = [],
 ): RequireFn {
+  const loaders = new Map(requires.map(({ source, load }) => [source, load]));
   const modules = new Map<string, Record<string, unknown>>();
   for (const [source, module] of Object.entries(base)) {
     if (module) modules.set(source, module);
@@ -24,6 +26,9 @@ export function buildRequireMap(
     if (entry.module) modules.set(entry.source, entry.module);
   }
   return (source: string) => {
+    const load = loaders.get(source);
+    // As the file gets it: an image is a number, not a module.
+    if (load) return load() as Record<string, unknown>;
     const found = modules.get(source);
     if (!found) throw new Error(`Swipe: version imported unavailable module ${source}`);
     return wrapModule(found);

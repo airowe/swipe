@@ -60,7 +60,7 @@
     "build": "npm run build:babel && npm run build:server && npm run build:client",
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "prepack": "npm run clean && npm run build",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json && tsc -p babel/tsconfig.json --noEmit && tsc -p server/tsconfig.json --noEmit && tsc -p client/tsconfig.build.json --noEmit"
   },
   "peerDependencies": {
     "expo": ">=54.0.0",

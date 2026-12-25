@@ -1,7 +1,16 @@
 import { parse } from '@babel/parser';
 import type * as t from '@babel/types';
 import {
+  applyTextEdits,
+  commaBetween,
+  isBlankOrComment,
+  lineEndAt,
+  lineStartAt,
+  type TextEdit,
+} from './sourceText';
+import {
   ensureTokenImports,
+  localTokenExpression,
   sourceTokenBindings,
   tokenDisplayForContext,
   tokenExpressionFromNode,
@@ -33,6 +42,8 @@ type StylePropInfo = {
 
 type StyleObjectInfo = {
   name: string;
+  key: string;
+  sheet: string | null;
   node: t.ObjectExpression;
   props: Map<string, StylePropInfo>;
 };
@@ -168,6 +179,9 @@ function unwrapJsx(node: t.Node | null | undefined): t.JSXElement | t.JSXFragmen
 
 function findReturnedJsx(fn: ComponentFn): t.JSXElement | t.JSXFragment | null {
   if (fn.body.type !== 'BlockStatement') return unwrapJsx(fn.body);
+  const finalReturn = [...fn.body.body].reverse().find((statement) => statement.type === 'ReturnStatement');
+  const finalJsx = finalReturn?.type === 'ReturnStatement' ? unwrapJsx(finalReturn.argument) : null;
+  if (finalJsx) return finalJsx;
   let found: t.JSXElement | t.JSXFragment | null = null;
   walk(fn.body, (node) => {
     if (found) return false;
@@ -218,9 +232,46 @@ function isStyleSheetCreate(node: t.CallExpression): boolean {
   );
 }
 
+function unwrapExpression(node: t.Node | null | undefined): t.Node | null {
+  if (
+    node?.type === 'TSAsExpression' ||
+    node?.type === 'TSSatisfiesExpression' ||
+    node?.type === 'TSNonNullExpression' ||
+    node?.type === 'TSTypeAssertion'
+  ) {
+    return unwrapExpression(node.expression);
+  }
+  return node ?? null;
+}
+
+function entryKey(entry: t.ObjectExpression['properties'][number]): string | null {
+  if (entry.type === 'SpreadElement') return null;
+  if (entry.computed) return entry.key.type === 'StringLiteral' ? entry.key.value : null;
+  return propertyName(entry.key);
+}
+
+function styleProps(node: t.ObjectExpression): Map<string, StylePropInfo> {
+  const props = new Map<string, StylePropInfo>();
+  for (const entry of node.properties) {
+    const key = entryKey(entry);
+    if (!key) continue;
+    const valueNode = entry.type === 'ObjectProperty' ? entry.value : entry;
+    props.set(key, { key, valueNode, literal: literalValue(valueNode) });
+  }
+  return props;
+}
+
+// Every style of every StyleSheet.create call. A style is keyed by its name, or
+// by `sheet.name` when several sheets in the file have a style of that name.
 function findStyleObjects(program: t.Program): Map<string, StyleObjectInfo> {
-  const styles = new Map<string, StyleObjectInfo>();
+  const sheetNames = new Map<t.Node, string>();
+  const found: Array<Omit<StyleObjectInfo, 'key'> & { call: t.Node }> = [];
   walk(program, (node) => {
+    if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier') {
+      const init = unwrapExpression(node.init);
+      if (init) sheetNames.set(init, node.id.name);
+      return;
+    }
     if (node.type !== 'CallExpression' || !isStyleSheetCreate(node)) return;
     const arg = node.arguments[0];
     if (!arg || arg.type !== 'ObjectExpression') return;
@@ -228,21 +279,32 @@ function findStyleObjects(program: t.Program): Map<string, StyleObjectInfo> {
       if (property.type !== 'ObjectProperty' || property.computed) continue;
       const name = propertyName(property.key);
       if (!name || property.value.type !== 'ObjectExpression') continue;
-      const props = new Map<string, StylePropInfo>();
-      for (const entry of property.value.properties) {
-        if (entry.type !== 'ObjectProperty' || entry.computed) continue;
-        const key = propertyName(entry.key);
-        if (!key) continue;
-        const valueNode = entry.value;
-        props.set(key, { key, valueNode, literal: literalValue(valueNode) });
-      }
-      styles.set(name, { name, node: property.value, props });
+      found.push({
+        name,
+        call: node,
+        sheet: sheetNames.get(node) ?? null,
+        node: property.value,
+        props: styleProps(property.value),
+      });
     }
   });
+  const callsByName = new Map<string, Set<t.Node>>();
+  for (const { name, call } of found) {
+    callsByName.set(name, (callsByName.get(name) ?? new Set()).add(call));
+  }
+  const styles = new Map<string, StyleObjectInfo>();
+  for (const { call: _call, ...style } of found) {
+    const shared = callsByName.get(style.name)!.size > 1;
+    if (shared && !style.sheet) continue;
+    const key = shared ? `${style.sheet}.${style.name}` : style.name;
+    styles.set(key, { ...style, key });
+  }
   return styles;
 }
 
-function styleNameFromExpression(expression: t.Node | null | undefined): string | null {
+type StyleReference = { sheet: string; name: string };
+
+function styleReference(expression: t.Node | null | undefined): StyleReference | null {
   if (!expression) return null;
   if (
     expression.type === 'MemberExpression' &&
@@ -250,27 +312,40 @@ function styleNameFromExpression(expression: t.Node | null | undefined): string 
     expression.object.type === 'Identifier' &&
     expression.property.type === 'Identifier'
   ) {
-    return expression.property.name;
+    return { sheet: expression.object.name, name: expression.property.name };
   }
   if (expression.type === 'ArrayExpression') {
     for (const element of expression.elements) {
       if (!element || element.type === 'SpreadElement') continue;
-      const name = styleNameFromExpression(element);
-      if (name) return name;
+      const reference = styleReference(element);
+      if (reference) return reference;
     }
   }
   return null;
 }
 
-function styleNameOf(element: t.JSXElement): string | null {
+function styleReferenceOf(element: t.JSXElement): StyleReference | null {
   for (const attribute of element.openingElement.attributes) {
     if (attribute.type !== 'JSXAttribute') continue;
     if (attribute.name.type !== 'JSXIdentifier' || attribute.name.name !== 'style') continue;
     if (attribute.value?.type === 'JSXExpressionContainer') {
-      return styleNameFromExpression(attribute.value.expression);
+      return styleReference(attribute.value.expression);
     }
   }
   return null;
+}
+
+function referencedStyle(
+  styles: Map<string, StyleObjectInfo>,
+  reference: StyleReference | null,
+): StyleObjectInfo | null {
+  if (!reference) return null;
+  const named = [...styles.values()].filter((style) => style.name === reference.name);
+  return (
+    named.find((style) => style.sheet === reference.sheet) ??
+    named.find((style) => style.sheet === null) ??
+    null
+  );
 }
 
 function roleForProperty(property: string): ColorRole | null {
@@ -292,7 +367,7 @@ function collectColors(
     for (const prop of style.props.values()) {
       const role = roleForProperty(prop.key);
       if (!role) continue;
-      const target = { styleName: style.name, property: prop.key };
+      const target = { styleName: style.key, property: prop.key };
       const hex = typeof prop.literal === 'string' ? normalizeHex(prop.literal) : null;
       if (hex) {
         const id = `${role}:${hex}`;
@@ -342,7 +417,7 @@ function collectColors(
       const start = prop.valueNode.start ?? 0;
       const end = prop.valueNode.end ?? start;
       controls.push({
-        id: `${role}:${style.name}.${prop.key}`,
+        id: `${role}:${style.key}.${prop.key}`,
         role,
         value: null,
         display: typeof prop.literal === 'string' ? prop.literal : source.slice(start, end),
@@ -368,9 +443,9 @@ function numberControl(
   bindings?: Map<string, string>,
 ): NumberControl {
   const prop = style.props.get(property);
-  if (!prop) return { styleName: style.name, property, value: null, literal: true };
+  if (!prop) return { styleName: style.key, property, value: null, literal: true };
   if (typeof prop.literal === 'number') {
-    return { styleName: style.name, property, value: prop.literal, literal: true };
+    return { styleName: style.key, property, value: prop.literal, literal: true };
   }
   if (tokenContext && bindings) {
     const expr = tokenExpressionFromNode(prop.valueNode, tokenContext, bindings);
@@ -378,7 +453,7 @@ function numberControl(
       const token = tokenDisplayForContext(tokenContext, expr);
       if (token && typeof token.value === 'number') {
         return {
-          styleName: style.name,
+          styleName: style.key,
           property,
           value: token.value,
           literal: false,
@@ -388,7 +463,7 @@ function numberControl(
     }
   }
   return {
-    styleName: style.name,
+    styleName: style.key,
     property,
     value: null,
     literal: prop.literal !== null,
@@ -397,10 +472,10 @@ function numberControl(
 
 function shadowControl(style: StyleObjectInfo): ShadowControl {
   const prop = style.props.get('boxShadow');
-  if (!prop) return { styleName: style.name, property: 'boxShadow', value: false, literal: true };
+  if (!prop) return { styleName: style.key, property: 'boxShadow', value: false, literal: true };
   const literal = typeof prop.literal === 'string';
   return {
-    styleName: style.name,
+    styleName: style.key,
     property: 'boxShadow',
     value: literal && prop.literal !== 'none' && prop.literal !== '',
     literal,
@@ -455,7 +530,7 @@ function childText(element: t.JSXElement): string | null {
 
 function elementLabel(element: t.JSXElement): string {
   const parts = [jsxName(element.openingElement.name)];
-  const styleName = styleNameOf(element);
+  const styleName = styleReferenceOf(element)?.name;
   if (styleName) parts.push(`· ${styleName}`);
   const text = childText(element);
   if (text) parts.push(`"${text}"`);
@@ -519,8 +594,7 @@ export function analyzeComponent(
   const fn = findComponentFunction(program, name);
   const root = fn ? findReturnedJsx(fn) : null;
   const rootElement = root && root.type === 'JSXElement' ? root : null;
-  const rootStyleName = rootElement ? styleNameOf(rootElement) : null;
-  const rootStyle = rootStyleName ? styles.get(rootStyleName) ?? null : null;
+  const rootStyle = rootElement ? referencedStyle(styles, styleReferenceOf(rootElement)) : null;
   const paddingKey = rootStyle
     ? ['padding', 'paddingHorizontal', 'paddingVertical'].find((key) => rootStyle.props.has(key)) ?? 'padding'
     : null;
@@ -546,16 +620,100 @@ export function analyzeComponent(
   };
 }
 
-function formatLiteral(value: string | number): string {
+function formatLiteral(value: string | number, quote: "'" | '"' = "'"): string {
   if (typeof value === 'number') return String(value);
-  const escaped = value.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n');
-  return `'${escaped}'`;
+  const escaped = value.replace(/\\/g, '\\\\').replaceAll(quote, `\\${quote}`).replace(/\n/g, '\\n');
+  return `${quote}${escaped}${quote}`;
 }
 
-function lineIndentAt(source: string, position: number): string {
-  const lineStart = source.lastIndexOf('\n', position - 1) + 1;
-  const match = /^\s*/.exec(source.slice(lineStart));
-  return match ? match[0] : '';
+function isBlank(text: string): boolean {
+  return text.trim() === '';
+}
+
+function insertAfterEntry(
+  source: string,
+  object: t.ObjectExpression,
+  index: number,
+  property: string,
+): TextEdit[] {
+  const entry = object.properties[index];
+  const start = entry.start!;
+  const end = entry.end!;
+  const comma = commaBetween(source, end, object.properties[index + 1]?.start ?? object.end! - 1);
+  const after = comma === -1 ? end : comma + 1;
+  const indent = source.slice(lineStartAt(source, start), start);
+  const lineEnd = lineEndAt(source, after);
+  if (isBlank(indent) && lineEnd < object.end! && isBlankOrComment(source.slice(after, lineEnd))) {
+    return comma === -1
+      ? [
+          { at: end, end, text: ',' },
+          { at: lineEnd, end: lineEnd, text: `\n${indent}${property}` },
+        ]
+      : [{ at: lineEnd, end: lineEnd, text: `\n${indent}${property},` }];
+  }
+  return [{ at: after, end: after, text: comma === -1 ? `, ${property}` : ` ${property},` }];
+}
+
+function insertIntoEmpty(source: string, object: t.ObjectExpression, property: string): TextEdit[] {
+  const start = object.start!;
+  const close = object.end! - 1;
+  const indent = /^[ \t]*/.exec(source.slice(lineStartAt(source, start)))![0];
+  if (isBlank(source.slice(start + 1, close))) {
+    return [{ at: start + 1, end: close, text: `\n${indent}  ${property},\n${indent}` }];
+  }
+  const closeLine = lineStartAt(source, close);
+  return isBlank(source.slice(closeLine, close))
+    ? [{ at: closeLine, end: closeLine, text: `${indent}  ${property},\n` }]
+    : [{ at: close, end: close, text: `${property} ` }];
+}
+
+// Before the comments that belong to the first entry, but after a comment that
+// sits beside the opening brace.
+function insertFirst(source: string, object: t.ObjectExpression, property: string): TextEdit[] {
+  const [first] = object.properties;
+  const ownsLine = (position: number) => isBlank(source.slice(lineStartAt(source, position), position));
+  const anchors = [...(first.leadingComments ?? []).map((comment) => comment.start!), first.start!].sort(
+    (a, b) => a - b,
+  );
+  const anchor = ownsLine(first.start!) ? anchors.find(ownsLine)! : anchors[0];
+  if (!ownsLine(anchor)) return [{ at: anchor, end: anchor, text: `${property}, ` }];
+  const at = lineStartAt(source, anchor);
+  return [{ at, end: at, text: `${source.slice(at, anchor)}${property},\n` }];
+}
+
+function addProperty(source: string, object: t.ObjectExpression, property: string): string {
+  if (object.properties.length === 0) {
+    return applyTextEdits(source, insertIntoEmpty(source, object, property));
+  }
+  const lastUnknown = object.properties.map(entryKey).lastIndexOf(null);
+  return applyTextEdits(
+    source,
+    lastUnknown === -1
+      ? insertFirst(source, object, property)
+      : insertAfterEntry(source, object, lastUnknown, property),
+  );
+}
+
+function topLevelObject(program: t.Program, name: string): t.ObjectExpression | null {
+  for (const statement of program.body) {
+    const declaration = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement;
+    if (declaration?.type !== 'VariableDeclaration') continue;
+    for (const declarator of declaration.declarations) {
+      if (declarator.id.type !== 'Identifier' || declarator.id.name !== name) continue;
+      const init = unwrapExpression(declarator.init);
+      return init?.type === 'ObjectExpression' ? init : null;
+    }
+  }
+  return null;
+}
+
+function isOverriddenBySpread(program: t.Program, object: t.ObjectExpression, property: string): boolean {
+  const index = object.properties.map(entryKey).lastIndexOf(property);
+  return object.properties.slice(index + 1).some((entry) => {
+    if (entry.type !== 'SpreadElement' || entry.argument.type !== 'Identifier') return false;
+    const spread = topLevelObject(program, entry.argument.name);
+    return spread !== null && styleProps(spread).has(property);
+  });
 }
 
 function applyStyleChange(
@@ -579,7 +737,14 @@ function applyStyleChange(
   }
   const style = findStyleObjects(program).get(change.styleName);
   if (!style) return { ok: false, reason: `style ${change.styleName} is not defined in this file` };
-  const literal = isTokenValue ? (change.value as string) : formatLiteral(change.value);
+  const formatted =
+    isTokenValue && tokenContext
+      ? localTokenExpression(source, change.value as string, tokenContext)
+      : formatLiteral(change.value);
+  if (formatted === null) {
+    const [root] = (change.value as string).split(/[.[]/);
+    return { ok: false, reason: `${root} already has another meaning in this file` };
+  }
   const finish = (next: string): EditResult => ({
     ok: true,
     source: isTokenValue && tokenContext
@@ -611,30 +776,17 @@ function applyStyleChange(
     if (!currentIsToken && isNumber && typeof change.value !== 'number' && !isTokenValue) {
       return { ok: false, reason: `${change.property} is a number literal` };
     }
+    if (isOverriddenBySpread(program, style.node, change.property)) {
+      return { ok: false, reason: `${change.property} is overridden by the spread after it` };
+    }
     if (node.start == null || node.end == null) {
       return { ok: false, reason: 'missing source positions' };
     }
-    return finish(source.slice(0, node.start) + literal + source.slice(node.end));
+    const replacement =
+      isString && !isTokenValue && source[node.start] === '"' ? formatLiteral(change.value, '"') : formatted;
+    return finish(source.slice(0, node.start) + replacement + source.slice(node.end));
   }
-  const obj = style.node;
-  if (obj.start == null || obj.end == null) {
-    return { ok: false, reason: 'missing source positions' };
-  }
-  if (obj.properties.length === 0) {
-    const indent = lineIndentAt(source, obj.start);
-    const replacement = `{\n${indent}  ${change.property}: ${literal},\n${indent}}`;
-    return finish(source.slice(0, obj.start) + replacement + source.slice(obj.end));
-  }
-  const first = obj.properties[0];
-  if (first.start == null) return { ok: false, reason: 'missing source positions' };
-  const lineStart = source.lastIndexOf('\n', first.start - 1) + 1;
-  const prefix = source.slice(lineStart, first.start);
-  if (/^\s*$/.test(prefix)) {
-    const insertion = `${prefix}${change.property}: ${literal},\n`;
-    return finish(source.slice(0, lineStart) + insertion + source.slice(lineStart));
-  }
-  const insertion = `${change.property}: ${literal}, `;
-  return finish(source.slice(0, first.start) + insertion + source.slice(first.start));
+  return finish(addProperty(source, style.node, `${change.property}: ${formatted}`));
 }
 
 function applyReorderChange(
@@ -708,6 +860,70 @@ export function applyChanges(
   return { source: current, applied, unsupported };
 }
 
+function removeEntry(source: string, object: t.ObjectExpression, index: number): TextEdit {
+  const entry = object.properties[index];
+  const comma = commaBetween(source, entry.end!, object.properties[index + 1]?.start ?? object.end! - 1);
+  const after = comma === -1 ? entry.end! : comma + 1;
+  const lineStart = lineStartAt(source, entry.start!);
+  const lineEnd = lineEndAt(source, after);
+  if (isBlank(source.slice(lineStart, entry.start!)) && isBlank(source.slice(after, lineEnd))) {
+    return { at: lineStart, end: source.indexOf('\n', lineEnd) + 1 || source.length, text: '' };
+  }
+  const gap = /^[ \t]*/.exec(source.slice(after))![0].length;
+  return { at: entry.start!, end: after + gap, text: '' };
+}
+
+function repeatedKeys(object: t.ObjectExpression): Map<string, number[]> {
+  const indexes = new Map<string, number[]>();
+  object.properties.forEach((entry, index) => {
+    const key = entryKey(entry);
+    if (key) indexes.set(key, [...(indexes.get(key) ?? []), index]);
+  });
+  return new Map([...indexes].filter(([, positions]) => positions.length > 1));
+}
+
+// A model reply can add a key next to the one it was asked to change. Keeps the
+// last entry of each such key, with the requested value when one was requested.
+export function mergeDuplicateStyleKeys(
+  source: string,
+  original: string,
+  changes: readonly AdjustChange[],
+): string {
+  let styles: Map<string, StyleObjectInfo>;
+  let originalStyles: Map<string, StyleObjectInfo>;
+  try {
+    styles = findStyleObjects(parseSource(source));
+    originalStyles = findStyleObjects(parseSource(original));
+  } catch {
+    return source;
+  }
+  const edits: TextEdit[] = [];
+  for (const { key: styleName, node } of styles.values()) {
+    const before = originalStyles.get(styleName);
+    const alreadyRepeated = before ? repeatedKeys(before.node) : new Map<string, number[]>();
+    for (const [property, indexes] of repeatedKeys(node)) {
+      if (alreadyRepeated.has(property)) continue;
+      const entries = indexes.map((index) => node.properties[index]);
+      if (!entries.every((entry) => entry.type === 'ObjectProperty')) continue;
+      const last = entries[entries.length - 1].value;
+      const requested = changes
+        .filter((change): change is StyleChange => change.kind === 'style')
+        .filter((change) => change.styleName === styleName && change.property === property)
+        .at(-1)?.value;
+      const wanted = entries.find(
+        ({ value }) =>
+          requested !== undefined &&
+          (literalValue(value) === requested || source.slice(value.start!, value.end!) === requested),
+      )?.value;
+      edits.push(...indexes.slice(0, -1).map((index) => removeEntry(source, node, index)));
+      if (wanted && wanted !== last) {
+        edits.push({ at: last.start!, end: last.end!, text: source.slice(wanted.start!, wanted.end!) });
+      }
+    }
+  }
+  return applyTextEdits(source, edits);
+}
+
 export function describeChange(
   change: AdjustChange,
   tokenExpressions?: ReadonlySet<string>,
@@ -717,7 +933,8 @@ export function describeChange(
       typeof change.value === 'string' && tokenExpressions?.has(change.value)
         ? change.value
         : formatLiteral(change.value);
-    return `styles.${change.styleName}.${change.property} = ${value}`;
+    const style = change.styleName.includes('.') ? change.styleName : `styles.${change.styleName}`;
+    return `${style}.${change.property} = ${value}`;
   }
   return `reorder the direct JSX children of the root element to the original positions ${change.order.join(', ')} (new first child is original position ${change.order[0]}, and so on)`;
 }

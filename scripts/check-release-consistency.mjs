@@ -2,6 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/** @typedef {{ path: string, text: string }} Doc */
+
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 const PUBLISH_STATE_PATTERNS = [
@@ -14,7 +16,12 @@ const PUBLISH_STATE_PATTERNS = [
   /\bawaiting (?:publish|release)\b/i,
 ];
 
+/**
+ * @param {string} path
+ * @param {string} text
+ */
 function findPublishStateStatements(path, text) {
+  /** @type {string[]} */
   const violations = [];
   const lines = text.split('\n');
   lines.forEach((line, index) => {
@@ -31,6 +38,7 @@ function findPublishStateStatements(path, text) {
   return violations;
 }
 
+/** @param {string} changelog */
 function topDatedEntry(changelog) {
   for (const line of changelog.split('\n')) {
     const match = line.match(/^## \[([^\]]+)\] - (\d{4}-\d{2}-\d{2})\s*$/);
@@ -39,6 +47,7 @@ function topDatedEntry(changelog) {
   return null;
 }
 
+/** @param {string} text */
 export function readmeReleaseVersion(text) {
   for (const line of text.split('\n')) {
     if (!/^\s*\*\*Releases:\*\*/.test(line)) continue;
@@ -48,6 +57,10 @@ export function readmeReleaseVersion(text) {
   return null;
 }
 
+/**
+ * @param {string} tag
+ * @param {string} manifestVersion
+ */
 export function checkTagVersion(tag, manifestVersion) {
   if (!tag.startsWith('v')) return `tag ${tag} must start with v`;
   const version = tag.slice(1);
@@ -59,6 +72,16 @@ export function checkTagVersion(tag, manifestVersion) {
 
 const RELEASE_READMES = ['README.md', 'packages/swipe/README.md'];
 
+/**
+ * @param {{
+ *   manifestVersion?: string,
+ *   lockfileVersion?: string,
+ *   manifestTestVersion: string | null,
+ *   changelog: string,
+ *   docs?: readonly Doc[],
+ *   readmes?: readonly Doc[],
+ * }} input
+ */
 export function checkReleaseConsistency({
   manifestVersion,
   lockfileVersion,
@@ -114,6 +137,10 @@ export function checkReleaseConsistency({
   return { violations };
 }
 
+/**
+ * @param {string} changelog
+ * @param {string} version
+ */
 export function extractChangelogSection(changelog, version) {
   const lines = changelog.split('\n');
   const heading = new RegExp(`^## \\[${version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\](?: - .*)?$`);
@@ -131,9 +158,11 @@ export function extractChangelogSection(changelog, version) {
   return lines.slice(start, end).join('\n').trimEnd();
 }
 
+/** @param {string} root */
 function collectDocs(root) {
   const paths = ['README.md', 'SECURITY.md', 'packages/swipe/README.md'];
   const docsDir = join(root, 'docs');
+  /** @param {string} dir */
   const walk = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name);
@@ -147,11 +176,13 @@ function collectDocs(root) {
     .map((path) => ({ path, text: readFileSync(join(root, path), 'utf8') }));
 }
 
+/** @param {string} source */
 function readManifestTestVersion(source) {
   const match = source.match(/expect\(manifest\.version\)\.toBe\(['"]([^'"]+)['"]\)/);
   return match ? match[1] : null;
 }
 
+/** @param {readonly string[]} argv */
 function main(argv) {
   const notesIndex = argv.indexOf('--notes');
   if (notesIndex !== -1) {

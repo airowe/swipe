@@ -1,6 +1,8 @@
 import type * as t from '@babel/types';
 import { parseProgram } from './extract';
-import { applyEdits, indentBefore, relativeImportPath, type Edit } from './insertComponent';
+import { indentBefore, relativeImportPath } from './insertComponent';
+import { missingRouteNote, planNavigatorParamList, type ImportedParamList } from './navigationParamList';
+import { applyTextEdits, topLevelInsertion, type TextEdit } from './sourceText';
 
 export type NavigationRegistrationInput = {
   layoutFile: string;
@@ -9,7 +11,11 @@ export type NavigationRegistrationInput = {
   route: string;
 };
 
-export type NavigationRegistrationPlan = { ok: true; source: string } | { ok: false; reason: string };
+export type NavigationRegistrationPlan =
+  // `paramList` names a type in another file that also has to list the route,
+  // and `note` says what the user has to add by hand.
+  | { ok: true; source: string; paramList?: ImportedParamList; note?: string }
+  | { ok: false; reason: string };
 
 const SCREENS_DIR = 'src/screens';
 
@@ -88,8 +94,8 @@ export function reactNavigationNavigator(source: string): string | null {
 }
 
 // `const Tab = createBottomTabNavigator()` at the top level of the file.
-function navigatorFactories(program: t.Program): Set<string> {
-  const names = new Set<string>();
+function navigatorFactories(program: t.Program): Map<string, t.CallExpression> {
+  const factories = new Map<string, t.CallExpression>();
   for (const statement of program.body) {
     const declaration = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement;
     if (declaration?.type !== 'VariableDeclaration') continue;
@@ -101,11 +107,11 @@ function navigatorFactories(program: t.Program): Set<string> {
         init.callee.type === 'Identifier' &&
         NAVIGATOR_FACTORIES.has(init.callee.name)
       ) {
-        names.add(declarator.id.name);
+        factories.set(declarator.id.name, init);
       }
     }
   }
-  return names;
+  return factories;
 }
 
 function topLevelBindings(program: t.Program): Set<string> {
@@ -144,14 +150,6 @@ function screenNameAttribute(element: t.JSXElement): string | null {
   return null;
 }
 
-function defaultImportEdit(program: t.Program, name: string, source: string): Edit {
-  const line = `import ${name} from '${source}';`;
-  const imports = program.body.filter((statement) => statement.type === 'ImportDeclaration');
-  const last = imports[imports.length - 1];
-  if (!last) return { at: 0, end: 0, text: `${line}\n` };
-  return { at: last.end!, end: last.end!, text: `\n${line}` };
-}
-
 // Registers a generated screen (default export) in a layout that renders
 // exactly one React Navigation navigator. Anything else is left for the user
 // with a reason, and Keep still writes the screen file.
@@ -173,7 +171,8 @@ export function planNavigationRegistration(input: NavigationRegistrationInput): 
   }
   const navigator = navigators[0].element;
   const name = memberTag(navigator)!.object;
-  if (!navigatorFactories(program).has(name)) return fail(`${name} is not made by ${FACTORY_LIST} in ${layoutFile}`);
+  const factory = navigatorFactories(program).get(name);
+  if (!factory) return fail(`${name} is not made by ${FACTORY_LIST} in ${layoutFile}`);
   const screens = elements.filter(
     ({ element }) => isTag(element, name, 'Screen') && contains(navigator, element),
   );
@@ -188,11 +187,22 @@ export function planNavigationRegistration(input: NavigationRegistrationInput): 
   const indent = indentBefore(layoutSource, last.element.start!);
   const screenJsx = `<${name}.Screen name="${routeName}" component={${screenName}} />`;
   const at = last.element.end!;
-  const edits: Edit[] = [
+  const paramList = planNavigatorParamList(layoutSource, program, factory, routeName);
+  const edits: TextEdit[] = [
     { at, end: at, text: indent === null ? ` ${screenJsx}` : `\n${indent}${screenJsx}` },
-    defaultImportEdit(program, screenName, relativeImportPath(layoutFile, navigationScreenFile(screenName))),
+    topLevelInsertion(
+      program,
+      layoutSource,
+      `import ${screenName} from '${relativeImportPath(layoutFile, navigationScreenFile(screenName))}';`,
+    ),
+    ...(paramList.kind === 'edit' ? [paramList.edit] : []),
   ];
-  const source = applyEdits(layoutSource, edits);
+  const source = applyTextEdits(layoutSource, edits);
   if (!tryParse(source)) return fail(`registering ${screenName} would leave ${layoutFile} unparseable`);
-  return { ok: true, source };
+  return {
+    ok: true,
+    source,
+    ...(paramList.kind === 'imported' ? { paramList } : {}),
+    ...(paramList.kind === 'manual' ? { note: missingRouteNote(routeName, paramList.name) } : {}),
+  };
 }

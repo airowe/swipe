@@ -1,6 +1,6 @@
 import type { AdjustChange, AdjustModel } from '../../shared/adjust';
 import type { PullRequestResult } from './redesignClient';
-import { notifyPairingRejected } from './pairing';
+import { readRefusal } from './serverRefusal';
 
 export type AdjustInspectInput = {
   relativeFile: string;
@@ -43,16 +43,6 @@ function authHeaders(token?: string): Record<string, string> {
   return token ? { 'x-swipe-token': token } : {};
 }
 
-async function readError(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as { error?: string };
-    if (body.error) return body.error;
-  } catch {
-    // fall through to the status code
-  }
-  return `HTTP ${response.status}`;
-}
-
 function withoutServer(input: AdjustPreviewInput): Omit<AdjustPreviewInput, 'serverUrl' | 'token'> {
   const { serverUrl: _serverUrl, token: _token, ...payload } = input;
   return payload;
@@ -70,8 +60,7 @@ export async function fetchAdjustModel(
     body: JSON.stringify(input),
   });
   if (!response.ok) {
-    notifyPairingRejected(serverUrl, response);
-    throw new Error(`Swipe: adjust inspect failed: ${await readError(response)}`);
+    throw new Error(`Swipe: adjust inspect failed: ${await readRefusal(response, { serverUrl, token })}`);
   }
   const body = (await response.json()) as { model?: AdjustModel };
   if (!body.model) throw new Error('Swipe: server did not return an adjust model');
@@ -88,8 +77,7 @@ export async function previewAdjust(
     body: JSON.stringify(withoutServer(input)),
   });
   if (!response.ok) {
-    notifyPairingRejected(input.serverUrl, response);
-    throw new Error(`Swipe: adjust preview failed: ${await readError(response)}`);
+    throw new Error(`Swipe: adjust preview failed: ${await readRefusal(response, input)}`);
   }
   return (await response.json()) as AdjustPreviewResult;
 }
@@ -104,8 +92,7 @@ export async function keepAdjust(
     body: JSON.stringify(withoutServer(input)),
   });
   if (!response.ok) {
-    notifyPairingRejected(input.serverUrl, response);
-    throw new Error(`Swipe: adjust keep failed: ${await readError(response)}`);
+    throw new Error(`Swipe: adjust keep failed: ${await readRefusal(response, input)}`);
   }
   return (await response.json()) as AdjustKeepResult;
 }
@@ -129,8 +116,7 @@ export async function keepDelete(
     body: JSON.stringify({ relativeFile: input.relativeFile, name: input.name }),
   });
   if (!response.ok) {
-    notifyPairingRejected(input.serverUrl, response);
-    throw new Error(`Swipe: delete failed: ${await readError(response)}`);
+    throw new Error(`Swipe: delete failed: ${await readRefusal(response, input)}`);
   }
   return (await response.json()) as DeleteKeepResult;
 }

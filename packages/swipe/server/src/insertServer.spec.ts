@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, describe, expect, it, setDefaultTimeout, spyOn } from 'bun:test';
 import { hookSignature } from '../../shared/hookSignature';
 import { MAX_INSERT_PROPS } from '../../shared/insertProps';
 import { createSwipeServer, type SwipeServerOptions } from './server';
@@ -18,6 +18,9 @@ import {
 } from './reusables';
 import type { AskFn } from './redesign';
 import type { KeepRecordInput, PullRequestManager } from './prMode';
+
+// Real git commands can take longer than Bun's 5 s default on a loaded machine.
+setDefaultTimeout(60_000);
 
 const PARENT_FILE = 'src/components/Card.tsx';
 const COMPONENT_FILE = 'src/components/PromoBanner.tsx';
@@ -288,6 +291,19 @@ describe('POST /insert', () => {
     expect(git(root, 'status', '--porcelain')).toContain(`?? ${COMPONENT_FILE}`);
   });
 
+  it('adds no final newline to a parent without one', async () => {
+    const root = makeRepo();
+    writeFileSync(join(root, PARENT_FILE), PARENT.trimEnd());
+    quietLog();
+    const base = await start(root, () => Promise.resolve(COMPONENT));
+    const { jobId, versions } = await startInsert(base);
+    expect((await post(base, '/keep', { jobId, versionIndex: 0 })).status).toBe(200);
+    const parent = readFileSync(join(root, PARENT_FILE), 'utf8');
+    expect(parent).toContain('<PromoBanner />');
+    expect(parent).toBe(versions[0].source);
+    expect(parent.endsWith('}')).toBe(true);
+  });
+
   it('returns 409 if the parent changed or the new file appeared before Keep', async () => {
     const root = makeRepo();
     const base = await start(root, () => Promise.resolve(COMPONENT));
@@ -440,6 +456,8 @@ describe('POST /insert placement and props', () => {
     });
     const { versions, dropped } = await startInsert(base, { placement: 'end', props: {} });
     expect(dropped).toBe(0);
+    expect(versions).toHaveLength(4);
+    expect(prompts).toHaveLength(4);
     for (const prompt of prompts) expect(prompt).toContain('<PromoBanner /> with no props, as the last child');
     for (const version of versions) expect(version.source).toContain('      <PromoBanner />\n    </View>');
   });
@@ -871,6 +889,8 @@ describe('POST /insert with a Luce reference', () => {
     const drops = lines.filter((line) => line.includes('insert candidate dropped'));
     expect(drops).toHaveLength(4);
     for (const line of drops) expect(line.endsWith(`[swipe] insert candidate dropped: ${LUCE_WORKLET_REASON}`)).toBe(true);
+    expect(lines.filter((line) => line.includes('[swipe] insert asked again ('))).toHaveLength(4);
+    expect(lines.filter((line) => line.includes('[swipe] insert retry dropped ('))).toHaveLength(4);
   });
 
   it('drops a Luce reply that imports Reanimated with the exact reason', async () => {

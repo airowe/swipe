@@ -204,6 +204,8 @@ describe('POST /redesign with an Open UI reference', () => {
     const { calls, ask } = recordingAsk();
     const base = await start(ask, { openUi: fakeOpenUi() });
     const versions = await startRedesign(base, { openUi: { id: OPEN_UI_ID }, addImage: true });
+    expect(versions).toHaveLength(DIRECTION_COUNT);
+    expect(calls).toHaveLength(ASK_COUNT);
     for (const version of versions) expect(version.assetRequire).toBeUndefined();
     for (const call of versionCalls(calls)) {
       expect(call.prompt).not.toContain('Place the attached photo');
@@ -223,6 +225,7 @@ describe('POST /redesign with an Open UI reference', () => {
         { direction: 'Warm', source: VALID.replace('hi', 'warm') },
       ],
     });
+    expect(calls).toHaveLength(ASK_COUNT);
     for (const call of versionCalls(calls)) {
       expect(call.prompt).toContain('Conversation so far:\nUser: make it pop');
       expect(call.prompt).toContain('Version 2 code:');
@@ -252,6 +255,7 @@ describe('POST /redesign with an Open UI reference', () => {
     const base = await start(ask, { openUi });
     await startRedesign(base);
     expect(openUi.references).toEqual([]);
+    expect(calls).toHaveLength(ASK_COUNT);
     for (const call of calls) {
       expect(call.prompt).not.toContain('Open UI');
       expect(call.image).toBeUndefined();

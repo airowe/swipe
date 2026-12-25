@@ -1,6 +1,6 @@
 import { screenNameForRoute } from '../../shared/screenName';
 import { buildRequireMap, evaluateComponent, type ModuleMap } from './evaluate';
-import { notifyPairingRejected } from './pairing';
+import { readRefusal } from './serverRefusal';
 import {
   streamJob,
   type HomeLinkResult,
@@ -54,22 +54,12 @@ export function screenKeepNote(layoutMeta: SwipeMeta | null, route: string): str
 
 export function screenLinkText(link: HomeLinkResult | undefined): string | null {
   if (!link) return null;
-  if (link.ok) return `Linked from ${link.file}`;
+  if (link.ok) return `Linked from ${link.file}${link.note ? `; ${link.note}` : ''}`;
   return link.reason ? `Not linked: ${link.reason}` : `Not linked from ${link.file}`;
 }
 
 function authHeaders(token?: string): Record<string, string> {
   return token ? { 'x-swipe-token': token } : {};
-}
-
-async function readError(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as { error?: string };
-    if (body.error) return body.error;
-  } catch {
-    // fall through to the status code
-  }
-  return `HTTP ${response.status}`;
 }
 
 export async function startScreen(
@@ -91,8 +81,7 @@ export async function startScreen(
     }),
   });
   if (!response.ok) {
-    notifyPairingRejected(serverUrl, response);
-    throw new Error(`Swipe: new screen failed: ${await readError(response)}`);
+    throw new Error(`Swipe: new screen failed: ${await readRefusal(response, { serverUrl, token })}`);
   }
   const body = (await response.json()) as { jobId?: string };
   if (!body.jobId) throw new Error('Swipe: server did not return a job id');

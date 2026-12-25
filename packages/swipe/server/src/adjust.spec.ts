@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'bun:test';
-import { analyzeComponent, applyChanges, buildAdjustPrompt } from './adjust';
+import {
+  analyzeComponent,
+  applyChanges,
+  buildAdjustPrompt,
+  describeChange,
+  mergeDuplicateStyleKeys,
+} from './adjust';
 import { validateVersion } from './extract';
+import { buildTokenContext, parseThemeModule } from './tokens';
 
 const CARD = `import { StyleSheet, Text, View } from 'react-native';
 
@@ -355,6 +362,7 @@ describe('applyChanges', () => {
       allowedImports: ['react-native'],
       expectedSignature: '',
       filename: 'src/components/Card.tsx',
+      originalSource: CARD,
     });
     expect(check.ok).toBe(true);
   });
@@ -428,6 +436,7 @@ describe('applyChanges', () => {
       allowedImports: ['react-native'],
       expectedSignature: '',
       filename: 'src/components/Card.tsx',
+      originalSource: CARD,
     }).ok).toBe(true);
     expect(applyChanges(result.source, 'Card', [{ kind: 'reorder', order: [1, 2, 0] }]).source).toBe(CARD);
   });
@@ -546,5 +555,309 @@ const styles = StyleSheet.create({
     expect(result.unsupported).toEqual([]);
     expect(result.source).toContain('borderWidth: 2');
     expect(result.source).toContain("boxShadow: '0px 4px 12px rgba(0, 0, 0, 0.25)'");
+  });
+});
+
+const styledCard = (card: string, before = '', after = ''): string => `import { StyleSheet, Text, View } from 'react-native';
+${before}
+export function Card() {
+  return (
+    <View style={styles.card}>
+      <Text style={styles.label}>Hello</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: ${card},
+  label: { color: '#111827' },
+});
+${after}`;
+
+const setPadding = (source: string, value = 20) =>
+  applyChanges(source, 'Card', [{ kind: 'style', styleName: 'card', property: 'padding', value }]);
+
+describe('applyChanges on an existing or spread key', () => {
+  it.each([
+    ['a quoted key', `{\n    'padding': 16,\n  }`, `{\n    'padding': 20,\n  }`],
+    ['a computed string key', `{\n    ['padding']: 16,\n  }`, `{\n    ['padding']: 20,\n  }`],
+    [
+      'a key after a spread',
+      `{\n    ...base,\n    padding: 16,\n  }`,
+      `{\n    ...base,\n    padding: 20,\n  }`,
+    ],
+    [
+      'a key before a spread',
+      `{\n    padding: 16,\n    ...shadow,\n  }`,
+      `{\n    padding: 20,\n    ...shadow,\n  }`,
+    ],
+    [
+      'a key before and after a spread',
+      `{\n    padding: 8,\n    ...base,\n    padding: 16,\n  }`,
+      `{\n    padding: 8,\n    ...base,\n    padding: 20,\n  }`,
+    ],
+    [
+      'a shorthand next to its longhand',
+      `{\n    padding: 16,\n    paddingHorizontal: 8,\n  }`,
+      `{\n    padding: 20,\n    paddingHorizontal: 8,\n  }`,
+    ],
+  ])('updates %s in place', (_label, before, after) => {
+    const result = setPadding(styledCard(before));
+    expect(result.unsupported).toEqual([]);
+    expect(result.source).toBe(styledCard(after));
+  });
+
+  it('does not add a second key next to a getter of that name', () => {
+    const source = styledCard(`{\n    get padding() { return 16; },\n  }`);
+    const result = setPadding(source);
+    expect(result.source).toBe(source);
+    expect(result.unsupported[0].reason).toMatch(/not a literal/);
+  });
+
+  it('refuses a key that a later spread of a local object overrides', () => {
+    const source = styledCard(`{\n    padding: 8,\n    ...base,\n  }`, 'const base = { padding: 16 };');
+    const result = setPadding(source);
+    expect(result.source).toBe(source);
+    expect(result.unsupported[0].reason).toBe('padding is overridden by the spread after it');
+  });
+
+  it.each([
+    ['last', `{\n    ...base,\n  }`, `{\n    ...base,\n    padding: 20,\n  }`],
+    ['last without a trailing comma', `{\n    ...base\n  }`, `{\n    ...base,\n    padding: 20\n  }`],
+    [
+      'last with a trailing comment',
+      `{\n    ...base // shared\n  }`,
+      `{\n    ...base, // shared\n    padding: 20\n  }`,
+    ],
+    [
+      'before other keys',
+      `{\n    ...base, // shared\n    margin: 4,\n  }`,
+      `{\n    ...base, // shared\n    padding: 20,\n    margin: 4,\n  }`,
+    ],
+    ['on one line', `{ ...base, margin: 4 }`, `{ ...base, padding: 20, margin: 4 }`],
+    ['alone on one line', `{ ...base }`, `{ ...base, padding: 20 }`],
+    ['a dynamic key', `{\n    [side]: 4,\n  }`, `{\n    [side]: 4,\n    padding: 20,\n  }`],
+  ])('adds a missing key after a spread that is %s', (_label, before, after) => {
+    const result = setPadding(styledCard(before));
+    expect(result.unsupported).toEqual([]);
+    expect(result.source).toBe(styledCard(after));
+  });
+});
+
+describe('applyChanges keeps comments and formatting', () => {
+  it.each([
+    [
+      'the comment above the first key',
+      `{\n    // brand surface\n    backgroundColor: 'white',\n  }`,
+      `{\n    padding: 20,\n    // brand surface\n    backgroundColor: 'white',\n  }`,
+    ],
+    [
+      'the comment beside the opening brace',
+      `{ // main card\n    margin: 4,\n  }`,
+      `{ // main card\n    padding: 20,\n    margin: 4,\n  }`,
+    ],
+    [
+      'an inline comment before the first key',
+      `{ /* outer */ margin: 4 }`,
+      `{ padding: 20, /* outer */ margin: 4 }`,
+    ],
+    ['a comment in an empty object', `{\n    // filled in later\n  }`, `{\n    // filled in later\n    padding: 20,\n  }`],
+    ['a block comment in an empty object', `{ /* later */ }`, `{ /* later */ padding: 20 }`],
+  ])('keeps %s', (_label, before, after) => {
+    expect(setPadding(styledCard(before)).source).toBe(styledCard(after));
+  });
+
+  it('keeps the quote style of the string it replaces', () => {
+    const result = applyChanges(styledCard('{ backgroundColor: "#FFFFFF" }'), 'Card', [
+      { kind: 'style', styleName: 'card', property: 'backgroundColor', value: '#0F766E' },
+    ]);
+    expect(result.source).toBe(styledCard('{ backgroundColor: "#0F766E" }'));
+  });
+
+  it.each([
+    ['an added key', `{\n    margin: 4,\n  }`],
+    ['an added key after a spread', `{\n    ...base,\n  }`],
+    ['an empty object', `{}`],
+  ])('uses the line endings of a CRLF file for %s', (_label, card) => {
+    const crlf = (text: string) => text.replace(/\n/g, '\r\n');
+    const lf = styledCard(card);
+    expect(setPadding(crlf(lf)).source).toBe(crlf(setPadding(lf).source));
+    expect(setPadding(lf).source).toContain('padding: 20');
+  });
+
+  it('keeps a byte order mark and a missing final newline', () => {
+    const source = `\uFEFF${styledCard('{ padding: 16 }').trimEnd()}`;
+    expect(setPadding(source).source).toBe(source.replace('padding: 16', 'padding: 20'));
+  });
+});
+
+describe('two style sheets with the same style name', () => {
+  const DARK = `
+const darkStyles = StyleSheet.create({
+  card: { padding: 4, backgroundColor: '#000000' },
+});
+`;
+  const source = styledCard(`{ padding: 16, backgroundColor: '#FFFFFF' }`, '', DARK);
+
+  it('edits the sheet the root element uses', () => {
+    const model = analyzeComponent(source, 'Card');
+    expect(model.padding).toMatchObject({ styleName: 'styles.card', value: 16 });
+    const result = applyChanges(source, 'Card', [
+      { kind: 'style', styleName: model.padding!.styleName, property: 'padding', value: 20 },
+    ]);
+    expect(result.source).toBe(source.replace('padding: 16', 'padding: 20'));
+  });
+
+  it('lists the colours of both sheets with their own targets', () => {
+    expect(analyzeComponent(source, 'Card').colors.map((color) => [color.value, color.targets])).toEqual([
+      ['#FFFFFF', [{ styleName: 'styles.card', property: 'backgroundColor' }]],
+      ['#000000', [{ styleName: 'darkStyles.card', property: 'backgroundColor' }]],
+      ['#111827', [{ styleName: 'label', property: 'color' }]],
+    ]);
+  });
+
+  it('refuses the bare name instead of picking a sheet', () => {
+    const result = setPadding(source);
+    expect(result.source).toBe(source);
+    expect(result.unsupported).toHaveLength(1);
+  });
+
+  it('names the sheet in the model prompt', () => {
+    expect(
+      describeChange({ kind: 'style', styleName: 'darkStyles.card', property: 'padding', value: 20 }),
+    ).toBe('darkStyles.card.padding = 20');
+  });
+});
+
+describe('the root element of a component', () => {
+  it('is not a style of another object with the same name', () => {
+    const source = styledCard('{ padding: 16 }').replace('style={styles.card}', 'style={theme.card}');
+    expect(analyzeComponent(source, 'Card').spacingSupported).toBe(false);
+  });
+
+  it('is found through a sheet made by a function', () => {
+    const source = styledCard('{ padding: 16 }')
+      .replace('const styles = StyleSheet.create(', 'const makeStyles = () => StyleSheet.create(')
+      .concat('const styles = makeStyles();\n');
+    expect(analyzeComponent(source, 'Card').padding).toMatchObject({ styleName: 'card', value: 16 });
+  });
+
+  it('is the final return, not an early return', () => {
+    const source = `import { StyleSheet, Text, View } from 'react-native';
+export function Card({ ready }: { ready: boolean }) {
+  if (!ready) {
+    return (
+      <View style={styles.loading}>
+        <Text>Loading</Text>
+        <Text>Please wait</Text>
+      </View>
+    );
+  }
+  return (
+    <View style={styles.card}>
+      <Text>Title</Text>
+      <Text>Body</Text>
+    </View>
+  );
+}
+const styles = StyleSheet.create({ loading: { padding: 4 }, card: { padding: 16 } });
+`;
+    const model = analyzeComponent(source, 'Card');
+    expect(model.padding).toMatchObject({ styleName: 'card', value: 16 });
+    const reordered = applyChanges(source, 'Card', [{ kind: 'reorder', order: [1, 0] }]).source;
+    expect(reordered.indexOf('Loading')).toBeLessThan(reordered.indexOf('Please wait'));
+    expect(reordered.indexOf('Body')).toBeLessThan(reordered.indexOf('Title'));
+  });
+});
+
+describe('mergeDuplicateStyleKeys', () => {
+  const change = { kind: 'style', styleName: 'card', property: 'padding', value: 20 } as const;
+  const original = styledCard(`{\n    padding: size * 2,\n    margin: 4,\n  }`);
+
+  it.each([
+    [
+      'the requested value first',
+      `{\n    padding: 20,\n    padding: size * 2,\n    margin: 4,\n  }`,
+      `{\n    padding: 20,\n    margin: 4,\n  }`,
+    ],
+    [
+      'the requested value last',
+      `{\n    padding: size * 2,\n    margin: 4,\n    padding: 20,\n  }`,
+      `{\n    margin: 4,\n    padding: 20,\n  }`,
+    ],
+    [
+      'one line',
+      `{ padding: 20, padding: size * 2, margin: 4 }`,
+      `{ padding: 20, margin: 4 }`,
+    ],
+    [
+      'a comment beside the dropped key',
+      `{\n    padding: 20, // outer\n    padding: size * 2,\n  }`,
+      `{\n    // outer\n    padding: 20,\n  }`,
+    ],
+  ])('keeps one key with %s', (_label, before, after) => {
+    expect(mergeDuplicateStyleKeys(styledCard(before), original, [change])).toBe(styledCard(after));
+  });
+
+  it('keeps the effective value of a duplicated key nobody asked to change', () => {
+    expect(
+      mergeDuplicateStyleKeys(styledCard(`{\n    margin: 4,\n    padding: 20,\n    margin: 8,\n  }`), original, [change]),
+    ).toBe(styledCard(`{\n    padding: 20,\n    margin: 8,\n  }`));
+  });
+
+  it('leaves a duplicate the original file already had, and code that does not parse', () => {
+    const doubled = styledCard(`{ padding: 8, ...base, padding: 16 }`);
+    expect(mergeDuplicateStyleKeys(doubled, doubled, [])).toBe(doubled);
+    expect(mergeDuplicateStyleKeys('const = {', original, [change])).toBe('const = {');
+  });
+});
+
+describe('token values', () => {
+  const THEME = `export const theme = { colors: { accent: '#FF5A1F', ink: '#111827' } };\n`;
+  const contextOf = (theme: string) =>
+    buildTokenContext(parseThemeModule(theme, '/app/src/theme.ts'), 'src/components/Card.tsx', '/app')!;
+  const file = (themeImport: string, declaration = '') =>
+    `import { StyleSheet, View } from 'react-native';
+${themeImport}
+${declaration}
+export function Card() { return <View style={styles.card} />; }
+const styles = StyleSheet.create({ card: { backgroundColor: '#000000' } });
+`;
+  const setAccent = (source: string, theme = THEME) =>
+    applyChanges(
+      source,
+      'Card',
+      [{ kind: 'style', styleName: 'card', property: 'backgroundColor', value: 'theme.colors.accent' }],
+      contextOf(theme),
+    );
+
+  it.each([
+    ['a renamed import', "import { theme as t } from '../theme';", THEME, 't.colors.accent'],
+    [
+      'a renamed default import',
+      "import tokens from '../theme';",
+      `${THEME}export default theme;\n`,
+      'tokens.colors.accent',
+    ],
+    [
+      'a named import of a theme that is also the default export',
+      "import { theme } from '../theme';",
+      `${THEME}export default theme;\n`,
+      'theme.colors.accent',
+    ],
+  ])('uses %s', (_label, themeImport, theme, expression) => {
+    const source = file(themeImport);
+    expect(setAccent(source, theme).source).toBe(source.replace("'#000000'", expression));
+  });
+
+  it.each([
+    ['a declaration', '', 'const theme = 1;'],
+    ['another import', "import { theme } from './other';", ''],
+    ['a type import', "import type { theme } from '../theme';", ''],
+  ])('refuses a token whose name is taken by %s', (_label, themeImport, declaration) => {
+    const source = file(themeImport, declaration);
+    const result = setAccent(source);
+    expect(result.source).toBe(source);
+    expect(result.unsupported[0].reason).toBe('theme already has another meaning in this file');
   });
 });

@@ -160,7 +160,6 @@ describe('resolveOnDeviceLoader', () => {
 describe('on-device runtime without Expo', () => {
   it('keeps the main on-device runtime free of expo and expo-ai references', () => {
     const source = readFileSync(join(import.meta.dir, 'onDeviceRuntime.ts'), 'utf8');
-    expect(source).not.toMatch(/require\(['"]expo/);
-    expect(source).not.toMatch(/from ['"]expo/);
+    expect(source).not.toMatch(/['"]expo/);
   });
 });

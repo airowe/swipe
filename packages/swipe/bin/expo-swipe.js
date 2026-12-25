@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-const { runCli } = require('../dist/server/src/cli');
+// @ts-check
+const { runCli } = /** @type {typeof import('../server/src/cli')} */ (require('../dist/server/src/cli'));
 const pkg = require('../package.json');
 
 const result = runCli(process.argv.slice(2), {

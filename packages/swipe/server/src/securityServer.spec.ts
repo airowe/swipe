@@ -66,6 +66,14 @@ async function post(base: string, path: string, body: unknown, headers: Record<s
 
 const TOKEN = 'a'.repeat(48);
 
+// Polls like the app does, so a slow machine only needs more polls.
+async function finishedJob<T>(base: string, jobId: string, headers: Record<string, string> = {}): Promise<T> {
+  for (;;) {
+    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`, { headers })).json()) as T & { done: boolean };
+    if (snapshot.done) return snapshot;
+  }
+}
+
 describe('token hardening', () => {
   it('gives missing and wrong tokens the same response and keeps /healthz minimal', async () => {
     const { root } = makeApp();
@@ -97,6 +105,31 @@ describe('token hardening', () => {
     const locked = await fetch(`${base}/health`, { headers: { 'x-swipe-token': TOKEN } });
     expect(locked.status).toBe(429);
     expect(locked.headers.get('retry-after')).toBeTruthy();
+  });
+
+  it.each([
+    ['a plain request', { method: 'GET' }],
+    ['the preflight of a page that tries to set the header', {
+      method: 'OPTIONS',
+      headers: { origin: 'https://evil.example', 'access-control-request-headers': 'x-swipe-token' },
+    }],
+  ])('does not lock out the simulator over %s that carries no token', async (_label, init) => {
+    const { root } = makeApp();
+    const { base } = await start(root, { token: TOKEN });
+    for (let i = 0; i < 20; i += 1) {
+      expect((await fetch(`${base}/health`, init)).status).toBe(401);
+    }
+    expect((await fetch(`${base}/health`, { headers: { 'x-swipe-token': TOKEN } })).status).toBe(200);
+  });
+
+  it.each(['wrong', ''])('still locks out guesses of %j mixed with requests that carry no token', async (guess) => {
+    const { root } = makeApp();
+    const { base } = await start(root, { token: TOKEN });
+    for (let i = 0; i < 5; i += 1) {
+      expect((await fetch(`${base}/health`)).status).toBe(401);
+      expect((await fetch(`${base}/health`, { headers: { 'x-swipe-token': guess } })).status).toBe(401);
+    }
+    expect((await fetch(`${base}/health`, { headers: { 'x-swipe-token': TOKEN } })).status).toBe(429);
   });
 
   it('does not let a client rotate CF-Connecting-IP to bypass the lockout', async () => {
@@ -205,7 +238,8 @@ describe('browser pages and the token-free localhost server', () => {
   ])('still accepts a simulator, emulator or local web request with %o', async (headers) => {
     const { root } = makeApp();
     const { base } = await start(root);
-    const res = await rawPost(base, '/adjust/keep', edit, { 'content-type': 'application/json', ...headers });
+    const sent = { 'content-type': 'application/json', ...headers } as Record<string, string>;
+    const res = await rawPost(base, '/adjust/keep', edit, sent);
     expect(res.status).toBe(200);
     expect(readFileSync(join(root, 'src/Card.tsx'), 'utf8')).toContain('borderRadius: 99');
   });
@@ -406,9 +440,9 @@ describe('path safety on writing and reading routes', () => {
       headers,
     );
     const { jobId } = (await postRedesign.json()) as { jobId: string };
-    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`, { headers })).json()) as {
+    const snapshot = await finishedJob<{
       versions: Array<{ index: number }>;
-    };
+    }>(base, jobId, headers);
     rmSync(join(root, 'src/Card.tsx'));
     symlinkSync(join(outside, 'secret.txt'), join(root, 'src/Card.tsx'));
     const keep = await post(base, '/keep', { jobId, versionIndex: snapshot.versions[0].index }, headers);
@@ -447,9 +481,9 @@ describe('path safety on writing and reading routes', () => {
     };
     const { base } = await start(root, { token: TOKEN, ask });
     const { jobId } = (await (await post(base, '/redesign', imageRedesign, headers)).json()) as { jobId: string };
-    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`, { headers })).json()) as {
+    const snapshot = await finishedJob<{
       versions: Array<{ index: number }>;
-    };
+    }>(base, jobId, headers);
     expect(snapshot.versions.length).toBeGreaterThan(0);
     symlinkSync(outside, join(root, 'assets'));
     const keep = await post(base, '/keep', { jobId, versionIndex: snapshot.versions[0].index }, headers);
@@ -475,9 +509,9 @@ describe('path safety on writing and reading routes', () => {
       headers,
     );
     const { jobId } = (await postRedesign.json()) as { jobId: string };
-    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`, { headers })).json()) as {
+    const snapshot = await finishedJob<{
       versions: Array<{ index: number }>;
-    };
+    }>(base, jobId, headers);
     rmSync(join(root, 'src/Card.tsx'));
     const outsideTarget = join(outside, 'created-by-keep.tsx');
     symlinkSync(outsideTarget, join(root, 'src/Card.tsx'));

@@ -120,9 +120,9 @@ describe('searchOpenUi', () => {
 
   it('surfaces the server error and clears pairing on 401', async () => {
     setPairing({ serverUrl: SERVER_URL, token: TOKEN });
-    const { fetchFn } = recordingFetch({ error: 'Pairing token rejected.' }, UNAUTHORIZED);
+    const { fetchFn } = recordingFetch({ error: 'unauthorized' }, UNAUTHORIZED);
     const error = await searchOpenUi(SERVER_URL, {}, fetchFn, TOKEN).catch((caught: unknown) => caught);
-    expect((error as Error).message).toBe('Swipe: Open UI search failed: Pairing token rejected.');
+    expect((error as Error).message).toBe('Swipe: Open UI search failed: unauthorized');
     expect(getPairing()).toBeNull();
   });
 

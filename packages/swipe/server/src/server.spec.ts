@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { join, resolve } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
@@ -6,6 +7,7 @@ import { createSwipeServer, type SwipeServerOptions } from './server';
 import type { AskFn } from './redesign';
 import { TranscribeError } from './transcribe';
 import { LinkScreenshotError } from './linkScreenshot';
+import { JobStore } from './jobStore';
 import { FigmaError, type FigmaFrameResult, type FigmaLink } from './figma';
 import { parseThemeModule } from './tokens';
 
@@ -13,6 +15,9 @@ const ROOT = resolve(import.meta.dir, '../../../../example');
 
 const VALID = `import { View, Text } from 'react-native';
 export function ProductCard() { return <View><Text>hi</Text></View>; }`;
+
+// A poll that is only answered at this limit fails the test on Bun's own timeout.
+const LONGER_THAN_TEST_MS = 600_000;
 
 type Deferred = { resolve: (value: string) => void; promise: Promise<string> };
 
@@ -36,6 +41,14 @@ async function start(ask: AskFn, pollTimeoutMs = 50, extra: Partial<SwipeServerO
   await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
   const address = server.address() as AddressInfo;
   return { server, base: `http://127.0.0.1:${address.port}` };
+}
+
+// Polls like the app does, so a slow machine only needs more polls.
+async function finishedJob<T>(base: string, jobId: string, headers: Record<string, string> = {}): Promise<T> {
+  for (;;) {
+    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`, { headers })).json()) as T & { done: boolean };
+    if (snapshot.done) return snapshot;
+  }
 }
 
 function redesignBody(overrides: Record<string, unknown> = {}) {
@@ -101,12 +114,11 @@ describe('swipe server', () => {
     const { jobId } = (await post.json()) as { jobId: string };
     expect(typeof jobId).toBe('string');
 
-    const poll = await fetch(`${base}/jobs/${jobId}?since=0`);
-    const snapshot = (await poll.json()) as {
+    const snapshot = await finishedJob<{
       versions: Array<{ code: string; source: string; index: number; name: string; signature: string }>;
       dropped: number;
       done: boolean;
-    };
+    }>(base, jobId);
     expect(snapshot.done).toBe(true);
     expect(snapshot.dropped).toBe(0);
     expect(snapshot.versions).toHaveLength(4);
@@ -130,12 +142,45 @@ describe('swipe server', () => {
         body: JSON.stringify(redesignBody()),
       });
       const { jobId } = (await post.json()) as { jobId: string };
-      const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as { dropped: number; done: boolean };
+      const snapshot = await finishedJob<{ dropped: number; done: boolean; failureReason?: string }>(base, jobId);
       expect(snapshot.done).toBe(true);
       expect(snapshot.dropped).toBe(4);
+      expect(snapshot.failureReason).toBe('A version used a module that is not allowed: lodash.');
       const drops = lines.filter((line) => line.includes('redesign candidate dropped'));
       expect(drops).toHaveLength(4);
       for (const line of drops) expect(line.endsWith('[swipe] redesign candidate dropped: import not allowed: lodash')).toBe(true);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('logs a version that is asked for again and the reply that recovers it', async () => {
+    const lines: string[] = [];
+    const log = spyOn(console, 'log').mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    try {
+      const recovered = 'Playful and compact';
+      let asks = 0;
+      const { base } = await start((_prompt, direction) => {
+        if (direction !== recovered) return Promise.resolve(VALID);
+        asks += 1;
+        return Promise.resolve(asks === 1 ? `import 'lodash';\n${VALID}` : VALID);
+      });
+      const post = await fetch(`${base}/redesign`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(redesignBody()),
+      });
+      const { jobId } = (await post.json()) as { jobId: string };
+      const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=3`)).json()) as { versions: unknown[]; dropped: number };
+      expect(snapshot.dropped).toBe(0);
+      const retries = lines.filter((line) => /asked again|retry/.test(line));
+      expect(retries).toHaveLength(2);
+      expect(retries[0]).toMatch(
+        /^\d{4}-\d{2}-\d{2}T[\d:.]+Z \[swipe\] redesign asked again \(Playful and compact\): import not allowed: lodash$/,
+      );
+      expect(retries[1]).toMatch(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z \[swipe\] redesign retry accepted \(Playful and compact\)$/);
     } finally {
       log.mockRestore();
     }
@@ -149,7 +194,7 @@ describe('swipe server', () => {
       body: JSON.stringify(redesignBody()),
     });
     const { jobId } = (await post.json()) as { jobId: string };
-    await fetch(`${base}/jobs/${jobId}?since=0`).then((r) => r.json());
+    await finishedJob(base, jobId);
     const later = (await (await fetch(`${base}/jobs/${jobId}?since=2`)).json()) as {
       versions: Array<{ index: number }>;
       done: boolean;
@@ -165,7 +210,7 @@ describe('swipe server', () => {
       asks.push(d);
       return d.promise;
     };
-    const { base } = await start(ask, 2000);
+    const { server, base } = await start(ask, LONGER_THAN_TEST_MS);
     const post = await fetch(`${base}/redesign`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -173,12 +218,11 @@ describe('swipe server', () => {
     });
     const { jobId } = (await post.json()) as { jobId: string };
 
-    const started = Date.now();
+    const polled = new Promise<void>((received) => server.once('request', () => setImmediate(received)));
     const waiting = fetch(`${base}/jobs/${jobId}?since=0`).then((r) => r.json());
-    await new Promise((r) => setTimeout(r, 30));
+    await polled;
     asks[1].resolve(VALID);
     const snapshot = (await waiting) as { versions: unknown[]; done: boolean };
-    expect(Date.now() - started).toBeLessThan(1500);
     expect(snapshot.versions).toHaveLength(1);
     expect(snapshot.done).toBe(false);
   });
@@ -242,7 +286,7 @@ export function ProductCard() { return <View><Text>current version</Text></View>
     expect((await fetch(`${base}/jobs/${jobId}?since=0`)).status).toBe(401);
     const job = await fetch(`${base}/jobs/${jobId}?since=0`, { headers: auth });
     expect(job.status).toBe(200);
-    const snapshot = (await job.json()) as { versions: Array<{ index: number }> };
+    const snapshot = await finishedJob<{ versions: Array<{ index: number }> }>(base, jobId, auth);
 
     expect(
       (
@@ -297,10 +341,10 @@ export function ProductCard() { return <View><Text>current version</Text></View>
     });
     expect(post.status).toBe(200);
     const { jobId } = (await post.json()) as { jobId: string };
-    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as {
+    const snapshot = await finishedJob<{
       plan: string | null;
       versions: unknown[];
-    };
+    }>(base, jobId);
     expect(snapshot.plan).toBe('Darker warm card');
     expect(calls).toHaveLength(5);
     for (const call of calls) expect(call.image).toEqual(image);
@@ -336,6 +380,57 @@ export function ProductCard() { return <View><Text>current version</Text></View>
       body: JSON.stringify(redesignBody({ relativeFile: '../package.json' })),
     });
     expect(response.status).toBe(400);
+  });
+
+  it('forgets idle finished jobs but not one still in progress', async () => {
+    const IDLE_MS = 1_000;
+    let now = 0;
+    const pending = deferred();
+    const ask: AskFn = (prompt) => (prompt.includes('slow request') ? pending.promise : Promise.resolve(VALID));
+    const { base } = await start(ask, 5, {
+      jobs: new JobStore({ maxFinished: 1, maxIdleMs: IDLE_MS, now: () => now }),
+    });
+    const startJob = async (complaint: string): Promise<string> => {
+      const post = await fetch(`${base}/redesign`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(redesignBody({ complaint })),
+      });
+      return ((await post.json()) as { jobId: string }).jobId;
+    };
+    const poll = async (jobId: string) => {
+      const response = await fetch(`${base}/jobs/${jobId}?since=0`);
+      return { status: response.status, body: (await response.json()) as { done?: boolean } };
+    };
+
+    const slow = await startJob('slow request');
+    const old = await startJob('first');
+    expect(await poll(old)).toMatchObject({ status: 200, body: { done: true } });
+    now = IDLE_MS;
+    const recent = await startJob('second');
+    expect(await poll(recent)).toMatchObject({ status: 200, body: { done: true } });
+
+    expect((await poll(old)).status).toBe(404);
+    expect(await poll(slow)).toMatchObject({ status: 200, body: { done: false } });
+    pending.resolve(VALID);
+    expect((await poll(recent)).status).toBe(200);
+  });
+
+  it.each(['/jobs/%', '/jobs/%E0%A4%A', '//', 'http://['])('answers 400 to the malformed request target %s', async (path) => {
+    const { server } = await start(() => Promise.resolve(VALID));
+    const { port } = server.address() as AddressInfo;
+    const response = await new Promise<{ status?: number; body: string }>((resolveResponse, reject) => {
+      const request = httpRequest({ host: '127.0.0.1', port, path }, (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => (body += chunk));
+        res.on('end', () => resolveResponse({ status: res.statusCode, body }));
+      });
+      request.on('error', reject);
+      request.end();
+    });
+    expect(response.status).toBe(400);
+    expect(JSON.parse(response.body)).toEqual({ error: 'invalid request path' });
   });
 
   it('returns 404 for an unknown job', async () => {
@@ -618,7 +713,7 @@ describe('swipe server figma links', () => {
       body: JSON.stringify(redesignBody({ referenceNotes: 'FRAME "Card": fill #FFFFFF' })),
     });
     expect(response.status).toBe(200);
-    expect(prompts.length).toBeGreaterThan(0);
+    expect(prompts).toHaveLength(5);
     for (const prompt of prompts) {
       expect(prompt).toContain('<<<DESIGN_VALUES\nFRAME "Card": fill #FFFFFF\nDESIGN_VALUES>>>');
     }
@@ -768,12 +863,12 @@ const styles = StyleSheet.create({
     });
     expect(response.status).toBe(200);
     const { jobId } = (await response.json()) as { jobId: string };
-    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as {
+    const snapshot = await finishedJob<{
       versions: Array<{
         index: number;
         tokenModule?: { source: string; module: Record<string, unknown> };
       }>;
-    };
+    }>(base, jobId);
     expect(prompts.length).toBeGreaterThan(0);
     for (const prompt of prompts) {
       expect(prompt).toContain('<<<DESIGN_TOKENS');
@@ -811,11 +906,11 @@ const styles = StyleSheet.create({
       body: JSON.stringify(redesignBody()),
     });
     const { jobId } = (await response.json()) as { jobId: string };
-    const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as {
+    const snapshot = await finishedJob<{
       versions: unknown[];
       dropped: number;
       done: boolean;
-    };
+    }>(base, jobId);
     expect(snapshot.versions).toHaveLength(0);
     expect(snapshot.dropped).toBeGreaterThanOrEqual(4);
   });

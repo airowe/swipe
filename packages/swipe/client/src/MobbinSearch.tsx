@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { Icon } from './Icon';
+import { createLoadOrder } from './loadOrder';
 import type { MobbinPlatform, MobbinSearchScreen } from './mobbinClient';
 
 type MobbinSearchProps = {
@@ -34,24 +35,46 @@ export function MobbinSearch({ onSearch, onChoose }: MobbinSearchProps) {
   const [choosingId, setChoosingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const busyRef = useRef(false);
+  const [loads] = useState(createLoadOrder);
 
   const trimmed = query.trim();
   const searchDisabled = trimmed.length === 0 || loading;
 
-  const search = async () => {
-    if (!trimmed || busyRef.current) return;
+  const runSearch = async (target: MobbinPlatform) => {
+    // Finishing a turn at once hides the answers to every search started before it.
+    loads.start()();
+    const mayShow = loads.start();
     busyRef.current = true;
     setLoading(true);
     setError(null);
     // Results from the last search must not stay pickable once a new one starts or fails.
     setResults(null);
     try {
-      setResults(await onSearch(trimmed, platform));
+      const found = await onSearch(trimmed, target);
+      if (mayShow()) setResults(found);
     } catch (caught) {
-      setError(messageOf(caught));
+      if (mayShow()) setError(messageOf(caught));
     } finally {
-      busyRef.current = false;
-      setLoading(false);
+      if (mayShow()) {
+        busyRef.current = false;
+        setLoading(false);
+      }
+    }
+  };
+
+  const search = async () => {
+    if (!trimmed || busyRef.current) return;
+    await runSearch(platform);
+  };
+
+  const switchPlatform = (next: MobbinPlatform) => {
+    if (next === platform || choosingId !== null) return;
+    setPlatform(next);
+    const searched = loading || results !== null || error !== null;
+    if (searched && trimmed) void runSearch(next);
+    else {
+      setResults(null);
+      setError(null);
     }
   };
 
@@ -85,8 +108,8 @@ export function MobbinSearch({ onSearch, onChoose }: MobbinSearchProps) {
               accessibilityLabel={`${label} screens`}
               accessibilityState={{ selected }}
               style={[styles.platformButton, selected && styles.platformActive]}
-              disabled={loading}
-              onPress={() => setPlatform(value)}
+              disabled={choosingId !== null}
+              onPress={() => switchPlatform(value)}
             >
               <Text style={styles.platformText}>{label}</Text>
             </Pressable>
@@ -131,6 +154,7 @@ export function MobbinSearch({ onSearch, onChoose }: MobbinSearchProps) {
       ) : null}
       {results && results.length > 0 ? (
         <ScrollView
+          nestedScrollEnabled
           style={styles.results}
           contentContainerStyle={styles.resultsContent}
           keyboardShouldPersistTaps="handled"

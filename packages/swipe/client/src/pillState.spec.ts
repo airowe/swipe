@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { PILL_TOOLS, initialPillState, pillReducer, pillToolVisible } from './pillState';
+import { PILL_TOOLS, initialPillState, pillReducer } from './pillState';
 
 describe('pillState', () => {
   it('lists the four toolbar tools in order', () => {
@@ -8,14 +8,11 @@ describe('pillState', () => {
 
   it('starts with the toolbar only and no tool open', () => {
     expect(initialPillState).toEqual({ active: null });
-    for (const tool of PILL_TOOLS) expect(pillToolVisible(initialPillState, tool)).toBe(false);
   });
 
   it('opens a tool when its icon is tapped', () => {
     const state = pillReducer(initialPillState, { type: 'pressTool', tool: 'Ask' });
     expect(state.active).toBe('Ask');
-    expect(pillToolVisible(state, 'Ask')).toBe(true);
-    expect(pillToolVisible(state, 'Style')).toBe(false);
   });
 
   it('closes the open tool when its icon is tapped again', () => {

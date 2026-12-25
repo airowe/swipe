@@ -1,16 +1,15 @@
 import type * as t from '@babel/types';
 import { parseProgram } from './extract';
 import {
-  applyEdits,
   checkEditedSource,
   componentRootJsx,
   importEdit,
   indentBefore,
   insertJsxIntoComponent,
   jsxTagName,
-  type Edit,
 } from './insertComponent';
 import { defaultExportName, type RouterRoot } from './screenJob';
+import { applyTextEdits, type TextEdit } from './sourceText';
 
 export type HomeLinkPlan = { ok: true; source: string } | { ok: false; reason: string };
 
@@ -80,12 +79,34 @@ function soleTextChild(element: t.JSXElement): t.JSXText | null {
   return children.length === 1 && only.type === 'JSXText' ? only : null;
 }
 
+// Props that belong to one link and would be wrong on a copy of it.
+const OWN_PROPS = /^(?:on[A-Z].*|accessibility.*|aria-.*|testID|id|nativeID|key|ref)$/;
+
+function hasOwnProps(element: t.JSXElement): boolean {
+  return element.openingElement.attributes.some(
+    (attribute) =>
+      attribute.type !== 'JSXAttribute' ||
+      (attribute.name.type === 'JSXIdentifier' && OWN_PROPS.test(attribute.name.name)),
+  );
+}
+
+// Elements that always render, so not those in a condition or a list.
+function staticElements(root: t.JSXElement | t.JSXFragment): t.JSXElement[] {
+  const nested = root.children.flatMap((child) =>
+    child.type === 'JSXElement' || child.type === 'JSXFragment' ? staticElements(child) : [],
+  );
+  return root.type === 'JSXElement' ? [root, ...nested] : nested;
+}
+
 // A styled text link the home screen already renders, such as
 // <Link href="/stats" style={styles.link}>Stats →</Link>.
 function templateLink(root: t.JSXElement | t.JSXFragment): t.JSXElement | null {
-  const candidates = jsxElements(root).filter(
+  const candidates = staticElements(root).filter(
     (element) =>
-      isLinkElement(element) && literalHref(hrefAttribute(element)) !== null && soleTextChild(element) !== null,
+      isLinkElement(element) &&
+      !hasOwnProps(element) &&
+      literalHref(hrefAttribute(element)) !== null &&
+      soleTextChild(element) !== null,
   );
   return candidates[candidates.length - 1] ?? null;
 }
@@ -97,11 +118,11 @@ function cloneLink(source: string, template: t.JSXElement, href: string, label: 
   const leading = raw.length - raw.trimStart().length;
   const trailing = raw.length - raw.trimEnd().length;
   const hrefValue = hrefAttribute(template)!.value!;
-  const edits: Edit[] = [
+  const edits: TextEdit[] = [
     { at: hrefValue.start! - start, end: hrefValue.end! - start, text: `"${href}"` },
     { at: text.start! + leading - start, end: text.end! - trailing - start, text: label },
   ];
-  return applyEdits(source.slice(start, template.end!), edits);
+  return applyTextEdits(source.slice(start, template.end!), edits);
 }
 
 function rootProblem(source: string, root: t.JSXElement | t.JSXFragment): string | null {
@@ -132,7 +153,7 @@ export function planHomeLink(input: { homeFile: string; homeSource: string; rout
   if (typeof root === 'string') return skip(root);
   const problem = rootProblem(homeSource, root);
   if (problem) return skip(problem);
-  const imported = importEdit(program, LINK, homeFile);
+  const imported = importEdit(homeSource, program, LINK, homeFile);
   if (typeof imported === 'string') return skip(imported);
 
   const label = routeLabel(route);
@@ -152,7 +173,7 @@ export function planHomeLink(input: { homeFile: string; homeSource: string; rout
   const clone = cloneLink(homeSource, template, href, label);
   const indent = indentBefore(homeSource, template.start!);
   const at = template.end!;
-  const source = applyEdits(homeSource, [{ at, end: at, text: indent === null ? clone : `\n${indent}${clone}` }]);
+  const source = applyTextEdits(homeSource, [{ at, end: at, text: indent === null ? clone : `\n${indent}${clone}` }]);
   const broken = checkEditedSource({ source: homeSource, program }, source, componentName);
   return broken ? skip(broken) : { ok: true, source };
 }

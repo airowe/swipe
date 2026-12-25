@@ -74,9 +74,9 @@ describe('searchLuce', () => {
 
   it('surfaces the server error and clears pairing on 401', async () => {
     setPairing({ serverUrl: SERVER_URL, token: TOKEN });
-    const { fetchFn } = recordingFetch({ error: 'Pairing token rejected.' }, UNAUTHORIZED);
+    const { fetchFn } = recordingFetch({ error: 'unauthorized' }, UNAUTHORIZED);
     const error = await searchLuce(SERVER_URL, {}, fetchFn, TOKEN).catch((caught: unknown) => caught);
-    expect((error as Error).message).toBe('Swipe: Luce search failed: Pairing token rejected.');
+    expect((error as Error).message).toBe('Swipe: Luce search failed: unauthorized');
     expect(getPairing()).toBeNull();
   });
 

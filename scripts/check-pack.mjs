@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+/** @typedef {{ files?: string[], bin?: string | Record<string, string> }} Manifest */
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_PACKAGE_DIR = join(REPO_ROOT, 'packages/swipe');
@@ -15,13 +17,17 @@ const COMPILED_FILE = /\.(js|d\.ts)$/;
 const SOURCE_MAP = /\.map$/;
 const SECRET_FILE = /^(\.swipe-token|\.env(\..*)?|\.npmrc|\.netrc|id_rsa.*|id_ed25519.*)$|\.(pem|key)$/;
 
+/** @param {string} path */
 function toPosix(path) {
   return path.split(sep).join('/');
 }
 
+/** @param {string} packageDir */
 export function listSourceFiles(packageDir) {
+  /** @type {string[]} */
   const files = [];
   for (const dir of SOURCE_DIRS) {
+    /** @param {string} current */
     const walk = (current) => {
       for (const entry of readdirSync(current, { withFileTypes: true })) {
         const full = join(current, entry.name);
@@ -38,6 +44,7 @@ export function listSourceFiles(packageDir) {
   return files.sort();
 }
 
+/** @param {readonly string[]} sources */
 export function expectedDistFiles(sources) {
   const expected = [];
   for (const source of sources) {
@@ -51,10 +58,12 @@ export function expectedDistFiles(sources) {
   return expected.sort();
 }
 
+/** @param {string} entry */
 function normalizeManifestEntry(entry) {
   return entry.replace(/^\.\//, '').replace(/\/+$/, '');
 }
 
+/** @param {Manifest} manifest */
 function binTargets(manifest) {
   if (typeof manifest.bin === 'string') return [normalizeManifestEntry(manifest.bin)];
   if (manifest.bin && typeof manifest.bin === 'object') {
@@ -65,6 +74,7 @@ function binTargets(manifest) {
   return [];
 }
 
+/** @param {Manifest} manifest */
 export function expectedPackageFiles(manifest) {
   const expected = new Set(['package.json']);
   const targets = binTargets(manifest);
@@ -79,6 +89,10 @@ export function expectedPackageFiles(manifest) {
   return [...expected].sort();
 }
 
+/**
+ * @param {string} file
+ * @param {Manifest} manifest
+ */
 function isAllowedByManifest(file, manifest) {
   if (file === 'package.json') return true;
   const entries = Array.isArray(manifest.files) ? manifest.files : [];
@@ -88,11 +102,16 @@ function isAllowedByManifest(file, manifest) {
   });
 }
 
+/**
+ * @param {string} distFile
+ * @param {ReadonlySet<string>} sourceSet
+ */
 function hasMatchingSource(distFile, sourceSet) {
   const stem = distFile.replace(/^dist\//, '').replace(COMPILED_FILE, '');
   return sourceSet.has(`${stem}.ts`) || sourceSet.has(`${stem}.tsx`);
 }
 
+/** @param {{ files: readonly string[], sources: readonly string[], manifest: Manifest }} input */
 export function verifyTarball({ files, sources, manifest }) {
   const violations = [];
   const normalized = [...new Set(files.map((f) => f.replace(/^package\//, '')))].sort();
@@ -115,7 +134,7 @@ export function verifyTarball({ files, sources, manifest }) {
     if (SOURCE_MAP.test(file)) {
       violations.push(`source map in tarball (no source maps are published): ${file}`);
     }
-    if (SECRET_FILE.test(file.split('/').pop())) {
+    if (SECRET_FILE.test(basename(file))) {
       violations.push(`token or secret file in tarball: ${file}`);
     }
   }
@@ -127,7 +146,7 @@ export function verifyTarball({ files, sources, manifest }) {
   }
 
   for (const file of presentDist) {
-    if (SOURCE_MAP.test(file) || SECRET_FILE.test(file.split('/').pop())) continue;
+    if (SOURCE_MAP.test(file) || SECRET_FILE.test(basename(file))) continue;
     if (!COMPILED_FILE.test(file)) {
       violations.push(`unexpected file in dist: ${file}`);
       continue;
@@ -150,6 +169,7 @@ export function verifyTarball({ files, sources, manifest }) {
   return { violations: [...new Set(violations)].sort(), fileCount: normalized.length };
 }
 
+/** @param {readonly string[]} argv */
 function parseArgs(argv) {
   const args = { packageDir: DEFAULT_PACKAGE_DIR, skipBuild: false };
   for (let i = 0; i < argv.length; i += 1) {
@@ -166,6 +186,7 @@ function parseArgs(argv) {
   return args;
 }
 
+/** @param {readonly string[]} argv */
 function main(argv) {
   const { packageDir, skipBuild } = parseArgs(argv);
   const manifest = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'));
