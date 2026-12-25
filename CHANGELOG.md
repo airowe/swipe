@@ -6,6 +6,8 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ### Fixed
 
+- The in-app messages for an unreachable server and a rejected token now name `npx expo-swipe --lan` instead of a script that exists only in the Swipe repository.
+- `SECURITY.md` now states what the default mode does not protect against, where each credential is kept, and what is sent to the model. Several statements the pairing changes had made untrue are corrected.
 - Every control in the Swipe menu has a touch target of at least 44 points. Slider rows and the request-chip row are a little taller.
 - VoiceOver and TalkBack can adjust sliders and the colour wheel, move the menu, resize and reorder. These were drag-only.
 - Screen readers name every Swipe control by what it does and say when it is open, checked, unavailable or busy. The on and off buttons are now labelled "Turn on Swipe" and "Turn off Swipe".
