@@ -2,11 +2,11 @@ import type { Server } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { createNexusPool, type NexusPool } from './nexus';
 import { createAppleModelPool } from './appleModel';
-import { APPLE_MODEL, modelLabel, resolveModel } from './model';
+import { APPLE_MODEL, DEFAULT_CLAUDE_MODEL, modelLabel, NEXUS_MODEL, resolveModel } from './model';
 import { createSwipeServer } from './server';
 import { warmCompiler } from './warmCompiler';
 import { DEFAULT_METRO_PORT, parseCliArgs } from './cliArgs';
-import { preflightPullRequest, type Runner } from './prMode';
+import { preflightPullRequest, type PreflightResult, type Runner } from './prMode';
 import { readPairScheme } from './pairing';
 import { createDeviceStore } from './devices';
 import { generateToken, writeTokenFile } from './security';
@@ -25,6 +25,7 @@ import { startRemoteHandoff, type RemoteHandoff } from './remoteHandoff';
 import {
   createNodeDoctorDeps,
   formatFixLine,
+  NEXUS_STATUS_TIMEOUT_MS,
   runModeChecks,
   type DoctorDeps,
 } from './doctor';
@@ -39,12 +40,10 @@ export type StartServerOptions = {
   figmaToken?: string;
   tokens?: string;
   pr?: boolean;
-  prRunner?: Runner;
   remote?: boolean;
   pairScheme?: string;
   pool?: NexusPool;
   tunnelRunner?: TunnelRunner;
-  tunnelTimeoutMs?: number;
   metroPort?: number;
   deviceLabel?: string;
   mobbin?: boolean;
@@ -145,8 +144,43 @@ function saveTokenFile(tokenFile: string, token: string): void {
   }
 }
 
-export async function startServer(options: StartServerOptions): Promise<void> {
-  const { root, port, poolSize, lan, tokenFile } = options;
+// A status check that hangs counts as Nexus not being connected, like every other way it can fail.
+export function nexusStatusRunner(run: Runner, warn: (line: string) => void): Runner {
+  return async (cmd, args, options) => {
+    const result = await run(cmd, args, { ...options, timeoutMs: NEXUS_STATUS_TIMEOUT_MS });
+    if (result.timedOut) {
+      warn(
+        `'nexus claude status' did not answer within ${NEXUS_STATUS_TIMEOUT_MS / 1000} seconds, so Swipe will use Claude Code with ${DEFAULT_CLAUDE_MODEL}. To use Nexus anyway, pass --model ${NEXUS_MODEL}.`,
+      );
+    }
+    return result;
+  };
+}
+
+// Before the server listens there is nothing to close: abort the work and let the signal end the process.
+async function abortOnSignal<T>(controller: AbortController, work: () => Promise<T>): Promise<T> {
+  const signals = ['SIGINT', 'SIGTERM'] as const;
+  const ignore = () => {
+    for (const name of signals) process.off(name, stop);
+  };
+  const stop = (signal: NodeJS.Signals) => {
+    controller.abort();
+    ignore();
+    process.kill(process.pid, signal);
+  };
+  for (const name of signals) process.on(name, stop);
+  try {
+    return await work();
+  } finally {
+    ignore();
+  }
+}
+
+async function runStartChecks(
+  options: StartServerOptions,
+  deps: DoctorDeps,
+): Promise<{ pullRequest: PreflightResult | null; model: string }> {
+  const { root, lan } = options;
   const modeChecks = await runModeChecks(
     {
       root,
@@ -157,16 +191,16 @@ export async function startServer(options: StartServerOptions): Promise<void> {
       mobbin: options.mobbin === true,
       ...(options.metroPort !== undefined ? { metroPort: options.metroPort } : {}),
     },
-    options.doctorDeps ?? createNodeDoctorDeps(),
+    deps,
   );
   for (const check of modeChecks) {
     if (check.status === 'fail' || check.status === 'unknown') {
       console.log(formatFixLine(check));
     }
   }
-  let pullRequest: Awaited<ReturnType<typeof preflightPullRequest>> | null = null;
+  let pullRequest: PreflightResult | null = null;
   if (options.pr) {
-    pullRequest = await preflightPullRequest({ root, runner: options.prRunner });
+    pullRequest = await preflightPullRequest({ root, runner: deps.run });
     if (pullRequest.ok) {
       console.log(
         `[swipe] pull request mode on: base=${pullRequest.baseBranch} branch=${pullRequest.branch}`,
@@ -175,15 +209,24 @@ export async function startServer(options: StartServerOptions): Promise<void> {
       console.log(`[swipe] pull request mode is off: ${pullRequest.reason}`);
     }
   }
+  const model = await resolveModel({
+    requested: options.model,
+    cwd: root,
+    run: nexusStatusRunner(deps.run, (line) => console.log(`[swipe] ${line}`)),
+  });
+  return { pullRequest, model };
+}
+
+export async function startServer(options: StartServerOptions): Promise<void> {
+  const { root, port, poolSize, lan, tokenFile } = options;
+  const commands = new AbortController();
+  const deps = options.doctorDeps ?? createNodeDoctorDeps();
+  const run: Runner = (cmd, args, runOptions) => deps.run(cmd, args, { ...runOptions, signal: commands.signal });
+  const { pullRequest, model } = await abortOnSignal(commands, () => runStartChecks(options, { ...deps, run }));
   const needsToken = lan || options.remote === true;
   const token = needsToken ? generateToken() : undefined;
   const devices = options.remote ? createDeviceStore({ label: options.deviceLabel }) : undefined;
 
-  const model = await resolveModel({
-    requested: options.model,
-    cwd: root,
-    run: (options.doctorDeps ?? createNodeDoctorDeps()).run,
-  });
   const log = (line: string) => console.log(`${new Date().toISOString()} ${line}`);
   const server = createSwipeServer({
     root,
@@ -230,6 +273,10 @@ export async function startServer(options: StartServerOptions): Promise<void> {
       done();
     });
   };
+  const exit = (code: number) => {
+    commands.abort();
+    process.exit(code);
+  };
   const shutdown = () => {
     if (shuttingDown) {
       stopWaiting();
@@ -244,10 +291,10 @@ export async function startServer(options: StartServerOptions): Promise<void> {
       closeProxy: () => handoff?.stop(),
       closePool: () => pool.close(),
       closeServer,
-      exit: (code) => process.exit(code),
+      exit,
     }).catch((error: Error) => {
       console.error(`[swipe] could not stop cleanly: ${error.message}`);
-      process.exit(1);
+      exit(1);
     });
   };
 
@@ -284,7 +331,6 @@ export async function startServer(options: StartServerOptions): Promise<void> {
         log: (line) => {
           if (!shuttingDown) console.log(line);
         },
-        ...(options.tunnelTimeoutMs !== undefined ? { timeoutMs: options.tunnelTimeoutMs } : {}),
       });
       remoteHandoff = handoff;
       if (handoff.mode === 'none' || shuttingDown) return;

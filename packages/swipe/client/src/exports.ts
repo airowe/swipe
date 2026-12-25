@@ -1,4 +1,5 @@
 export { swipeWrap } from './wrap';
+export { swipeUsage } from './usage';
 export type { VoiceRecorder } from './RedesignPanel';
 export {
   CHIPS_SCHEMA,

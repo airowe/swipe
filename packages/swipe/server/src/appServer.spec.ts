@@ -322,6 +322,23 @@ describe('app theme job', () => {
     expect(lines.filter((line) => line.includes('[swipe] app retry dropped (Soft pastel): '))).toHaveLength(1);
   });
 
+  it('drops a theme whose reply also writes a tool config', async () => {
+    const root = makeRepo();
+    const { base } = await start(root, (_prompt, direction) =>
+      Promise.resolve(
+        `${'```'}\n// file: src/theme.ts\n${themeReply(direction)}\n${'```'}\n${'```'}\n// file: metro.config.js\nmodule.exports = {};\n${'```'}`,
+      ),
+    );
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    cleanup.push(() => log.mockRestore());
+    const { jobId } = (await (await post(base, '/app/theme', { relativeFile: 'src/theme.ts' })).json()) as {
+      jobId: string;
+    };
+    expect((await waitJob(base, jobId)).versions).toHaveLength(0);
+    await post(base, '/keep', { jobId, versionIndex: 0 });
+    expect(existsSync(join(root, 'metro.config.js'))).toBe(false);
+  });
+
   it('rejects missing or unsafe theme paths', async () => {
     const root = makeRepo();
     const { base } = await start(root, () => Promise.resolve(''));
@@ -442,6 +459,30 @@ describe('app navigation job', () => {
     expect(readFileSync(join(root, 'src/RootLayout.tsx'), 'utf8')).toContain("import { Menu } from './Menu';");
     expect(existsSync(join(root, 'src/Menu.tsx'))).toBe(true);
     expect(readFileSync(join(root, 'src/Menu.tsx'), 'utf8')).toContain('export function Menu()');
+  });
+
+  it.each([
+    ['.git/config', "[core]\nswipeProbe = 'written'"],
+    ['.eslintrc.js', 'module.exports = {};'],
+    ['src/.hidden/setup.ts', 'export const a = 1;'],
+    ['babel.config.js', 'module.exports = {};'],
+    ['Metro.Config.js', 'module.exports = {};'],
+    ['app.config.ts', 'export default {};'],
+    ['src/app/run+api.ts', 'export const a = 1;'],
+    ['src/data.json', '[1]'],
+  ])('drops a layout whose reply also writes %s', async (extraFile, extraSource) => {
+    const root = makeRepo();
+    const reply = `${MULTI_FILE_REPLY}\n${'```'}\n// file: ${extraFile}\n${extraSource}\n${'```'}`;
+    const { base } = await start(root, () => Promise.resolve(reply));
+    const before = existsSync(join(root, extraFile)) ? readFileSync(join(root, extraFile), 'utf8') : null;
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    cleanup.push(() => log.mockRestore());
+    const { jobId } = (await (await post(base, '/app/navigation', navigationBody)).json()) as { jobId: string };
+    const { versions } = await waitJob(base, jobId);
+    await post(base, '/keep', { jobId, versionIndex: 0 });
+    const after = existsSync(join(root, extraFile)) ? readFileSync(join(root, extraFile), 'utf8') : null;
+    expect(after).toBe(before);
+    expect(versions).toHaveLength(0);
   });
 
   it('refuses a multi-file keep when any target changed, writing nothing', async () => {

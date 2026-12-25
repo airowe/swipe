@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'bun:test';
-import { planInit, runInit, type InitDeps, type InitOptions } from './init';
+import { afterEach, describe, expect, it } from 'bun:test';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createNodeInitDeps, planInit, runInit, type InitDeps, type InitOptions } from './init';
 import type { MetroProbeStatus } from './doctor';
 import type { Runner, RunnerResult } from './prMode';
 
@@ -339,5 +342,133 @@ describe('init entry selection', () => {
     const app = plan.changes.find((c) => c.file === 'App.tsx')!;
     expect(app.after).toContain("import { SwipeProvider } from 'expo-swipe';");
     expect(app.after).not.toContain('expo-swipe/expo');
+  });
+});
+
+describe('runInit when a write fails', () => {
+  const failOn = (f: Fixture, file: string): InitDeps => {
+    const deps = makeDeps(f);
+    return {
+      ...deps,
+      writeFile: (path, content) => {
+        if (path === `${ROOT}/${file}`) throw Object.assign(new Error(`EACCES: ${file}`), { code: 'EACCES' });
+        return deps.writeFile(path, content);
+      },
+      removeFile: (path) => {
+        delete f.files[path];
+      },
+    };
+  };
+
+  it('puts back the files it had already edited and keeps the error code', async () => {
+    const f = fixture();
+    const original = { ...f.files };
+    const error = await runInit(options({ write: true }), failOn(f, 'App.tsx')).catch((e) => e);
+    expect(error).toMatchObject({ code: 'EACCES', message: 'EACCES: App.tsx' });
+    expect(f.files).toEqual(original);
+  });
+
+  it('names an edited file it could not put back', async () => {
+    const f = fixture();
+    const deps = failOn(f, 'App.tsx');
+    const write = deps.writeFile;
+    deps.writeFile = (path, content) => {
+      if (content === BABEL_EXPO) throw new Error('disk full');
+      return write(path, content);
+    };
+    await expect(runInit(options({ write: true }), deps)).rejects.toThrow(
+      `EACCES: App.tsx. Could not undo: ${ROOT}/babel.config.js: disk full`,
+    );
+  });
+
+  it('removes the files it had already created', async () => {
+    const f = fixture();
+    delete f.files[`${ROOT}/babel.config.js`];
+    const original = { ...f.files };
+    await expect(runInit(options({ write: true }), failOn(f, 'App.tsx'))).rejects.toThrow('EACCES: App.tsx');
+    expect(f.files).toEqual(original);
+  });
+});
+
+describe('an app whose package.json sets "type": "module"', () => {
+  const packageJson = JSON.stringify({ type: 'module', dependencies: { expo: '~58.1.4', 'expo-ai': '^0.3.0' } });
+
+  it('gets CommonJS configs under names Node loads as CommonJS', async () => {
+    const f = fixture();
+    f.files[`${ROOT}/package.json`] = packageJson;
+    delete f.files[`${ROOT}/babel.config.js`];
+    delete f.files[`${ROOT}/metro.config.js`];
+    const { written, doctor } = await runInit(options({ lan: true, write: true }), makeDeps(f));
+    expect(written.sort()).toEqual(['.gitignore', 'App.tsx', 'babel.config.cjs', 'metro.config.cjs']);
+    expect(doctor.ok).toBe(true);
+    expect((await planInit(options({ lan: true }), makeDeps(f))).changes).toEqual([]);
+  });
+
+  it('names the same file in the manual step when the preset cannot be resolved', async () => {
+    const f = fixture();
+    f.files[`${ROOT}/package.json`] = packageJson;
+    delete f.files[`${ROOT}/babel.config.js`];
+    delete f.files[`${ROOT}/node_modules/expo/node_modules/babel-preset-expo/package.json`];
+    const plan = await planInit(options(), makeDeps(f));
+    expect(plan.manual.map((step) => step.file)).toEqual(['babel.config.cjs']);
+  });
+});
+
+describe('a .gitignore that cannot be read', () => {
+  it('is left to the developer instead of being replaced', async () => {
+    const f = fixture();
+    delete f.files[`${ROOT}/.gitignore`];
+    f.dirs.push(`${ROOT}/.gitignore`);
+    const plan = await planInit(options({ lan: true }), makeDeps(f));
+    expect(plan.changes.map((change) => change.file)).not.toContain('.gitignore');
+    expect(plan.manual).toEqual([
+      { file: '.gitignore', message: 'Could not read .gitignore. Add .swipe-token to it manually.' },
+    ]);
+  });
+});
+
+describe('runInit on disk', () => {
+  let dir = '';
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  const nodeDeps = (): InitDeps => ({
+    ...createNodeInitDeps(),
+    env: { PATH: '' },
+    run: async (cmd, args) => defaultRun(cmd, args),
+    probeMetro: async () => 'metro',
+    resolveModule: (name) => name,
+  });
+
+  function appFolder(): string {
+    dir = mkdtempSync(join(tmpdir(), 'swipe-init-'));
+    const root = join(dir, 'app');
+    mkdirSync(root);
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ dependencies: { expo: '~58.1.4' } }));
+    writeFileSync(join(root, 'App.tsx'), APP_TSX);
+    return root;
+  }
+
+  it('replaces each file in one step, so an interrupted write cannot truncate it', async () => {
+    const root = appFolder();
+    writeFileSync(join(root, 'babel.config.js'), BABEL_EXPO);
+    const inode = statSync(join(root, 'App.tsx')).ino;
+    const { written } = await runInit(options({ root, write: true }), nodeDeps());
+    expect(written).toEqual(['babel.config.js', 'App.tsx']);
+    expect(readdirSync(root).sort()).toEqual(['App.tsx', 'babel.config.js', 'package.json']);
+    expect(readFileSync(join(root, 'App.tsx'), 'utf8')).toContain('<SwipeRoot>');
+    expect(statSync(join(root, 'App.tsx')).ino).not.toBe(inode);
+  });
+
+  it('leaves a config that links outside the app folder to the developer', async () => {
+    const root = appFolder();
+    const shared = join(dir, 'babel.config.js');
+    writeFileSync(shared, BABEL_EXPO);
+    symlinkSync(shared, join(root, 'babel.config.js'));
+    const { plan, written } = await runInit(options({ root, write: true }), nodeDeps());
+    expect(readFileSync(shared, 'utf8')).toBe(BABEL_EXPO);
+    expect(written).toEqual(['App.tsx']);
+    expect(plan.manual).toEqual([
+      { file: 'babel.config.js', message: expect.stringContaining(`links to a file outside ${root}`) },
+    ]);
   });
 });

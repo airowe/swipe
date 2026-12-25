@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, setDefaultTimeout, spyOn } from 'bun:test';
 import { analyzeComponent } from './adjust';
 import { parseThemeModule } from './tokens';
@@ -376,6 +376,51 @@ describe('adjust keep', () => {
     expect(askCalls[0].prompt).toContain('borderRadius: 12,');
     expect(body.diff).toContain("+    backgroundColor: '#FF5A1F',");
     expect(readFileSync(join(root, 'src/components/Pill.tsx'), 'utf8')).toBe(edited);
+  });
+
+  it('refuses to write over a file that was edited while the model was answering', async () => {
+    const root = makeRepo();
+    const file = join(root, 'src/components/Pill.tsx');
+    const byHand = `${TOKENS}// edited by hand\n`;
+    const { base } = await start(root, {
+      ask: () => {
+        writeFileSync(file, byHand);
+        return Promise.resolve(TOKENS.replace('backgroundColor: colors.brand,', "backgroundColor: '#FF5A1F',"));
+      },
+    });
+    const response = await post(base, '/adjust/keep', {
+      relativeFile: 'src/components/Pill.tsx',
+      name: 'Pill',
+      signature: '',
+      allowedImports: ['react-native', './tokens'],
+      changes: [{ kind: 'style', styleName: 'pill', property: 'backgroundColor', value: '#FF5A1F' }],
+    });
+    expect(response.status).toBe(409);
+    expect(readFileSync(file, 'utf8')).toBe(byHand);
+  });
+
+  it('does not write through a link out of the project made while the model was answering', async () => {
+    const root = makeRepo();
+    const file = join(root, 'src/components/Pill.tsx');
+    const outside = join(mkdtempSync(join(tmpdir(), 'swipe-outside-')), 'Pill.tsx');
+    cleanup.push(() => rmSync(dirname(outside), { recursive: true, force: true }));
+    writeFileSync(outside, TOKENS);
+    const { base } = await start(root, {
+      ask: () => {
+        rmSync(file);
+        symlinkSync(outside, file);
+        return Promise.resolve(TOKENS.replace('backgroundColor: colors.brand,', "backgroundColor: '#FF5A1F',"));
+      },
+    });
+    const response = await post(base, '/adjust/keep', {
+      relativeFile: 'src/components/Pill.tsx',
+      name: 'Pill',
+      signature: '',
+      allowedImports: ['react-native', './tokens'],
+      changes: [{ kind: 'style', styleName: 'pill', property: 'backgroundColor', value: '#FF5A1F' }],
+    });
+    expect(response.status).toBe(409);
+    expect(readFileSync(outside, 'utf8')).toBe(TOKENS);
   });
 
   it('rejects a Nexus reply that fails the version checks without writing', async () => {

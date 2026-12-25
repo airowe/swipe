@@ -1,15 +1,17 @@
-import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import {
+  executableFile,
   findOnPath,
   HELP_TEXT,
+  isSubcommand,
   parseCliArgs,
   parseSubcommandArgs,
   type MobbinSubcommandOptions,
   type NewSubcommandOptions,
 } from './cliArgs';
 import { APPLE_MODEL, NEXUS_MODEL, resolveModel } from './model';
-import { startServer, type StartServerOptions } from './main';
+import { nexusStatusRunner, startServer, type StartServerOptions } from './main';
 import {
   createNodeDoctorDeps,
   formatDoctorReport,
@@ -63,16 +65,6 @@ export type CliRuntime = {
   newDeps?: NewAppDeps;
 };
 
-function executableFile(file: string): boolean {
-  try {
-    if (!statSync(file).isFile()) return false;
-    accessSync(file, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function rejectRoot(root: string, runtime: CliRuntime): boolean {
   if ((runtime.isDirectory ?? isDirectory)(root)) return false;
   runtime.stderr(`${root} is not a folder. Pass your app folder with --root <dir>.`);
@@ -99,7 +91,7 @@ export function runCli(argv: readonly string[], runtime: CliRuntime): number | P
     runtime.stdout(runtime.version);
     return 0;
   }
-  if (argv[0] === 'doctor' || argv[0] === 'init' || argv[0] === 'mobbin' || argv[0] === 'new') {
+  if (isSubcommand(argv[0])) {
     return runSubcommand(argv, runtime);
   }
   const parsed = parseCliArgs(argv, runtime.env, runtime.cwd);
@@ -284,7 +276,11 @@ async function runNew(options: NewSubcommandOptions, runtime: CliRuntime): Promi
     }
     const model = options.dryRun
       ? (options.model ?? NEXUS_MODEL)
-      : await resolveModel({ requested: options.model, cwd: runtime.cwd, run: base.run });
+      : await resolveModel({
+          requested: options.model,
+          cwd: runtime.cwd,
+          run: nexusStatusRunner(base.run, runtime.stderr),
+        });
     ask = createNewAppAsk(options.dir, model);
   }
   const result = await createNewApp({

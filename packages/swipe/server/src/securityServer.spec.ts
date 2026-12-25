@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createSwipeServer, type SwipeServerOptions } from './server';
 import { createDeviceStore } from './devices';
+import type { PullRequestManager } from './prMode';
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -24,6 +25,18 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
 });
+`;
+
+const HOME = `import { View } from 'react-native';
+import { Card } from './Card';
+
+export function Home() {
+  return (
+    <View>
+      <Card />
+    </View>
+  );
+}
 `;
 
 function makeApp() {
@@ -284,6 +297,60 @@ describe('pairing exchange', () => {
     expect(Number(locked.headers.get('retry-after'))).toBeWithin(1, 61);
   });
 
+  // Sends the headers now and the body when finish() is called.
+  function heldExchange(base: string, code: string, extra: Record<string, string> = {}) {
+    const body = JSON.stringify({ code });
+    const req = httpRequest(`${base}/pair/exchange`, {
+      method: 'POST',
+      agent: false,
+      headers: { 'content-type': 'application/json', 'content-length': String(body.length), ...extra },
+    });
+    const status = new Promise<number>((resolve, reject) => {
+      req.on('response', (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      });
+      req.on('error', reject);
+    });
+    req.write(body.slice(0, 1));
+    return { status, finish: () => req.end(body.slice(1)) };
+  }
+
+  const count = (statuses: number[], status: number) => statuses.filter((value) => value === status).length;
+
+  it('counts guesses that were all opened before the first one failed', async () => {
+    const { root } = makeApp();
+    const { base } = await start(root, { token: TOKEN, devices: createDeviceStore() });
+    const guesses = Array.from({ length: 20 }, (_, index) => heldExchange(base, `bad-${index}`));
+    await Bun.sleep(100);
+    for (const guess of guesses) guess.finish();
+    const statuses = await Promise.all(guesses.map((guess) => guess.status));
+    expect(count(statuses, 401)).toBe(5);
+    expect(count(statuses, 429)).toBe(15);
+  });
+
+  it('pairs only one of two devices that send the same code at once', async () => {
+    const { root } = makeApp();
+    const devices = createDeviceStore();
+    const { base } = await start(root, { token: TOKEN, devices });
+    const { code } = devices.createLink();
+    const both = [heldExchange(base, code), heldExchange(base, code)];
+    await Bun.sleep(50);
+    for (const exchange of both) exchange.finish();
+    const statuses = await Promise.all(both.map((exchange) => exchange.status));
+    expect(statuses.sort()).toEqual([200, 401]);
+  });
+
+  it.each(['x-forwarded-for', 'cf-connecting-ip'])('does not let %s avoid the lockout without a tunnel', async (header) => {
+    const { root } = makeApp();
+    const { base } = await start(root, { token: TOKEN, devices: createDeviceStore() });
+    const statuses: number[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      statuses.push((await post(base, '/pair/exchange', { code: 'bad' }, { [header]: `203.0.113.${i}` })).status);
+    }
+    expect(statuses).toEqual([401, 401, 401, 401, 401, 429]);
+  });
+
   it('rejects an oversized pairing body', async () => {
     const { root } = makeApp();
     const devices = createDeviceStore();
@@ -449,6 +516,44 @@ describe('path safety on writing and reading routes', () => {
     expect(keep.status).toBe(400);
     expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('secret');
   });
+
+  it.each(['/keep', '/delete'])(
+    'does not write %s through an outside link that appears during the Git check',
+    async (path) => {
+      const { root, outside } = makeApp();
+      const outsideFile = join(outside, 'Outside.tsx');
+      writeFileSync(join(root, 'src/Home.tsx'), HOME);
+      const written = path === '/keep' ? 'src/Card.tsx' : 'src/Home.tsx';
+      writeFileSync(outsideFile, 'outside');
+      const pullRequest: PullRequestManager = {
+        baseBranch: 'main',
+        branch: 'swipe/test',
+        checkClean: async () => {
+          rmSync(join(root, written));
+          symlinkSync(outsideFile, join(root, written));
+          return { clean: true };
+        },
+        recordKeep: async () => ({ ok: false, error: 'not used' }),
+      };
+      const { base } = await start(root, { token: TOKEN, pullRequest });
+      const component = { relativeFile: 'src/Card.tsx', name: 'Card' };
+      let body: unknown = component;
+      if (path === '/keep') {
+        const request = {
+          ...component,
+          componentId: 'src/Card.tsx#Card',
+          signature: '',
+          allowedImports: ['react-native'],
+          complaint: 'make it pop',
+        };
+        const { jobId } = (await (await post(base, '/redesign', request, headers)).json()) as { jobId: string };
+        const snapshot = await finishedJob<{ versions: Array<{ index: number }> }>(base, jobId, headers);
+        body = { jobId, versionIndex: snapshot.versions[0].index };
+      }
+      expect((await post(base, path, body, headers)).status).toBe(500);
+      expect(readFileSync(outsideFile, 'utf8')).toBe('outside');
+    },
+  );
 
   it('rejects a keep when the target file is swapped for a link to an identical file in the project', async () => {
     const { root } = makeApp();

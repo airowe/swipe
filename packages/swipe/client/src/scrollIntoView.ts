@@ -1,4 +1,5 @@
 import type { FiberLike } from './fiberWalk';
+import { usagePlaceOf } from './usage';
 
 export type ScrollBounds = {
   frameTop: number;
@@ -254,16 +255,24 @@ function findInstanceFiber(start: FiberLike, id: string): FiberNode | null {
   return null;
 }
 
+export type InstanceFrame = Rect & { usage?: string };
+
 export async function measureOtherInstanceFrames(
   start: FiberLike | null | undefined,
   id: string,
-): Promise<Rect[]> {
+): Promise<InstanceFrame[]> {
   if (!start) return [];
   const instanceFiber = findInstanceFiber(start, id);
   if (!instanceFiber) return [];
   const selectedHost = findHostTag(instanceFiber);
   const instances = hostTagsForInstances(start, id);
   const others = instances.filter((instance) => instance.tag !== selectedHost);
-  const rects = await Promise.all(others.map((instance) => measureInWindow(instance.tag)));
-  return rects.filter((rect): rect is Rect => rect !== null);
+  const frames = await Promise.all(
+    others.map(async ({ tag, node }): Promise<InstanceFrame | null> => {
+      const usage = usagePlaceOf(node);
+      const rect = await measureInWindow(tag);
+      return rect && (usage ? { ...rect, usage } : rect);
+    }),
+  );
+  return frames.filter((frame) => frame !== null);
 }

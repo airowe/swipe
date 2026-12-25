@@ -3,7 +3,9 @@ import type { ConfigAPI, NodePath, PluginObj } from '@babel/core';
 import * as t from '@babel/types';
 import { hookSignature } from '../../shared/hookSignature';
 import { componentFunctions, rendersJsx, type FunctionNode } from './componentShape';
+import { placeWriter } from '../../shared/usagePlace';
 import { requiresDeclaration } from './requireCalls';
+import { stampUsages } from './usageStamps';
 
 export type SwipeBabelOptions = {
   root?: string;
@@ -32,6 +34,7 @@ type WrapContext = {
 
 const DEFAULT_RUNTIME = 'expo-swipe';
 const RUNTIME_LOCAL = '__swipeWrap';
+const USAGE_LOCAL = '__swipeUsage';
 const REQUIRES_LOCAL = '__swipe_requires';
 const COMPONENT_NAME = /^[A-Z]/;
 const HOOK_NAME = /^use[A-Z]/;
@@ -178,6 +181,17 @@ function hoistWrapped(name: string, declaration: t.FunctionDeclaration, context:
   );
 }
 
+function runtimeImport(local: string, exported: string, runtime: string): t.ImportDeclaration {
+  return t.importDeclaration([t.importSpecifier(t.identifier(local), t.identifier(exported))], t.stringLiteral(runtime));
+}
+
+function stampPlaces(program: NodePath<t.Program>, { filename, root, code }: WrapContext): boolean {
+  const placeAt = placeWriter(relativeFile(filename, root), code);
+  const stamp = (element: t.JSXElement, start: number) =>
+    t.callExpression(t.identifier(USAGE_LOCAL), [element, t.stringLiteral(placeAt(start))]);
+  return stampUsages(program, { ignored: ALWAYS_LOADED, stamp }) > 0;
+}
+
 function addToProgram(program: t.Program, runtime: string, context: WrapContext): void {
   const namespaces = new Map(
     context.imports
@@ -197,10 +211,7 @@ function addToProgram(program: t.Program, runtime: string, context: WrapContext)
   });
   const afterImports = body.map(({ type }) => type).lastIndexOf('ImportDeclaration') + 1;
   program.body = [
-    t.importDeclaration(
-      [t.importSpecifier(t.identifier(RUNTIME_LOCAL), t.identifier('swipeWrap'))],
-      t.stringLiteral(runtime),
-    ),
+    runtimeImport(RUNTIME_LOCAL, 'swipeWrap', runtime),
     ...body.slice(0, afterImports),
     ...(context.requires ? [context.requires] : []),
     ...context.hoisted,
@@ -361,6 +372,10 @@ export default function swipeBabelPlugin(api: ConfigAPI): PluginObj {
           if (wrappedNames.size === 0) return;
           addToProgram(programPath.node, runtime, context);
           programPath.scope.crawl();
+          if (stampPlaces(programPath, context)) {
+            programPath.node.body.unshift(runtimeImport(USAGE_LOCAL, 'swipeUsage', runtime));
+            programPath.scope.crawl();
+          }
         },
       },
     },
