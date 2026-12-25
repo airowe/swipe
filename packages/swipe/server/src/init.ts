@@ -109,6 +109,8 @@ export async function planInit(options: InitOptions, deps: InitDeps): Promise<In
   const pkg = readPackage(root, deps);
   const depsNames = pkg ? dependencyNames(pkg) : new Set<string>();
   const isExpo = depsNames.has('expo');
+  // The configs init creates are CommonJS, which Node refuses in a .js file of an ES module package.
+  const newConfigExtension = pkg?.type === 'module' ? 'cjs' : 'js';
   const hasExpoAi = depsNames.has('expo-ai') || findInstalledPackage(root, 'expo-ai', deps) !== null;
   const hasRouter =
     depsNames.has('expo-router') ||
@@ -123,14 +125,15 @@ export async function planInit(options: InitOptions, deps: InitDeps): Promise<In
 
   const babelFile = findFirst(root, deps, BABEL_FILES);
   if (!babelFile) {
+    const file = `babel.config.${newConfigExtension}`;
     const content = createBabelConfig(isExpo);
-    const modules = checkBabelModules(content, 'babel.config.js', deps.resolveModule, root);
+    const modules = checkBabelModules(content, file, deps.resolveModule, root);
     if (modules.status === 'resolved') {
-      addChange('babel.config.js', null, content);
+      addChange(file, null, content);
     } else {
       const detail = modules.status === 'unresolved' ? modules.modules.join(', ') : modules.reason;
       manual.push({
-        file: 'babel.config.js',
+        file,
         message: `Cannot resolve ${detail} from ${root}. Install the missing package, then add the Swipe Babel plugin as shown in docs/USING-IN-YOUR-APP.md step 2.`,
       });
     }
@@ -187,7 +190,7 @@ export async function planInit(options: InitOptions, deps: InitDeps): Promise<In
     const metroFile = findFirst(root, deps, METRO_FILES);
     if (!metroFile) {
       if (isExpo) {
-        addChange('metro.config.js', null, createMetroConfig());
+        addChange(`metro.config.${newConfigExtension}`, null, createMetroConfig());
       } else {
         manual.push({
           file: 'metro.config.js',

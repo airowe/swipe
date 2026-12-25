@@ -390,6 +390,30 @@ describe('runInit when a write fails', () => {
   });
 });
 
+describe('an app whose package.json sets "type": "module"', () => {
+  const packageJson = JSON.stringify({ type: 'module', dependencies: { expo: '~58.1.4', 'expo-ai': '^0.3.0' } });
+
+  it('gets CommonJS configs under names Node loads as CommonJS', async () => {
+    const f = fixture();
+    f.files[`${ROOT}/package.json`] = packageJson;
+    delete f.files[`${ROOT}/babel.config.js`];
+    delete f.files[`${ROOT}/metro.config.js`];
+    const { written, doctor } = await runInit(options({ lan: true, write: true }), makeDeps(f));
+    expect(written.sort()).toEqual(['.gitignore', 'App.tsx', 'babel.config.cjs', 'metro.config.cjs']);
+    expect(doctor.ok).toBe(true);
+    expect((await planInit(options({ lan: true }), makeDeps(f))).changes).toEqual([]);
+  });
+
+  it('names the same file in the manual step when the preset cannot be resolved', async () => {
+    const f = fixture();
+    f.files[`${ROOT}/package.json`] = packageJson;
+    delete f.files[`${ROOT}/babel.config.js`];
+    delete f.files[`${ROOT}/node_modules/expo/node_modules/babel-preset-expo/package.json`];
+    const plan = await planInit(options(), makeDeps(f));
+    expect(plan.manual.map((step) => step.file)).toEqual(['babel.config.cjs']);
+  });
+});
+
 describe('a .gitignore that cannot be read', () => {
   it('is left to the developer instead of being replaced', async () => {
     const f = fixture();
