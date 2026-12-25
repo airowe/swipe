@@ -28,7 +28,7 @@ export type PullRequestResult =
   | { ok: false; error: string };
 
 // New screen's Keep: whether the home screen now links to the new route.
-export type HomeLinkResult = { file: string; ok: boolean; reason?: string };
+export type HomeLinkResult = { file: string; ok: boolean; reason?: string; note?: string };
 
 export type KeepResult = {
   file: string;
