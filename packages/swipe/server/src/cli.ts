@@ -1,6 +1,7 @@
-import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import {
+  executableFile,
   findOnPath,
   HELP_TEXT,
   parseCliArgs,
@@ -62,16 +63,6 @@ export type CliRuntime = {
   mobbinDeps?: MobbinCliDeps;
   newDeps?: NewAppDeps;
 };
-
-function executableFile(file: string): boolean {
-  try {
-    if (!statSync(file).isFile()) return false;
-    accessSync(file, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function rejectRoot(root: string, runtime: CliRuntime): boolean {
   if ((runtime.isDirectory ?? isDirectory)(root)) return false;
