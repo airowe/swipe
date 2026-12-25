@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { createSwipeServer } from './server';
 import { createDeviceStore } from './devices';
 import type { KeepRecordInput, PullRequestManager } from './prMode';
@@ -184,5 +185,90 @@ describe('multiple paired devices', () => {
     expect(kept.status).toBe(200);
     expect(recorded).toHaveLength(1);
     expect(recorded[0].device).toBe('device-1');
+  });
+});
+
+describe('revoking a device while it has requests open', () => {
+  const REDESIGN = {
+    componentId: 'Card',
+    relativeFile: 'src/Card.tsx',
+    name: 'Card',
+    signature: '',
+    allowedImports: [],
+    complaint: 'Make it warmer',
+  };
+
+  async function pairedServer(ask: (direction: string) => Promise<string>, pollTimeoutMs = 60_000) {
+    const root = makeApp();
+    const devices = createDeviceStore();
+    const device = devices.redeem(devices.createLink().code)!;
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    cleanup.push(() => log.mockRestore());
+    const { base } = await start(root, { devices, pollTimeoutMs, ask: (_prompt, direction) => ask(direction) });
+    const file = join(root, 'src/Card.tsx');
+    const card = () => readFileSync(file, 'utf8');
+    return { base, devices, device, file, card, headers: { 'x-swipe-token': device.token } };
+  }
+
+  it('ends an open long poll at once', async () => {
+    const { base, devices, device, headers } = await pairedServer(() => new Promise(() => {}));
+    const { jobId } = (await (await post(base, '/redesign', REDESIGN, headers)).json()) as { jobId: string };
+    const poll = fetch(`${base}/jobs/${jobId}?since=0`, { headers });
+    expect((await fetch(`${base}/health`, { headers })).status).toBe(200);
+    devices.revoke(device.id);
+    const response = await poll;
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: 'unauthorized' });
+  });
+
+  it('does not write a style edit whose model reply arrives afterwards', async () => {
+    const asked = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<string>();
+    const { base, devices, device, file, card, headers } = await pairedServer(() => {
+      asked.resolve();
+      return reply.promise;
+    });
+    const source = CARD.replace("'#FFFFFF'", 'brand').replace('\nexport', "\nconst brand = '#FFFFFF';\n\nexport");
+    writeFileSync(file, source);
+    const keep = post(
+      base,
+      '/adjust/keep',
+      {
+        relativeFile: 'src/Card.tsx',
+        name: 'Card',
+        signature: '',
+        allowedImports: ['react-native'],
+        changes: [{ kind: 'style', styleName: 'card', property: 'backgroundColor', value: '#FF5A1F' }],
+      },
+      headers,
+    );
+    await asked.promise;
+    devices.revoke(device.id);
+    reply.resolve(source.replace('backgroundColor: brand', "backgroundColor: '#FF5A1F'"));
+    expect((await keep).status).toBe(401);
+    await Bun.sleep(50);
+    expect(card()).toBe(source);
+  });
+
+  it('does not act on a request whose body arrives afterwards', async () => {
+    const { base, devices, device, card, headers } = await pairedServer(() =>
+      Promise.resolve(CARD.replace('#FFFFFF', '#FF5A1F')),
+    );
+    const { jobId } = (await (await post(base, '/redesign', REDESIGN, headers)).json()) as { jobId: string };
+    while (!((await (await fetch(`${base}/jobs/${jobId}?since=4`, { headers })).json()) as { done: boolean }).done);
+    const answered = Promise.withResolvers<number>();
+    const request = httpRequest(`${base}/keep`, { method: 'POST', headers }, (res) => {
+      res.resume();
+      answered.resolve(res.statusCode ?? 0);
+    });
+    request.on('error', () => answered.resolve(0));
+    const body = JSON.stringify({ jobId, versionIndex: 0 });
+    request.write(body.slice(0, 5));
+    await Bun.sleep(50);
+    devices.revoke(device.id);
+    request.end(body.slice(5));
+    expect([0, 401]).toContain(await answered.promise);
+    await Bun.sleep(50);
+    expect(card()).toBe(CARD);
   });
 });

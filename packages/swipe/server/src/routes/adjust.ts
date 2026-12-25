@@ -289,7 +289,8 @@ async function handleAdjustKeep(ctx: ServerContext, req: IncomingMessage, res: S
     }
     finalSource = check.source;
   }
-  // A model edit can take a minute: the file may have been edited or replaced by a link.
+  // A model edit can take a minute: the device may have been revoked, and the file edited or replaced by a link.
+  if (res.headersSent) return;
   const latest = await resolveSourceFile(root, request.relativeFile);
   const current = latest.ok && latest.target === target ? await readFile(target, 'utf8').catch(() => null) : null;
   if (current !== source) {

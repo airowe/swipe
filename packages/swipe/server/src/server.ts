@@ -1,4 +1,4 @@
-import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { askNexus } from './nexus';
 import type { AskFn } from './redesign';
 import { transcribeAudio, type AudioFormat, type TranscribeResult } from './transcribe';
@@ -130,7 +130,22 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   const pairLimiter = new RateLimiter();
   const token = options.token;
 
-  return createServer((req, res) => {
+  const openResponses = new Map<string, Set<ServerResponse>>();
+  const trackResponse = (secret: string, res: ServerResponse): void => {
+    const responses = openResponses.get(secret) ?? new Set();
+    openResponses.set(secret, responses.add(res));
+    res.once('close', () => {
+      responses.delete(res);
+      if (responses.size === 0 && openResponses.get(secret) === responses) openResponses.delete(secret);
+    });
+  };
+  const stopRevocations = options.devices?.onSecretRevoked((secret) => {
+    for (const res of openResponses.get(secret) ?? []) {
+      if (!res.headersSent) sendJson(res, 401, { error: 'unauthorized' });
+    }
+  });
+
+  const server = createServer((req, res) => {
     void (async () => {
       try {
         const target = req.url ?? '/';
@@ -187,7 +202,10 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
             return;
           }
           authLimiter.reset(address);
-          if (device) deviceByRequest.set(req, device.label);
+          if (device) {
+            deviceByRequest.set(req, device.label);
+            trackResponse(device.metroSecret, res);
+          }
         } else if (!isTrustedLocalRequest(req.headers)) {
           sendJson(res, 403, { error: 'requests from web pages are not allowed' });
           return;
@@ -200,4 +218,6 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
       }
     })();
   });
+  server.once('close', () => stopRevocations?.());
+  return server;
 }
