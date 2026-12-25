@@ -6,7 +6,7 @@ import { screenshotUrl, type LinkScreenshotResult } from './linkScreenshot';
 import type { PullRequestManager } from './prMode';
 import type { PairingStore } from './pairing';
 import type { DeviceStore } from './devices';
-import { RateLimiter, clientAddress, constantTimeEqual } from './security';
+import { RateLimiter, clientAddress, constantTimeEqual, isTrustedLocalRequest } from './security';
 import { buildTokenContext, discoverTokens, type TokenContext, type TokenModel } from './tokens';
 import { fetchFigmaFrame, type FigmaFrameResult, type FigmaLink } from './figma';
 import type { MobbinService } from './mobbin';
@@ -197,6 +197,9 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
           }
           authLimiter.reset(address);
           if (device) deviceByRequest.set(req, device.label);
+        } else if (!isTrustedLocalRequest(req.headers)) {
+          sendJson(res, 403, { error: 'requests from web pages are not allowed' });
+          return;
         }
         if (await dispatchRoutes(ROUTES, ctx, req, res, url)) return;
         sendJson(res, 404, { error: 'not found' });

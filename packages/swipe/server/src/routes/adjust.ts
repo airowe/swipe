@@ -10,7 +10,7 @@ import {
 } from '../adjust';
 import { extractCode, validateVersion } from '../extract';
 import { writeFileAtomic } from '../atomicWrite';
-import { resolveInsideRoot } from '../security';
+import { resolveSourceFile } from '../security';
 import { matchFileFormat } from '../sourceText';
 import { countTokenUsage } from '../tokens';
 import type { AdjustChange } from '../../../shared/adjust';
@@ -124,11 +124,12 @@ async function handleAdjustInspect(ctx: ServerContext, req: IncomingMessage, res
     sendJson(res, 400, { error: parsed });
     return;
   }
-  const target = await resolveInsideRoot(ctx.root, parsed.relativeFile);
-  if (!target) {
-    sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
+  const resolved = await resolveSourceFile(ctx.root, parsed.relativeFile);
+  if (!resolved.ok) {
+    sendJson(res, 400, { error: resolved.error });
     return;
   }
+  const { target } = resolved;
   let source: string;
   try {
     source = await readFile(target, 'utf8');
@@ -151,11 +152,12 @@ async function handleAdjustPreview(ctx: ServerContext, req: IncomingMessage, res
     sendJson(res, 400, { error: request });
     return;
   }
-  const target = await resolveInsideRoot(ctx.root, request.relativeFile);
-  if (!target) {
-    sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
+  const resolved = await resolveSourceFile(ctx.root, request.relativeFile);
+  if (!resolved.ok) {
+    sendJson(res, 400, { error: resolved.error });
     return;
   }
+  const { target } = resolved;
   let source: string;
   try {
     source = await readFile(target, 'utf8');
@@ -215,11 +217,12 @@ async function handleAdjustKeep(ctx: ServerContext, req: IncomingMessage, res: S
     sendJson(res, 400, { error: request });
     return;
   }
-  const target = await resolveInsideRoot(root, request.relativeFile);
-  if (!target) {
-    sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
+  const resolved = await resolveSourceFile(root, request.relativeFile);
+  if (!resolved.ok) {
+    sendJson(res, 400, { error: resolved.error });
     return;
   }
+  const { target } = resolved;
   let source: string;
   try {
     source = await readFile(target, 'utf8');

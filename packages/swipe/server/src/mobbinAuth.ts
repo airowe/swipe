@@ -367,8 +367,10 @@ async function listenForCallback(): Promise<CallbackListener> {
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const server = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', `http://${LOOPBACK_HOST}`);
-    if (req.method !== 'GET' || url.pathname !== CALLBACK_PATH || settle === null) {
+    const target = req.url ?? '/';
+    const origin = `http://${LOOPBACK_HOST}`;
+    const url = URL.canParse(target, origin) ? new URL(target, origin) : null;
+    if (!url || req.method !== 'GET' || url.pathname !== CALLBACK_PATH || settle === null) {
       res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found');
       return;
     }

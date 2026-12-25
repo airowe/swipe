@@ -77,23 +77,34 @@ function privateIpv4([a, b]: number[]): boolean {
   );
 }
 
-function privateIpv6(address: string): boolean {
-  const bare = address.toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
-  if (bare === '::' || bare === '::1') return true;
-  const mapped = /^::ffff:(.+)$/.exec(bare);
-  if (mapped) {
-    const tail = mapped[1];
-    if (tail.includes('.')) return isPrivateAddress(tail);
-    const groups = tail.split(':');
-    if (groups.length === 2 && groups.every((group) => /^[0-9a-f]{1,4}$/.test(group))) {
-      const high = Number.parseInt(groups[0], 16);
-      const low = Number.parseInt(groups[1], 16);
-      return privateIpv4([high >> 8, high & 0xff, low >> 8, low & 0xff]);
-    }
+function ipv6Groups(address: string): number[] | null {
+  let canonical: string;
+  try {
+    canonical = new URL(`http://[${address}]`).hostname.slice(1, -1);
+  } catch {
+    return null;
   }
-  const first = Number.parseInt(bare.split(':')[0] || '0', 16);
-  if (Number.isNaN(first)) return true;
-  return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80;
+  const [head, tail] = canonical.split('::').map((part) => (part === '' ? [] : part.split(':')));
+  const groups = tail ? [...head, ...Array<string>(8 - head.length - tail.length).fill('0'), ...tail] : head;
+  return groups.map((group) => Number.parseInt(group, 16));
+}
+
+// The IPv4 address inside an IPv4-compatible, IPv4-mapped, NAT64 or 6to4 address.
+function embeddedIpv4(groups: number[]): number[] | null {
+  const prefix = groups.slice(0, 6).map((group) => group.toString(16)).join(':');
+  const inLastGroups = ['0:0:0:0:0:0', '0:0:0:0:0:ffff', '64:ff9b:0:0:0:0'].includes(prefix);
+  if (!inLastGroups && groups[0] !== 0x2002) return null;
+  const [high, low] = inLastGroups ? groups.slice(6) : groups.slice(1, 3);
+  return [high >> 8, high & 0xff, low >> 8, low & 0xff];
+}
+
+function privateIpv6(address: string): boolean {
+  const groups = ipv6Groups(address.split('%')[0]);
+  if (!groups) return true;
+  const embedded = embeddedIpv4(groups);
+  if (embedded) return privateIpv4(embedded);
+  const [first] = groups;
+  return (first & 0xfe00) === 0xfc00 || (first & 0xff80) === 0xfe80 || (first & 0xff00) === 0xff00;
 }
 
 export function isPrivateAddress(address: string): boolean {

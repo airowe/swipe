@@ -26,7 +26,7 @@ import {
   validateThemeCode,
   type CandidateValidation,
 } from '../appJobs';
-import { resolveInsideRoot } from '../security';
+import { resolveInsideRoot, resolveSourceFile } from '../security';
 import { MAX_ALLOWED_IMPORTS, MAX_NAME_CHARS, MAX_RELATIVE_FILE_CHARS } from './fields';
 
 async function captureBaseSources(root: string, files: CandidateFile[]): Promise<CandidateFileBase[]> {
@@ -98,11 +98,12 @@ async function handleAppTheme(ctx: ServerContext, req: IncomingMessage, res: Ser
     sendJson(res, 400, { error: parsed });
     return;
   }
-  const target = await resolveInsideRoot(root, parsed.relativeFile);
-  if (!target) {
-    sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
+  const resolved = await resolveSourceFile(root, parsed.relativeFile);
+  if (!resolved.ok) {
+    sendJson(res, 400, { error: resolved.error });
     return;
   }
+  const { target } = resolved;
   let source: string;
   try {
     source = await readFile(target, 'utf8');
@@ -175,11 +176,12 @@ async function handleAppNavigation(ctx: ServerContext, req: IncomingMessage, res
     sendJson(res, 400, { error: parsed });
     return;
   }
-  const target = await resolveInsideRoot(root, parsed.relativeFile);
-  if (!target) {
-    sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
+  const resolved = await resolveSourceFile(root, parsed.relativeFile);
+  if (!resolved.ok) {
+    sendJson(res, 400, { error: resolved.error });
     return;
   }
+  const { target } = resolved;
   let source: string;
   try {
     source = await readFile(target, 'utf8');
