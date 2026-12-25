@@ -601,6 +601,33 @@ describe('fetchFigmaFrame', () => {
     expect((error as FigmaError).code).toBe('too-large');
   });
 
+  it.each(['the image list', 'the image'])('times out when %s starts but its body never ends', async (stalled) => {
+    const stalledResponse = (contentType: string, signal?: AbortSignal | null) =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{'));
+            signal?.addEventListener('abort', () => {
+              controller.error(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+            });
+          },
+        }),
+        { headers: { 'content-type': contentType } },
+      );
+    const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+      const isImageList = String(input).includes('/v1/images/');
+      if (isImageList && stalled === 'the image') {
+        return Response.json({ images: { [link.nodeId]: 'https://images.example/frame.png' } });
+      }
+      return stalledResponse(isImageList ? 'application/json' : 'image/png', init?.signal);
+    }) as unknown as typeof fetch;
+    const outcome = await Promise.race([
+      fetchFigmaFrame({ link, token: TOKEN, fetchFn, timeoutMs: 20 }).catch((caught: FigmaError) => caught.code),
+      Bun.sleep(1_000).then(() => 'still waiting'),
+    ]);
+    expect(outcome).toBe('timeout');
+  });
+
   it('times out a slow Figma call', async () => {
     const fetchFn = ((_input: string | URL | Request, init?: RequestInit) =>
       new Promise((_resolve, reject) => {

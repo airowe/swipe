@@ -26,7 +26,7 @@ import {
   type InsertRequest,
 } from '../insertJob';
 import { parseInsertOptions } from '../../../shared/insertProps';
-import { resolveInsideRoot } from '../security';
+import { resolveInsideRoot, resolveSourceFile } from '../security';
 import { LuceError } from '../luce';
 import { OpenUiError } from '../openUi';
 import { ReusablesError } from '../reusables';
@@ -184,11 +184,12 @@ async function handleInsert(ctx: ServerContext, req: IncomingMessage, res: Serve
     sendJson(res, 400, { error: fileProblem });
     return;
   }
-  const parentTarget = await resolveInsideRoot(root, request.relativeFile);
-  if (!parentTarget) {
-    sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
+  const resolved = await resolveSourceFile(root, request.relativeFile);
+  if (!resolved.ok) {
+    sendJson(res, 400, { error: resolved.error });
     return;
   }
+  const parentTarget = resolved.target;
   let parentSource: string;
   try {
     parentSource = await readFile(parentTarget, 'utf8');
