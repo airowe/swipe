@@ -24,6 +24,7 @@
     "client/src",
     "server/src",
     "shared",
+    "testing",
     "package.spec.ts"
   ]
 }
