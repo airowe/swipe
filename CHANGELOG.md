@@ -6,6 +6,11 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ### Fixed
 
+- The server no longer hangs at start when `nexus claude status` does not answer: after 10 seconds it says so and uses Claude Code. `doctor` and `new --prompt` had the same hang. Stopping the server during start-up leaves no command running.
+- Refused `--port`, `--pool-size`, `--ask-timeout` and `--metro-port` values now name the allowed range.
+- A misspelt subcommand now lists the subcommands and suggests the closest.
+- `--help` now describes `--remote` and `--device-label` correctly.
+- `doctor --pr` says when the app folder is not in a git repository.
 - Every control in the Swipe menu has a touch target of at least 44 points. Slider rows and the request-chip row are a little taller.
 - VoiceOver and TalkBack can adjust sliders and the colour wheel, move the menu, resize and reorder. These were drag-only.
 - Screen readers name every Swipe control by what it does and say when it is open, checked, unavailable or busy. The on and off buttons are now labelled "Turn on Swipe" and "Turn off Swipe".
