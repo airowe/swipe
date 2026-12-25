@@ -16,11 +16,14 @@ function evaluate(template, github) {
   return parts.map((part, index) => (index % 2 === 0 ? part : Function('github', `return ${part}`)(github))).join('');
 }
 
+/** @typedef {{ run?: string, uses?: string, with?: Record<string, string> }} Step */
+/** @typedef {{ concurrency: Record<string, unknown>, jobs: Record<string, { steps: Step[] }> }} Workflow */
+
+const workflow = /** @type {Workflow} */ (Bun.YAML.parse(readFileSync(CI_WORKFLOW, 'utf8')));
+
 /** @param {GithubContext} github */
 function concurrencyOf(github) {
-  const { concurrency } = /** @type {{ concurrency: Record<string, unknown> }} */ (
-    Bun.YAML.parse(readFileSync(CI_WORKFLOW, 'utf8'))
-  );
+  const { concurrency } = workflow;
   return {
     group: evaluate(concurrency.group, github),
     cancels: String(evaluate(concurrency['cancel-in-progress'], github)) === 'true',
@@ -43,5 +46,25 @@ describe('CI concurrency', () => {
     expect(concurrencyOf({ ...pullRequest, run_id: '2' }).group).toBe(first.group);
     expect(concurrencyOf({ ...pullRequest, ref: 'refs/pull/8/merge' }).group).not.toBe(first.group);
     expect(concurrencyOf(push).group).not.toBe(first.group);
+  });
+});
+
+describe('CI steps', () => {
+  const { steps } = workflow.jobs.checks;
+  const commands = steps.flatMap(({ run }) => (run ? [run] : []));
+
+  it('restores the npm download cache', () => {
+    const setupNode = steps.find(({ uses }) => uses?.startsWith('actions/setup-node@'));
+    expect(setupNode?.with?.cache).toBe('npm');
+  });
+
+  it('builds the package once, in the pack check, before the steps that read dist', () => {
+    expect(commands).toEqual([
+      'npm ci --ignore-scripts',
+      'npm run check:pack',
+      'npm run typecheck',
+      'npm test',
+      'npm run check:release',
+    ]);
   });
 });
