@@ -8,6 +8,31 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 - The in-app messages for an unreachable server and a rejected token now name `npx expo-swipe --lan` instead of a script that exists only in the Swipe repository.
 - `SECURITY.md` now states what the default mode does not protect against, where each credential is kept, and what is sent to the model. Several statements the pairing changes had made untrue are corrected.
+- The overlay fits large text sizes: the version strip, panels, buttons, selection label, chat log and status lines grow, wrap or scroll instead of clipping. Icons keep their size when the phone's text is enlarged.
+- `init --write` applies all of its edits or none; a failed write no longer leaves the app half set up.
+- `init` no longer edits a config that links to a file outside the app folder; it prints a manual step.
+- `init` and `doctor` recognise the Swipe Babel plugin inside conditions, spreads, variables and ES module configs, so `init` no longer adds it twice, which made Babel fail with "Duplicate plugin/preset detected".
+- `init` no longer drops plugins from a Babel config that spreads another one; it prints a manual step.
+- `init` creates `.cjs` configs in apps whose `package.json` sets `"type": "module"`. The `.js` ones it wrote failed with "require is not defined".
+- `init --lan` prints a manual step when `metro.config.js` replaces the server settings the token route needs, instead of adding a route that never answers.
+- The server no longer hangs at start when `nexus claude status` does not answer: after 10 seconds it says so and uses Claude Code. `doctor` and `new --prompt` had the same hang. Stopping the server during start-up leaves no command running.
+- Refused `--port`, `--pool-size`, `--ask-timeout` and `--metro-port` values now name the allowed range.
+- A misspelt subcommand now lists the subcommands and suggests the closest.
+- `--help` now describes `--remote` and `--device-label` correctly.
+- `doctor --pr` says when the app folder is not in a git repository.
+- Delete removes only the usage you tapped, from the file you tapped it in. It removed every usage in the first parent it found. If Swipe cannot tell which one you tapped, it changes nothing and lists the files, or says how many usages there are.
+- The Delete preview marks every item that will go, such as all rows of a list.
+- Delete finds the parent in `app/`, a root `App.tsx` or any other app folder, also through path aliases, index files and renamed imports. It only looked in `src/`, so it failed in apps made by `expo-swipe new`.
+- Delete no longer edits a test file, or a file that renders a different component with the same name.
+- Delete no longer breaks `return<Card />` written without a space, and says that nothing was changed when it has to refuse.
+- Theme and layout versions can no longer add or replace Git, tool or config files such as `.git/config` or `babel.config.js`.
+- Theme and layout versions are refused if they load a module that is not allowed, however it is written (`require`, `import()`, `import x = require`). Component versions that hide a `require` call are refused too.
+- Revoking a phone ends its open requests and app downloads immediately. A request already in progress could still write a file.
+- Remote mode blocks three more Metro developer routes that open the editor, open a debugger or create a file.
+- A style edit no longer overwrites changes made to the file while it was being prepared.
+- Swipe never writes through a link that appears after its path check.
+- The pairing lockout also holds when guesses arrive at the same time.
+- Very long files no longer freeze the server while hooks are checked.
 - Every control in the Swipe menu has a touch target of at least 44 points. Slider rows and the request-chip row are a little taller.
 - VoiceOver and TalkBack can adjust sliders and the colour wheel, move the menu, resize and reorder. These were drag-only.
 - Screen readers name every Swipe control by what it does and say when it is open, checked, unavailable or busy. The on and off buttons are now labelled "Turn on Swipe" and "Turn off Swipe".

@@ -4,8 +4,11 @@ import { IMAGE_FOCUS_OPTIONS, type ImageFocus } from './imageFocus';
 import { OpacitySlider } from './OpacitySlider';
 import { inspirationLabel, type ImageMode, type ReferenceImage } from './referenceImage';
 import { panelStyles } from './redesignPanelStyles';
+import { isAccessibilityText, linesAtScale, scaledSize } from './textScale';
+import { useFontScale } from './useFontScale';
 
 const SWITCH_SLOP = { top: 5, bottom: 5 };
+const PERCENT_WIDTH = 36;
 
 type ImageModeSwitchProps = {
   mode: ImageMode;
@@ -13,15 +16,16 @@ type ImageModeSwitchProps = {
 };
 
 export function ImageModeSwitch({ mode, onChange }: ImageModeSwitchProps) {
+  const wrapped = isAccessibilityText(useFontScale());
   return (
-    <View style={styles.imageSwitch} testID="image-mode-switch">
+    <View style={[styles.imageSwitch, wrapped && panelStyles.wrappedRow]} testID="image-mode-switch">
       <Pressable
         testID="image-mode-reference"
         accessibilityRole="button"
         accessibilityLabel="Use as reference"
         accessibilityState={{ selected: mode === 'reference' }}
         hitSlop={SWITCH_SLOP}
-        style={[styles.imageSwitchButton, mode === 'reference' && styles.imageSwitchActive]}
+        style={[styles.imageSwitchButton, wrapped && panelStyles.wrappedButton, mode === 'reference' && styles.imageSwitchActive]}
         onPress={() => onChange('reference')}
       >
         <Text style={styles.imageSwitchText}>Reference</Text>
@@ -32,7 +36,7 @@ export function ImageModeSwitch({ mode, onChange }: ImageModeSwitchProps) {
         accessibilityLabel="Add to component"
         accessibilityState={{ selected: mode === 'add' }}
         hitSlop={SWITCH_SLOP}
-        style={[styles.imageSwitchButton, mode === 'add' && styles.imageSwitchActive]}
+        style={[styles.imageSwitchButton, wrapped && panelStyles.wrappedButton, mode === 'add' && styles.imageSwitchActive]}
         onPress={() => onChange('add')}
       >
         <Text style={styles.imageSwitchText}>Add</Text>
@@ -70,6 +74,8 @@ export function AttachedPreview({
   onOpacityChange,
   onRemove,
 }: AttachedPreviewProps) {
+  const fontScale = useFontScale();
+  const wrapped = isAccessibilityText(fontScale);
   const attribution = inspirationLabel(image);
   return (
     <View style={styles.attachedBlock} testID="attached-preview">
@@ -81,7 +87,7 @@ export function AttachedPreview({
       {focusNeeded ? (
         <View style={styles.focusBlock} testID="image-focus">
           <View style={panelStyles.row}>
-            <Text style={styles.focusQuestion} numberOfLines={1}>
+            <Text style={styles.focusQuestion} numberOfLines={linesAtScale(1, fontScale)}>
               Take what from this image?
             </Text>
             <Pressable
@@ -126,7 +132,7 @@ export function AttachedPreview({
           </View>
         </View>
       ) : (
-        <View style={styles.overlayControls}>
+        <View style={[styles.overlayControls, wrapped && panelStyles.wrappedRow]}>
           <Pressable
             testID="overlay-toggle"
             accessibilityRole="button"
@@ -136,8 +142,10 @@ export function AttachedPreview({
           >
             <Icon name={overlayVisible ? 'close' : 'photo'} size={16} color="#FDE68A" />
           </Pressable>
-          <OpacitySlider value={overlayOpacity} onChange={onOpacityChange} />
-          <Text testID="overlay-opacity" style={styles.overlayPercent}>
+          <View style={[styles.overlaySlider, wrapped && styles.overlaySliderWrapped]}>
+            <OpacitySlider value={overlayOpacity} onChange={onOpacityChange} />
+          </View>
+          <Text testID="overlay-opacity" style={[styles.overlayPercent, { width: scaledSize(PERCENT_WIDTH, fontScale) }]}>
             {Math.round(overlayOpacity * 100)}%
           </Text>
           <Pressable
@@ -278,8 +286,14 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: '#1F2937',
   },
+  overlaySlider: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+  overlaySliderWrapped: {
+    minWidth: 120,
+  },
   overlayPercent: {
-    width: 36,
     color: '#D1D5DB',
     fontSize: 12,
     textAlign: 'right',

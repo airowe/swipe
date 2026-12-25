@@ -15,6 +15,18 @@ export const panelStyles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
+  // Buttons side by side at accessibility text sizes: each as wide as its label, on lines of their own if need be.
+  wrappedRow: {
+    flexWrap: 'wrap',
+    rowGap: 12,
+  },
+  wrappedButton: {
+    flex: 0,
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: '30%',
+    paddingHorizontal: 8,
+  },
   iconButton: {
     width: 44,
     height: 44,

@@ -35,7 +35,7 @@ import {
 } from '../screenJob';
 import { OpenUiError } from '../openUi';
 import { resolveInsideRoot } from '../security';
-import { writeFileAtomic } from '../atomicWrite';
+import { writeResolvedFile } from '../atomicWrite';
 import { writeFilesWithRollback } from '../writeFilesWithRollback';
 import {
   MAX_COMPLAINT_CHARS,
@@ -189,7 +189,7 @@ async function planScreenHomeLink(
 ): Promise<{ outcome: HomeLinkOutcome; edits: ParamFileEdit[] }> {
   const { homeFile, homeTarget } = entry;
   const skip = (reason: string) => ({ outcome: { file: homeFile, ok: false as const, reason }, edits: [] });
-  if (!homeTarget) return skip(`${homeFile} must be inside the project root`);
+  if (!homeTarget || (await resolveInsideRoot(root, homeFile)) !== homeTarget) return skip(`${homeFile} must be inside the project root`);
   const navigation = entry.screenTarget.kind === 'react-navigation';
   let homeSource: string;
   try {
@@ -234,7 +234,7 @@ async function writeScreen(target: string, content: string, edits: readonly Para
   if (!created.ok) return created;
   const edited = await writeFilesWithRollback(
     edits.map((edit) => ({ path: edit.target, content: edit.content })),
-    { readFile: readExisting, writeFile: writeFileAtomic, removeFile: unlink },
+    { readFile: readExisting, writeFile: writeResolvedFile, removeFile: unlink },
   );
   if (edited.ok) return created;
   await created.undo();

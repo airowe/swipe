@@ -1,8 +1,8 @@
-import { afterAll, beforeAll, describe, expect, it, mock } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, it, mock } from 'bun:test';
 import { createElement, isValidElement, type ReactElement } from 'react';
 import type { AdjustModel } from '../../shared/adjust';
 import { initialAdjustValues } from '../../shared/adjust';
-import { announcements, reactNativeStub } from '../../testing/reactNativeStub';
+import { announcements, reactNativeStub, setWindow } from '../../testing/reactNativeStub';
 import { renderHook } from '../../testing/renderHook';
 import { dispatchMenu, getMenuState, resetMenuState } from './menuState';
 import { initialState } from './previewState';
@@ -29,6 +29,7 @@ const { MoreContent } = await import('./MoreContent');
 const { OpacitySlider } = await import('./OpacitySlider');
 const { OpenUiSearch } = await import('./OpenUiSearch');
 const { SwipeOverlay } = await import('./Overlay');
+const { STRIP_MAX_TEXT_SCALE, bottomPanelMaxHeight, stripHeight, stripLabelLines, stripNavHeight } = await import('./redesignPanelLayout');
 const { PANEL } = await import('./redesignPanelStyles');
 const { ReferenceInputs } = await import('./ReferenceInputs');
 const { ReusablesSearch } = await import('./ReusablesSearch');
@@ -49,7 +50,7 @@ const INTERACTIVE_ROLES = ['adjustable', 'button', 'radio', 'switch'];
 const ignore = () => {};
 
 type Props = Record<string, unknown>;
-type Host = { type: string; props: Props };
+type Host = { type: string; props: Props; parents: Host[] };
 type Surface = { hosts: () => Host[]; close: () => void };
 
 // WCAG 2 contrast ratio of two #RRGGBB colours.
@@ -72,9 +73,9 @@ function flatStyle(style: unknown): Props {
 // component (an error boundary) shows its children.
 function open(element: ReactElement): Surface {
   const rendered = new Map<string, ReturnType<typeof renderHook<unknown>>>();
-  const collect = (node: unknown, path: string, into: Host[]): void => {
+  const collect = (node: unknown, path: string, into: Host[], parents: Host[]): void => {
     if (Array.isArray(node)) {
-      node.forEach((child, index) => collect(child, `${path}.${index}`, into));
+      node.forEach((child, index) => collect(child, `${path}.${index}`, into, parents));
       return;
     }
     if (!isValidElement(node)) return;
@@ -85,16 +86,17 @@ function open(element: ReactElement): Surface {
       const existing = rendered.get(key);
       if (existing) existing.rerender(body);
       else rendered.set(key, renderHook(body));
-      collect(rendered.get(key)?.current, key, into);
+      collect(rendered.get(key)?.current, key, into, parents);
       return;
     }
-    if (typeof type === 'string') into.push({ type, props });
-    for (const value of Object.values(props)) collect(value, key, into);
+    const host = typeof type === 'string' ? { type, props, parents } : null;
+    if (host) into.push(host);
+    for (const value of Object.values(props)) collect(value, key, into, host ? [...parents, host] : parents);
   };
   return {
     hosts: () => {
       const into: Host[] = [];
-      collect(element, '', into);
+      collect(element, '', into, []);
       return into;
     },
     close: () => rendered.forEach((hook) => hook.unmount()),
@@ -428,6 +430,32 @@ async function controlsOf({ element, prepare }: Case): Promise<Host[]> {
 
 const idOf = ({ props }: Host) => String(props.testID ?? props.accessibilityLabel);
 
+const TEXT_SCALES = [1, 2, 3.1, 3.571];
+// The least a line of the system font takes, over its font size.
+const LINE_HEIGHT = 1.17;
+
+// The nearest box that text can move or shrink in: a scroller, or a box drawn at another size.
+const isFreeBox = ({ type, props }: Host) => type === 'ScrollView' || flatStyle(props.style).transform !== undefined;
+
+function lineHeightOf(text: Host, fontScale: number): number {
+  const { fontSize = 14, lineHeight } = flatStyle(text.props.style) as { fontSize?: number; lineHeight?: number };
+  const largest = (text.props.maxFontSizeMultiplier as number | undefined) ?? Infinity;
+  const scale = text.props.allowFontScaling === false ? 1 : Math.min(fontScale, largest);
+  return (lineHeight ?? fontSize * LINE_HEIGHT) * scale;
+}
+
+// Text with less than a line of room, in itself or in a box around it with a fixed height.
+function clippedTexts(hosts: Host[], fontScale: number): string[] {
+  return hosts
+    .filter(({ type }) => type === 'Text')
+    .filter((text) => {
+      const boxes = [...text.parents.slice(text.parents.map(isFreeBox).lastIndexOf(true) + 1), text];
+      const heights = boxes.map(({ props }) => flatStyle(props.style).height);
+      return heights.some((height) => typeof height === 'number' && height < lineHeightOf(text, fontScale));
+    })
+    .map(({ props }) => String(props.testID ?? props.children));
+}
+
 describe('overlay controls', () => {
   it.each(CASES)('gives every control a 44 point touch target: $name', async (surface) => {
     const controls = await controlsOf(surface);
@@ -625,7 +653,9 @@ describe('overlay controls', () => {
       ask: settle,
     },
   ];
-  const keepIn = async ({ id, element, ask }: { id: string; element: () => ReactElement; ask: (surface: Surface) => Promise<unknown> }) => {
+  type Panel = (typeof PANELS)[number];
+  // Sends a request in a panel and looks at it while the versions show.
+  const withVersions = async <T>({ element, ask }: Panel, look: (surface: Surface) => Promise<T>): Promise<T> => {
     const answerAll = globalThis.fetch;
     globalThis.fetch = (async (input: string | URL | Request) => {
       const { pathname } = new URL(String(input));
@@ -638,12 +668,16 @@ describe('overlay controls', () => {
     await ask(surface);
     await settle();
     surface.hosts();
-    await press(surface, id);
-    const control = byTestID(surface, id);
+    const seen = await look(surface);
     surface.close();
     globalThis.fetch = answerAll;
-    return control;
+    return seen;
   };
+  const keepIn = (panel: Panel) =>
+    withVersions(panel, async (surface) => {
+      await press(surface, panel.id);
+      return byTestID(surface, panel.id);
+    });
 
   it.each(PANELS)('says $id is busy while the file is written', async (panel) => {
     expect((await keepIn(panel)).accessibilityState).toMatchObject({ busy: true });
@@ -732,7 +766,268 @@ describe('overlay controls', () => {
   });
 
   it('notices a control that is too small', () => {
-    expect(tooSmall({ type: 'Pressable', props: { style: [{ width: 28 }, { height: 28 }], hitSlop: 7 } })).toBe(true);
-    expect(tooSmall({ type: 'Pressable', props: { style: { width: 28, height: 28 }, hitSlop: 8 } })).toBe(false);
+    const control = (props: Props): Host => ({ type: 'Pressable', props, parents: [] });
+    expect(tooSmall(control({ style: [{ width: 28 }, { height: 28 }], hitSlop: 7 }))).toBe(true);
+    expect(tooSmall(control({ style: { width: 28, height: 28 }, hitSlop: 8 }))).toBe(false);
+  });
+
+  describe('at large text sizes', () => {
+    afterEach(() => setWindow());
+
+    const atEachScale = <T>(items: T[]) => items.flatMap((item) => TEXT_SCALES.map((fontScale) => ({ ...item, fontScale })));
+
+    it.each(atEachScale(CASES))(
+      'cuts off no text at $fontScale: $name',
+      async ({ element, prepare, fontScale }) => {
+        setWindow({ fontScale });
+        const surface = open(element());
+        surface.hosts();
+        await prepare?.(surface);
+        await settle();
+        const clipped = clippedTexts(surface.hosts(), fontScale);
+        surface.close();
+        resetMenuState();
+        expect(clipped).toEqual([]);
+      },
+    );
+
+    const PICTURES = ['‹', '›', '×', 'A'];
+    const drawnText = (hosts: Host[]) =>
+      hosts.filter(({ type, props }) => type === 'Text' && PICTURES.includes(props.children as string));
+
+    it.each([
+      { name: 'Style text', count: 1 },
+      { name: 'Theme panel', count: 2 },
+      { name: 'Add component form with a chosen snippet', count: 1 },
+      { name: 'New screen form with a chosen snippet', count: 1 },
+    ])('keeps pictures drawn as text at their own size: $name', async ({ name, count }) => {
+      const { element, prepare } = CASES.find((item) => item.name === name) as Case;
+      const surface = open(element());
+      surface.hosts();
+      await prepare?.(surface);
+      const drawn = drawnText(surface.hosts());
+      surface.close();
+      expect(drawn.map(({ props }) => props.allowFontScaling)).toEqual(Array(count).fill(false));
+    });
+
+    it.each(PANELS)('keeps the arrows beside the versions of $id at their own size', async (panel) => {
+      const drawn = await withVersions(panel, async (surface) => drawnText(surface.hosts()));
+      expect(drawn.map(({ props }) => props.allowFontScaling)).toEqual([false, false]);
+    });
+
+    it.each(atEachScale(PANELS))('cuts off no text beside the versions of $id at $fontScale', async (panel) => {
+      setWindow({ fontScale: panel.fontScale });
+      const clipped = await withVersions(panel, async (surface) => clippedTexts(surface.hosts(), panel.fontScale));
+      expect(clipped).toEqual([]);
+    });
+
+    it.each(
+      ['insert', 'screen'].flatMap((prefix) => [
+        { prefix, fontScale: 1, lines: 1, wraps: false },
+        { prefix, fontScale: 1.353, lines: 2, wraps: false },
+        { prefix, fontScale: 3.1, lines: 4, wraps: true },
+      ]),
+    )('gives the $prefix version buttons and name the room they need at $fontScale', async (input) => {
+      const { prefix, fontScale, lines, wraps } = input;
+      setWindow({ fontScale });
+      const panel = PANELS.find(({ id }) => id === `${prefix}-keep`) as Panel;
+      await withVersions(panel, async (surface) => {
+        expect(byTestID(surface, `${prefix}-label`).numberOfLines).toBe(lines);
+        const button = surface.hosts().find(({ props }) => props.testID === `${prefix}-discard`) as Host;
+        expect(flatStyle(button.props.style)).toMatchObject({ minHeight: 44, flex: wraps ? 0 : 1 });
+        expect(flatStyle(button.parents.at(-1)?.props.style).flexWrap).toBe(wraps ? 'wrap' : undefined);
+      });
+    });
+
+    it.each<{ name: string; ids: string[] }>([
+      { name: 'Scope, whole app false', ids: ['scope-add-component'] },
+      { name: 'Scope, whole app true', ids: ['app-action-theme', 'app-action-navigation', 'app-action-screen'] },
+    ])('moves controls that no longer fit beside each other to another line: $name', ({ name, ids }) => {
+      setWindow({ fontScale: 3.1 });
+      const surface = open((CASES.find((item) => item.name === name) as Case).element());
+      const controls = surface.hosts().filter((host) => ids.includes(idOf(host)));
+      surface.close();
+      expect(controls.map(idOf)).toEqual(ids);
+      for (const control of controls) {
+        expect(flatStyle(control.parents.at(-1)?.props.style).flexWrap).toBe('wrap');
+        expect(targetSize(control.props).width ?? MIN_TARGET).toBeGreaterThanOrEqual(MIN_TARGET);
+      }
+      const icons = controls.filter(({ props }) => String(props.testID).match(/theme|navigation/));
+      expect(icons.map(({ props }) => flatStyle(props.style).minWidth)).toEqual(icons.map(() => MIN_TARGET));
+    });
+
+    const widthsOf = async (name: string, ids: string[], fontScale: number) => {
+      const { element, prepare } = CASES.find((item) => item.name === name) as Case;
+      setWindow({ fontScale });
+      const surface = open(element());
+      surface.hosts();
+      await prepare?.(surface);
+      const styles = ids.map((id) => flatStyle(byTestID(surface, id).style));
+      surface.close();
+      return styles.map(({ width, maxWidth }) => width ?? maxWidth);
+    };
+
+    it.each([
+      { name: 'Style radius', id: 'adjust-value-radius', normal: 32, large: 99 },
+      { name: 'Style border', id: 'adjust-value-border-width', normal: 32, large: 99 },
+      { name: 'Style fill', id: 'token-swatch-name-0', normal: 96, large: 298 },
+    ])('widens $id with its text', async ({ name, id, normal, large }) => {
+      expect(await widthsOf(name, [id], 1)).toEqual([normal]);
+      expect(await widthsOf(name, [id], 3.1)).toEqual([large]);
+    });
+
+    it.each([
+      { fontScale: 1, height: 40, maxWidth: 190, left: 169 },
+      { fontScale: 2, height: 40, maxWidth: 351, left: 12 },
+      { fontScale: 3.1, height: 53, maxWidth: 351, left: 12 },
+    ])('fits the selection tag to its name and the screen at $fontScale', ({ fontScale, height, maxWidth, left }) => {
+      setWindow({ width: 375, fontScale });
+      const wide = { left: 16, top: 200, width: 343, height: 80 };
+      const surface = open(
+        createElement(SwipeOverlay, {
+          selection: { meta, frame: wide, fiber: null } as never,
+          frame: wide,
+          onDelete: ignore,
+          missed: false,
+          showHighlight: true,
+          onTouchPoint: ignore,
+        }),
+      );
+      const [tag, name] = ['swipe-label', 'swipe-label-name'].map((id) => flatStyle(byTestID(surface, id).style));
+      surface.close();
+      expect(tag).toMatchObject({ height, maxWidth, left, top: wide.top - height / 2 });
+      expect(name.flexShrink).toBe(1);
+    });
+
+    it.each(
+      [
+        { name: 'image use', id: 'image-mode-reference' },
+        { name: 'Mobbin results', id: 'mobbin-platform-ios' },
+        { name: 'Reusables results', id: 'reusables-kind-component' },
+      ].flatMap((item) => [
+        { ...item, fontScale: 1.353, wraps: false },
+        { ...item, fontScale: 2, wraps: true },
+      ]),
+    )('gives $id a line of its own when its label needs one, at $fontScale', async ({ name, id, fontScale, wraps }) => {
+      const { element, prepare } = CASES.find((item) => item.name === name) as Case;
+      setWindow({ fontScale });
+      const surface = open(element());
+      surface.hosts();
+      await prepare?.(surface);
+      const choice = surface.hosts().find(({ props }) => props.testID === id) as Host;
+      surface.close();
+      expect(flatStyle(choice.parents.at(-1)?.props.style).flexWrap).toBe(wraps ? 'wrap' : undefined);
+      expect(flatStyle(choice.props.style).flex).toBe(wraps ? 0 : 1);
+    });
+
+    it.each([
+      { fontScale: 1, wraps: false, percent: 36 },
+      { fontScale: 2, wraps: true, percent: 72 },
+      { fontScale: 3.1, wraps: true, percent: 112 },
+    ])('keeps a slider wide enough to drag beside the overlay buttons at $fontScale', ({ fontScale, wraps, percent }) => {
+      setWindow({ fontScale });
+      const surface = open((CASES.find(({ name }) => name === 'attached image, focus false') as Case).element());
+      const hosts = surface.hosts();
+      surface.close();
+      const slider = hosts.find(({ props }) => props.testID === 'overlay-slider') as Host;
+      const [row, holder] = slider.parents.slice(-2).map(({ props }) => flatStyle(props.style));
+      expect(row.flexWrap).toBe(wraps ? 'wrap' : undefined);
+      expect(holder.minWidth).toBe(wraps ? 120 : undefined);
+      const label = hosts.find(({ props }) => props.testID === 'overlay-opacity') as Host;
+      expect(flatStyle(label.props.style).width).toBe(percent);
+    });
+
+    it.each([
+      { fontScale: 1, height: 64 },
+      { fontScale: 1.353, height: 87 },
+      { fontScale: 2, height: 128 },
+      { fontScale: 3.1, height: 128 },
+    ])('shows whole messages in the chat log at $fontScale', ({ fontScale, height }) => {
+      setWindow({ fontScale });
+      const surface = open(createElement(ChatLog, { messages: [{ id: 'm1', role: 'user', text: 'Bolder' }] as never }));
+      expect(flatStyle(byTestID(surface, 'chat-log').style).maxHeight).toBe(height);
+      surface.close();
+    });
+
+    it.each([
+      { fontScale: 1, one: 1, two: 2 },
+      { fontScale: 2, one: 2, two: 4 },
+      { fontScale: 3.1, one: 4, two: 7 },
+    ])('lets short sentences wrap instead of losing their end at $fontScale', ({ fontScale, one, two }) => {
+      setWindow({ fontScale });
+      const linesOf = (element: ReactElement, text: string) => {
+        const surface = open(element);
+        const host = surface.hosts().find(({ type, props }) => type === 'Text' && [props.children].flat().join('').includes(text));
+        surface.close();
+        return host?.props.numberOfLines;
+      };
+      const ready = { ...initialState, status: 'ready' as const };
+      const result = {
+        ...kept,
+        tokenUsage: { fromTheme: 2, total: 3 },
+        pullRequest: { ok: true, number: 12 },
+      } as never;
+      const card = createElement(KeptCard, { kept: result, bottom: 24, onViewDiff: ignore, onDone: ignore });
+      const voice = createElement(InputModeExtra, { ...inputExtra, inputMode: 'Microphone', voiceAvailable: false });
+      expect(linesOf(createElement(AskStatusLines, { ...status, preview: ready }), 'No usable versions')).toBe(one);
+      expect(linesOf(voice, 'Voice unavailable')).toBe(one);
+      expect(linesOf(card, 'Kept src/Card.tsx')).toBe(one);
+      expect(linesOf(card, 'values from your theme')).toBe(one);
+      expect(linesOf(card, 'pull request #12')).toBe(two);
+    });
+
+    it('keeps the kept card on a small phone, with its details scrolling under the buttons', () => {
+      setWindow({ height: 667, fontScale: 3.1 });
+      const result = { ...kept, pullRequest: { ok: false, error: 'The branch has no pull request.' } } as never;
+      const surface = open(createElement(KeptCard, { kept: result, bottom: 80, onViewDiff: ignore, onDone: ignore }));
+      const hosts = surface.hosts();
+      surface.close();
+      const [card, details] = ['swipe-kept', 'kept-details'].map(
+        (id) => hosts.find(({ props }) => props.testID === id) as Host,
+      );
+      expect(flatStyle(card.props.style).maxHeight).toBe(667 - 52 - 80);
+      expect(details.type).toBe('ScrollView');
+      expect(flatStyle(details.props.style).flexGrow).toBe(0);
+      const insideDetails = (id: string) =>
+        hosts.find(({ props }) => props.testID === id)?.parents.some(({ props }) => props.testID === 'kept-details');
+      expect(insideDetails('kept-pull-request')).toBe(true);
+      expect(insideDetails('swipe-done')).toBe(false);
+    });
+
+    it('scrolls a long error above the version buttons of a new screen', async () => {
+      setWindow({ height: 667, fontScale: 3.1 });
+      const panel = PANELS.find(({ id }) => id === 'screen-keep') as Panel;
+      await withVersions(panel, async (surface) => {
+        const buttons = surface.hosts().find(({ props }) => props.testID === 'screen-strip') as Host;
+        expect(flatStyle(buttons.parents.at(-1)?.props.style).maxHeight).toBe(bottomPanelMaxHeight(667, 52));
+        await press(surface, 'screen-keep');
+        const message = surface.hosts().find(({ props }) => props.testID === 'screen-status') as Host;
+        const card = message.parents.at(-1) as Host;
+        expect(card.type).toBe('ScrollView');
+        expect(flatStyle(card.props.style).flexGrow).toBe(0);
+      });
+    });
+
+    it.each(TEXT_SCALES)('grows the version strip with its text at %p', (fontScale) => {
+      setWindow({ fontScale });
+      const surface = open(createElement(VersionStrip, strip));
+      const box = byTestID(surface, 'swipe-strip');
+      const [label, time] = ['swipe-label', 'swipe-first-ready'].map((id) => byTestID(surface, id));
+      surface.close();
+      const nav = (box.children as ReactElement<Props>[])[0].props;
+      expect(flatStyle(box.style)).toMatchObject({ minHeight: stripHeight(fontScale) });
+      expect(flatStyle(nav.style)).toMatchObject({ minHeight: stripNavHeight(fontScale) });
+      expect([box, nav, label, time].map(({ style }) => flatStyle(style).height)).toEqual(Array(4).fill(undefined));
+      expect(label).toMatchObject({ numberOfLines: stripLabelLines(fontScale), maxFontSizeMultiplier: STRIP_MAX_TEXT_SCALE });
+      expect(time).toMatchObject({ numberOfLines: 1, maxFontSizeMultiplier: STRIP_MAX_TEXT_SCALE });
+    });
+
+    it('notices text that does not fit its box', () => {
+      const box: Host = { type: 'View', props: { style: { height: 44 } }, parents: [] };
+      const text = (props: Props): Host => ({ type: 'Text', props: { children: 'Keep', style: { fontSize: 14 }, ...props }, parents: [box] });
+      expect(clippedTexts([text({})], 2)).toEqual([]);
+      expect(clippedTexts([text({})], 3.1)).toEqual(['Keep']);
+      expect(clippedTexts([text({ maxFontSizeMultiplier: 2 }), text({ allowFontScaling: false })], 3.1)).toEqual([]);
+    });
   });
 });

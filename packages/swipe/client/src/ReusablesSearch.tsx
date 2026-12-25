@@ -3,7 +3,10 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, 
 import { useSearchAnnouncements } from './announce';
 import { Icon } from './Icon';
 import { reusablesSearchInput } from './openUiPanel';
+import { panelStyles } from './redesignPanelStyles';
 import type { ReusablesKind, ReusablesSearchEntry, ReusablesSearchInput } from './reusablesClient';
+import { isAccessibilityText } from './textScale';
+import { useFontScale } from './useFontScale';
 
 type ReusablesSearchProps = {
   onSearch: (input: ReusablesSearchInput) => Promise<ReusablesSearchEntry[]>;
@@ -23,6 +26,7 @@ function messageOf(error: unknown): string {
 }
 
 export function ReusablesSearch({ onSearch, onChoose }: ReusablesSearchProps) {
+  const wrapped = isAccessibilityText(useFontScale());
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<ReusablesKind | null>(null);
   const [results, setResults] = useState<ReusablesSearchEntry[] | null>(null);
@@ -83,7 +87,7 @@ export function ReusablesSearch({ onSearch, onChoose }: ReusablesSearchProps) {
           {loading ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Icon name="sparkles" size={20} color="#FFFFFF" />}
         </Pressable>
       </View>
-      <View style={styles.kinds}>
+      <View style={[styles.kinds, wrapped && panelStyles.wrappedRow]}>
         {KIND_FILTERS.map((filter) => {
           const selected = filter.kind === kind;
           return (
@@ -94,7 +98,7 @@ export function ReusablesSearch({ onSearch, onChoose }: ReusablesSearchProps) {
               accessibilityLabel={`Show ${filter.label}`}
               accessibilityState={{ selected, disabled: loading }}
               hitSlop={{ top: 6, bottom: 6 }}
-              style={[styles.kind, selected && styles.kindSelected, loading && styles.disabled]}
+              style={[styles.kind, wrapped && panelStyles.wrappedButton, selected && styles.kindSelected, loading && styles.disabled]}
               disabled={loading}
               onPress={() => chooseKind(filter.kind)}
             >

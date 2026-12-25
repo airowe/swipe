@@ -105,6 +105,40 @@ module.exports = function (api) {
   });
 });
 
+describe('a config that already loads the plugin in another shape', () => {
+  const REQUIRE = `const swipePluginModule = require('expo-swipe/babel');\n`;
+  const BINDING = 'const swipePlugin = swipePluginModule.default ?? swipePluginModule;\n';
+  const ENTRY = '[swipePlugin, { root: __dirname }]';
+  const DEV = `process.env.NODE_ENV !== 'production'`;
+  const commonJs = (plugins: string, before = '') =>
+    `${REQUIRE}${BINDING}${before}module.exports = { presets: [], plugins: ${plugins} };\n`;
+
+  it.each([
+    ['a condition in the array', 'babel.config.js', commonJs(`[${DEV} && ${ENTRY}]`)],
+    ['a ternary in the array', 'babel.config.js', commonJs(`[${DEV} ? ${ENTRY} : 'other']`)],
+    ['a spread condition', 'babel.config.js', commonJs(`[...(${DEV} ? [${ENTRY}] : [])]`)],
+    ['a filtered array', 'babel.config.js', commonJs(`[${DEV} && ${ENTRY}].filter(Boolean)`)],
+    ['a ternary of arrays', 'babel.config.js', commonJs(`${DEV} ? [${ENTRY}] : []`)],
+    ['a plugins variable', 'babel.config.js', commonJs('plugins', `const plugins = [${ENTRY}];\n`)],
+    [
+      'an ES module',
+      'babel.config.mjs',
+      `import swipePluginModule from 'expo-swipe/babel';\n${BINDING}export default { plugins: [[swipePlugin, { root: import.meta.dirname }]] };\n`,
+    ],
+  ])('is recognised and not given the plugin twice: %s', (_label, file, source) => {
+    expect(analyzeBabelConfig(source, file)).toEqual({ status: 'present', hasPlugin: true });
+    expect(plan({ file, source })).toEqual({ ok: true, content: source });
+  });
+
+  it.each([
+    ['the plugin is loaded but not used', commonJs(`['other']`)],
+    ['the plugin is only an option of another plugin', commonJs(`[['other', { note: 'expo-swipe/babel' }]]`)],
+    ['the condition itself names it', commonJs(`[swipePlugin ? 'a' : 'b']`)],
+  ])('is still missing when %s', (_label, source) => {
+    expect(analyzeBabelConfig(source, 'babel.config.js').status).toBe('missing');
+  });
+});
+
 describe('checkBabelModules', () => {
   it('resolves presets and plugins the way Babel does from the app folder', () => {
     const source = `const swipePlugin = require('expo-swipe/babel');
@@ -322,6 +356,20 @@ describe('planBabelConfigEdit placement', () => {
     ],
   ])('keeps a plugin that has to be last at the end of %s', (before, after) => {
     expect(content(config(before))).toContain(`plugins: ${after},`);
+  });
+
+  it.each([
+    ['plugins would replace the ones it spreads in', '{ ...base, presets: [] }'],
+    ['the spread would replace plugins', '{ presets: [], ...base }'],
+    ['the spread already replaces plugins', "{ plugins: ['a'], ...base }"],
+  ])('leaves a config to the developer when %s', (_label, object) => {
+    const source = `const base = require('./babel.base');\nmodule.exports = ${object};\n`;
+    const result = plan({ file: 'babel.config.js', source });
+    expect(result).toEqual({ ok: false, manual: expect.stringContaining('spreads another config') });
+  });
+
+  it('edits plugins that come after a spread', () => {
+    expect(content(`module.exports = { ...base, plugins: ['a'] };\n`)).toContain(`{ ...base, plugins: ['a', ${ENTRY}] }`);
   });
 
   it('keeps a strict directive first and CRLF line endings', () => {

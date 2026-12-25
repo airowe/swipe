@@ -101,6 +101,7 @@ export type DeleteKeepInput = {
   serverUrl: string;
   relativeFile: string;
   name: string;
+  usage?: string;
   token?: string;
 };
 
@@ -113,7 +114,7 @@ export async function keepDelete(
   const response = await fetchFn(`${input.serverUrl}/delete`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...authHeaders(input.token) },
-    body: JSON.stringify({ relativeFile: input.relativeFile, name: input.name }),
+    body: JSON.stringify({ relativeFile: input.relativeFile, name: input.name, usage: input.usage }),
   });
   if (!response.ok) {
     throw new Error(`Swipe: delete failed: ${await readRefusal(response, input)}`);

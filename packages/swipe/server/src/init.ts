@@ -1,5 +1,6 @@
-import { writeFileSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeFileAtomic } from './atomicWrite';
 import { findOnPath } from './cliArgs';
 import {
   analyzeBabelConfig,
@@ -25,6 +26,8 @@ import {
   type DoctorDeps,
   type DoctorReport,
 } from './doctor';
+import { resolveInsideRoot } from './security';
+import { writeFilesWithRollback } from './writeFilesWithRollback';
 
 export type InitOptions = {
   root: string;
@@ -38,7 +41,9 @@ export type InitOptions = {
 };
 
 export type InitDeps = DoctorDeps & {
-  writeFile: (path: string, content: string) => void;
+  writeFile: (path: string, content: string) => void | Promise<void>;
+  removeFile?: (path: string) => void;
+  resolveTarget?: (root: string, relativeFile: string) => Promise<string | null>;
 };
 
 export type PlanChange = {
@@ -104,6 +109,8 @@ export async function planInit(options: InitOptions, deps: InitDeps): Promise<In
   const pkg = readPackage(root, deps);
   const depsNames = pkg ? dependencyNames(pkg) : new Set<string>();
   const isExpo = depsNames.has('expo');
+  // The configs init creates are CommonJS, which Node refuses in a .js file of an ES module package.
+  const newConfigExtension = pkg?.type === 'module' ? 'cjs' : 'js';
   const hasExpoAi = depsNames.has('expo-ai') || findInstalledPackage(root, 'expo-ai', deps) !== null;
   const hasRouter =
     depsNames.has('expo-router') ||
@@ -118,14 +125,15 @@ export async function planInit(options: InitOptions, deps: InitDeps): Promise<In
 
   const babelFile = findFirst(root, deps, BABEL_FILES);
   if (!babelFile) {
+    const file = `babel.config.${newConfigExtension}`;
     const content = createBabelConfig(isExpo);
-    const modules = checkBabelModules(content, 'babel.config.js', deps.resolveModule, root);
+    const modules = checkBabelModules(content, file, deps.resolveModule, root);
     if (modules.status === 'resolved') {
-      addChange('babel.config.js', null, content);
+      addChange(file, null, content);
     } else {
       const detail = modules.status === 'unresolved' ? modules.modules.join(', ') : modules.reason;
       manual.push({
-        file: 'babel.config.js',
+        file,
         message: `Cannot resolve ${detail} from ${root}. Install the missing package, then add the Swipe Babel plugin as shown in docs/USING-IN-YOUR-APP.md step 2.`,
       });
     }
@@ -182,7 +190,7 @@ export async function planInit(options: InitOptions, deps: InitDeps): Promise<In
     const metroFile = findFirst(root, deps, METRO_FILES);
     if (!metroFile) {
       if (isExpo) {
-        addChange('metro.config.js', null, createMetroConfig());
+        addChange(`metro.config.${newConfigExtension}`, null, createMetroConfig());
       } else {
         manual.push({
           file: 'metro.config.js',
@@ -210,7 +218,9 @@ export async function planInit(options: InitOptions, deps: InitDeps): Promise<In
 
   if (options.lan || options.remote) {
     const source = deps.readFile(join(root, '.gitignore'));
-    if (source === null) {
+    if (source === null && deps.exists(join(root, '.gitignore'))) {
+      manual.push({ file: '.gitignore', message: 'Could not read .gitignore. Add .swipe-token to it manually.' });
+    } else if (source === null) {
       addChange('.gitignore', null, '.swipe-token\n');
     } else if (!isTokenIgnored(source)) {
       const after = source.endsWith('\n') ? `${source}.swipe-token\n` : `${source}\n.swipe-token\n`;
@@ -282,7 +292,27 @@ export async function planInit(options: InitOptions, deps: InitDeps): Promise<In
     }
   }
 
-  return { changes, manual, installCommands };
+  const outside = await filesOutside(root, changes, deps);
+  return {
+    changes: changes.filter((change) => !outside.has(change.file)),
+    manual: [
+      ...manual,
+      ...[...outside].map((file) => ({
+        file,
+        message: `${file} links to a file outside ${root}, which init does not edit. Replace the link with a file in the app folder and run init again, or edit the linked file yourself (see docs/USING-IN-YOUR-APP.md).`,
+      })),
+    ],
+    installCommands,
+  };
+}
+
+async function filesOutside(root: string, changes: readonly PlanChange[], deps: InitDeps): Promise<Set<string>> {
+  const outside = new Set<string>();
+  if (!deps.resolveTarget) return outside;
+  for (const { file } of changes) {
+    if ((await deps.resolveTarget(root, file)) === null) outside.add(file);
+  }
+  return outside;
 }
 
 async function dirtyFiles(
@@ -301,6 +331,33 @@ async function dirtyFiles(
     if (status.stdout.trim()) conflicts.push(file);
   }
   return conflicts;
+}
+
+// Writes every change or none. Rethrows the error of the write that failed.
+async function writeChanges(root: string, changes: readonly PlanChange[], deps: InitDeps): Promise<void> {
+  const before = new Map(changes.map((change) => [join(root, change.file), change.before]));
+  let cause: unknown;
+  const result = await writeFilesWithRollback(
+    changes.map((change) => ({ path: join(root, change.file), content: change.after })),
+    {
+      readFile: (path) => before.get(path) ?? null,
+      removeFile: (path) => deps.removeFile?.(path),
+      writeFile: async (path, content) => {
+        try {
+          await deps.writeFile(path, content);
+        } catch (error) {
+          cause ??= error;
+          throw error;
+        }
+      },
+    },
+  );
+  if (result.ok) return;
+  // The write that failed left its own file as it was.
+  const failedFile = join(root, changes[result.index].file);
+  const notUndone = result.rollbackErrors.filter((line) => !line.startsWith(`${failedFile}: `));
+  if (notUndone.length > 0 && cause instanceof Error) cause.message += `. Could not undo: ${notUndone.join('; ')}`;
+  throw cause;
 }
 
 export async function runInit(options: InitOptions, deps: InitDeps): Promise<InitResult> {
@@ -324,11 +381,8 @@ export async function runInit(options: InitOptions, deps: InitDeps): Promise<Ini
     const doctor = await runDoctor(doctorOptions, deps);
     return { plan, conflicts, written: [], doctor };
   }
-  const written: string[] = [];
-  for (const change of plan.changes) {
-    deps.writeFile(join(options.root, change.file), change.after);
-    written.push(change.file);
-  }
+  await writeChanges(options.root, plan.changes, deps);
+  const written = plan.changes.map((change) => change.file);
   const doctor = await runDoctor(doctorOptions, deps);
   return { plan, conflicts: options.force ? [] : conflicts, written, doctor };
 }
@@ -358,6 +412,8 @@ export function formatInitPlan(
 export function createNodeInitDeps(): InitDeps {
   return {
     ...createNodeDoctorDeps(),
-    writeFile: (path, content) => writeFileSync(path, content, 'utf8'),
+    writeFile: (path, content) => writeFileAtomic(path, content),
+    removeFile: (path) => rmSync(path, { force: true }),
+    resolveTarget: resolveInsideRoot,
   };
 }

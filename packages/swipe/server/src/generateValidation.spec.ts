@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import { hookSignature } from '../../shared/hookSignature';
-import { validateGeneratedFiles, type GeneratedFile, type GeneratedValidation } from './generateValidation';
+import {
+  candidateFilesProblem,
+  MAX_GENERATED_FILES,
+  validateGeneratedFiles,
+  type GeneratedFile,
+  type GeneratedValidation,
+} from './generateValidation';
 
 const COMPONENT_FILE = 'src/components/PromoBanner.tsx';
 const COMPONENT = `import { Text, View } from 'react-native';
@@ -303,5 +309,30 @@ describe('validateGeneratedFiles defaultExportFiles', () => {
   it('does not check files that are not listed', () => {
     const source = "import { Text } from 'react-native';\nexport function Home() { return <Text>Hi</Text>; }";
     expect(routes(source, []).ok).toBe(true);
+  });
+});
+
+describe('candidateFilesProblem', () => {
+  const file = (relativeFile: string) => ({ relativeFile, source: 'export const a = 1;' });
+  const MAIN = 'src/app/(tabs)/_layout.tsx';
+
+  it.each(['src/Menu.tsx', 'src/app/(tabs)/[id].tsx', 'src/@ui/_menu.jsx', 'src/config.ts'])('allows %s', (path) => {
+    expect(candidateFilesProblem([file(MAIN), file(path)], MAIN)).toBeNull();
+  });
+
+  it.each(['src/.git/a.ts', 'Node_Modules/a/index.js', 'src/tailwind.config.ts', '+middleware.ts', 'src/a\u0000.ts'])(
+    'refuses %j',
+    (path) => {
+      expect(candidateFilesProblem([file(MAIN), file(path)], MAIN)).toBe(`extra file not allowed: ${path}`);
+    },
+  );
+
+  it('does not judge the path of the file the job was asked to change', () => {
+    expect(candidateFilesProblem([file('babel.config.js')], 'babel.config.js')).toBeNull();
+  });
+
+  it('limits the number of files', () => {
+    const files = Array.from({ length: MAX_GENERATED_FILES + 1 }, (_, index) => file(`src/F${index}.tsx`));
+    expect(candidateFilesProblem(files, 'src/F0.tsx')).toContain('too many files');
   });
 });

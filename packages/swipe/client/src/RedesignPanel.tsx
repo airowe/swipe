@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ComponentRef } from 'react';
-import { Dimensions, Keyboard, TextInput, View } from 'react-native';
+import { Keyboard, TextInput, View, useWindowDimensions } from 'react-native';
 import { buildAdjustChanges } from '../../shared/adjust';
 import type { AppAction } from '../../shared/app';
 import { AdjustActions, StyleToolContent } from './AdjustContent';
@@ -81,6 +81,8 @@ import { useAdjustGestures } from './useAdjustGestures';
 import { useAdjustSession } from './useAdjustSession';
 import { useBackButton } from './useBackButton';
 import { useKeyboardHeight } from './useKeyboardHeight';
+import type { InstanceFrame } from './scrollIntoView';
+import { deletedFrames } from './usage';
 import { usePillDrag } from './usePillDrag';
 import { usePoolStatus } from './usePoolStatus';
 import { VersionStrip } from './VersionStrip';
@@ -109,6 +111,8 @@ type RedesignPanelProps = {
   onPillExpandedChange?: (expanded: boolean) => void;
   instanceCount?: number;
   deleteSignal?: number;
+  usage?: string;
+  otherFrames?: readonly InstanceFrame[];
   onSwipeOff?: () => void;
   onAppAction?: (kind: AppAction) => void;
   appLoading?: boolean;
@@ -141,6 +145,8 @@ export function RedesignPanel({
   onPillExpandedChange,
   instanceCount = 1,
   deleteSignal = 0,
+  usage,
+  otherFrames = [],
   onSwipeOff,
   onAppAction,
   appLoading,
@@ -172,6 +178,7 @@ export function RedesignPanel({
   const [overlayVisible, setOverlayVisible] = useState(true);
   const [overlayOpacity, setOverlayOpacity] = useState(0.5);
   const keyboardHeight = useKeyboardHeight();
+  const { height: windowHeight, fontScale } = useWindowDimensions();
   const [linking, setLinking] = useState(false);
   const [statusNotice, setStatusNotice] = useState<StatusNotice | null>(null);
   const [recording, setRecording] = useState(false);
@@ -336,15 +343,16 @@ export function RedesignPanel({
   }, [versionsActive]);
 
   const topInset = topSafeInset();
-  const bottomPillBottom = pillBottomOffset(keyboardHeight, versionsActive);
+  const bottomPillBottom = pillBottomOffset(keyboardHeight, versionsActive, fontScale);
   const contentMaxHeight = pillContentMaxHeight({
-    windowHeight: Dimensions.get('window').height,
+    windowHeight,
     topInset,
     keyboardHeight,
     versionsActive,
+    fontScale,
   });
   const chromeVisible = menu.mode === 'pill' && !kept;
-  const chromeHeight = chromeCoverHeight(chromeVisible, pillMeasuredHeight, versionsActive);
+  const chromeHeight = chromeCoverHeight(chromeVisible, pillMeasuredHeight, versionsActive, fontScale);
   const chromeKeyboardHeight = menu.dock === 'bottom' ? keyboardHeight : 0;
   const onChromeChangeRef = useRef(onChromeChange);
   onChromeChangeRef.current = onChromeChange;
@@ -860,7 +868,7 @@ export function RedesignPanel({
     try {
       const token = await fetchSwipeToken(metroOrigin);
       const result = await keepDelete(
-        { serverUrl, relativeFile: meta.relativeFile, name: meta.name, ...(token ? { token } : {}) },
+        { serverUrl, relativeFile: meta.relativeFile, name: meta.name, ...(usage ? { usage } : {}), ...(token ? { token } : {}) },
         fetch,
       );
       setDeleteMode(false);
@@ -1028,7 +1036,9 @@ export function RedesignPanel({
         <ReorderInsertion frame={frame} bands={reorderBands} from={reorderDrag.from} pointerY={reorderDrag.pointerY} />
       ) : null}
 
-      {deleteMode && !kept && pillShowing ? <DeleteGhost frame={frame} /> : null}
+      {deleteMode && !kept && pillShowing
+        ? deletedFrames(frame, usage, otherFrames).map((going, index) => <DeleteGhost key={index} frame={going} />)
+        : null}
 
       {!kept && pillShowing ? (
         <SwipePill

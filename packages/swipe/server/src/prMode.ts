@@ -5,13 +5,18 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 
-export type RunnerResult = { code: number; stdout: string; stderr: string };
+export type RunnerResult = { code: number; stdout: string; stderr: string; timedOut?: true };
 export type RunnerOptions = {
   cwd?: string;
   stdin?: string | Uint8Array;
   env?: Record<string, string | undefined>;
+  timeoutMs?: number;
+  signal?: AbortSignal;
 };
 export type Runner = (cmd: string, args: string[], options?: RunnerOptions) => Promise<RunnerResult>;
+
+// The exit code of timeout(1) when the time is up.
+const TIMED_OUT_CODE = 124;
 
 const NON_INTERACTIVE_ENV = {
   GIT_TERMINAL_PROMPT: '0',
@@ -24,6 +29,8 @@ export function spawnRunner(
   args: string[],
   options: RunnerOptions = {},
 ): Promise<RunnerResult> {
+  const { signal, timeoutMs } = options;
+  if (signal?.aborted) return Promise.resolve({ code: 1, stdout: '', stderr: 'stopped' });
   return new Promise((resolve) => {
     const child = spawn(cmd, args, {
       cwd: options.cwd,
@@ -32,6 +39,24 @@ export function spawnRunner(
     });
     let stdout = '';
     let stderr = '';
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (result: RunnerResult) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      resolve(result);
+    };
+    const stop = (result: RunnerResult) => {
+      child.kill('SIGKILL');
+      // A process the command started may still hold these pipes open.
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      finish(result);
+    };
+    const onAbort = () => stop({ code: 1, stdout, stderr: `${stderr}stopped` });
+    signal?.addEventListener('abort', onAbort);
+    if (timeoutMs !== undefined) {
+      timer = setTimeout(() => stop({ code: TIMED_OUT_CODE, stdout, stderr, timedOut: true }), timeoutMs);
+    }
     child.stdout?.on('data', (chunk: Buffer) => {
       stdout += chunk.toString('utf8');
     });
@@ -39,10 +64,10 @@ export function spawnRunner(
       stderr += chunk.toString('utf8');
     });
     child.on('error', (error) => {
-      resolve({ code: 127, stdout, stderr: `${stderr}${error.message}` });
+      finish({ code: 127, stdout, stderr: `${stderr}${error.message}` });
     });
     child.on('close', (code) => {
-      resolve({ code: code ?? 1, stdout, stderr });
+      finish({ code: code ?? 1, stdout, stderr });
     });
     if (options.stdin !== undefined) child.stdin?.end(options.stdin);
     else child.stdin?.end();

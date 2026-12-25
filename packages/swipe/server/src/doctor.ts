@@ -88,6 +88,8 @@ export function createNodeDoctorDeps(): DoctorDeps {
   };
 }
 
+export const NEXUS_STATUS_TIMEOUT_MS = 10_000;
+
 type CheckContext = {
   options: DoctorOptions;
   deps: DoctorDeps;
@@ -150,11 +152,13 @@ function appHasRouter(ctx: CheckContext): boolean {
   );
 }
 
+type CheckOutcome = Pick<CheckResult, 'status' | 'detail' | 'fix'>;
+
 function makeCheck(
   id: string,
   title: string,
   modes: DoctorMode[],
-  result: { status: CheckStatus; detail: string; fix?: string },
+  result: CheckOutcome,
 ): CheckResult {
   return { id, title, modes, ...result };
 }
@@ -351,27 +355,23 @@ function checkProvider(ctx: CheckContext): CheckResult {
   });
 }
 
-async function checkGit(ctx: CheckContext): Promise<CheckResult> {
+// Null when the app folder is inside a git repository.
+async function gitRepositoryProblem(ctx: CheckContext): Promise<CheckOutcome | null> {
   const result = await ctx.deps.run('git', ['rev-parse', '--is-inside-work-tree'], {
     cwd: ctx.options.root,
   });
-  if (result.code === 127) {
-    return makeCheck('git', 'git repository', [], {
-      status: 'unknown',
-      detail: 'git is not installed or not on PATH',
-    });
-  }
-  if (result.code === 0 && result.stdout.trim() === 'true') {
-    return makeCheck('git', 'git repository', [], {
-      status: 'pass',
-      detail: 'inside a git repository',
-    });
-  }
-  return makeCheck('git', 'git repository', [], {
+  if (result.code === 127) return { status: 'unknown', detail: 'git is not installed or not on PATH' };
+  if (result.code === 0 && result.stdout.trim() === 'true') return null;
+  return {
     status: 'fail',
     detail: 'the app folder is not inside a git repository',
     fix: 'git init (or move the app inside your git repository)',
-  });
+  };
+}
+
+async function checkGit(ctx: CheckContext): Promise<CheckResult> {
+  const problem = await gitRepositoryProblem(ctx);
+  return makeCheck('git', 'git repository', [], problem ?? { status: 'pass', detail: 'inside a git repository' });
 }
 
 function checkClaude(ctx: CheckContext): CheckResult {
@@ -429,7 +429,14 @@ async function checkNexusConnection(ctx: CheckContext): Promise<CheckResult> {
   }
   const result: RunnerResult = await ctx.deps.run('nexus', ['claude', 'status'], {
     cwd: ctx.options.root,
+    timeoutMs: NEXUS_STATUS_TIMEOUT_MS,
   });
+  if (result.timedOut) {
+    return makeCheck('nexus', 'Nexus connection', [], {
+      status: 'unknown',
+      detail: `nexus claude status did not answer within ${NEXUS_STATUS_TIMEOUT_MS / 1000} seconds`,
+    });
+  }
   if (result.code === 127) {
     return makeCheck('nexus', 'Nexus connection', [], {
       status: 'unknown',
@@ -666,14 +673,10 @@ async function checkGh(ctx: CheckContext): Promise<CheckResult> {
 
 async function checkPushRemote(ctx: CheckContext): Promise<CheckResult> {
   if (!ctx.options.pr) return skipped('push-remote', 'git remote for pull requests', ['pr']);
+  const problem = await gitRepositoryProblem(ctx);
+  if (problem) return makeCheck('push-remote', 'git remote for pull requests', ['pr'], problem);
   const git = (args: string[]) => ctx.deps.run('git', args, { cwd: ctx.options.root });
   const head = await git(['rev-parse', 'HEAD']);
-  if (head.code === 127) {
-    return makeCheck('push-remote', 'git remote for pull requests', ['pr'], {
-      status: 'unknown',
-      detail: 'git is not installed or not on PATH',
-    });
-  }
   if (head.code !== 0) {
     return makeCheck('push-remote', 'git remote for pull requests', ['pr'], {
       status: 'unknown',
@@ -689,13 +692,6 @@ async function checkPushRemote(ctx: CheckContext): Promise<CheckResult> {
     });
   }
   const remotes = await git(['remote']);
-  if (remotes.code !== 0) {
-    return makeCheck('push-remote', 'git remote for pull requests', ['pr'], {
-      status: 'fail',
-      detail: 'the app folder is not inside a git repository',
-      fix: 'git init',
-    });
-  }
   const names = remotes.stdout.split(/\s+/).filter(Boolean);
   if (names.length === 0) {
     return makeCheck('push-remote', 'git remote for pull requests', ['pr'], {

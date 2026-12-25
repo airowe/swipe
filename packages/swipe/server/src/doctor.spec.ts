@@ -61,6 +61,7 @@ type Fixture = {
   files: Record<string, string>;
   dirs: string[];
   executables: string[];
+  hangs?: string;
   run?: (cmd: string, args: string[]) => RunnerResult | Promise<RunnerResult>;
   probeMetro?: (port: number) => Promise<MetroProbeStatus>;
   env?: Record<string, string | undefined>;
@@ -126,7 +127,10 @@ function fixtureResolveModule(fixture: Fixture) {
 }
 
 function makeDeps(fixture: Fixture): DoctorDeps {
-  const run: Runner = async (cmd, args) => {
+  const run: Runner = async (cmd, args, options) => {
+    if (cmd === fixture.hangs && options?.timeoutMs !== undefined) {
+      return { code: 124, stdout: '', stderr: '', timedOut: true };
+    }
     if (fixture.run) return fixture.run(cmd, args);
     return { code: 127, stdout: '', stderr: 'no runner' };
   };
@@ -421,6 +425,15 @@ module.exports = function (api) {
       expect(check.detail).not.toContain('X-Fireworks');
     });
 
+    it('says it cannot tell when the status command does not answer', async () => {
+      const fixture = baseFixture();
+      fixture.hangs = 'nexus';
+      expect(await checkById('nexus', fixture)).toMatchObject({
+        status: 'unknown',
+        detail: 'nexus claude status did not answer within 10 seconds',
+      });
+    });
+
     it('says it cannot tell when the status output has no Connection line', async () => {
       const fixture = baseFixture();
       fixture.run = (cmd, args) =>
@@ -582,6 +595,17 @@ module.exports = function (api) {
           : defaultRun(cmd, args);
       const check = await checkById('push-remote', fixture, { pr: true });
       expect(check.status).toBe('fail');
+    });
+
+    it('says the folder is not in a git repository when it is not', async () => {
+      const fixture = baseFixture();
+      fixture.run = (cmd, args) =>
+        cmd === 'git' ? { code: 128, stdout: '', stderr: 'fatal: not a git repository' } : defaultRun(cmd, args);
+      expect(await checkById('push-remote', fixture, { pr: true })).toMatchObject({
+        status: 'fail',
+        detail: 'the app folder is not inside a git repository',
+        fix: 'git init (or move the app inside your git repository)',
+      });
     });
 
     it('says it cannot tell when the repository has no commits', async () => {

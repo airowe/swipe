@@ -139,6 +139,11 @@ describe('planMetroConfigEdit leaves a config that still loads', () => {
     ['node: specifiers', `const path = require('node:path');\nconst fs = require('node:fs');\n${DEFAULT}${CONFIG}`],
     ['a path required inside a function', `${DEFAULT}function root() { const path = require('path'); return path.resolve('.'); }\n${CONFIG}`],
     ['a strict directive', `'use strict';\n${DEFAULT}${CONFIG}`],
+    ['an export that spreads config', `${DEFAULT}const config = getDefaultConfig(__dirname);\nmodule.exports = { ...config, resolver: {} };\n`],
+    [
+      'an export that adds to config.server',
+      `${DEFAULT}const config = getDefaultConfig(__dirname);\nmodule.exports = { ...config, server: { ...config.server, port: 8099 } };\n`,
+    ],
   ])('with %s', (_label, source) => {
     const result = planMetroConfigEdit({ file: 'metro.config.js', source });
     if (!result.ok) throw new Error(result.manual);
@@ -152,6 +157,16 @@ describe('planMetroConfigEdit leaves a config that still loads', () => {
       `${DEFAULT}module.exports = (() => {\n  const config = getDefaultConfig(__dirname);\n  return config;\n})();\n`,
     ],
     ['the export does not use config', `${DEFAULT}const config = {};\nmodule.exports = getDefaultConfig(__dirname);\n`],
+    ['the export replaces config.server', `${DEFAULT}const config = {};\nmodule.exports = { ...config, server: { port: 8099 } };\n`],
+    [
+      'a wrapped export replaces config.server',
+      `${DEFAULT}const config = {};\nmodule.exports = wrap({ ...config, server: { port: 8099 } });\n`,
+    ],
+    [
+      'the export replaces enhanceMiddleware',
+      `${DEFAULT}const config = {};\nmodule.exports = { ...config, server: { ...config.server, enhanceMiddleware: (m) => m } };\n`,
+    ],
+    ['the export copies only part of config', `${DEFAULT}const config = {};\nmodule.exports = { resolver: config.resolver };\n`],
     ['a name the route needs is taken', `${DEFAULT}const enhance = (value) => value;\n${CONFIG}`],
     ['path is something else', `${DEFAULT}const path = '/app';\n${CONFIG}`],
   ])('leaves the file to the developer when %s', (_label, source) => {

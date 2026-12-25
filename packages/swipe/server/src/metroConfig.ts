@@ -116,6 +116,35 @@ function mentionsConfig(node: any): boolean {
   return found;
 }
 
+function spreadsConfig(object: any): boolean {
+  return object.properties.some(
+    (property: any) => property.type === 'SpreadElement' && mentionsConfig(property.argument),
+  );
+}
+
+function findProperty(object: any, name: string): any | undefined {
+  return object.properties.find((property: any) => propertyKeyName(property.key) === name);
+}
+
+function keepsServer(object: any): boolean {
+  const server = findProperty(object, 'server');
+  if (!server) return true;
+  if (server.value?.type !== 'ObjectExpression') return mentionsConfig(server.value);
+  const enhance = findProperty(server.value, 'enhanceMiddleware');
+  return spreadsConfig(server.value) && (!enhance || mentionsConfig(enhance));
+}
+
+// Whether config.server, where the route goes, is still in what the file exports.
+function exportsConfigServer(exported: any): boolean {
+  if (!mentionsConfig(exported)) return false;
+  if (exported.type === 'ObjectExpression' && !spreadsConfig(exported)) return false;
+  let kept = true;
+  walkAst(exported, (node) => {
+    if (node.type === 'ObjectExpression' && spreadsConfig(node) && !keepsServer(node)) kept = false;
+  });
+  return kept;
+}
+
 function findModuleExportsConfig(program: any): any | null {
   for (const statement of program.body ?? []) {
     if (
@@ -157,10 +186,10 @@ export function planMetroConfigEdit(input: { file: string; source: string }): Me
     };
   }
   const exportsStatement = findModuleExportsConfig(program);
-  if (!declaresConfig(program) || !exportsStatement || !mentionsConfig(exportsStatement.expression.right)) {
+  if (!declaresConfig(program) || !exportsStatement || !exportsConfigServer(exportsStatement.expression.right)) {
     return {
       ok: false,
-      manual: `Could not find a 'const config = ...' and 'module.exports = config' in ${input.file}. Add the /swipe-token route manually (see docs/USING-IN-YOUR-APP.md "On a real phone").`,
+      manual: `Could not find a 'const config = ...' whose server settings ${input.file} exports unchanged. Add the /swipe-token route manually (see docs/USING-IN-YOUR-APP.md "On a real phone").`,
     };
   }
   const source = input.source;

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
-import { announcements, emitKeyboard, pressBack, reactNativeStub } from '../../testing/reactNativeStub';
+import { announcements, emitKeyboard, pressBack, reactNativeStub, setWindow } from '../../testing/reactNativeStub';
 import { findElement, renderHook } from '../../testing/renderHook';
-import { pillContentMaxHeight } from './redesignPanelLayout';
+import { chromeCoverHeight, pillBottomOffset, pillContentMaxHeight } from './redesignPanelLayout';
 import { getCurrentImpl, registerComponent } from './registry';
 import type { SwipeImpl, SwipeMeta } from './types';
 
@@ -274,7 +274,7 @@ describe('RedesignPanel', () => {
     emitKeyboard('keyboardDidShow', keyboardHeight);
     await settle();
     const pill = findElement(panel.current, (item) => 'contentMaxHeight' in item);
-    const expected = pillContentMaxHeight({ windowHeight: 844, topInset: 32, keyboardHeight, versionsActive: false });
+    const expected = pillContentMaxHeight({ windowHeight: 844, topInset: 32, keyboardHeight, versionsActive: false, fontScale: 1 });
     reactNativeStub.Platform.OS = realPlatform;
     panel.unmount();
     expect(pill?.contentMaxHeight).toBe(expected);
@@ -327,8 +327,71 @@ describe('RedesignPanel', () => {
       topInset,
       keyboardHeight: 0,
       versionsActive: false,
+      fontScale: 1,
     });
     expect(findElement(panel.current, (item) => 'contentMaxHeight' in item)?.contentMaxHeight).toBe(expected);
+    panel.unmount();
+  });
+
+  it('moves the pill up for the taller version strip of large text', async () => {
+    const [height, fontScale] = [667, 3.1];
+    setWindow({ height, fontScale });
+    const onChromeChange = mock((_chrome: { height: number }) => {});
+    const { panel, ask } = openPanel({ onChromeChange });
+    await ask('make it bold');
+    answerPoll({ versions: [version], dropped: 0, done: true });
+    await settle();
+    const pill = findElement(panel.current, (item) => 'contentMaxHeight' in item);
+    panel.unmount();
+    setWindow();
+    const layout = { keyboardHeight: 0, versionsActive: true, fontScale };
+    expect(pill?.anchorStyle).toEqual({ bottom: pillBottomOffset(0, true, fontScale) });
+    expect(pill?.contentMaxHeight).toBe(pillContentMaxHeight({ windowHeight: height, topInset: 52, ...layout }));
+    expect(onChromeChange.mock.lastCall?.[0].height).toBe(chromeCoverHeight(true, 0, true, fontScale));
+  });
+});
+
+describe('RedesignPanel delete', () => {
+  const usage = 'app/index.tsx:10:abc';
+  const row = { x: 0, y: 200, width: 100, height: 100 };
+
+  async function openDelete(overrides: Partial<PanelProps>) {
+    const bodies: unknown[] = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (!String(input).endsWith('/delete')) return Response.json({ ready: true, warm: 4, total: 4 });
+      bodies.push(JSON.parse(String(init?.body)));
+      return Response.json({ file: 'app/index.tsx', diff: '' });
+    }) as typeof fetch;
+    const props = { meta, frame: { left: 0, top: 0, width: 100, height: 100 }, serverUrl: SERVER, metroOrigin: null, onServerUrlChange: () => {}, prepareVersion: async () => redesigned, onDismiss: () => {}, onVersionsShowingChange: () => {}, onVersionShown: () => {}, ...overrides };
+    const panel = renderHook(() => RedesignPanel(props));
+    panel.rerender(() => RedesignPanel({ ...props, deleteSignal: 1 }));
+    await settle();
+    const ghosts: unknown[] = [];
+    findElement(panel.current, (item) => {
+      const keys = Object.keys(item);
+      if (keys.length === 1 && keys[0] === 'frame') ghosts.push(item.frame);
+      return false;
+    });
+    const keep = async () => {
+      (findElement(panel.current, (item) => 'onUndo' in item && 'onKeep' in item)?.onKeep as () => void)();
+      await settle();
+    };
+    return { panel, ghosts, keep, bodies };
+  }
+
+  it('sends the tapped usage and marks what goes with it', async () => {
+    const { panel, ghosts, keep, bodies } = await openDelete({ usage, otherFrames: [{ ...row, usage }, { ...row, y: 400, usage: 'app/index.tsx:90:abc' }] });
+    expect(ghosts).toEqual([{ left: 0, top: 0, width: 100, height: 100 }, { left: 0, top: 200, width: 100, height: 100 }]);
+    await keep();
+    expect(bodies).toEqual([{ relativeFile: meta.relativeFile, name: meta.name, usage }]);
+    panel.unmount();
+  });
+
+  it('sends no usage when the overlay does not know it', async () => {
+    const { panel, ghosts, keep, bodies } = await openDelete({ otherFrames: [row] });
+    expect(ghosts).toHaveLength(1);
+    await keep();
+    expect(bodies).toEqual([{ relativeFile: meta.relativeFile, name: meta.name }]);
     panel.unmount();
   });
 });
