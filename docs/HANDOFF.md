@@ -82,7 +82,7 @@ The designer needs the installed development build and the same Wi-Fi network as
 
 ## 3. What the designer does, and what you get
 
-The designer taps **Swipe**, selects a component, describes a change in **Ask** (typed text, voice, photo/camera, an ordinary link or a Figma frame link), swipes through the four live versions, and taps **Keep**. Style edits, resize, reorder and delete work the same way.
+The designer taps the round Swipe button (label `Turn on Swipe`), selects a component, describes a change in **Ask** (typed text, voice, photo/camera, an ordinary link or a Figma frame link), swipes through the four live versions, and taps **Keep**. Style edits, resize, reorder and delete work the same way.
 
 - The kept change is written into the working folder on your Mac, so it stays live in the app on the phone.
 - In pull request mode, exactly the files Swipe wrote are also committed as one commit on a session branch named `swipe/<date>-<short id>` (one branch per server session, one commit per keep), pushed to your remote, and collected in one pull request against the branch you had checked out when the server started.
