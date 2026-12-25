@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { loadOptions, type ConfigAPI, type TransformOptions } from '@babel/core';
 import { HELP_TEXT, parseCliArgs, parseSubcommandArgs } from './cliArgs';
 
 const REPO = resolve(import.meta.dir, '../../../..');
@@ -43,6 +44,53 @@ function documentedCommands(doc: string): string[][] {
     .map(([, args]) => [...args.trim().matchAll(/"([^"]*)"|(\S+)/g)].map((part) => part[1] ?? part[2]))
     .filter((args) => args.join(' ') !== 'new' && !args.some((arg) => /[<[|]/.test(arg)));
 }
+
+type BabelConfig = (api: ConfigAPI) => TransformOptions;
+
+function babelConfigSnippets(doc: string): string[] {
+  return [...read(doc).matchAll(/^( *)```js\n([\s\S]*?)^ *```$/gm)]
+    .map(([, , code]) => code)
+    .filter((code) => code.includes('module.exports = function (api)'));
+}
+
+function snippetConfig(code: string): BabelConfig {
+  const requireStub = Object.assign(
+    (name: string) => (name === 'path' ? { dirname } : { default: () => ({}) }),
+    { resolve: (name: string) => name },
+  );
+  const module: { exports: BabelConfig } = { exports: () => ({}) };
+  new Function('module', 'require', '__dirname', code)(module, requireStub, REPO);
+  return module.exports;
+}
+
+// Runs the snippet with Babel's real config API, without loading what it returns.
+function configFor(code: string, envName: string): TransformOptions {
+  let config: TransformOptions = {};
+  const capture = (api: ConfigAPI) => {
+    config = snippetConfig(code)(api);
+    return {};
+  };
+  loadOptions({ babelrc: false, configFile: false, envName, presets: [capture] });
+  return config;
+}
+
+describe('babel.config.js snippets', () => {
+  const snippets = [PACKAGE_README, GUIDE].flatMap((doc) => babelConfigSnippets(doc).map((code) => ({ doc, code })));
+  const guarded = snippets.filter(({ code }) => code.includes("api.env('production')"));
+
+  it('finds the setup snippets and the production guards', () => {
+    expect(snippets).toHaveLength(6);
+    expect(guarded).toHaveLength(2);
+  });
+
+  it.each(snippets)('adds the Swipe plugin in development ($doc)', ({ code }) => {
+    expect(configFor(code, 'development').plugins).toHaveLength(1);
+  });
+
+  it.each(guarded)('leaves the Swipe plugin out of a guarded production build ($doc)', ({ code }) => {
+    expect(configFor(code, 'production').plugins).toBeUndefined();
+  });
+});
 
 describe('command line docs', () => {
   it.each(helpOptions())('describes $flag in the package README and the guide', ({ flag, env, defaultValue }) => {

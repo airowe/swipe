@@ -671,7 +671,7 @@ Add component and New screen are covered by unit and route tests with fake Nexus
 
 ## Before you ship
 
-The Babel plugin does nothing in a production bundle: it checks `api.env('production')` (true when `NODE_ENV` or `BABEL_ENV` is `production`, as in `expo export` and EAS production builds) and returns without transforming anything, so no `__swipeWrap` calls or metadata end up in the output. The plugin still has to be loadable from `babel.config.js`, so guard it there as well — that also lets you drop `expo-swipe` from production installs.
+The Babel plugin does nothing in a production bundle: it checks `api.env('production')` (true when `NODE_ENV` or `BABEL_ENV` is `production`, as in `expo export` and EAS production builds) and returns without transforming anything, so no `__swipeWrap` calls or metadata end up in the output. The plugin still has to be loadable from `babel.config.js`, so guard it there as well — that also lets you drop `expo-swipe` from production installs. Remove `api.cache(true)` when you add the guard: `api.env` sets the cache itself, and Babel stops with `Caching has already been configured` when a config uses both.
 
 For an Expo app:
 
@@ -682,7 +682,6 @@ const expoPreset = require.resolve('babel-preset-expo', {
 });
 
 module.exports = function (api) {
-  api.cache(true);
   if (api.env('production')) {
     return { presets: [expoPreset] };
   }
@@ -699,7 +698,6 @@ For a bare React Native app:
 
 ```js
 module.exports = function (api) {
-  api.cache(true);
   if (api.env('production')) {
     return { presets: ['module:@react-native/babel-preset'] };
   }
