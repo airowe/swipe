@@ -16,7 +16,7 @@ export const OPEN_UI_CATALOG_URL = `${RAW_BASE}library/index/snippets.json`;
 
 const DEFAULT_LIMIT = 12;
 const MAX_LIMIT = 24;
-const DEFAULT_CATALOG_TTL_MS = 24 * 60 * 60_000;
+const CATALOG_TTL_MS = 24 * 60 * 60_000;
 const DEFAULT_CATALOG_TIMEOUT_MS = 30_000;
 const DEFAULT_ASSET_TIMEOUT_MS = 15_000;
 const DEFAULT_RESOLVE_BUDGET_MS = 30_000;
@@ -89,7 +89,6 @@ export type OpenUiServiceOptions = {
   fetchFn?: typeof fetch;
   now?: () => number;
   cacheDir?: string;
-  catalogTtlMs?: number;
   catalogTimeoutMs?: number;
   assetTimeoutMs?: number;
   resolveBudgetMs?: number;
@@ -330,7 +329,6 @@ export function createOpenUiService(options: OpenUiServiceOptions = {}): OpenUiS
   const fetchFn = options.fetchFn ?? fetch;
   const now = options.now ?? Date.now;
   const cacheDir = options.cacheDir ?? openUiCacheDir();
-  const catalogTtlMs = options.catalogTtlMs ?? DEFAULT_CATALOG_TTL_MS;
   const catalogTimeoutMs = options.catalogTimeoutMs ?? DEFAULT_CATALOG_TIMEOUT_MS;
   const assetTimeoutMs = options.assetTimeoutMs ?? DEFAULT_ASSET_TIMEOUT_MS;
   const resolveBudgetMs = options.resolveBudgetMs ?? DEFAULT_RESOLVE_BUDGET_MS;
@@ -373,7 +371,7 @@ export function createOpenUiService(options: OpenUiServiceOptions = {}): OpenUiS
     diskRead ??= readDiskCatalog();
     await diskRead;
     const current = catalog;
-    if (current && (now() - current.fetchedAt < catalogTtlMs || now() < retryAt)) return current;
+    if (current && (now() - current.fetchedAt < CATALOG_TTL_MS || now() < retryAt)) return current;
     refreshing ??= refreshCatalog().finally(() => {
       refreshing = null;
     });

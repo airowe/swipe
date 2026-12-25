@@ -17,7 +17,7 @@ const LUCE_MOTION_URL = `${LUCE_BASE}motion.md`;
 const TEXT_CONTENT_TYPES = ['text/plain', 'text/markdown'] as const;
 const DEFAULT_LIMIT = 12;
 const MAX_LIMIT = 24;
-const DEFAULT_CATALOG_TTL_MS = 24 * 60 * 60_000;
+const CATALOG_TTL_MS = 24 * 60 * 60_000;
 const REFRESH_RETRY_MS = 5 * 60_000;
 const DEFAULT_CATALOG_TIMEOUT_MS = 10_000;
 const DEFAULT_ASSET_TIMEOUT_MS = 10_000;
@@ -76,7 +76,6 @@ export type LuceServiceOptions = {
   fetchFn?: typeof fetch;
   now?: () => number;
   cacheDir?: string;
-  catalogTtlMs?: number;
   catalogTimeoutMs?: number;
   assetTimeoutMs?: number;
   resolveBudgetMs?: number;
@@ -237,7 +236,6 @@ export function createLuceService(options: LuceServiceOptions = {}): LuceService
   const fetchFn = options.fetchFn ?? fetch;
   const now = options.now ?? Date.now;
   const cacheDir = options.cacheDir ?? luceCacheDir();
-  const catalogTtlMs = options.catalogTtlMs ?? DEFAULT_CATALOG_TTL_MS;
   const catalogTimeoutMs = options.catalogTimeoutMs ?? DEFAULT_CATALOG_TIMEOUT_MS;
   const assetTimeoutMs = options.assetTimeoutMs ?? DEFAULT_ASSET_TIMEOUT_MS;
   const resolveBudgetMs = options.resolveBudgetMs ?? DEFAULT_RESOLVE_BUDGET_MS;
@@ -271,7 +269,7 @@ export function createLuceService(options: LuceServiceOptions = {}): LuceService
     diskRead ??= readDiskCatalog();
     await diskRead;
     const current = catalog;
-    if (current && (now() - current.fetchedAt < catalogTtlMs || now() < retryAt)) return current;
+    if (current && (now() - current.fetchedAt < CATALOG_TTL_MS || now() < retryAt)) return current;
     refreshing ??= refreshCatalog().finally(() => {
       refreshing = null;
     });
@@ -294,7 +292,7 @@ export function createLuceService(options: LuceServiceOptions = {}): LuceService
   ): Promise<string | undefined> {
     const cached = await readCached(path);
     const onDisk = cached && cached.bytes.byteLength <= maxBytes ? readAssetText(cached.bytes) : undefined;
-    if (cached && onDisk !== undefined && now() - cached.mtimeMs < catalogTtlMs) return onDisk;
+    if (cached && onDisk !== undefined && now() - cached.mtimeMs < CATALOG_TTL_MS) return onDisk;
     try {
       const bytes = await fetchText(fetchFn, url, maxBytes, assetTimeoutMs, parent);
       const text = readAssetText(bytes);

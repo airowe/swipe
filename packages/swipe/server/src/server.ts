@@ -47,8 +47,6 @@ export type SwipeServerOptions = {
   pullRequest?: PullRequestManager;
   devices?: DeviceStore;
   remote?: boolean;
-  authLimiter?: RateLimiter;
-  pairLimiter?: RateLimiter;
   jobs?: JobStore;
   mobbin?: MobbinService;
   openUi?: OpenUiService;
@@ -128,8 +126,8 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     luce,
   };
 
-  const authLimiter = options.authLimiter ?? new RateLimiter();
-  const pairLimiter = options.pairLimiter ?? new RateLimiter();
+  const authLimiter = new RateLimiter();
+  const pairLimiter = new RateLimiter();
   const token = options.token;
 
   return createServer((req, res) => {

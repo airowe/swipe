@@ -15,7 +15,7 @@ export const REUSABLES_CATALOG_URL = `${RAW_BASE}apps/docs/registry/nativewind.j
 
 const DEFAULT_LIMIT = 12;
 const MAX_LIMIT = 48;
-const DEFAULT_CATALOG_TTL_MS = 24 * 60 * 60_000;
+const CATALOG_TTL_MS = 24 * 60 * 60_000;
 const REFRESH_RETRY_MS = 5 * 60_000;
 const DEFAULT_CATALOG_TIMEOUT_MS = 15_000;
 const DEFAULT_ITEM_TIMEOUT_MS = 10_000;
@@ -91,7 +91,6 @@ export type ReusablesServiceOptions = {
   fetchFn?: typeof fetch;
   now?: () => number;
   cacheDir?: string;
-  catalogTtlMs?: number;
   catalogTimeoutMs?: number;
   itemTimeoutMs?: number;
   resolveBudgetMs?: number;
@@ -324,7 +323,6 @@ export function createReusablesService(options: ReusablesServiceOptions = {}): R
   const fetchFn = options.fetchFn ?? fetch;
   const now = options.now ?? Date.now;
   const cacheDir = options.cacheDir ?? reusablesCacheDir();
-  const catalogTtlMs = options.catalogTtlMs ?? DEFAULT_CATALOG_TTL_MS;
   const catalogTimeoutMs = options.catalogTimeoutMs ?? DEFAULT_CATALOG_TIMEOUT_MS;
   const itemTimeoutMs = options.itemTimeoutMs ?? DEFAULT_ITEM_TIMEOUT_MS;
   const resolveBudgetMs = options.resolveBudgetMs ?? DEFAULT_RESOLVE_BUDGET_MS;
@@ -357,7 +355,7 @@ export function createReusablesService(options: ReusablesServiceOptions = {}): R
     diskRead ??= readDiskCatalog();
     await diskRead;
     const current = catalog;
-    if (current && (now() - current.fetchedAt < catalogTtlMs || now() < retryAt)) return current;
+    if (current && (now() - current.fetchedAt < CATALOG_TTL_MS || now() < retryAt)) return current;
     refreshing ??= refreshCatalog().finally(() => {
       refreshing = null;
     });
@@ -384,7 +382,7 @@ export function createReusablesService(options: ReusablesServiceOptions = {}): R
     const path = itemPath(name);
     const cached = await readCached(path);
     const fromDisk = cached ? tryParseItemBytes(cached.bytes, name) : undefined;
-    if (cached && fromDisk !== undefined && now() - cached.mtimeMs < catalogTtlMs) return fromDisk;
+    if (cached && fromDisk !== undefined && now() - cached.mtimeMs < CATALOG_TTL_MS) return fromDisk;
     try {
       const bytes = await fetchBytes(fetchFn, reusablesItemUrl(name), MAX_ITEM_BYTES, itemTimeoutMs, parent);
       const source = parseItemBytes(bytes, name);

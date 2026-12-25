@@ -62,7 +62,6 @@ export type AppleModelPoolOptions = {
   helper?: () => Promise<string>;
   spawnFn?: typeof spawn;
   log?: (line: string) => void;
-  now?: () => number;
   timeoutMs?: number;
 };
 
@@ -171,7 +170,6 @@ export function createAppleModelPool(options: AppleModelPoolOptions = {}): Nexus
   const helperPath = options.helper ?? buildAppleHelperOnThisMac;
   const spawnFn = options.spawnFn ?? spawn;
   const log = options.log ?? ((line: string) => console.log(line));
-  const now = options.now ?? Date.now;
   const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
   let closed = false;
   let running: Helper | null = null;
@@ -198,10 +196,10 @@ export function createAppleModelPool(options: AppleModelPoolOptions = {}): Nexus
   const runNext = async (prompt: string, label: string | undefined): Promise<string> => {
     relaunchIfStopped(await helper);
     const current = await helper;
-    const startedAt = now();
+    const startedAt = Date.now();
     try {
       const text = await current.request(prompt);
-      log(`[swipe] on-device${label ? ` ${label}` : ''}: response=${now() - startedAt}ms`);
+      log(`[swipe] on-device${label ? ` ${label}` : ''}: response=${Date.now() - startedAt}ms`);
       return text;
     } catch (error) {
       relaunchIfStopped(current);
