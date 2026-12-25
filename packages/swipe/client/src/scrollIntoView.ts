@@ -15,6 +15,7 @@ export function scrollAdjustment(bounds: ScrollBounds): number {
 }
 
 type ScrollableInstance = {
+  props?: { horizontal?: boolean | null };
   scrollTo?: (options: { x?: number; y: number; animated?: boolean }) => void;
   getInnerViewNode?: () => number | null;
   getInnerViewRef?: () => { __nativeTag?: number } | null;
@@ -31,11 +32,12 @@ type FiberNode = FiberLike & {
 
 type Rect = { x: number; y: number; width: number; height: number };
 
-function isScrollable(value: unknown): value is ScrollableInstance {
+function isVerticalScroll(value: unknown): value is ScrollableInstance {
   return (
     (typeof value === 'object' || typeof value === 'function') &&
     value !== null &&
-    typeof (value as ScrollableInstance).scrollTo === 'function'
+    typeof (value as ScrollableInstance).scrollTo === 'function' &&
+    (value as ScrollableInstance).props?.horizontal !== true
   );
 }
 
@@ -100,7 +102,7 @@ function resolveScroll(fiber: FiberLike | null | undefined): ResolvedScroll | nu
   while (current && !visited.has(current)) {
     visited.add(current);
     if (!anchor && readMeta(current)) anchor = current;
-    if (!scroll && isScrollable(current.stateNode)) scroll = current.stateNode;
+    if (!scroll && isVerticalScroll(current.stateNode)) scroll = current.stateNode;
     current = current.return as FiberNode | null | undefined;
   }
   if (!scroll) return null;

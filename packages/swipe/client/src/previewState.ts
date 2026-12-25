@@ -18,6 +18,7 @@ export type PreviewState = {
   selected: number;
   userMoved: boolean;
   dropped: number;
+  probeDropped: number;
   error: string | null;
   kept: KeptVersion | null;
   plan: string | null;
@@ -54,6 +55,7 @@ export const initialState: PreviewState = {
   selected: -1,
   userMoved: false,
   dropped: 0,
+  probeDropped: 0,
   error: null,
   kept: null,
   plan: null,
@@ -83,24 +85,25 @@ export function previewReducer(state: PreviewState, action: PreviewAction): Prev
     case 'version': {
       if (state.status === 'kept') return state;
       const versions = [...state.versions, action.version];
+      const stay = (state.userMoved || state.status === 'keeping') && state.selected >= 0;
       return {
         ...state,
         jobId: action.jobId,
         versions,
-        selected: state.userMoved && state.selected >= 0 ? state.selected : versions.length - 1,
-        dropped: action.dropped,
+        selected: stay ? state.selected : versions.length - 1,
+        dropped: action.dropped + state.probeDropped,
       };
     }
     case 'done':
       return {
         ...state,
         jobId: action.jobId,
-        dropped: action.dropped,
+        dropped: action.dropped + state.probeDropped,
         failureReason: action.failureReason,
         status: state.status === 'streaming' ? 'ready' : state.status,
       };
     case 'drop':
-      return { ...state, dropped: state.dropped + 1 };
+      return { ...state, dropped: state.dropped + 1, probeDropped: state.probeDropped + 1 };
     case 'move': {
       if (state.versions.length === 0) return state;
       if (state.status !== 'streaming' && state.status !== 'ready' && state.status !== 'error') {
@@ -135,6 +138,7 @@ export function previewReducer(state: PreviewState, action: PreviewAction): Prev
     case 'discard':
       return initialState;
     case 'streamError':
+      if (state.status === 'keeping' || state.status === 'kept') return state;
       return { ...state, status: 'error', error: action.error };
   }
 }

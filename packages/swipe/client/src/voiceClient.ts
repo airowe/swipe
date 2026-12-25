@@ -1,4 +1,4 @@
-import { notifyPairingRejected } from './pairing';
+import { readRefusal } from './serverRefusal';
 
 export type VoiceClip = {
   bytes: Uint8Array;
@@ -10,16 +10,6 @@ export type VoiceTranscript = {
   durationMs: number;
   model: string;
 };
-
-async function readError(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as { error?: string };
-    if (body.error) return body.error;
-  } catch {
-    // fall through to the status code
-  }
-  return `HTTP ${response.status}`;
-}
 
 export async function transcribeVoice(
   serverUrl: string,
@@ -35,8 +25,7 @@ export async function transcribeVoice(
     body: clip.bytes as unknown as RequestInit['body'],
   });
   if (!response.ok) {
-    notifyPairingRejected(serverUrl, response);
-    throw new Error(`Swipe: transcription failed: ${await readError(response)}`);
+    throw new Error(`Swipe: transcription failed: ${await readRefusal(response, { serverUrl, token })}`);
   }
   const body = (await response.json()) as {
     text?: unknown;

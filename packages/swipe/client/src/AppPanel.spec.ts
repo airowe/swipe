@@ -1,0 +1,62 @@
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { reactNativeStub } from '../../testing/reactNativeStub';
+import { findElement, renderHook } from '../../testing/renderHook';
+
+mock.module('react-native', () => reactNativeStub);
+const { AppPanel } = await import('./AppPanel');
+
+const theme = (index: number, code: string) => ({
+  index,
+  code,
+  source: '',
+  signature: '',
+  name: 'theme',
+  direction: `Theme ${index}`,
+});
+
+const realFetch = globalThis.fetch;
+let versions: ReturnType<typeof theme>[] = [];
+
+beforeEach(() => {
+  globalThis.fetch = (async (input: string | URL | Request) =>
+    new URL(String(input)).pathname === '/app/theme'
+      ? Response.json({ jobId: 'job-1' })
+      : Response.json({ versions, dropped: 0, done: true })) as typeof fetch;
+});
+
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+async function openThemePanel(applied: unknown[]) {
+  const props: Parameters<typeof AppPanel>[0] = {
+    kind: 'Theme',
+    files: { theme: { relativeFile: 'src/theme.ts' } } as Parameters<typeof AppPanel>[0]['files'],
+    serverUrl: 'http://127.0.0.1:9',
+    metroOrigin: null,
+    layoutMeta: null,
+    prepareVersion: async () => null,
+    applyTheme: (exports) => applied.push(exports),
+    onDismiss: () => {},
+  };
+  const panel = renderHook(() => AppPanel(props));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  return (testID: string) => findElement(panel.current, (props) => props.testID === testID);
+}
+
+describe('AppPanel theme versions', () => {
+  it('drops a theme that fails to load and offers the ones that work', async () => {
+    versions = [theme(0, 'exports.colors = { brand: "red" };'), theme(1, 'throw new Error("bad theme");')];
+    const applied: unknown[] = [];
+    const find = await openThemePanel(applied);
+    expect(find('swipe-label')?.children).toBe('1 of 1 · Theme 0');
+    expect(find('app-error')?.children).toBe('One theme failed to load and was skipped.');
+    expect(applied).toEqual([{ colors: { brand: 'red' } }]);
+  });
+
+  it('offers nothing to keep when every theme fails to load', async () => {
+    versions = [theme(0, 'throw new Error("bad theme");')];
+    const find = await openThemePanel([]);
+    expect(find('swipe-keep')?.disabled).toBe(true);
+  });
+});

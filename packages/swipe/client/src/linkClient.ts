@@ -1,5 +1,5 @@
 import type { ReferenceImage } from './referenceImage';
-import { notifyPairingRejected } from './pairing';
+import { readRefusal } from './serverRefusal';
 
 export type LinkMessage = {
   url: string;
@@ -7,12 +7,28 @@ export type LinkMessage = {
 };
 
 const LINK_PATTERN = /[a-z][a-z0-9+.-]*:\/\/[^\s]+/i;
-const TRAILING_PUNCTUATION = /[.,;:!?)\]}'"]+$/;
+const TRAILING_PUNCTUATION = /[.,;:!?)\]}'"]$/;
+const OPENING_BRACKET: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
+
+function count(text: string, character: string): number {
+  return text.split(character).length - 1;
+}
+
+function trimLink(link: string): string {
+  let url = link;
+  while (TRAILING_PUNCTUATION.test(url)) {
+    const last = url.slice(-1);
+    const opening = OPENING_BRACKET[last];
+    if (opening && count(url, opening) >= count(url, last)) break;
+    url = url.slice(0, -1);
+  }
+  return url;
+}
 
 export function parseLinkMessage(text: string): LinkMessage | null {
   const match = LINK_PATTERN.exec(text);
   if (!match) return null;
-  const url = match[0].replace(TRAILING_PUNCTUATION, '');
+  const url = trimLink(match[0]);
   if (!url) return null;
   return { url, rest: text.replace(match[0], '').trim() };
 }
@@ -23,16 +39,6 @@ export function linkHost(url: string): string {
   } catch {
     return url;
   }
-}
-
-async function readError(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as { error?: string };
-    if (body.error) return body.error;
-  } catch {
-    // fall through to the status code
-  }
-  return `HTTP ${response.status}`;
 }
 
 export async function fetchLinkScreenshot(
@@ -49,8 +55,7 @@ export async function fetchLinkScreenshot(
     body: JSON.stringify({ url }),
   });
   if (!response.ok) {
-    notifyPairingRejected(serverUrl, response);
-    throw new Error(`Swipe: link failed: ${await readError(response)}`);
+    throw new Error(`Swipe: link failed: ${await readRefusal(response, { serverUrl, token })}`);
   }
   const body = (await response.json()) as {
     image?: { base64?: unknown; mimeType?: unknown; width?: unknown; height?: unknown };

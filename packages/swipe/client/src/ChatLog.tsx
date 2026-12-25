@@ -11,6 +11,7 @@ export function ChatLog({ messages }: ChatLogProps) {
   if (messages.length === 0) return null;
   return (
     <ScrollView
+      nestedScrollEnabled
       ref={chatRef}
       style={styles.chat}
       contentContainerStyle={styles.chatContent}

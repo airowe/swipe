@@ -1,4 +1,4 @@
-import { Component, useEffect, type ReactNode } from 'react';
+import { Component, useEffect, useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { SwipeImpl } from './types';
 
@@ -35,6 +35,18 @@ function ProbeRunner({
   return impl(props) as ReactNode;
 }
 
+// Reports on its second commit. Effects run after the first one, so a version
+// that throws in an effect, or in the render an effect asks for, has reached the
+// error boundary by then.
+function ProbeSettled({ onSettled }: { onSettled: () => void }): ReactNode {
+  const [effectsRan, setEffectsRan] = useState(false);
+  useEffect(() => {
+    if (effectsRan) onSettled();
+    else setEffectsRan(true);
+  }, [effectsRan, onSettled]);
+  return null;
+}
+
 type VersionProbeProps = {
   impl: SwipeImpl;
   props: Record<string, unknown>;
@@ -44,15 +56,12 @@ type VersionProbeProps = {
 // Renders a candidate version offscreen through an error boundary so a version
 // that throws is dropped before it reaches the live component.
 export function VersionProbe({ impl, props, onResult }: VersionProbeProps) {
-  useEffect(() => {
-    onResult(true);
-  }, [onResult]);
-
   return (
     <View pointerEvents="none" style={styles.hidden}>
       <ProbeBoundary onError={() => onResult(false)}>
         <ProbeRunner impl={impl} props={props} />
       </ProbeBoundary>
+      <ProbeSettled onSettled={() => onResult(true)} />
     </View>
   );
 }

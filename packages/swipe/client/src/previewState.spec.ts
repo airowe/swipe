@@ -128,6 +128,44 @@ describe('preview state', () => {
     expect(previewReducer(kept, { type: 'done', jobId: 'job-1', dropped: 0 }).status).toBe('kept');
   });
 
+  it('keeps showing the version being kept when another one arrives meanwhile', () => {
+    const keeping = apply(
+      started,
+      { type: 'version', jobId: 'job-1', version: version(0, 'Bold'), dropped: 0 },
+      { type: 'keepStart' },
+      { type: 'version', jobId: 'job-1', version: version(1, 'Warm'), dropped: 0 },
+    );
+    expect(keeping.status).toBe('keeping');
+    expect(keeping.versions).toHaveLength(2);
+    expect(currentVersion(keeping)?.direction).toBe('Bold');
+  });
+
+  it.each(['keeping', 'kept'] as const)('ignores a stream failure while %s', (status) => {
+    const keeping = apply(
+      started,
+      { type: 'version', jobId: 'job-1', version: version(0), dropped: 0 },
+      { type: 'keepStart' },
+    );
+    const before =
+      status === 'keeping'
+        ? keeping
+        : previewReducer(keeping, { type: 'keepDone', file: 'src/Card.tsx', diff: 'diff' });
+    expect(before.status).toBe(status);
+    expect(previewReducer(before, { type: 'streamError', error: 'server went away' })).toEqual(before);
+  });
+
+  it('still counts versions the render probe dropped after the server reports again', () => {
+    const state = apply(
+      started,
+      { type: 'version', jobId: 'job-1', version: version(0), dropped: 1 },
+      { type: 'drop' },
+      { type: 'version', jobId: 'job-1', version: version(2), dropped: 1 },
+      { type: 'done', jobId: 'job-1', dropped: 1 },
+    );
+    expect(state.versions).toHaveLength(2);
+    expect(state.dropped).toBe(2);
+  });
+
   it('returns to ready with an error when keep is refused', () => {
     const ready = apply(
       started,
