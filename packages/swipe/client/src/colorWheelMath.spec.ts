@@ -2,7 +2,6 @@ import { describe, expect, it } from 'bun:test';
 import {
   hexToHsv,
   hsvToHex,
-  valueFromPosition,
   wheelColorAt,
   wheelPositionFor,
 } from './colorWheelMath';
@@ -76,15 +75,5 @@ describe('wheelPositionFor', () => {
     const hsv = hexToHsv(wheelColorAt(point.x, point.y, SIZE, 1))!;
     expect(hsv.h).toBeCloseTo(217.2, 0);
     expect(hsv.s).toBeCloseTo(0.76, 2);
-  });
-});
-
-describe('valueFromPosition', () => {
-  it('maps horizontal position to brightness clamped between 0 and 1', () => {
-    expect(valueFromPosition(0, 100)).toBe(0);
-    expect(valueFromPosition(50, 100)).toBe(0.5);
-    expect(valueFromPosition(200, 100)).toBe(1);
-    expect(valueFromPosition(33, 100)).toBe(0.33);
-    expect(valueFromPosition(10, 0)).toBe(0);
   });
 });

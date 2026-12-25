@@ -45,6 +45,34 @@ describe('errorMessage', () => {
     expect(errorMessage(new Error(raw), SERVER)).toBe(expected);
   });
 
+  it.each([
+    'redesign',
+    'polling',
+    'keep',
+    'health',
+    'transcription',
+    'link',
+    'insert',
+    'new screen',
+    'delete',
+    'adjust inspect',
+    'adjust preview',
+    'adjust keep',
+    'app inspect',
+    'app job',
+    'pairing',
+  ])('shows only the reason when "%s" fails', (action) => {
+    expect(errorMessage(new Error(`Swipe: ${action} failed: writing app/a.tsx failed: disk full`), SERVER)).toBe(
+      'writing app/a.tsx failed: disk full',
+    );
+  });
+
+  it('drops the package name from an answer the client could not use', () => {
+    expect(errorMessage(new Error('Swipe: server did not return a job id'), SERVER)).toBe(
+      'server did not return a job id',
+    );
+  });
+
   it('explains a rejected token', () => {
     expect(
       errorMessage(new Error('Swipe: redesign failed: unauthorized: missing or invalid token'), SERVER),

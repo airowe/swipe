@@ -36,6 +36,7 @@ import { ScreenPanel } from './ScreenPanel';
 import { inspectApp } from './appClient';
 import { RedesignPanel, type VoiceRecorder } from './RedesignPanel';
 import type { OverlayFrame } from './designOverlay';
+import { errorMessage } from './panelText';
 import { getComponentList, resetComponent } from './registry';
 import { fetchSwipeToken } from './redesignClient';
 import {
@@ -462,7 +463,7 @@ export function SwipeProvider({
         setAppAction(kind);
       } catch (error) {
         if (seq === appActionSeqRef.current) {
-          setAppError(error instanceof Error ? error.message : String(error));
+          setAppError(errorMessage(error, serverUrl));
         }
       } finally {
         setAppLoading(false);

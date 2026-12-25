@@ -135,43 +135,60 @@ describe('persistent pairing', () => {
     expect(getPairing()).toEqual(restored);
   });
 
-  it('ignores stored pairings for a different server address and clears them', async () => {
-    const store = recordingStorage({
-      serverUrl: 'https://old.trycloudflare.com',
-      token: 'old',
-      expiresAt: 9_000_000_000_000,
-    });
+  it('keeps a stored pairing for its own server when the app starts against another one', async () => {
+    const stored = { serverUrl: 'https://old.trycloudflare.com', token: 'old', expiresAt: 9_000_000_000_000 };
+    const store = recordingStorage(stored);
     setPairingStorage(store.storage);
     expect(await hydratePairing('https://new.trycloudflare.com', 1_000)).toBeNull();
     expect(getPairing()).toBeNull();
-    expect(store.saved()).toBeNull();
+    expect(store.saved()).toEqual(stored);
+    expect(await hydratePairing(stored.serverUrl, 1_000)).toEqual(stored);
   });
 
-  it('drops expired stored credentials', async () => {
-    const store = recordingStorage({
-      serverUrl: 'https://abc.trycloudflare.com',
-      token: 'tok',
-      expiresAt: 500,
-    });
+  it('does not use an expired pairing and does not erase it either', async () => {
+    const expired = { serverUrl: 'https://abc.trycloudflare.com', token: 'tok', expiresAt: 500 };
+    const store = recordingStorage(expired);
     setPairingStorage(store.storage);
-    expect(await hydratePairing('https://abc.trycloudflare.com', 500)).toBeNull();
+    expect(await hydratePairing(expired.serverUrl, 500)).toBeNull();
     expect(getPairing()).toBeNull();
-    expect(store.saved()).toBeNull();
+    expect(store.saved()).toEqual(expired);
+    setPairing(expired);
+    await Promise.resolve();
+    expect(getPairing(500)).toBeNull();
+    await Promise.resolve();
+    expect(store.saved()).toEqual(expired);
   });
+
+  const paired = { serverUrl: 'https://abc.trycloudflare.com', token: 'tok' };
+  const refusal = { status: 401, error: 'unauthorized', token: paired.token };
 
   it('clears the pairing and storage when the server rejects the credential', async () => {
     const store = recordingStorage();
     setPairingStorage(store.storage);
-    setPairing({ serverUrl: 'https://abc.trycloudflare.com', token: 'tok' });
+    setPairing(paired);
     await Promise.resolve();
-    expect(notifyPairingRejected('https://abc.trycloudflare.com', { status: 500 })).toBe(false);
-    expect(getPairing()).not.toBeNull();
-    expect(notifyPairingRejected('https://other.trycloudflare.com', { status: 401 })).toBe(false);
-    expect(getPairing()).not.toBeNull();
-    expect(notifyPairingRejected('https://abc.trycloudflare.com', { status: 401 })).toBe(true);
+    expect(notifyPairingRejected(paired.serverUrl, refusal)).toBe(true);
     expect(getPairing()).toBeNull();
     await Promise.resolve();
     expect(store.saved()).toBeNull();
+  });
+
+  it.each([
+    { name: 'a server error', serverUrl: paired.serverUrl, change: { status: 500 } },
+    { name: 'another server', serverUrl: 'https://other.trycloudflare.com', change: {} },
+    { name: 'a proxy page', serverUrl: paired.serverUrl, change: { error: 'HTTP 401' } },
+    { name: 'a service behind the server', serverUrl: paired.serverUrl, change: { error: 'Figma rejected the access token.' } },
+    { name: 'a request sent before pairing', serverUrl: paired.serverUrl, change: { token: undefined } },
+    { name: 'a request sent with an older credential', serverUrl: paired.serverUrl, change: { token: 'older' } },
+  ])('keeps the pairing after a refusal from $name', async ({ serverUrl, change }) => {
+    const store = recordingStorage();
+    setPairingStorage(store.storage);
+    setPairing(paired);
+    await Promise.resolve();
+    expect(notifyPairingRejected(serverUrl, { ...refusal, ...change })).toBe(false);
+    await Promise.resolve();
+    expect(getPairing()).toEqual(paired);
+    expect(store.saved()).toEqual(paired);
   });
 
   it('keeps working in memory when no storage module exists', async () => {

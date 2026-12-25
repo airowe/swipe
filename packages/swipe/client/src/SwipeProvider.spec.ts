@@ -2,13 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { reactNativeStub } from '../../testing/reactNativeStub';
 import { findElement, renderHook } from '../../testing/renderHook';
 import type { DevToolsHook, InspectorViewData } from './inspector';
-import { clearPairing, setPairingStorage } from './pairing';
+import { clearPairing, setPairing, setPairingStorage } from './pairing';
 import { registerComponent } from './registry';
 import type { SwipeContextValue } from './SwipeProvider';
 import type { SwipeMeta } from './types';
 
 mock.module('react-native', () => reactNativeStub);
 const { SwipeProvider } = await import('./SwipeProvider');
+const { usePoolStatus } = await import('./usePoolStatus');
 
 const SERVER = 'http://127.0.0.1:9';
 const devTools = globalThis as { __REACT_DEVTOOLS_GLOBAL_HOOK__?: DevToolsHook };
@@ -144,6 +145,22 @@ describe('SwipeProvider app actions', () => {
     expect(findElement(provider.current, (item) => 'layoutMeta' in item)).toBeNull();
     provider.unmount();
   });
+
+  it('says why the app files could not be read without the internal prefix', async () => {
+    globalThis.fetch = (async () => Response.json({ error: 'No app folder found.' }, { status: 500 })) as unknown as typeof fetch;
+    const { provider, context, press } = openProvider();
+    await settle();
+    press('swipe-toggle');
+    await settle();
+    void context().inspect(1, 1);
+    taps[0].answer('First');
+    await settle();
+    const panel = () => findElement(provider.current, (item) => 'onAppAction' in item);
+    (panel()?.onAppAction as (kind: string) => void)('Theme');
+    await settle();
+    expect(panel()?.appError).toBe('No app folder found.');
+    provider.unmount();
+  });
 });
 
 describe('SwipeProvider pairing link', () => {
@@ -176,5 +193,40 @@ describe('SwipeProvider pairing link', () => {
     await settle(20);
     expect(notice(provider.current)?.children?.props.children).toContain('code already used');
     provider.unmount();
+  });
+});
+
+describe('SwipeProvider server address', () => {
+  it('keeps the paired server while it does not answer and a local server does', async () => {
+    const paired = 'https://swipe.example.com';
+    setPairing({ serverUrl: paired, token: 'test-token' });
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      await settle(1);
+      if (String(input).startsWith(paired)) throw new Error('Network request failed');
+      return Response.json({ ready: true, warm: 4, total: 4 });
+    }) as typeof fetch;
+    const { provider, context, press } = openProvider();
+    await settle();
+    press('swipe-toggle');
+    await settle();
+    void context().inspect(1, 1);
+    taps[0].answer('First');
+    await settle();
+    const addresses: string[] = [];
+    const pool = renderHook(() => {
+      const panel = findElement(provider.current, (item) => 'onServerUrlChange' in item) as {
+        serverUrl: string;
+        onServerUrlChange: (url: string) => void;
+      };
+      if (addresses.at(-1) !== panel.serverUrl) addresses.push(panel.serverUrl);
+      return usePoolStatus(panel.serverUrl, null, panel.onServerUrlChange);
+    });
+    for (let turn = 0; turn < 20; turn += 1) {
+      await settle(2);
+      pool.rerender();
+    }
+    pool.unmount();
+    provider.unmount();
+    expect(addresses).toEqual([paired]);
   });
 });
