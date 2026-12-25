@@ -9,7 +9,8 @@ import {
   sendJson,
   type ServerContext,
 } from '../http';
-import { findUsageFile, removeComponentUsages } from '../deleteUsage';
+import { removeComponentUsages } from '../deleteUsage';
+import { findUsage } from '../findUsage';
 import { writeFileAtomic } from '../atomicWrite';
 import { resolveInsideRoot } from '../security';
 import { TranscribeError, type AudioFormat } from '../transcribe';
@@ -97,11 +98,12 @@ async function handleDelete(ctx: ServerContext, req: IncomingMessage, res: Serve
     sendJson(res, 400, { error: 'relativeFile must be inside the project root' });
     return;
   }
-  const usageFile = await findUsageFile(root, record.relativeFile, record.name);
-  if (!usageFile) {
+  const usage = await findUsage(root, record.relativeFile, record.name);
+  if (!usage) {
     sendJson(res, 422, { error: `No parent file renders <${record.name}>.` });
     return;
   }
+  const usageFile = usage.relativeFile;
   const target = await resolveInsideRoot(root, usageFile);
   if (!target) {
     sendJson(res, 400, { error: 'usage file must be inside the project root' });
@@ -114,7 +116,7 @@ async function handleDelete(ctx: ServerContext, req: IncomingMessage, res: Serve
     sendJson(res, 404, { error: `source file not found: ${usageFile}` });
     return;
   }
-  const result = removeComponentUsages(source, record.name);
+  const result = removeComponentUsages(source, usage.name);
   if (!result.ok) {
     sendJson(res, 422, { error: result.reason });
     return;

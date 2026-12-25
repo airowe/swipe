@@ -1,8 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'bun:test';
-import { findUsageFile, removeComponentUsages } from './deleteUsage';
+import { removeComponentUsages } from './deleteUsage';
 
 const LIST = `import { View } from 'react-native';
 import { ProductCard } from '../components/ProductCard';
@@ -153,29 +150,5 @@ describe('removeComponentUsages tidies up', () => {
   it('removes nothing from a component declared in the same file', () => {
     const rest = `function Card() { return null; }\n`;
     expect(remove(page(VIEW, `${TEXT}\n      <Card />`, rest))).toBe(page(VIEW, TEXT, rest));
-  });
-});
-
-describe('findUsageFile', () => {
-  const PAGE = (from: string) => `import { Card } from '${from}';\nexport const Page = () => <View><Card /></View>;\n`;
-
-  it.each([
-    ['the file that renders the component', 'src/Page.tsx', './components/Card', 'src/Page.tsx'],
-    ['nothing for another component of the same name', 'src/Page.tsx', './other/Card', null],
-    ['nothing in a package copied under src', 'src/node_modules/kit/Page.tsx', '../../components/Card', null],
-  ])('finds %s', async (_label, file, from, expected) => {
-    const root = mkdtempSync(join(tmpdir(), 'swipe-usage-'));
-    try {
-      for (const [path, source] of [
-        ['src/components/Card/index.tsx', 'export const Card = () => null;\n'],
-        [file, PAGE(from)],
-      ]) {
-        mkdirSync(dirname(join(root, path)), { recursive: true });
-        writeFileSync(join(root, path), source);
-      }
-      expect(await findUsageFile(root, 'src/components/Card/index.tsx', 'Card')).toBe(expected);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
   });
 });

@@ -1,5 +1,3 @@
-import { readdir, readFile } from 'node:fs/promises';
-import { dirname, join, relative, resolve } from 'node:path';
 import { parse } from '@babel/parser';
 import type * as t from '@babel/types';
 import { applyTextEdits, lineRemoval, type TextEdit } from './sourceText';
@@ -12,6 +10,10 @@ const PARSE_OPTIONS: Parameters<typeof parse>[1] = {
   sourceType: 'module',
   plugins: ['jsx', 'typescript'],
 };
+
+export function parseSource(source: string): t.Program {
+  return parse(source, PARSE_OPTIONS).program;
+}
 
 function jsxElementName(node: t.JSXElement): string | null {
   const name = node.openingElement.name;
@@ -45,6 +47,15 @@ function usageEdits(source: string, program: t.Program, name: string): TextEdit[
   return edits;
 }
 
+export function rendersComponent(program: t.Program, name: string): boolean {
+  let rendered = false;
+  walk({ node: program, parent: null, key: null }, ({ node }) => {
+    if (node.type === 'JSXElement' && jsxElementName(node) === name) rendered = true;
+    return !rendered;
+  });
+  return rendered;
+}
+
 const NAME_ONLY_KEYS: ReadonlySet<string> = new Set(['exported', 'key', 'property', 'right']);
 const NAME_ONLY_PARENTS: ReadonlySet<string> = new Set([
   'ClassMethod', 'ClassProperty', 'ExportSpecifier', 'JSXMemberExpression', 'MemberExpression', 'ObjectMethod',
@@ -63,9 +74,9 @@ function isNameOnly({ parent, key }: VisitedNode): boolean {
   );
 }
 
-function isReferenced(program: t.Program, name: string): boolean {
+export function isReferenced(within: t.Node, name: string): boolean {
   let referenced = false;
-  walk({ node: program, parent: null, key: null }, (visited) => {
+  walk({ node: within, parent: null, key: null }, (visited) => {
     const { node } = visited;
     if (node.type === 'ImportDeclaration') return false;
     if ((node.type === 'Identifier' || node.type === 'JSXIdentifier') && node.name === name && !isNameOnly(visited)) {
@@ -104,7 +115,7 @@ function importEdit(source: string, declaration: t.ImportDeclaration, name: stri
 }
 
 function removeUnusedImport(source: string, name: string): string {
-  const { program } = parse(source, PARSE_OPTIONS);
+  const program = parseSource(source);
   if (isReferenced(program, name)) return source;
   const edits = program.body.flatMap((statement) => {
     const edit = statement.type === 'ImportDeclaration' ? importEdit(source, statement, name) : null;
@@ -116,7 +127,7 @@ function removeUnusedImport(source: string, name: string): string {
 export function removeComponentUsages(source: string, name: string): DeleteResult {
   let program: t.Program;
   try {
-    program = parse(source, PARSE_OPTIONS).program;
+    program = parseSource(source);
   } catch (error) {
     return { ok: false, reason: `parse: ${(error as Error).message}` };
   }
@@ -124,62 +135,9 @@ export function removeComponentUsages(source: string, name: string): DeleteResul
   if (edits.length === 0) return { ok: false, reason: `${name} is not rendered in this file` };
   try {
     const output = removeUnusedImport(applyTextEdits(source, edits), name);
-    parse(output, PARSE_OPTIONS);
+    parseSource(output);
     return { ok: true, source: output, removed: edits.length };
   } catch (error) {
     return { ok: false, reason: `result does not parse: ${(error as Error).message}` };
   }
-}
-
-const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', '.expo', 'ios', 'android', 'assets']);
-
-async function sourceFiles(dir: string): Promise<string[]> {
-  let entries: Array<{ name: string; isDirectory: () => boolean; isFile: () => boolean }>;
-  try {
-    entries = await readdir(dir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  const files: string[] = [];
-  for (const entry of entries) {
-    if (entry.isDirectory()) {
-      if (SKIP_DIRS.has(entry.name)) continue;
-      files.push(...(await sourceFiles(join(dir, entry.name))));
-    } else if (entry.isFile() && /\.(tsx?|jsx?)$/.test(entry.name)) {
-      files.push(join(dir, entry.name));
-    }
-  }
-  return files;
-}
-
-export async function findUsageFile(
-  root: string,
-  relativeFile: string,
-  name: string,
-): Promise<string | null> {
-  const target = resolve(root, relativeFile);
-  const files = await sourceFiles(resolve(root, 'src'));
-  for (const file of files) {
-    if (resolve(file) === target) continue;
-    let source: string;
-    try {
-      source = await readFile(file, 'utf8');
-    } catch {
-      continue;
-    }
-    if (!source.includes(`<${name}`)) continue;
-    const result = removeComponentUsages(source, name);
-    if (!result.ok) continue;
-    const specifiers = [...source.matchAll(/from\s+['"]([^'"]+)['"]/g)]
-      .map((match) => match[1])
-      .filter((specifier) => specifier.startsWith('.'));
-    const importsComponent = specifiers.some((specifier) => {
-      const base = resolve(dirname(file), specifier);
-      return ['.tsx', '.ts', '/index.tsx', '/index.ts', ''].some(
-        (ext) => resolve(`${base}${ext}`) === target,
-      );
-    });
-    if (importsComponent) return relative(root, file);
-  }
-  return null;
 }
