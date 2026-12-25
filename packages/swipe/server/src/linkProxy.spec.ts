@@ -203,6 +203,33 @@ describe('startGuardedProxy', () => {
     expect(proxy.blocked()).toEqual([]);
   });
 
+  it('does not dial a host whose client left, or whose proxy closed, during the check', async () => {
+    const upstream = await startEchoUpstream();
+    cleanups.push(() => new Promise<void>((resolve) => upstream.server.close(() => resolve())));
+    const { dial, calls } = recordingDial(upstream.port);
+    let allow: () => void = () => {};
+    let checking: () => void = () => {};
+    const checkStarted = new Promise<void>((resolve) => (checking = resolve));
+    const proxy = await startGuardedProxy({
+      resolveTarget: () => {
+        checking();
+        return new Promise((resolve) => (allow = () => resolve({ kind: 'allow', address: '93.184.216.34' })));
+      },
+      dial: (address, port) => {
+        const socket = dial(address, port);
+        cleanups.push(() => void socket.destroy());
+        return socket;
+      },
+    });
+    const client = await openClient(proxy.port);
+    client.socket.write(`CONNECT public.example.test:${HTTPS_PORT} HTTP/1.1\r\n\r\n`);
+    await checkStarted;
+    await proxy.close();
+    allow();
+    await Bun.sleep(20);
+    expect(calls).toEqual([]);
+  });
+
   it('close() ends open tunnels', async () => {
     const upstream = await startEchoUpstream();
     const { proxy } = await setup(upstream);
