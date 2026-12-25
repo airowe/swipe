@@ -142,21 +142,30 @@ export function usePairing(): Pairing | null {
   return value;
 }
 
+// React Native's own URL reads a host and a path from http links only, and a bare
+// app has no other, so the parts of a custom-scheme link are split out here.
+const LINK_PARTS = /^[a-z][a-z\d+.-]*:\/\/([^/?#]*)([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/i;
+
 export function parsePairingUrl(raw: string): PairingLink | null {
-  let url: URL;
-  try {
-    url = new URL(raw.trim());
-  } catch {
-    return null;
-  }
-  const path = url.pathname.replace(/\/+$/, '');
+  const parts = LINK_PARTS.exec(raw.trim());
+  if (!parts) return null;
+  const [, host, rawPath, query = '', fragment = ''] = parts;
+  const path = rawPath.replace(/\/+$/, '');
   const isPairPath =
-    url.hostname.toLowerCase() === 'pair' ||
+    host.toLowerCase() === 'pair' ||
     path === '/pair' ||
     path.endsWith('/--/pair');
   if (!isPairPath) return null;
-  if (url.searchParams.has('token') || url.searchParams.has('code')) return null;
-  const serverRaw = url.searchParams.get('server');
+  let search: URLSearchParams;
+  let hashParams: URLSearchParams;
+  try {
+    search = new URLSearchParams(query);
+    hashParams = new URLSearchParams(fragment);
+  } catch {
+    return null;
+  }
+  if (search.has('token') || search.has('code')) return null;
+  const serverRaw = search.get('server');
   if (!serverRaw) return null;
   let server: URL;
   try {
@@ -165,7 +174,6 @@ export function parsePairingUrl(raw: string): PairingLink | null {
     return null;
   }
   if (server.protocol !== 'https:' && server.protocol !== 'http:') return null;
-  const hashParams = new URLSearchParams(url.hash.replace(/^#/, ''));
   const code = hashParams.get('code');
   if (!code) return null;
   return {
