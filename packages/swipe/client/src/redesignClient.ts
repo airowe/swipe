@@ -52,6 +52,7 @@ export type JobSnapshot = {
   done: boolean;
   plan?: string | null;
   question?: string | null;
+  failureReason?: string;
 };
 
 export type PromptHistoryEntry = {
@@ -109,7 +110,7 @@ export type StreamEvent =
   | { type: 'plan'; jobId: string; plan: string }
   | { type: 'question'; jobId: string; question: string }
   | { type: 'version'; jobId: string; version: VersionPayload; readyCount: number; dropped: number }
-  | { type: 'done'; jobId: string; readyCount: number; dropped: number };
+  | { type: 'done'; jobId: string; readyCount: number; dropped: number; failureReason?: string };
 
 export type StreamOptions = {
   fetchFn?: typeof fetch;
@@ -225,6 +226,11 @@ export async function keepVersion(
   return (await response.json()) as KeepResult;
 }
 
+export function doneEvent(jobId: string, readyCount: number, snapshot: JobSnapshot): StreamEvent {
+  const { dropped, failureReason } = snapshot;
+  return { type: 'done', jobId, readyCount, dropped, ...(failureReason ? { failureReason } : {}) };
+}
+
 export async function* streamJob(
   serverUrl: string,
   jobId: string,
@@ -251,7 +257,7 @@ export async function* streamJob(
       yield { type: 'version', jobId, version, readyCount: since, dropped };
     }
     if (snapshot.done) {
-      yield { type: 'done', jobId, readyCount: since, dropped };
+      yield doneEvent(jobId, since, snapshot);
       return;
     }
   }

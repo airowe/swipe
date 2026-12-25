@@ -67,6 +67,9 @@ type Worker = {
 const FIRST_RETRY_MS = 500;
 const MAX_RETRY_MS = 30_000;
 const FAILED_STARTS_BEFORE_GIVING_UP = 3;
+// A pool that has worked is more likely to come back, so it gets longer: with
+// the growing delays, six failed restarts take at least 15 s.
+const FAILED_RESTARTS_BEFORE_GIVING_UP = 6;
 
 function createWorker(options: {
   cwd: string;
@@ -254,8 +257,8 @@ export function createNexusPool(options: NexusPoolOptions): NexusPool {
     }
     const delay = Math.min(FIRST_RETRY_MS * 2 ** slot.failures, MAX_RETRY_MS);
     slot.failures += 1;
-    const allFailing = slots.every((each) => each.state === 'dead' && each.failures >= FAILED_STARTS_BEFORE_GIVING_UP);
-    if (!everReady && allFailing) {
+    const limit = everReady ? FAILED_RESTARTS_BEFORE_GIVING_UP : FAILED_STARTS_BEFORE_GIVING_UP;
+    if (slots.every((each) => each.failures >= limit)) {
       cannotStart = failure;
       rejectWaiters(cannotStartError(failure));
     }
