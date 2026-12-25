@@ -329,7 +329,7 @@ export function AppPanel({
                 style={styles.stripArrowButton}
                 onPress={() => move(-1)}
               >
-                <Text style={styles.stripArrow}>‹</Text>
+                <Text allowFontScaling={false} style={styles.stripArrow}>‹</Text>
               </Pressable>
               <View style={styles.stripLabelWrap}>
                 <Text testID="swipe-label" style={styles.stripLabel} numberOfLines={1}>
@@ -344,7 +344,7 @@ export function AppPanel({
                 style={styles.stripArrowButton}
                 onPress={() => move(1)}
               >
-                <Text style={styles.stripArrow}>›</Text>
+                <Text allowFontScaling={false} style={styles.stripArrow}>›</Text>
               </Pressable>
             </View>
             <View style={styles.stripActions}>

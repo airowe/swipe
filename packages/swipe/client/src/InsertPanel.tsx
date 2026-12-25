@@ -419,7 +419,7 @@ export function InsertPanel({
                 style={styles.chipRemoveButton}
                 onPress={() => dispatchForm({ type: 'clearSelection' })}
               >
-                <Text style={styles.chipRemove}>×</Text>
+                <Text allowFontScaling={false} style={styles.chipRemove}>×</Text>
               </Pressable>
             </View>
           ) : null}
@@ -552,7 +552,7 @@ export function InsertPanel({
               disabled={readyCount < 2 || keeping}
               onPress={() => move(-1)}
             >
-              <Text style={styles.arrowText}>‹</Text>
+              <Text allowFontScaling={false} style={styles.arrowText}>‹</Text>
             </Pressable>
             <Text testID="insert-label" style={styles.label} numberOfLines={1}>
               {readyCount > 0 ? stripLabel(preview) : 'Waiting for the first version…'}
@@ -565,7 +565,7 @@ export function InsertPanel({
               disabled={readyCount < 2 || keeping}
               onPress={() => move(1)}
             >
-              <Text style={styles.arrowText}>›</Text>
+              <Text allowFontScaling={false} style={styles.arrowText}>›</Text>
             </Pressable>
           </View>
           <View style={styles.row}>

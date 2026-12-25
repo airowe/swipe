@@ -776,8 +776,6 @@ describe('overlay controls', () => {
     const STILL_CLIPPED = [
       'Scope, whole app false',
       'Scope, whole app true',
-      'Add component form with a chosen snippet',
-      'New screen form with a chosen snippet',
       ...STYLE_PROPS.map((prop) => `Style ${prop}`),
       'version strip',
       'selection tag',
@@ -800,6 +798,30 @@ describe('overlay controls', () => {
         expect(clipped).toEqual([]);
       },
     );
+
+    const PICTURES = ['‹', '›', '×', 'A'];
+    const drawnText = (hosts: Host[]) =>
+      hosts.filter(({ type, props }) => type === 'Text' && PICTURES.includes(props.children as string));
+
+    it.each([
+      { name: 'Style text', count: 1 },
+      { name: 'Theme panel', count: 2 },
+      { name: 'Add component form with a chosen snippet', count: 1 },
+      { name: 'New screen form with a chosen snippet', count: 1 },
+    ])('keeps pictures drawn as text at their own size: $name', async ({ name, count }) => {
+      const { element, prepare } = CASES.find((item) => item.name === name) as Case;
+      const surface = open(element());
+      surface.hosts();
+      await prepare?.(surface);
+      const drawn = drawnText(surface.hosts());
+      surface.close();
+      expect(drawn.map(({ props }) => props.allowFontScaling)).toEqual(Array(count).fill(false));
+    });
+
+    it.each(PANELS)('keeps the arrows beside the versions of $id at their own size', async (panel) => {
+      const drawn = await withVersions(panel, async (surface) => drawnText(surface.hosts()));
+      expect(drawn.map(({ props }) => props.allowFontScaling)).toEqual([false, false]);
+    });
 
     it('notices text that does not fit its box', () => {
       const box: Host = { type: 'View', props: { style: { height: 44 } }, parents: [] };
