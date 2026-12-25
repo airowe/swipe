@@ -6,6 +6,12 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ### Fixed
 
+- Ctrl-C always stops the server: within 5 seconds if a request is still open, at once if pressed twice. An open connection could keep it running indefinitely.
+- If the `--remote` tunnel fails to start for an unexpected reason, Swipe says so in one line and keeps running.
+- Starting Swipe in a folder with no `package.json` now says so instead of starting.
+- Passing a folder to `--token-file` no longer changes that folder's permissions.
+- `--version` works on every subcommand.
+- Clearer messages when `init` cannot write or the port is refused.
 - Apps using the Swipe Babel plugin start faster and use less memory. Every file that imports `react` or `react-native` got a namespace import of it, which made Metro copy all of that package's exports again in each file.
 - Wrapped components add less work to each render while Swipe is idle: one store subscription instead of two.
 - The first redesign after starting the server no longer waits for the compiler to load.

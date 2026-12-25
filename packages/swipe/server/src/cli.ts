@@ -1,4 +1,4 @@
-import { accessSync, constants, readFileSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import {
   findOnPath,
@@ -54,6 +54,7 @@ export type CliRuntime = {
   stderr: (line: string) => void;
   isExecutable?: (file: string) => boolean;
   isDirectory?: (path: string) => boolean;
+  exists?: (path: string) => boolean;
   readFile?: (path: string) => string;
   start?: (options: StartServerOptions) => void | Promise<void>;
   doctorDeps?: DoctorDeps;
@@ -78,17 +79,28 @@ function rejectRoot(root: string, runtime: CliRuntime): boolean {
   return true;
 }
 
+function rejectMissingPackageJson(
+  root: string,
+  command: string,
+  exists: (path: string) => boolean,
+  runtime: CliRuntime,
+): boolean {
+  if (exists(join(root, 'package.json'))) return false;
+  runtime.stderr(`No package.json in ${root}. Run ${command} in your app folder, or pass it with --root <dir>.`);
+  return true;
+}
+
 export function runCli(argv: readonly string[], runtime: CliRuntime): number | Promise<number> {
   if (argv.includes('--help')) {
     runtime.stdout(HELP_TEXT.trimEnd());
     return 0;
   }
-  if (argv[0] === 'doctor' || argv[0] === 'init' || argv[0] === 'mobbin' || argv[0] === 'new') {
-    return runSubcommand(argv, runtime);
-  }
   if (argv.includes('--version')) {
     runtime.stdout(runtime.version);
     return 0;
+  }
+  if (argv[0] === 'doctor' || argv[0] === 'init' || argv[0] === 'mobbin' || argv[0] === 'new') {
+    return runSubcommand(argv, runtime);
   }
   const parsed = parseCliArgs(argv, runtime.env, runtime.cwd);
   if (!parsed.ok) {
@@ -97,6 +109,7 @@ export function runCli(argv: readonly string[], runtime: CliRuntime): number | P
     return 1;
   }
   if (rejectRoot(parsed.options.root, runtime)) return 1;
+  if (rejectMissingPackageJson(parsed.options.root, 'expo-swipe', runtime.exists ?? existsSync, runtime)) return 1;
   const isExecutable = runtime.isExecutable ?? executableFile;
   if (parsed.options.model !== APPLE_MODEL && !findOnPath('claude', runtime.env.PATH, isExecutable)) {
     runtime.stderr(CLAUDE_MISSING_MESSAGE);
@@ -173,12 +186,7 @@ async function runSubcommand(argv: readonly string[], runtime: CliRuntime): Prom
   const options = parsed.options;
   if (rejectRoot(options.root, runtime)) return 1;
   const deps = runtime.initDeps ?? createNodeInitDeps();
-  if (!deps.exists(join(options.root, 'package.json'))) {
-    runtime.stderr(
-      `No package.json in ${options.root}. Run init in your app folder, or pass it with --root <dir>.`,
-    );
-    return 1;
-  }
+  if (rejectMissingPackageJson(options.root, 'init', deps.exists, runtime)) return 1;
   const result = await runInit(
     {
       root: options.root,
@@ -191,7 +199,14 @@ async function runSubcommand(argv: readonly string[], runtime: CliRuntime): Prom
       metroPort: options.metroPort,
     },
     deps,
-  );
+  ).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === undefined) throw error;
+    runtime.stderr(
+      `Could not write the setup changes: ${error.message}. Check that you can write to ${options.root}, then run init again.`,
+    );
+    return null;
+  });
+  if (!result) return 1;
   for (const line of formatInitPlan(result.plan, { write: options.write })) {
     runtime.stdout(line);
   }
