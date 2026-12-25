@@ -9,6 +9,7 @@ import {
   isTrustedLocalRequest,
   resolveInsideRoot,
   resolveSourceFile,
+  TOOL_FILE_ERROR,
   writeTokenFile,
 } from './security';
 
@@ -214,6 +215,54 @@ describe('resolveInsideRoot', () => {
     const { root } = fixture();
     writeFileSync(join(root, 'src/Legacy.JSX'), 'legacy');
     expect(await resolveSourceFile(root, 'src/Legacy.JSX')).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    'metro.config.js',
+    'babel.config.cjs',
+    'app.config.ts',
+    'Metro.Config.JS',
+    'apps/mobile/tailwind.config.ts',
+    'metro.config.local.js',
+    '.eslintrc.js',
+    '.storybook/preview.tsx',
+    'app/users+api.ts',
+    'app/+html.tsx',
+    'app/+middleware.ts',
+  ])('refuses %s, which tools run on the computer', async (file) => {
+    const { root } = fixture();
+    mkdirSync(join(root, file, '..'), { recursive: true });
+    writeFileSync(join(root, file), 'export default {};');
+    expect(await resolveSourceFile(root, file)).toEqual({ ok: false, error: TOOL_FILE_ERROR });
+  });
+
+  it('refuses a component path that links to a config file', async () => {
+    const { root } = fixture();
+    writeFileSync(join(root, 'metro.config.js'), 'module.exports = {};');
+    symlinkSync(join(root, 'metro.config.js'), join(root, 'src/Linked.js'));
+    expect(await resolveSourceFile(root, 'src/Linked.js')).toEqual({ ok: false, error: TOOL_FILE_ERROR });
+  });
+
+  it.each([
+    'src/ConfigPanel.tsx',
+    'src/config.ts',
+    'src/config/Settings.tsx',
+    'app/+not-found.tsx',
+    'app/(tabs)/[id].tsx',
+    'src/Card.ios.tsx',
+  ])('accepts %s, an ordinary app file', async (file) => {
+    const { root } = fixture();
+    mkdirSync(join(root, file, '..'), { recursive: true });
+    writeFileSync(join(root, file), 'export default null;');
+    expect(await resolveSourceFile(root, file)).toMatchObject({ ok: true });
+  });
+
+  it('accepts app files when the project itself sits in a dot folder', async () => {
+    const { base } = fixture();
+    const root = join(base, '.worktrees/app');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'App.tsx'), 'export default null;');
+    expect(await resolveSourceFile(root, 'App.tsx')).toMatchObject({ ok: true });
   });
 
   it('resolves a dangling symlink that points inside the root to its destination', async () => {

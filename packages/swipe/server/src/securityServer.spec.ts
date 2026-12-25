@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createSwipeServer, type SwipeServerOptions } from './server';
 import { createDeviceStore } from './devices';
+import { TOOL_FILE_ERROR } from './security';
 import type { PullRequestManager } from './prMode';
 
 const cleanup: Array<() => void> = [];
@@ -489,6 +490,92 @@ describe('path safety on writing and reading routes', () => {
       expect(prompts.join('\n')).not.toContain('do-not-leak');
     },
   );
+
+  it.each(['metro.config.js', '.storybook/preview.tsx', 'app/users+api.ts', 'src/config-link.tsx'])(
+    'does not prompt with or edit %s, which tools run on the computer',
+    async (relativeFile) => {
+      const { root } = makeApp();
+      const source = `${CARD}// do-not-send\n`;
+      mkdirSync(join(root, '.storybook'));
+      mkdirSync(join(root, 'app'));
+      writeFileSync(join(root, 'metro.config.js'), source);
+      writeFileSync(join(root, '.storybook/preview.tsx'), source);
+      writeFileSync(join(root, 'app/users+api.ts'), source);
+      symlinkSync(join(root, 'metro.config.js'), join(root, 'src/config-link.tsx'));
+      const prompts: string[] = [];
+      const ask = async (prompt: string) => {
+        prompts.push(prompt);
+        return CARD;
+      };
+      const { base } = await start(root, { token: TOKEN, ask });
+      const body = {
+        componentId: 'x',
+        relativeFile,
+        name: 'Card',
+        componentName: 'Promo',
+        signature: '',
+        allowedImports: ['react-native'],
+        complaint: 'make it pop',
+        changes: [],
+      };
+      for (const path of [
+        '/redesign',
+        '/adjust/inspect',
+        '/adjust/preview',
+        '/adjust/keep',
+        '/app/theme',
+        '/app/navigation',
+        '/insert',
+      ]) {
+        const res = await post(base, path, body, headers);
+        expect({ path, status: res.status, body: await res.json() }).toEqual({
+          path,
+          status: 400,
+          body: { error: TOOL_FILE_ERROR },
+        });
+      }
+      expect(prompts).toEqual([]);
+      expect(readFileSync(join(root, relativeFile), 'utf8')).toBe(source);
+    },
+  );
+
+  it('does not add a component file in a dot folder', async () => {
+    const { root } = makeApp();
+    writeFileSync(join(root, 'src/Home.tsx'), HOME);
+    const { base } = await start(root, { token: TOKEN });
+    const res = await post(
+      base,
+      '/insert',
+      {
+        relativeFile: 'src/Home.tsx',
+        name: 'Home',
+        componentName: 'Promo',
+        componentFile: '.storybook/Promo.tsx',
+        signature: '',
+        allowedImports: ['react-native'],
+        complaint: 'add a promo',
+      },
+      headers,
+    );
+    expect({ status: res.status, body: await res.json() }).toEqual({
+      status: 400,
+      body: { error: `componentFile: ${TOOL_FILE_ERROR}` },
+    });
+  });
+
+  it('does not delete a usage from a file that tools run on the computer', async () => {
+    const { root } = makeApp();
+    const story = HOME.replace('./Card', '../src/Card');
+    mkdirSync(join(root, 'app'));
+    writeFileSync(join(root, 'app/+html.tsx'), story);
+    const { base } = await start(root, { token: TOKEN });
+    const res = await post(base, '/delete', { relativeFile: 'src/Card.tsx', name: 'Card' }, headers);
+    expect({ status: res.status, body: await res.json() }).toEqual({
+      status: 400,
+      body: { error: `usage: ${TOOL_FILE_ERROR}` },
+    });
+    expect(readFileSync(join(root, 'app/+html.tsx'), 'utf8')).toBe(story);
+  });
 
   it('rejects a keep when the target file is swapped for an outside symlink after the job starts', async () => {
     const { root, outside } = makeApp();

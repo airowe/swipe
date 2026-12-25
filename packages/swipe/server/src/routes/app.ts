@@ -126,9 +126,8 @@ async function handleAppTheme(ctx: ServerContext, req: IncomingMessage, res: Ser
       const files = parseCandidateFiles(reply, parsed.relativeFile);
       if (typeof files === 'string') return fail(files);
       for (const file of files) {
-        if (!(await resolveInsideRoot(root, file.relativeFile))) {
-          return fail(`file must be inside the project root: ${file.relativeFile}`);
-        }
+        const resolvedFile = await resolveSourceFile(root, file.relativeFile);
+        if (!resolvedFile.ok) return fail(`${file.relativeFile}: ${resolvedFile.error}`);
       }
       const main = files.find((file) => file.relativeFile === parsed.relativeFile);
       if (!main) return fail(`reply must include ${parsed.relativeFile}`);
@@ -214,9 +213,8 @@ async function handleAppNavigation(ctx: ServerContext, req: IncomingMessage, res
       const files = parseCandidateFiles(reply, parsed.relativeFile);
       if (typeof files === 'string') return fail(files);
       for (const file of files) {
-        if (!(await resolveInsideRoot(root, file.relativeFile))) {
-          return fail(`file must be inside the project root: ${file.relativeFile}`);
-        }
+        const resolvedFile = await resolveSourceFile(root, file.relativeFile);
+        if (!resolvedFile.ok) return fail(`${file.relativeFile}: ${resolvedFile.error}`);
       }
       const main = files.find((file) => file.relativeFile === parsed.relativeFile);
       if (!main) return fail(`reply must include ${parsed.relativeFile}`);
@@ -281,11 +279,12 @@ export async function keepApp(
       : [{ relativeFile: entry.mainFile, source: version.source, baseSource: entry.source }];
   const targets: Array<{ relativeFile: string; content: string; baseSource: string | null; target: string }> = [];
   for (const file of files) {
-    const target = await resolveInsideRoot(root, file.relativeFile);
-    if (!target) {
-      sendJson(res, 400, { error: `candidate file must be inside the project root: ${file.relativeFile}` });
+    const resolved = await resolveSourceFile(root, file.relativeFile);
+    if (!resolved.ok) {
+      sendJson(res, 400, { error: `${file.relativeFile}: ${resolved.error}` });
       return;
     }
+    const { target } = resolved;
     const { relativeFile, source, baseSource } = file;
     const content = baseSource === null ? withTrailingNewline(source) : matchFileFormat(baseSource, source);
     targets.push({ relativeFile, content, baseSource, target });
