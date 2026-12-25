@@ -163,14 +163,13 @@ export const SNAP_DISTANCE = 1;
 export function snapNumberToken(
   value: number,
   options: readonly TokenNumberOption[] | undefined,
-  distance = SNAP_DISTANCE,
 ): TokenNumberOption | null {
   if (!options) return null;
   let best: TokenNumberOption | null = null;
   let bestDistance = Infinity;
   for (const option of options) {
     const delta = Math.abs(option.value - value);
-    if (delta <= distance && delta < bestDistance) {
+    if (delta <= SNAP_DISTANCE && delta < bestDistance) {
       best = option;
       bestDistance = delta;
     }

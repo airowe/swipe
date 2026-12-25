@@ -1,3 +1,4 @@
+import { accessSync, constants, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isModelName } from './model';
 import { DEFAULT_ASK_TIMEOUT_MS } from './nexus';
@@ -487,6 +488,16 @@ export function parseSubcommandArgs(
       force,
     },
   };
+}
+
+export function executableFile(file: string): boolean {
+  try {
+    if (!statSync(file).isFile()) return false;
+    accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function findOnPath(

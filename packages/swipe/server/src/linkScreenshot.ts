@@ -3,6 +3,7 @@ import { lookup } from 'node:dns/promises';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { outputTail } from './outputTail';
 import { startGuardedProxy, type Dial, type GuardedProxy, type TargetDecision } from './linkProxy';
 
 export type LinkScreenshotResult = {
@@ -167,11 +168,6 @@ export function validateLinkUrl(raw: string): URL | string {
   return url;
 }
 
-function tail(text: string, max = 200): string {
-  const trimmed = text.trim();
-  return trimmed.length > max ? `…${trimmed.slice(-max)}` : trimmed;
-}
-
 const defaultRunner: CommandRunner = ({ cmd, args, timeoutMs }) =>
   new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -277,7 +273,7 @@ export async function screenshotUrl(input: ScreenshotInput): Promise<LinkScreens
           `Screenshot timed out after ${Math.round(timeoutMs / 1000)}s.`,
         );
       }
-      throw new LinkScreenshotError('failed', `Chrome failed: ${tail(caught.message)}`);
+      throw new LinkScreenshotError('failed', `Chrome failed: ${outputTail(caught.message)}`);
     }
     const blocked = proxy.blocked();
     if (blocked.length > 0) {

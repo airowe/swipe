@@ -14,6 +14,7 @@ import {
 } from './insertPanelLayout';
 import { LuceSearch } from './LuceSearch';
 import { searchLuce, type LuceSearchEntry, type LuceSearchInput } from './luceClient';
+import { monoFont } from './monoFont';
 import { OpenUiSearch } from './OpenUiSearch';
 import { searchOpenUi, type OpenUiSearchEntry, type OpenUiSearchInput } from './openUiClient';
 import {
@@ -638,16 +639,16 @@ const styles = StyleSheet.create({
     backgroundColor: '#1F2937',
     color: '#FFFFFF',
     fontSize: 12,
-    fontFamily: 'Menlo',
+    fontFamily: monoFont(),
   },
   fileInput: {
     fontSize: 12,
-    fontFamily: 'Menlo',
+    fontFamily: monoFont(),
   },
   path: {
     color: '#A7F3D0',
     fontSize: 12,
-    fontFamily: 'Menlo',
+    fontFamily: monoFont(),
   },
   status: {
     color: '#D1D5DB',

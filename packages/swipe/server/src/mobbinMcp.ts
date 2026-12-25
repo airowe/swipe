@@ -1,5 +1,6 @@
-import { readBoundedText } from './boundedBody';
+import { discardBody, readBoundedText } from './boundedBody';
 import { withDeadline } from './deadline';
+import { isRecord } from './isRecord';
 import {
   MOBBIN_MCP_URL,
   MOBBIN_REQUEST_TIMEOUT_MS,
@@ -52,10 +53,6 @@ export type MobbinToolCallerOptions = {
 };
 
 type JsonRpcMessage = Record<string, unknown>;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function isJsonRpcResponse(value: unknown): value is JsonRpcMessage {
   return isRecord(value) && !('method' in value) && ('result' in value || 'error' in value);
@@ -135,12 +132,6 @@ function toolErrorMessage(result: MobbinToolResult): string {
   return text ? `Mobbin tool failed: ${truncate(text)}` : 'Mobbin tool failed';
 }
 
-async function discardBody(response: Response): Promise<void> {
-  try {
-    await response.body?.cancel();
-  } catch {}
-}
-
 // An HTTP answer whose body has already been read, so nothing after the
 // request's deadline can wait on the network.
 type McpReply = { status: number; ok: boolean; headers: Headers; text: string };
@@ -156,7 +147,7 @@ function refreshFailure(error: unknown): MobbinError {
 
 export async function createMobbinToolCaller(
   options: MobbinToolCallerOptions = {},
-): Promise<{ callTool: MobbinToolCaller; close: () => void }> {
+): Promise<{ callTool: MobbinToolCaller }> {
   const tokenPath = options.tokenPath ?? defaultMobbinTokenPath();
   const fetchFn = options.fetchFn ?? fetch;
   const now = options.now ?? Date.now;
@@ -320,5 +311,5 @@ export async function createMobbinToolCaller(
   };
 
   loadTokens();
-  return { callTool, close: () => {} };
+  return { callTool };
 }

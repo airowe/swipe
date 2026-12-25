@@ -1,8 +1,16 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
-import { RateLimiter, clientAddress, constantTimeEqual, resolveInsideRoot, writeTokenFile } from './security';
+import {
+  RateLimiter,
+  clientAddress,
+  constantTimeEqual,
+  isTrustedLocalRequest,
+  resolveInsideRoot,
+  resolveSourceFile,
+  writeTokenFile,
+} from './security';
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -17,6 +25,7 @@ describe('constantTimeEqual', () => {
     expect(constantTimeEqual('secret-token', undefined)).toBe(false);
     expect(constantTimeEqual('secret-token', '')).toBe(false);
     expect(constantTimeEqual('', '')).toBe(true);
+    expect(constantTimeEqual('', undefined)).toBe(false);
   });
 });
 
@@ -58,6 +67,16 @@ describe('RateLimiter', () => {
     limiter.fail('a');
     now = 2_000;
     limiter.fail('a');
+    expect(limiter.check('a').allowed).toBe(true);
+  });
+
+  it('does not extend a lockout for failures made during it', () => {
+    let now = 0;
+    const limiter = new RateLimiter({ maxFailures: 1, lockoutMs: 5_000, now: () => now });
+    limiter.fail('a');
+    now = 3_000;
+    limiter.fail('a');
+    now = 5_000;
     expect(limiter.check('a').allowed).toBe(true);
   });
 
@@ -124,6 +143,17 @@ describe('clientAddress', () => {
   });
 });
 
+describe('isTrustedLocalRequest', () => {
+  it.each([
+    ['a .localhost name', { host: 'app.localhost:4318', origin: 'http://app.localhost:8081' }, true],
+    ['a DNS name that only ends in localhost', { host: 'evil-localhost:4318' }, false],
+    ['an origin that only ends in localhost', { host: 'localhost:4318', origin: 'http://evil-localhost' }, false],
+    ['a Host that is not a host name', { host: 'not a host' }, false],
+  ])('judges %s', (_label, headers, trusted) => {
+    expect(isTrustedLocalRequest(headers)).toBe(trusted);
+  });
+});
+
 describe('resolveInsideRoot', () => {
   function fixture() {
     const base = mkdtempSync(join(tmpdir(), 'swipe-sec-'));
@@ -165,11 +195,25 @@ describe('resolveInsideRoot', () => {
     expect(await resolveInsideRoot(root, 'escape/secret.txt')).toBeNull();
     expect(await resolveInsideRoot(root, 'escape/new-file.txt')).toBeNull();
     expect(await resolveInsideRoot(root, '')).toBeNull();
+    expect(await resolveInsideRoot(root, '.')).toBeNull();
+    expect(await resolveInsideRoot(root, join(realpathSync(root), 'src/Card.tsx'))).toBeNull();
   });
 
   it('rejects a dangling symlink that points outside the root', async () => {
     const { root } = fixture();
     expect(await resolveInsideRoot(root, 'src/dangling-leak.tsx')).toBeNull();
+  });
+
+  it('rejects a symlink that points at itself', async () => {
+    const { root } = fixture();
+    symlinkSync(join(root, 'src/loop.tsx'), join(root, 'src/loop.tsx'));
+    expect(await resolveInsideRoot(root, 'src/loop.tsx')).toBeNull();
+  });
+
+  it('accepts a source file with an upper-case extension', async () => {
+    const { root } = fixture();
+    writeFileSync(join(root, 'src/Legacy.JSX'), 'legacy');
+    expect(await resolveSourceFile(root, 'src/Legacy.JSX')).toMatchObject({ ok: true });
   });
 
   it('resolves a dangling symlink that points inside the root to its destination', async () => {

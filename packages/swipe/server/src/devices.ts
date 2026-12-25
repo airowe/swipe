@@ -34,8 +34,6 @@ export type DeviceStore = {
   secretForMetro: (secret: string) => MetroSecretOwner | null;
   revoke: (id: number) => PublicDevice | null;
   revokeAll: () => number;
-  list: () => PublicDevice[];
-  expiresAt: () => number | null;
   onSecretRevoked: (listener: (secret: string) => void) => () => void;
 };
 
@@ -62,14 +60,12 @@ export function createDeviceStore(options: {
   now?: () => number;
   label?: string;
   randomCode?: () => string;
-  randomToken?: () => string;
   randomSecret?: () => string;
 } = {}): DeviceStore {
   const ttlMs = options.ttlMs ?? DEVICE_TTL_MS;
   const pairingTtlMs = options.pairingTtlMs ?? DEFAULT_PAIRING_TTL_MS;
   const now = options.now ?? Date.now;
   const randomCode = options.randomCode ?? (() => randomBytes(16).toString('base64url'));
-  const randomToken = options.randomToken ?? (() => randomBytes(24).toString('hex'));
   const randomSecret = options.randomSecret ?? (() => randomBytes(24).toString('base64url'));
 
   let activeLink: {
@@ -139,7 +135,7 @@ export function createDeviceStore(options: {
       activeLink = null;
       const id = nextId;
       nextId += 1;
-      const token = randomToken();
+      const token = randomBytes(24).toString('hex');
       const expiresAt = now() + ttlMs;
       devices.push({
         id,
@@ -207,14 +203,6 @@ export function createDeviceStore(options: {
       activeLink = null;
       notifyRevoked(revoked);
       return count;
-    },
-    list() {
-      prune();
-      return devices.map(publicDevice);
-    },
-    expiresAt() {
-      prune();
-      return activeLink ? activeLink.expiresAt : null;
     },
     onSecretRevoked(listener) {
       revocationListeners.add(listener);

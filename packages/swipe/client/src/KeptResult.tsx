@@ -1,6 +1,7 @@
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Icon } from './Icon';
 import { useModalSheet } from './modalSheet';
+import { monoFont } from './monoFont';
 import type { KeptVersion } from './previewState';
 import { PANEL } from './redesignPanelStyles';
 
@@ -172,6 +173,6 @@ const styles = StyleSheet.create({
   diffText: {
     color: '#D1D5DB',
     fontSize: 11,
-    fontFamily: 'Menlo',
+    fontFamily: monoFont(),
   },
 });

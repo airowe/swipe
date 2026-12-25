@@ -14,6 +14,7 @@ import { streamAppJob, type AppStartPayload } from './appClient';
 import { buildRequireMap, evaluateModule } from './evaluate';
 import { Icon } from './Icon';
 import { useModalSheet } from './modalSheet';
+import { monoFont } from './monoFont';
 import { noVersionsReason } from './noVersions';
 import { appStatusText, showNavigationNote } from './panelChrome';
 import { errorMessage } from './panelText';
@@ -33,6 +34,7 @@ import {
 import { resetComponent, swapComponent } from './registry';
 import { baseModules } from './runtimeModules';
 import type { SwipeImpl, SwipeMeta } from './types';
+import { useBackButton } from './useBackButton';
 
 type AppPanelProps = {
   kind: Exclude<AppAction, 'Screen'>;
@@ -268,6 +270,11 @@ export function AppPanel({
   useAnnounce(renderError);
   const readyCount = preview.versions.length;
   const keeping = preview.status === 'keeping';
+  useBackButton(() => {
+    if (diffOpen) setDiffOpen(false);
+    else if (kept) onDismiss();
+    else if (!keeping) discard();
+  });
   const error = preview.error ?? renderError ?? noVersionsReason(preview);
   const statusText = appStatusText({
     kind,
@@ -600,6 +607,6 @@ const styles = StyleSheet.create({
     color: '#E5E7EB',
     fontSize: 11,
     lineHeight: 16,
-    fontFamily: 'Menlo',
+    fontFamily: monoFont(),
   },
 });

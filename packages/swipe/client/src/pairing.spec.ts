@@ -33,6 +33,26 @@ describe('parsePairingUrl', () => {
     ).toEqual({ serverUrl: 'http://127.0.0.1:4318', code: 'abc' });
   });
 
+  it('reads the link with the URL of React Native, which has no host or path for a custom scheme', () => {
+    const realUrl = globalThis.URL;
+    globalThis.URL = class extends realUrl {
+      override get hostname() {
+        return this.protocol.startsWith('http') ? super.hostname : '';
+      }
+      override get pathname() {
+        return this.protocol.startsWith('http') ? super.pathname : '/';
+      }
+    } as typeof URL;
+    try {
+      expect(parsePairingUrl('bareapp://pair?server=https%3A%2F%2Fa.test#code=x')).toEqual({
+        serverUrl: 'https://a.test',
+        code: 'x',
+      });
+    } finally {
+      globalThis.URL = realUrl;
+    }
+  });
+
   it('rejects codes or tokens in the query string and other bad links', () => {
     expect(parsePairingUrl('swipeshop://pair?server=https%3A%2F%2Fa.test&code=abc')).toBeNull();
     expect(parsePairingUrl('swipeshop://pair?server=https%3A%2F%2Fa.test&token=abc#code=x')).toBeNull();

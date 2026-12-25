@@ -29,6 +29,7 @@ function runtime(overrides: Partial<CliRuntime> = {}): {
     stderr: (line) => stderr.push(line),
     isExecutable: (file) => file === '/usr/local/bin/claude',
     isDirectory: () => true,
+    exists: () => true,
     start: (options) => {
       started.push(options);
     },
@@ -76,6 +77,19 @@ describe('runCli', () => {
     expect(stderr).toEqual([]);
   });
 
+  it.each([
+    [['doctor', '--version']],
+    [['init', '--version']],
+    [['mobbin', '--version']],
+    [['mobbin', 'login', '--version']],
+    [['new', '--version']],
+  ])('prints the version for %p without running the subcommand', async (argv) => {
+    const { rt, stdout, stderr } = runtime();
+    expect(await runCli(argv, rt)).toBe(0);
+    expect(stdout).toEqual(['0.1.0']);
+    expect(stderr).toEqual([]);
+  });
+
   it('exits with one clear line when claude is not on PATH', () => {
     const { rt, stdout, stderr, started } = runtime({ isExecutable: () => false });
     expect(runCli([], rt)).toBe(1);
@@ -84,6 +98,16 @@ describe('runCli', () => {
     expect(CLAUDE_MISSING_MESSAGE).toContain('Claude Code');
     expect(CLAUDE_MISSING_MESSAGE).toContain('--model apple');
     expect(CLAUDE_MISSING_MESSAGE).not.toContain('\n');
+    expect(started).toEqual([]);
+  });
+
+  it('does not start in a folder without a package.json', () => {
+    const { rt, stdout, stderr, started } = runtime({ exists: (path) => path !== '/apps/shop/package.json' });
+    expect(runCli([], rt)).toBe(1);
+    expect(stdout).toEqual([]);
+    expect(stderr).toEqual([
+      'No package.json in /apps/shop. Run expo-swipe in your app folder, or pass it with --root <dir>.',
+    ]);
     expect(started).toEqual([]);
   });
 
@@ -321,6 +345,19 @@ export default function App() { return <SwipeRoot><View /></SwipeRoot>; }
     expect(stdout).toEqual([]);
     expect(stderr).toEqual([
       'No package.json in /apps/shop. Run init in your app folder, or pass it with --root <dir>.',
+    ]);
+  });
+
+  it('init --write says what to check when the folder cannot be written', async () => {
+    const f = fixture();
+    f.files[`${ROOT}/App.tsx`] = `import { View } from 'react-native';\nexport default function App() { return <View />; }\n`;
+    f.deps.writeFile = (path) => {
+      throw Object.assign(new Error(`EACCES: permission denied, open '${path}'`), { code: 'EACCES' });
+    };
+    const { rt, stderr } = subRuntime(f);
+    expect(await runCli(['init', '--write'], rt)).toBe(1);
+    expect(stderr).toEqual([
+      "Could not write the setup changes: EACCES: permission denied, open '/apps/shop/App.tsx'. Check that you can write to /apps/shop, then run init again.",
     ]);
   });
 

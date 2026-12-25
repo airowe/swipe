@@ -101,21 +101,21 @@ describe('findRootComponent', () => {
       '/app/app/_layout.tsx',
       '/app/App.tsx',
     ]);
-    expect(findRootComponent('/app', exists, true, true)).toBe('src/app/_layout.tsx');
+    expect(findRootComponent('/app', exists, true)).toBe('src/app/_layout.tsx');
   });
 
   it('finds app/_layout.tsx when there is no src directory', () => {
     const exists = files(['/app/app/_layout.tsx', '/app/App.tsx']);
-    expect(findRootComponent('/app', exists, true, true)).toBe('app/_layout.tsx');
+    expect(findRootComponent('/app', exists, true)).toBe('app/_layout.tsx');
   });
 
   it('falls back to App.tsx', () => {
     const exists = files(['/app/App.tsx']);
-    expect(findRootComponent('/app', exists, true, false)).toBe('App.tsx');
+    expect(findRootComponent('/app', exists, false)).toBe('App.tsx');
   });
 
   it('returns null when no root component is found', () => {
-    expect(findRootComponent('/app', () => false, true, false)).toBeNull();
+    expect(findRootComponent('/app', () => false, false)).toBeNull();
   });
 });
 

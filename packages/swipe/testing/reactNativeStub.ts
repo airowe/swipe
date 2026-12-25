@@ -20,6 +20,15 @@ export function emitKeyboard(eventName: string, height: number): void {
 // What a screen reader was asked to say, in order.
 export const announcements: string[] = [];
 
+type BackListener = () => boolean | null | undefined;
+let backListeners: BackListener[] = [];
+
+// Presses Android's back button: the newest listener is asked first, and the
+// result says whether one took it. If none did, the app would close.
+export function pressBack(): boolean {
+  return [...backListeners].reverse().some((listener) => listener() === true);
+}
+
 export const reactNativeStub = {
   AccessibilityInfo: {
     isReduceMotionEnabled: async () => false,
@@ -32,6 +41,12 @@ export const reactNativeStub = {
     ValueXY: AnimatedValue,
     View: 'Animated.View',
     spring: () => ({ start: () => {} }),
+  },
+  BackHandler: {
+    addEventListener: (_eventName: string, listener: BackListener) => {
+      backListeners = [...backListeners, listener];
+      return { remove: () => void (backListeners = backListeners.filter((other) => other !== listener)) };
+    },
   },
   Dimensions: { get: () => ({ width: 390, height: 844 }) },
   Image: 'Image',

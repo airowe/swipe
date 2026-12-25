@@ -11,6 +11,7 @@ import { readPairScheme } from './pairing';
 import { createDeviceStore } from './devices';
 import { generateToken, writeTokenFile } from './security';
 import { createMetroProxy } from './metroProxy';
+import { isDirectory } from './newApp';
 import { createMobbinService } from './mobbin';
 import {
   createCloudflaredRunner,
@@ -50,8 +51,12 @@ export type StartServerOptions = {
   askTimeoutMs?: number;
   metroProbe?: () => Promise<boolean>;
   terminalKeys?: boolean;
+  shutdownGraceMs?: number;
   doctorDeps?: DoctorDeps;
 };
+
+// Long enough for a Keep that is being written; a request that stays open longer is cut off.
+const DEFAULT_SHUTDOWN_GRACE_MS = 5_000;
 
 function attachTerminalKeys(onKey: (key: string) => void): () => void {
   const stdin = process.stdin;
@@ -118,7 +123,7 @@ async function listen(server: Server, port: number, host: string): Promise<void>
         new Error(
           error.code === 'EADDRINUSE'
             ? `Port ${port} is already in use. Stop the other server, or pass --port <n>.`
-            : `Could not listen on ${host}:${port}: ${error.message}`,
+            : `Could not listen on ${host}:${port}: ${error.message}. Pass another port with --port <n>.`,
         ),
       );
     server.once('error', onError);
@@ -130,6 +135,9 @@ async function listen(server: Server, port: number, host: string): Promise<void>
 }
 
 function saveTokenFile(tokenFile: string, token: string): void {
+  if (isDirectory(tokenFile)) {
+    throw new Error(`The token file ${tokenFile} is a folder. Pass a file with --token-file <path>.`);
+  }
   try {
     writeTokenFile(tokenFile, token);
   } catch (error) {
@@ -210,18 +218,36 @@ export async function startServer(options: StartServerOptions): Promise<void> {
       : createNexusPool({ cwd: root, size: poolSize, model, log, timeoutMs: options.askTimeoutMs }));
 
   let shuttingDown = false;
+  let stopWaiting = () => {};
+  const waitedEnough = new Promise<void>((resolve) => {
+    stopWaiting = resolve;
+  });
+  const closeServer = (done: () => void) => {
+    const timer = setTimeout(stopWaiting, options.shutdownGraceMs ?? DEFAULT_SHUTDOWN_GRACE_MS);
+    server.close(stopWaiting);
+    void waitedEnough.then(() => {
+      clearTimeout(timer);
+      done();
+    });
+  };
   const shutdown = () => {
-    if (shuttingDown) return;
+    if (shuttingDown) {
+      stopWaiting();
+      return;
+    }
     shuttingDown = true;
     detachKeys?.();
     detachKeys = null;
     const handoff = remoteHandoff;
-    void runShutdown({
+    runShutdown({
       tunnels: tunnels.close(),
       closeProxy: () => handoff?.stop(),
       closePool: () => pool.close(),
-      closeServer: (done) => server.close(done),
+      closeServer,
       exit: (code) => process.exit(code),
+    }).catch((error: Error) => {
+      console.error(`[swipe] could not stop cleanly: ${error.message}`);
+      process.exit(1);
     });
   };
 
@@ -244,7 +270,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
   );
   warmCompiler();
   if (options.remote && token && devices) {
-    void (async () => {
+    const startRemote = async () => {
       const scheme = (await readPairScheme(root, options.pairScheme)) ?? 'expo-swipe';
       const metroPort = options.metroPort ?? DEFAULT_METRO_PORT;
       const handoff = await startRemoteHandoff({
@@ -274,7 +300,16 @@ export async function startServer(options: StartServerOptions): Promise<void> {
       if (options.terminalKeys ?? Boolean(process.stdin.isTTY)) {
         detachKeys = attachTerminalKeys(keyHandler);
       }
-    })();
+    };
+    startRemote().catch(async (error: Error) => {
+      const started = tunnels.close();
+      if (!shuttingDown) {
+        console.error(
+          `[swipe] remote mode is off: ${error.message}. The server keeps running without a tunnel; start it again to retry.`,
+        );
+      }
+      await Promise.allSettled(started.map((tunnel) => tunnel.stop()));
+    });
   }
 }
 

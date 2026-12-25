@@ -7,8 +7,9 @@ import {
   exportsComponent,
   parseProgram,
 } from './extract';
-import { createJobRunner, runDirections, withRetryNote, type Candidate, type JobHooks, type JobSnapshot, type VersionJob } from './jobRunner';
+import { createJobRunner, runDirections, withRetryNote, type Candidate, type JobHooks, type VersionJob } from './jobRunner';
 import type { AskFn } from './redesign';
+import { propertyKey } from './tokens';
 import type { CandidateFileBase } from '../../shared/app';
 
 export { parseCandidateFiles } from './candidateFiles';
@@ -31,8 +32,6 @@ export type AppVersionEvent = {
   files: CandidateFileBase[];
 };
 
-export type AppJobSnapshot = JobSnapshot<AppVersionEvent>;
-
 export type AppJob = VersionJob<AppVersionEvent>;
 
 function unwrapExpression(node: t.Node | null | undefined): t.Node | null {
@@ -46,13 +45,6 @@ function unwrapExpression(node: t.Node | null | undefined): t.Node | null {
     return unwrapExpression(node.expression);
   }
   return node;
-}
-
-function propertyKeyName(node: t.Node): string | null {
-  if (node.type === 'Identifier') return node.name;
-  if (node.type === 'StringLiteral') return node.value;
-  if (node.type === 'NumericLiteral') return String(node.value);
-  return null;
 }
 
 type Leaf = { kind: 'object' } | { kind: 'string'; value: string } | { kind: 'number'; value: number } | { kind: 'boolean'; value: boolean } | { kind: 'other' };
@@ -69,7 +61,7 @@ function collectShape(path: string, raw: t.Node, shape: Shape): void {
     shape.set(path, { kind: 'object' });
     for (const property of node.properties) {
       if (property.type !== 'ObjectProperty' || property.computed) continue;
-      const key = propertyKeyName(property.key);
+      const key = propertyKey(property.key);
       if (key === null) continue;
       collectShape(`${path}.${key}`, property.value, shape);
     }

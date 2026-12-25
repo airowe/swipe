@@ -1,5 +1,5 @@
 import type * as t from '@babel/types';
-import { parseProgram } from './extract';
+import { isNode, parseProgram } from './extract';
 import {
   checkEditedSource,
   componentRootJsx,
@@ -25,10 +25,6 @@ export function homeFileFor(dir: RouterRoot['dir']): string {
 export function routeLabel(route: string): string {
   const words = route.split('-').join(' ');
   return `${words.charAt(0).toUpperCase()}${words.slice(1)} →`;
-}
-
-function isNode(value: unknown): value is t.Node {
-  return typeof value === 'object' && value !== null && typeof (value as t.Node).type === 'string';
 }
 
 function jsxElements(node: t.Node): t.JSXElement[] {

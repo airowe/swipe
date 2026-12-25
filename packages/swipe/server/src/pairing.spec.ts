@@ -1,36 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import { buildPairingLink, createPairingStore, readPairScheme } from './pairing';
+import { buildPairingLink, readPairScheme } from './pairing';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-describe('PairingStore', () => {
-  it('issues a high-entropy code that can be redeemed once', () => {
-    const store = createPairingStore({ now: () => 1_000 });
-    const code = store.createCode();
-    expect(code.length).toBeGreaterThanOrEqual(20);
-    expect(store.redeem('wrong')).toBe(false);
-    expect(store.redeem(code)).toBe(true);
-    expect(store.redeem(code)).toBe(false);
-  });
-
-  it('expires codes after the TTL', () => {
-    let now = 0;
-    const store = createPairingStore({ ttlMs: 1_000, now: () => now });
-    const code = store.createCode();
-    now = 1_001;
-    expect(store.redeem(code)).toBe(false);
-  });
-
-  it('replaces the previous code when a new one is created', () => {
-    const store = createPairingStore({ now: () => 0 });
-    const first = store.createCode();
-    const second = store.createCode();
-    expect(second).not.toBe(first);
-    expect(store.redeem(first)).toBe(false);
-    expect(store.redeem(second)).toBe(true);
-  });
-});
 
 describe('buildPairingLink', () => {
   it('puts the one-time code in the fragment and never the token or query code', () => {
@@ -62,6 +34,8 @@ describe('readPairScheme', () => {
       expect(await readPairScheme(arrayDir)).toBe('first');
       const emptyDir = join(dir, 'empty');
       mkdirSync(emptyDir);
+      expect(await readPairScheme(emptyDir)).toBeNull();
+      writeFileSync(join(emptyDir, 'app.json'), JSON.stringify({ expo: { scheme: ' ' } }));
       expect(await readPairScheme(emptyDir)).toBeNull();
     } finally {
       rmSync(dir, { recursive: true, force: true });
