@@ -244,7 +244,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
   );
   warmCompiler();
   if (options.remote && token && devices) {
-    void (async () => {
+    const startRemote = async () => {
       const scheme = (await readPairScheme(root, options.pairScheme)) ?? 'expo-swipe';
       const metroPort = options.metroPort ?? DEFAULT_METRO_PORT;
       const handoff = await startRemoteHandoff({
@@ -274,7 +274,16 @@ export async function startServer(options: StartServerOptions): Promise<void> {
       if (options.terminalKeys ?? Boolean(process.stdin.isTTY)) {
         detachKeys = attachTerminalKeys(keyHandler);
       }
-    })();
+    };
+    startRemote().catch(async (error: Error) => {
+      const started = tunnels.close();
+      if (!shuttingDown) {
+        console.error(
+          `[swipe] remote mode is off: ${error.message}. The server keeps running without a tunnel; start it again to retry.`,
+        );
+      }
+      await Promise.allSettled(started.map((tunnel) => tunnel.stop()));
+    });
   }
 }
 

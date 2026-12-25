@@ -141,6 +141,16 @@ async function startRemote(options: { runner: TunnelRunner; metroRunning: boolea
   const lines: string[] = [];
   const log = spyOn(console, 'log').mockImplementation((line: string) => void lines.push(line));
   cleanup.push(() => log.mockRestore());
+  const errors: string[] = [];
+  let onError = () => {};
+  const errorLog = spyOn(console, 'error').mockImplementation((line: string) => {
+    errors.push(line);
+    onError();
+  });
+  cleanup.push(() => errorLog.mockRestore());
+  const errorPrinted = new Promise<void>((resolve) => {
+    onError = resolve;
+  });
   let exitWith: (code: number | string | null | undefined) => void = () => {};
   const exited = new Promise<number | string | null | undefined>((resolve) => {
     exitWith = resolve;
@@ -162,7 +172,7 @@ async function startRemote(options: { runner: TunnelRunner; metroRunning: boolea
     tunnelRunner: options.runner,
     metroProbe: async () => options.metroRunning,
   });
-  return { exited, lines };
+  return { exited, lines, errors, errorPrinted };
 }
 
 describe('startServer stopped while a remote tunnel is starting', () => {
@@ -196,6 +206,35 @@ describe('startServer stopped while a remote tunnel is starting', () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(await exited).toBe(0);
     expect(fake.tunnels).toHaveLength(1);
+  });
+});
+
+describe('startServer when the remote start-up fails unexpectedly', () => {
+  it.each([
+    ['before any tunnel is up', false, 1, 0],
+    ['after the Metro tunnel is up', true, 2, 1],
+  ])('prints one line, stops the tunnels and keeps serving locally: %s', async (_label, metroRunning, failingCheck, tunnelCount) => {
+    const fake = fakeTunnelRunner(() => 'https://metro.trycloudflare.com');
+    let checks = 0;
+    const runner: TunnelRunner = {
+      ...fake.runner,
+      available: async () => {
+        checks += 1;
+        if (checks === failingCheck) throw new Error('tunnel lookup broke');
+        return true;
+      },
+    };
+    const { exited, errors, errorPrinted } = await startRemote({ runner, metroRunning });
+
+    await errorPrinted;
+
+    expect(errors).toEqual([
+      '[swipe] remote mode is off: tunnel lookup broke. The server keeps running without a tunnel; start it again to retry.',
+    ]);
+    expect(fake.tunnels.map((tunnel) => tunnel.stops > 0)).toEqual(Array(tunnelCount).fill(true));
+    expect(process.exit).not.toHaveBeenCalled();
+    process.emit('SIGINT');
+    expect(await exited).toBe(0);
   });
 });
 
