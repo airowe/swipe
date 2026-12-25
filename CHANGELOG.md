@@ -6,6 +6,9 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ### Fixed
 
+- Apps using the Swipe Babel plugin start faster and use less memory. Every file that imports `react` or `react-native` got a namespace import of it, which made Metro copy all of that package's exports again in each file.
+- Wrapped components add less work to each render while Swipe is idle: one store subscription instead of two.
+- The first redesign after starting the server no longer waits for the compiler to load.
 - Ctrl-C while a remote tunnel is still starting now stops `cloudflared` instead of leaving it running.
 - Starting the server directly prints a one-line error instead of a stack trace when it cannot start.
 - `expo-swipe new --prompt --dry-run` no longer runs the Nexus status check.

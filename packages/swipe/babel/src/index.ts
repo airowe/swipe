@@ -69,10 +69,7 @@ function buildMetaObject(
     context.imports.map((entry) =>
       t.objectExpression([
         stringProp('source', entry.source),
-        t.objectProperty(
-          t.identifier('module'),
-          entry.identifier ? t.identifier(entry.identifier) : t.objectExpression([]),
-        ),
+        t.objectProperty(t.identifier('module'), moduleReference(entry)),
       ]),
     ),
   );
@@ -97,6 +94,16 @@ function buildWrapCall(
     implementation,
     buildMetaObject(name, signatureOf(signatureNode, context.code), context),
   ]);
+}
+
+// A namespace import of a CommonJS module makes Metro copy all its exports again
+// in each file, so the modules every app has are required. Other packages keep
+// the import: require can resolve to a second copy of them.
+function moduleReference(entry: SwipeImportEntry): t.Expression {
+  if (ALWAYS_LOADED.has(entry.source)) {
+    return t.callExpression(t.identifier('require'), [t.stringLiteral(entry.source)]);
+  }
+  return entry.identifier ? t.identifier(entry.identifier) : t.objectExpression([]);
 }
 
 function isTypeOnly(statement: t.ImportDeclaration): boolean {
@@ -174,7 +181,7 @@ function hoistWrapped(name: string, declaration: t.FunctionDeclaration, context:
 function addToProgram(program: t.Program, runtime: string, context: WrapContext): void {
   const namespaces = new Map(
     context.imports
-      .filter(({ statement }) => !isTypeOnly(statement))
+      .filter(({ statement }) => !isTypeOnly(statement) && !ALWAYS_LOADED.has(statement.source.value))
       .map(({ statement, identifier }) => [statement, identifier as string]),
   );
   const body = program.body.flatMap((statement): t.Statement[] => {

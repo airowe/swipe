@@ -4,6 +4,7 @@ import { createNexusPool, type NexusPool } from './nexus';
 import { createAppleModelPool } from './appleModel';
 import { APPLE_MODEL, modelLabel, resolveModel } from './model';
 import { createSwipeServer } from './server';
+import { warmCompiler } from './warmCompiler';
 import { DEFAULT_METRO_PORT, parseCliArgs } from './cliArgs';
 import { preflightPullRequest, type Runner } from './prMode';
 import { readPairScheme } from './pairing';
@@ -241,6 +242,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
     },
     (error: Error) => console.error(`[swipe] ${error.message}`),
   );
+  warmCompiler();
   if (options.remote && token && devices) {
     void (async () => {
       const scheme = (await readPairScheme(root, options.pairScheme)) ?? 'expo-swipe';

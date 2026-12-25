@@ -1,5 +1,12 @@
 import type { SwipeImpl, SwipeMeta } from './types';
 
+// What a wrapped component renders. Replaced, never mutated, so it can be
+// compared by identity.
+export type SwipeView = {
+  impl: SwipeImpl;
+  signature: string;
+};
+
 export type SwipeEntry = {
   meta: SwipeMeta;
   original: SwipeImpl;
@@ -8,6 +15,7 @@ export type SwipeEntry = {
 };
 
 const entries = new Map<string, SwipeEntry>();
+const views = new Map<string, SwipeView>();
 const listeners = new Set<() => void>();
 const lastProps = new Map<string, Record<string, unknown>>();
 
@@ -17,6 +25,16 @@ export function recordProps(id: string, props: Record<string, unknown>): void {
 
 export function getLastProps(id: string): Record<string, unknown> | undefined {
   return lastProps.get(id);
+}
+
+function show(entry: SwipeEntry, impl: SwipeImpl, signature: string): void {
+  entry.current = impl;
+  entry.currentSignature = signature;
+  const view = views.get(entry.meta.id);
+  if (view?.impl !== impl || view.signature !== signature) {
+    views.set(entry.meta.id, { impl, signature });
+  }
+  notify();
 }
 
 function notify(): void {
@@ -40,39 +58,29 @@ function resolveSwapTarget(impl: SwipeImpl): { impl: SwipeImpl; signature?: stri
 }
 
 export function registerComponent(meta: SwipeMeta, impl: SwipeImpl): void {
-  const existing = entries.get(meta.id);
-  if (existing) {
-    existing.meta = meta;
-    existing.original = impl;
-    existing.current = impl;
-    existing.currentSignature = meta.signature;
-  } else {
-    entries.set(meta.id, {
-      meta,
-      original: impl,
-      current: impl,
-      currentSignature: meta.signature,
-    });
-  }
-  notify();
+  const entry = entries.get(meta.id) ?? {
+    meta,
+    original: impl,
+    current: impl,
+    currentSignature: meta.signature,
+  };
+  entry.meta = meta;
+  entry.original = impl;
+  entries.set(meta.id, entry);
+  show(entry, impl, meta.signature);
 }
 
 export function swapComponent(id: string, impl: SwipeImpl, signature?: string): void {
   const entry = entries.get(id);
   if (!entry) throw new Error(`Swipe: unknown component ${id}`);
   const target = resolveSwapTarget(impl);
-  const nextSignature = signature ?? target.signature ?? '';
-  entry.current = target.impl;
-  entry.currentSignature = nextSignature;
-  notify();
+  show(entry, target.impl, signature ?? target.signature ?? '');
 }
 
 export function resetComponent(id: string): void {
   const entry = entries.get(id);
   if (!entry) throw new Error(`Swipe: unknown component ${id}`);
-  entry.current = entry.original;
-  entry.currentSignature = entry.meta.signature;
-  notify();
+  show(entry, entry.original, entry.meta.signature);
 }
 
 export function getComponent(id: string): SwipeEntry | undefined {
@@ -89,6 +97,10 @@ export function getCurrentImpl(id: string): SwipeImpl | undefined {
 
 export function getCurrentSignature(id: string): string | undefined {
   return entries.get(id)?.currentSignature;
+}
+
+export function getCurrentView(id: string): SwipeView | undefined {
+  return views.get(id);
 }
 
 export function subscribe(listener: () => void): () => void {

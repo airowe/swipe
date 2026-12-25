@@ -1,4 +1,5 @@
 import { transformSync, type PluginItem } from '@babel/core';
+import transformModulesCommonjs from '@babel/plugin-transform-modules-commonjs';
 import transformCommonJs from '@babel/plugin-transform-modules-commonjs';
 import presetReact from '@babel/preset-react';
 import presetTypescript from '@babel/preset-typescript';
@@ -10,6 +11,26 @@ import swipeBabelPlugin from './index';
 
 const ROOT = '/project';
 const CARD_FILE = '/project/src/components/Card.tsx';
+
+type LoadedImport = { source: string; module: Record<string, unknown> };
+
+// Runs the plugin output the way Metro loads a module and returns the imports
+// recorded for the component it wraps.
+function loadedImports(code: string, modules: Record<string, unknown>): LoadedImport[] {
+  const compiled = transformSync(run(code), {
+    babelrc: false,
+    configFile: false,
+    plugins: [transformModulesCommonjs as PluginItem],
+  });
+  let imports: LoadedImport[] = [];
+  const swipeWrap = (component: unknown, meta: { imports: LoadedImport[] }) => {
+    imports = meta.imports;
+    return component;
+  };
+  const load = (source: string) => (source === 'expo-swipe' ? { __esModule: true, swipeWrap } : modules[source]);
+  new Function('require', 'exports', compiled?.code ?? '')(load, {});
+  return imports;
+}
 
 type WrappedMeta = {
   name: string;
@@ -228,6 +249,35 @@ describe('swipe babel plugin', () => {
     );
     expect(wrapCount(code)).toBe(0);
     expect(code).not.toContain('swipeWrap');
+  });
+
+  it('gives the runtime every imported module, with all its exports', () => {
+    const react = { useState: () => [0], useRef: () => null };
+    const reactNative = { View: 'View', Pressable: 'Pressable' };
+    const badge = { __esModule: true, Badge: 'Badge', BadgeRow: 'BadgeRow' };
+    const imports = loadedImports(
+      `import { useState } from 'react';
+       import { View } from 'react-native';
+       import { Badge } from './Badge';
+       export function Card() { useState(0); return [View, Badge]; }`,
+      { react, 'react-native': reactNative, './Badge': badge },
+    );
+
+    expect(imports.map((entry) => entry.source)).toEqual(['react', 'react-native', './Badge']);
+    expect(imports[0].module.useRef).toBe(react.useRef);
+    expect(imports[1].module.Pressable).toBe('Pressable');
+    expect(imports[2].module).toBe(badge);
+  });
+
+  it.each(['react', 'react-native'])('does not copy the exports of %s when a module loads', (source) => {
+    const shared = { View: 'View' };
+    const imports = loadedImports(
+      `import { View } from '${source}';
+       export function Card() { return <View />; }`,
+      { [source]: shared },
+    );
+
+    expect(imports[0].module).toBe(shared);
   });
 });
 

@@ -120,3 +120,55 @@ describe('registry', () => {
 });
 
 beforeEach(() => {});
+
+describe('getCurrentView', () => {
+  it('returns the same object until the component changes', async () => {
+    const { registerComponent, swapComponent, resetComponent, getCurrentView } =
+      await freshRegistry();
+    registerComponent(meta, implA);
+    const original = getCurrentView(meta.id);
+    expect(original).toEqual({ impl: implA, signature: meta.signature });
+    expect(getCurrentView(meta.id)).toBe(original);
+
+    swapComponent(meta.id, implB, 'useState(0)');
+    const swapped = getCurrentView(meta.id);
+    expect(swapped).toEqual({ impl: implB, signature: 'useState(0)' });
+    expect(getCurrentView(meta.id)).toBe(swapped);
+
+    resetComponent(meta.id);
+    expect(getCurrentView(meta.id)).toEqual({ impl: implA, signature: meta.signature });
+  });
+
+  it('keeps the object when a swap shows what is already showing', async () => {
+    const { registerComponent, swapComponent, resetComponent, getCurrentView } =
+      await freshRegistry();
+    registerComponent(meta, implA);
+    const original = getCurrentView(meta.id);
+    resetComponent(meta.id);
+    expect(getCurrentView(meta.id)).toBe(original);
+
+    swapComponent(meta.id, implB, meta.signature);
+    const swapped = getCurrentView(meta.id);
+    swapComponent(meta.id, implB, meta.signature);
+    expect(getCurrentView(meta.id)).toBe(swapped);
+  });
+
+  it('changes when only the hook signature changes', async () => {
+    const { registerComponent, swapComponent, getCurrentView } = await freshRegistry();
+    registerComponent(meta, implA);
+    swapComponent(meta.id, implA, 'useState(1)');
+    expect(getCurrentView(meta.id)).toEqual({ impl: implA, signature: 'useState(1)' });
+  });
+
+  it('shows the new implementation when a module registers again', async () => {
+    const { registerComponent, getCurrentView } = await freshRegistry();
+    registerComponent(meta, implA);
+    registerComponent({ ...meta, signature: 'useMemo()' }, implB);
+    expect(getCurrentView(meta.id)).toEqual({ impl: implB, signature: 'useMemo()' });
+  });
+
+  it('is undefined for an unknown component', async () => {
+    const { getCurrentView } = await freshRegistry();
+    expect(getCurrentView('missing')).toBeUndefined();
+  });
+});
