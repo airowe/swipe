@@ -96,6 +96,11 @@ describe('validateGeneratedFiles', () => {
     }));
     expect(reasonOf(component(files, { maxFiles: 2 }))).toMatch(/too many files/);
     expect(reasonOf(component(files, { maxBytes: 40 }))).toMatch(/too large/);
+
+    const file = { relativeFile: COMPONENT_FILE, source: `${COMPONENT}// é\n` };
+    const bytes = Buffer.byteLength(file.source);
+    expect(component([file], { maxFiles: 1, maxBytes: bytes }).ok).toBe(true);
+    expect(reasonOf(component([file], { maxBytes: bytes - 1 }))).toMatch(/too large/);
   });
 
   it('applies the default caps of 12 files and 256 KB', () => {
