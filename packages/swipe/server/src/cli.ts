@@ -10,7 +10,7 @@ import {
   type NewSubcommandOptions,
 } from './cliArgs';
 import { APPLE_MODEL, NEXUS_MODEL, resolveModel } from './model';
-import { startServer, type StartServerOptions } from './main';
+import { nexusStatusRunner, startServer, type StartServerOptions } from './main';
 import {
   createNodeDoctorDeps,
   formatDoctorReport,
@@ -275,7 +275,11 @@ async function runNew(options: NewSubcommandOptions, runtime: CliRuntime): Promi
     }
     const model = options.dryRun
       ? (options.model ?? NEXUS_MODEL)
-      : await resolveModel({ requested: options.model, cwd: runtime.cwd, run: base.run });
+      : await resolveModel({
+          requested: options.model,
+          cwd: runtime.cwd,
+          run: nexusStatusRunner(base.run, runtime.stderr),
+        });
     ask = createNewAppAsk(options.dir, model);
   }
   const result = await createNewApp({

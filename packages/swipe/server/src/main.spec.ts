@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { Server as HttpServer } from 'node:http';
 import { connect, createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import type { DoctorDeps } from './doctor';
 import { startServer, type StartServerOptions } from './main';
 import type { NexusPool } from './nexus';
+import type { RunnerOptions } from './prMode';
 import type { TunnelRunner } from './remote';
 
 const doctorDeps: DoctorDeps = {
@@ -330,6 +331,97 @@ describe('startServer when the remote start-up fails unexpectedly', () => {
     process.emit('SIGINT');
     expect(await exited).toBe(0);
   });
+});
+
+describe('startServer when the Nexus status check does not answer', () => {
+  it('says so in one line and starts with the Claude Code model', async () => {
+    const timeouts: Array<number | undefined> = [];
+    const { lines } = await startObserved({
+      model: undefined,
+      doctorDeps: {
+        ...doctorDeps,
+        run: async (_cmd, _args, options) => {
+          timeouts.push(options?.timeoutMs);
+          return { code: 124, stdout: '', stderr: '', timedOut: true };
+        },
+      },
+    });
+    expect(timeouts).toEqual([10_000]);
+    expect(lines).toContain(
+      "[swipe] 'nexus claude status' did not answer within 10 seconds, so Swipe will use Claude Code with haiku. To use Nexus anyway, pass --model auto.",
+    );
+    expect(lines).toContain('[swipe] model: Claude Code (haiku)');
+  });
+});
+
+describe('startServer and the commands it runs', () => {
+  it('stops every command that is still running when the server stops', async () => {
+    const calls: Array<{ cmd: string; signal: RunnerOptions['signal'] }> = [];
+    const { exited } = await startObserved({
+      model: undefined,
+      pr: true,
+      doctorDeps: {
+        ...doctorDeps,
+        run: async (cmd, _args, options) => {
+          calls.push({ cmd, signal: options?.signal });
+          return { code: 1, stdout: '', stderr: '' };
+        },
+      },
+    });
+    expect(new Set(calls.map(({ cmd }) => cmd))).toEqual(new Set(['git', 'nexus']));
+    expect(calls.map(({ signal }) => signal?.aborted)).toEqual(calls.map(() => false));
+
+    process.emit('SIGINT');
+
+    expect(await exited).toBe(0);
+    expect(calls.map(({ signal }) => signal?.aborted)).toEqual(calls.map(() => true));
+  });
+});
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function until(condition: () => boolean): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error('waited 10 seconds for nothing');
+    await Bun.sleep(10);
+  }
+}
+
+describe('main.ts stopped before it listens', () => {
+  it.each(['SIGINT', 'SIGTERM'] as const)(
+    'leaves no Nexus status check behind on %s',
+    async (signal) => {
+      const root = tempDir();
+      const pidFile = join(root, 'nexus.pid');
+      writeFileSync(join(root, 'nexus'), `#!/bin/sh\necho $$ > '${pidFile}'\nexec /bin/sleep 1000\n`, { mode: 0o755 });
+      const child = spawn(process.execPath, [join(import.meta.dir, 'main.ts')], {
+        env: { PATH: root, HOME: root, SWIPE_ROOT: root, SWIPE_PORT: String(await freePort()) },
+        stdio: 'ignore',
+      });
+      cleanup.push(() => child.kill('SIGKILL'));
+      const closed = new Promise<NodeJS.Signals | null>((resolve) => child.on('close', (_code, by) => resolve(by)));
+      const readPid = () => (existsSync(pidFile) ? Number(readFileSync(pidFile, 'utf8')) : 0);
+      await until(() => readPid() > 0);
+      const pid = readPid();
+      cleanup.push(() => {
+        if (isRunning(pid)) process.kill(pid, 'SIGKILL');
+      });
+
+      child.kill(signal);
+
+      expect(await closed).toBe(signal);
+      await until(() => !isRunning(pid));
+    },
+    30_000,
+  );
 });
 
 function runMainDirectly(env: Record<string, string>): Promise<{ code: number | null; stdout: string; stderr: string }> {

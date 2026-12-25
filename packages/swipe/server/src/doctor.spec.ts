@@ -61,6 +61,7 @@ type Fixture = {
   files: Record<string, string>;
   dirs: string[];
   executables: string[];
+  hangs?: string;
   run?: (cmd: string, args: string[]) => RunnerResult | Promise<RunnerResult>;
   probeMetro?: (port: number) => Promise<MetroProbeStatus>;
   env?: Record<string, string | undefined>;
@@ -126,7 +127,10 @@ function fixtureResolveModule(fixture: Fixture) {
 }
 
 function makeDeps(fixture: Fixture): DoctorDeps {
-  const run: Runner = async (cmd, args) => {
+  const run: Runner = async (cmd, args, options) => {
+    if (cmd === fixture.hangs && options?.timeoutMs !== undefined) {
+      return { code: 124, stdout: '', stderr: '', timedOut: true };
+    }
     if (fixture.run) return fixture.run(cmd, args);
     return { code: 127, stdout: '', stderr: 'no runner' };
   };
@@ -419,6 +423,15 @@ module.exports = function (api) {
       expect(check.detail).toContain('Connection: on');
       expect(check.detail).not.toContain('sk-super-secret');
       expect(check.detail).not.toContain('X-Fireworks');
+    });
+
+    it('says it cannot tell when the status command does not answer', async () => {
+      const fixture = baseFixture();
+      fixture.hangs = 'nexus';
+      expect(await checkById('nexus', fixture)).toMatchObject({
+        status: 'unknown',
+        detail: 'nexus claude status did not answer within 10 seconds',
+      });
     });
 
     it('says it cannot tell when the status output has no Connection line', async () => {

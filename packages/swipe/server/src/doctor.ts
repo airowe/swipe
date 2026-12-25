@@ -88,6 +88,8 @@ export function createNodeDoctorDeps(): DoctorDeps {
   };
 }
 
+export const NEXUS_STATUS_TIMEOUT_MS = 10_000;
+
 type CheckContext = {
   options: DoctorOptions;
   deps: DoctorDeps;
@@ -429,7 +431,14 @@ async function checkNexusConnection(ctx: CheckContext): Promise<CheckResult> {
   }
   const result: RunnerResult = await ctx.deps.run('nexus', ['claude', 'status'], {
     cwd: ctx.options.root,
+    timeoutMs: NEXUS_STATUS_TIMEOUT_MS,
   });
+  if (result.timedOut) {
+    return makeCheck('nexus', 'Nexus connection', [], {
+      status: 'unknown',
+      detail: `nexus claude status did not answer within ${NEXUS_STATUS_TIMEOUT_MS / 1000} seconds`,
+    });
+  }
   if (result.code === 127) {
     return makeCheck('nexus', 'Nexus connection', [], {
       status: 'unknown',
