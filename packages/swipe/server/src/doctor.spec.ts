@@ -597,6 +597,17 @@ module.exports = function (api) {
       expect(check.status).toBe('fail');
     });
 
+    it('says the folder is not in a git repository when it is not', async () => {
+      const fixture = baseFixture();
+      fixture.run = (cmd, args) =>
+        cmd === 'git' ? { code: 128, stdout: '', stderr: 'fatal: not a git repository' } : defaultRun(cmd, args);
+      expect(await checkById('push-remote', fixture, { pr: true })).toMatchObject({
+        status: 'fail',
+        detail: 'the app folder is not inside a git repository',
+        fix: 'git init (or move the app inside your git repository)',
+      });
+    });
+
     it('says it cannot tell when the repository has no commits', async () => {
       const fixture = baseFixture();
       fixture.run = (cmd, args) =>
