@@ -145,6 +145,22 @@ describe('SwipeProvider app actions', () => {
     expect(findElement(provider.current, (item) => 'layoutMeta' in item)).toBeNull();
     provider.unmount();
   });
+
+  it('says why the app files could not be read without the internal prefix', async () => {
+    globalThis.fetch = (async () => Response.json({ error: 'No app folder found.' }, { status: 500 })) as unknown as typeof fetch;
+    const { provider, context, press } = openProvider();
+    await settle();
+    press('swipe-toggle');
+    await settle();
+    void context().inspect(1, 1);
+    taps[0].answer('First');
+    await settle();
+    const panel = () => findElement(provider.current, (item) => 'onAppAction' in item);
+    (panel()?.onAppAction as (kind: string) => void)('Theme');
+    await settle();
+    expect(panel()?.appError).toBe('No app folder found.');
+    provider.unmount();
+  });
 });
 
 describe('SwipeProvider pairing link', () => {

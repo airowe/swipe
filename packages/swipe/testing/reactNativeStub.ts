@@ -10,6 +10,13 @@ class AnimatedValue {
 
 const subscription = () => ({ remove: () => {} });
 
+type KeyboardListener = (event: { endCoordinates: { height: number } }) => void;
+const keyboardListeners = new Map<string, Set<KeyboardListener>>();
+
+export function emitKeyboard(eventName: string, height: number): void {
+  for (const listener of keyboardListeners.get(eventName) ?? []) listener({ endCoordinates: { height } });
+}
+
 export const reactNativeStub = {
   AccessibilityInfo: {
     isReduceMotionEnabled: async () => false,
@@ -24,7 +31,14 @@ export const reactNativeStub = {
   },
   Dimensions: { get: () => ({ width: 390, height: 844 }) },
   Image: 'Image',
-  Keyboard: { addListener: subscription, dismiss: () => {} },
+  Keyboard: {
+    addListener: (eventName: string, listener: KeyboardListener) => {
+      const listeners = keyboardListeners.get(eventName) ?? new Set();
+      keyboardListeners.set(eventName, listeners.add(listener));
+      return { remove: () => void listeners.delete(listener) };
+    },
+    dismiss: () => {},
+  },
   Linking: { getInitialURL: async () => null, addEventListener: subscription },
   NativeModules: {},
   PanResponder: { create: (config: Record<string, unknown>) => ({ panHandlers: config }) },

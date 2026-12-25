@@ -1,4 +1,4 @@
-import { notifyPairingRejected } from './pairing';
+import { readRefusal } from './serverRefusal';
 import type { ReferenceImage } from './referenceImage';
 
 export type MobbinPlatform = 'ios' | 'web';
@@ -27,16 +27,6 @@ function isString(value: unknown): value is string {
   return typeof value === 'string';
 }
 
-async function readError(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as { error?: string };
-    if (body.error) return body.error;
-  } catch {
-    // fall through to the status code
-  }
-  return `HTTP ${response.status}`;
-}
-
 async function postJson(
   serverUrl: string,
   path: string,
@@ -53,8 +43,7 @@ async function postJson(
     body: JSON.stringify(payload),
   });
   if (!response.ok) {
-    notifyPairingRejected(serverUrl, response);
-    throw new Error(`${failure}: ${await readError(response)}`);
+    throw new Error(`${failure}: ${await readRefusal(response, { serverUrl, token })}`);
   }
   return response.json();
 }

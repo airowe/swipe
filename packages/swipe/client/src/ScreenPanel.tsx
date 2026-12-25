@@ -1,6 +1,7 @@
 import { Component, useCallback, useEffect, useReducer, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import {
   ActivityIndicator,
+  Dimensions,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -25,6 +26,13 @@ import {
   type PreviewState,
 } from './previewState';
 import { fetchSwipeToken, keepVersion, type KeepResult, type VersionPayload } from './redesignClient';
+import {
+  SCREEN_FORM_GAP,
+  SCREEN_FORM_HEADER_HEIGHT,
+  SCREEN_FORM_PADDING,
+  SCREEN_FORM_TOP,
+  screenFormMaxHeight,
+} from './redesignPanelLayout';
 import { ReferenceInputs, useMobbinEnabled, type PickImage } from './ReferenceInputs';
 import { baseModules } from './runtimeModules';
 import {
@@ -44,6 +52,8 @@ import {
   screenOpenUiPayload,
 } from './screenForm';
 import type { SwipeImpl, SwipeMeta } from './types';
+import { useKeyboardHeight } from './useKeyboardHeight';
+import { useScrollWhenTall } from './useScrollWhenTall';
 
 type ScreenPanelProps = {
   layoutMeta: SwipeMeta | null;
@@ -102,6 +112,8 @@ export function ScreenPanel({
   const [diffOpen, setDiffOpen] = useState(false);
   const [noteToggled, setNoteToggled] = useState<boolean | null>(null);
   const [preview, dispatch] = useReducer(previewReducer, initialState);
+  const formMaxHeight = screenFormMaxHeight(Dimensions.get('window').height, useKeyboardHeight());
+  const { scrollProps } = useScrollWhenTall(formMaxHeight);
   const stateRef = useRef<PreviewState>(preview);
   stateRef.current = preview;
   const runIdRef = useRef(0);
@@ -356,98 +368,105 @@ export function ScreenPanel({
               <Icon name="close" size={18} color="#FFFFFF" />
             </Pressable>
           </View>
-          <View style={styles.routeRow}>
-            <Text style={styles.routePrefix}>/</Text>
-            <TextInput
-              testID="screen-route"
-              style={[styles.input, styles.routeInput]}
-              value={route}
-              onChangeText={setRoute}
-              placeholder={DEFAULT_ROUTE}
-              placeholderTextColor="#9CA3AF"
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-          </View>
-          <View style={styles.composer}>
-            <TextInput
-              testID="screen-prompt"
-              style={[styles.input, styles.promptInput]}
-              value={prompt}
-              onChangeText={(value) => dispatchForm({ type: 'editPrompt', value })}
-              placeholder="Describe the new screen…"
-              placeholderTextColor="#9CA3AF"
-              multiline
-            />
-            <Pressable
-              testID="screen-send"
-              accessibilityRole="button"
-              accessibilityLabel="Send"
-              accessibilityState={{ disabled: !canSend }}
-              style={[styles.sendButton, !canSend && styles.disabled]}
-              disabled={!canSend}
-              onPress={() => {
-                void send();
-              }}
-            >
-              <Icon name="send" size={20} color="#FFFFFF" />
-            </Pressable>
-          </View>
-          <ReferenceInputs
-            testIDPrefix="screen"
-            serverUrl={serverUrl}
-            metroOrigin={metroOrigin}
-            pickImage={pickImage}
-            mobbinEnabled={mobbinEnabled}
-            reference={reference}
-            onReferenceChange={setReference}
-            sheet={referenceSheet}
-            onSheetChange={changeReferenceSheet}
-          />
-          {selection ? (
-            <View style={styles.chip} testID="screen-selection-chip">
-              <Text style={styles.chipText} numberOfLines={1}>
-                {openUiChipLabel(selection)}
-              </Text>
+          <ScrollView
+            testID="screen-form-content"
+            style={[styles.formContent, { maxHeight: formMaxHeight }]}
+            contentContainerStyle={styles.formRows}
+            {...scrollProps}
+          >
+            <View style={styles.routeRow}>
+              <Text style={styles.routePrefix}>/</Text>
+              <TextInput
+                testID="screen-route"
+                style={[styles.input, styles.routeInput]}
+                value={route}
+                onChangeText={setRoute}
+                placeholder={DEFAULT_ROUTE}
+                placeholderTextColor="#9CA3AF"
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </View>
+            <View style={styles.composer}>
+              <TextInput
+                testID="screen-prompt"
+                style={[styles.input, styles.promptInput]}
+                value={prompt}
+                onChangeText={(value) => dispatchForm({ type: 'editPrompt', value })}
+                placeholder="Describe the new screen…"
+                placeholderTextColor="#9CA3AF"
+                multiline
+              />
               <Pressable
-                testID="screen-selection-remove"
+                testID="screen-send"
                 accessibilityRole="button"
-                accessibilityLabel="Remove reference"
-                hitSlop={8}
-                onPress={() => dispatchForm({ type: 'clearSelection' })}
+                accessibilityLabel="Send"
+                accessibilityState={{ disabled: !canSend }}
+                style={[styles.sendButton, !canSend && styles.disabled]}
+                disabled={!canSend}
+                onPress={() => {
+                  void send();
+                }}
               >
-                <Text style={styles.chipRemove}>×</Text>
+                <Icon name="send" size={20} color="#FFFFFF" />
               </Pressable>
             </View>
-          ) : null}
-          <View style={styles.row}>
-            <Pressable
-              testID={SCREEN_OPENUI_TOGGLE.testID}
-              accessibilityRole="button"
-              accessibilityLabel={SCREEN_OPENUI_TOGGLE.label}
-              accessibilityState={{ expanded: browsingOpenUi }}
-              style={[styles.iconButton, browsingOpenUi && styles.iconButtonActive]}
-              onPress={toggleOpenUi}
-            >
-              <Icon name={SCREEN_OPENUI_TOGGLE.icon} size={ICON_SIZE} color={browsingOpenUi ? '#FFFFFF' : ICON_IDLE} />
-            </Pressable>
-          </View>
-          {browsingOpenUi ? <OpenUiSearch onSearch={searchOpenUiEntries} onChoose={chooseOpenUiEntry} /> : null}
-          {noteOpen ? (
-            <Text style={styles.note} testID="screen-note" numberOfLines={2}>
-              {screenKeepNote(layoutMeta, slug)}
-            </Text>
-          ) : null}
-          {preview.status === 'ready' && readyCount === 0 ? (
-            <Text style={styles.status} testID="screen-status">
-              No usable screens came back. Try again or change the description.
-            </Text>
-          ) : null}
-          {error ? (
-            <Text style={styles.error} testID="screen-error">
-              {error}
-            </Text>
-          ) : null}
+            <ReferenceInputs
+              testIDPrefix="screen"
+              serverUrl={serverUrl}
+              metroOrigin={metroOrigin}
+              pickImage={pickImage}
+              mobbinEnabled={mobbinEnabled}
+              reference={reference}
+              onReferenceChange={setReference}
+              sheet={referenceSheet}
+              onSheetChange={changeReferenceSheet}
+            />
+            {selection ? (
+              <View style={styles.chip} testID="screen-selection-chip">
+                <Text style={styles.chipText} numberOfLines={1}>
+                  {openUiChipLabel(selection)}
+                </Text>
+                <Pressable
+                  testID="screen-selection-remove"
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove reference"
+                  hitSlop={8}
+                  onPress={() => dispatchForm({ type: 'clearSelection' })}
+                >
+                  <Text style={styles.chipRemove}>×</Text>
+                </Pressable>
+              </View>
+            ) : null}
+            <View style={styles.row}>
+              <Pressable
+                testID={SCREEN_OPENUI_TOGGLE.testID}
+                accessibilityRole="button"
+                accessibilityLabel={SCREEN_OPENUI_TOGGLE.label}
+                accessibilityState={{ expanded: browsingOpenUi }}
+                style={[styles.iconButton, browsingOpenUi && styles.iconButtonActive]}
+                onPress={toggleOpenUi}
+              >
+                <Icon name={SCREEN_OPENUI_TOGGLE.icon} size={ICON_SIZE} color={browsingOpenUi ? '#FFFFFF' : ICON_IDLE} />
+              </Pressable>
+            </View>
+            {browsingOpenUi ? <OpenUiSearch onSearch={searchOpenUiEntries} onChoose={chooseOpenUiEntry} /> : null}
+            {noteOpen ? (
+              <Text style={styles.note} testID="screen-note" numberOfLines={2}>
+                {screenKeepNote(layoutMeta, slug)}
+              </Text>
+            ) : null}
+            {preview.status === 'ready' && readyCount === 0 ? (
+              <Text style={styles.status} testID="screen-status">
+                No usable screens came back. Try again or change the description.
+              </Text>
+            ) : null}
+            {error ? (
+              <Text style={styles.error} testID="screen-error">
+                {error}
+              </Text>
+            ) : null}
+          </ScrollView>
         </View>
       </View>
     );
@@ -582,7 +601,7 @@ const styles = StyleSheet.create({
   },
   formChrome: {
     position: 'absolute',
-    top: 64,
+    top: SCREEN_FORM_TOP,
     left: 10,
     right: 10,
     zIndex: 30,
@@ -603,10 +622,16 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   card: {
-    padding: 12,
+    padding: SCREEN_FORM_PADDING,
     borderRadius: 16,
     backgroundColor: PANEL,
-    gap: 8,
+    gap: SCREEN_FORM_GAP,
+  },
+  formContent: {
+    flexGrow: 0,
+  },
+  formRows: {
+    gap: SCREEN_FORM_GAP,
   },
   header: {
     flexDirection: 'row',
@@ -620,8 +645,8 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   headerButton: {
-    width: 32,
-    height: 32,
+    width: SCREEN_FORM_HEADER_HEIGHT,
+    height: SCREEN_FORM_HEADER_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 16,
