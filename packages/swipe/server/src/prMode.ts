@@ -277,6 +277,7 @@ async function preflight(options: {
         continue;
       }
       const status = await git([
+        '--literal-pathspecs',
         'status',
         '--porcelain=v1',
         '--untracked-files=all',

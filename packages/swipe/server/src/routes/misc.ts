@@ -65,6 +65,14 @@ function handleHealth(ctx: ServerContext, res: ServerResponse): void {
   });
 }
 
+function decodePathSegment(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+
 async function handleJob(ctx: ServerContext, jobId: string, since: number, res: ServerResponse): Promise<void> {
   const entry = ctx.jobs.get(jobId);
   if (!entry) {
@@ -248,7 +256,9 @@ export async function handle(
   const jobMatch = /^\/jobs\/([^/]+)$/.exec(url.pathname);
   if (req.method === 'GET' && jobMatch) {
     const since = Math.max(0, Number.parseInt(url.searchParams.get('since') ?? '0', 10) || 0);
-    await handleJob(ctx, decodeURIComponent(jobMatch[1]), since, res);
+    const jobId = decodePathSegment(jobMatch[1]);
+    if (jobId === null) sendJson(res, 400, { error: 'invalid request path' });
+    else await handleJob(ctx, jobId, since, res);
     return true;
   }
   return handlePost(ctx, req, res, url);

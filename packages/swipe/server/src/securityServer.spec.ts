@@ -99,6 +99,31 @@ describe('token hardening', () => {
     expect(locked.headers.get('retry-after')).toBeTruthy();
   });
 
+  it.each([
+    ['a plain request', { method: 'GET' }],
+    ['the preflight of a page that tries to set the header', {
+      method: 'OPTIONS',
+      headers: { origin: 'https://evil.example', 'access-control-request-headers': 'x-swipe-token' },
+    }],
+  ])('does not lock out the simulator over %s that carries no token', async (_label, init) => {
+    const { root } = makeApp();
+    const { base } = await start(root, { token: TOKEN });
+    for (let i = 0; i < 20; i += 1) {
+      expect((await fetch(`${base}/health`, init)).status).toBe(401);
+    }
+    expect((await fetch(`${base}/health`, { headers: { 'x-swipe-token': TOKEN } })).status).toBe(200);
+  });
+
+  it.each(['wrong', ''])('still locks out guesses of %j mixed with requests that carry no token', async (guess) => {
+    const { root } = makeApp();
+    const { base } = await start(root, { token: TOKEN });
+    for (let i = 0; i < 5; i += 1) {
+      expect((await fetch(`${base}/health`)).status).toBe(401);
+      expect((await fetch(`${base}/health`, { headers: { 'x-swipe-token': guess } })).status).toBe(401);
+    }
+    expect((await fetch(`${base}/health`, { headers: { 'x-swipe-token': TOKEN } })).status).toBe(429);
+  });
+
   it('does not let a client rotate CF-Connecting-IP to bypass the lockout', async () => {
     const { root } = makeApp();
     const { base } = await start(root, { token: TOKEN });
