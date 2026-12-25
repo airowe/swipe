@@ -117,10 +117,11 @@ describe('buildRequireMap with the requires of a file', () => {
   const photo = (load: () => unknown) => [{ source: './photo.png', load }];
 
   it('gives a version the value the file gets from require, loaded once it is used', () => {
-    const compiled = compile(`
+    const source = `
       import { Image } from 'react-native';
       export function Card() { return <Image source={require('./photo.png')} />; }
-    `);
+    `;
+    const compiled = compile(source, source);
     let loads = 0;
     const requireFn = buildRequireMap(
       [],
