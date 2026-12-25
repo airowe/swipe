@@ -1,5 +1,6 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon } from './Icon';
+import { noVersionsReason } from './noVersions';
 import { readyStatusText } from './panelChrome';
 import { showRetry, warmingText } from './panelText';
 import type { PreviewState } from './previewState';
@@ -25,6 +26,7 @@ export function AskStatusLines({ pool, preview, relativeFile, unreachable, notic
   const busy = preview.status === 'streaming';
   const keeping = preview.status === 'keeping';
   const readyCount = preview.versions.length;
+  const reason = noVersionsReason(preview);
   return (
     <>
       {warming && pool ? (
@@ -46,6 +48,11 @@ export function AskStatusLines({ pool, preview, relativeFile, unreachable, notic
       {preview.status === 'ready' ? (
         <Text testID="redesign-status" style={panelStyles.status} numberOfLines={1}>
           {readyStatusText(readyCount, Boolean(preview.question))}
+        </Text>
+      ) : null}
+      {reason ? (
+        <Text testID="redesign-failure-reason" style={panelStyles.error}>
+          {reason}
         </Text>
       ) : null}
       {keeping ? (

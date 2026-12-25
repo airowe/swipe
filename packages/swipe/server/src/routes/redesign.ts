@@ -11,6 +11,7 @@ import {
   type ServerContext,
 } from '../http';
 import { applyOpenUiReference } from '../insertJob';
+import { jobLogHooks } from '../jobRunner';
 import { OpenUiError } from '../openUi';
 import { startRedesignJob, type RedesignRequest } from '../redesign';
 import { writeFileAtomic } from '../atomicWrite';
@@ -194,8 +195,8 @@ async function handleRedesign(ctx: ServerContext, req: IncomingMessage, res: Ser
   let effectiveRequest: RedesignRequest = request;
   if (request.addImage && request.image) {
     const assetName = `swipe-image-${jobId.slice(0, 8)}.jpg`;
-    const assetPath = resolve(root, 'assets', assetName);
-    if (!(await resolveInsideRoot(root, `assets/${assetName}`))) {
+    const assetPath = await resolveInsideRoot(root, `assets/${assetName}`);
+    if (!assetPath) {
       sendJson(res, 400, { error: ASSETS_OUTSIDE_ROOT });
       return;
     }
@@ -226,7 +227,7 @@ async function handleRedesign(ctx: ServerContext, req: IncomingMessage, res: Ser
       request: effectiveRequest,
       ask: ctx.ask,
       ...(tokenContext ? { tokens: tokenContext } : {}),
-      onDrop: (reason) => ctx.log(`[swipe] redesign candidate dropped: ${reason}`),
+      ...jobLogHooks(ctx.log, 'redesign'),
     }),
     request: effectiveRequest,
     target,

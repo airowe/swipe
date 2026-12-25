@@ -314,6 +314,9 @@ describe('app theme job', () => {
     const drops = lines.filter((line) => line.includes('app candidate dropped'));
     expect(drops).toHaveLength(1);
     expect(drops[0]).toMatch(/\[swipe\] app candidate dropped: \S/);
+    expect(lines.filter((line) => /\[swipe\] app asked again \((Soft pastel|Light and warm)\): \S/.test(line))).toHaveLength(2);
+    expect(lines.filter((line) => line.endsWith('[swipe] app retry accepted (Light and warm)'))).toHaveLength(1);
+    expect(lines.filter((line) => line.includes('[swipe] app retry dropped (Soft pastel): '))).toHaveLength(1);
   });
 
   it('rejects missing or unsafe theme paths', async () => {

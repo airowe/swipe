@@ -68,6 +68,7 @@ export type AppleModelPoolOptions = {
 
 type Helper = {
   request: (prompt: string) => Promise<string>;
+  stopped: () => boolean;
   kill: () => void;
 };
 
@@ -130,7 +131,11 @@ function startHelper(child: ChildProcess, timeoutMs: number): Promise<Helper> {
 
     const onMessage = (message: HelperMessage) => {
       if (message.ready === true) {
-        resolveHelper({ request, kill: () => stop(new Error('the on-device model was stopped')) });
+        resolveHelper({
+          request,
+          stopped: () => stopped !== null,
+          kill: () => stop(new Error('the on-device model was stopped')),
+        });
         return;
       }
       if (message.ready === false) {
@@ -183,7 +188,15 @@ export function createAppleModelPool(options: AppleModelPoolOptions = {}): Nexus
   let helper = launch();
   helper.catch(() => {});
 
+  const relaunchIfStopped = (current: Helper) => {
+    if (closed || !current.stopped()) return;
+    running = null;
+    helper = launch();
+    helper.catch(() => {});
+  };
+
   const runNext = async (prompt: string, label: string | undefined): Promise<string> => {
+    relaunchIfStopped(await helper);
     const current = await helper;
     const startedAt = now();
     try {
@@ -191,11 +204,7 @@ export function createAppleModelPool(options: AppleModelPoolOptions = {}): Nexus
       log(`[swipe] on-device${label ? ` ${label}` : ''}: response=${now() - startedAt}ms`);
       return text;
     } catch (error) {
-      if (!closed && /timed out|exited/.test((error as Error).message)) {
-        running = null;
-        helper = launch();
-        helper.catch(() => {});
-      }
+      relaunchIfStopped(current);
       throw error;
     }
   };

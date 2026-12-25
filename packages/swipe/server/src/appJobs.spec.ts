@@ -405,3 +405,29 @@ export function App() {
     expect(result.ok).toBe(true);
   });
 });
+
+describe('validateThemeCode with an object exported by name', () => {
+  const PALETTE = `{ colors: { background: '#FFFFFF', text: '#101010' } }`;
+  const forms: Array<[string, string, (object: string) => string]> = [
+    ['export default <name>', 'default', (object) => `const palette = ${object};\nexport default palette;\n`],
+    ['export default <object>', 'default', (object) => `export default ${object} as const;\n`],
+    ['export { name }', 'palette', (object) => `const palette = ${object};\nexport { palette };\n`],
+    ['export { name as other }', 'theme', (object) => `const palette = ${object};\nexport { palette as theme };\n`],
+  ];
+  const validate = (code: string, originalSource: string) =>
+    validateThemeCode({ code, originalSource, filename: 'src/theme.ts' });
+
+  it.each(forms)('checks the keys behind %s', (_form, name, write) => {
+    const original = write(PALETTE);
+    expect(validate(write(PALETTE.replace('#FFFFFF', '#000000')), original).ok).toBe(true);
+    expect(validate(write(`{ colors: { background: '#000000' } }`), original)).toEqual({
+      ok: false,
+      reason: `theme: missing key ${name}.colors.text`,
+    });
+  });
+
+  it('leaves an object that is not exported alone', () => {
+    const write = (object: string) => `const base = ${object};\nexport const theme = { text: '#101010' };\n`;
+    expect(validate(write(`{ ink: '#000000' }`), write(PALETTE)).ok).toBe(true);
+  });
+});

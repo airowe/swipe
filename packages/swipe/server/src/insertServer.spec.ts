@@ -871,6 +871,8 @@ describe('POST /insert with a Luce reference', () => {
     const drops = lines.filter((line) => line.includes('insert candidate dropped'));
     expect(drops).toHaveLength(4);
     for (const line of drops) expect(line.endsWith(`[swipe] insert candidate dropped: ${LUCE_WORKLET_REASON}`)).toBe(true);
+    expect(lines.filter((line) => line.includes('[swipe] insert asked again ('))).toHaveLength(4);
+    expect(lines.filter((line) => line.includes('[swipe] insert retry dropped ('))).toHaveLength(4);
   });
 
   it('drops a Luce reply that imports Reanimated with the exact reason', async () => {
