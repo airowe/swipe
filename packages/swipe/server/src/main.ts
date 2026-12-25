@@ -10,6 +10,7 @@ import { createDeviceStore } from './devices';
 import { generateToken, writeTokenFile } from './security';
 import { createMetroProxy } from './metroProxy';
 import { createMobbinService } from './mobbin';
+import { warmCompiler } from './warmCompiler';
 import {
   createCloudflaredRunner,
   handleRemoteKey,
@@ -162,6 +163,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
       },
       (error: Error) => console.error(`[swipe] ${error.message}`),
     );
+    warmCompiler();
     if (options.remote && token && devices) {
       void (async () => {
         const scheme = (await readPairScheme(root, options.pairScheme)) ?? 'expo-swipe';
