@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
-import { announcements, pressBack, reactNativeStub } from '../../testing/reactNativeStub';
+import { announcements, pressBack, reactNativeStub, setWindow } from '../../testing/reactNativeStub';
 import { findElement, renderHook } from '../../testing/renderHook';
+import { bottomPanelMaxHeight } from './redesignPanelLayout';
 
 mock.module('react-native', () => reactNativeStub);
 const { AppPanel } = await import('./AppPanel');
@@ -29,6 +30,7 @@ beforeEach(() => {
 
 afterEach(() => {
   closePanel();
+  setWindow();
   globalThis.fetch = realFetch;
 });
 
@@ -91,5 +93,37 @@ describe('AppPanel theme versions', () => {
     expect(pressBack()).toBe(true);
     expect(applied.at(-1)).toBeNull();
     expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('AppPanel at large text sizes', () => {
+  const SMALL_PHONE_HEIGHT = 667;
+  const TOP_INSET = 52;
+  const styleOf = (props: Record<string, unknown> | null) =>
+    Object.assign({}, ...[props?.style].flat()) as Record<string, unknown>;
+
+  it('stays on a small screen, with status text that scrolls above the version strip', async () => {
+    setWindow({ height: SMALL_PHONE_HEIGHT, fontScale: 3.1 });
+    const find = await openThemePanel([]);
+    expect(styleOf(find('app-panel')).maxHeight).toBe(bottomPanelMaxHeight(SMALL_PHONE_HEIGHT, TOP_INSET));
+    expect(find('app-sheet')?.contentContainerStyle).toMatchObject({ padding: 12 });
+    expect(styleOf(find('app-sheet')).flexGrow).toBe(0);
+    expect(styleOf(find('swipe-strip'))).toMatchObject({ minHeight: 110 });
+  });
+
+  it.each([
+    { fontScale: 1, lines: 1 },
+    { fontScale: 2, lines: 2 },
+    { fontScale: 3.1, lines: 4 },
+  ])('lets one-line text wrap at $fontScale', async ({ fontScale, lines }) => {
+    setWindow({ fontScale });
+    versions = [];
+    const find = await openThemePanel([]);
+    const status = find('app-status');
+    expect(status?.children).toBe('No usable versions came back.');
+    expect(status?.numberOfLines).toBe(lines);
+    expect(find('swipe-label')?.numberOfLines).toBe(lines);
+    const header = (find('app-sheet')?.children as Array<{ props: Record<string, unknown> }>)[0].props;
+    expect(styleOf(header).flexWrap).toBe(fontScale > 1 ? 'wrap' : undefined);
   });
 });

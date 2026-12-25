@@ -1,11 +1,12 @@
 import { useRef } from 'react';
-import { StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
+import { StyleSheet, Text, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { Pressable } from 'react-native';
 import { isTap, type Point } from './gesture';
 import { Icon } from './Icon';
 import { useBehindSheet } from './modalSheet';
 import { instanceTag } from './panelText';
 import type { InspectResult, InspectorFrame } from './inspector';
+import { textHeight, scaledSize } from './textScale';
 
 export type InstanceRect = { x: number; y: number; width: number; height: number };
 
@@ -26,6 +27,9 @@ type SwipeOverlayProps = {
 
 const TAG_WIDTH = 190;
 const TAG_HEIGHT = 40;
+const TAG_NAME_SIZE = 12;
+const TAG_BORDER = 1;
+const SCREEN_MARGIN = 12;
 const DRAG_THRESHOLD = 8;
 
 type TouchStart = Point & { dragging: boolean };
@@ -45,6 +49,9 @@ export function SwipeOverlay({
   onDragEnd,
 }: SwipeOverlayProps) {
   const behindSheet = useBehindSheet();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const tagHeight = Math.max(TAG_HEIGHT, textHeight(TAG_NAME_SIZE, fontScale) + 2 * TAG_BORDER);
+  const tagWidth = Math.min(scaledSize(TAG_WIDTH, fontScale), windowWidth - 2 * SCREEN_MARGIN);
   const startRef = useRef<TouchStart | null>(null);
   const handleTouch = (event: GestureResponderEvent) => {
     const touch = event.nativeEvent.touches[0] ?? event.nativeEvent;
@@ -133,8 +140,10 @@ export function SwipeOverlay({
             style={[
               styles.tag,
               {
-                top: frame.top - TAG_HEIGHT / 2,
-                left: Math.max(12, frame.left + frame.width - TAG_WIDTH),
+                height: tagHeight,
+                maxWidth: tagWidth,
+                top: frame.top - tagHeight / 2,
+                left: Math.max(SCREEN_MARGIN, frame.left + frame.width - tagWidth),
               },
             ]}
           >
@@ -190,13 +199,11 @@ const styles = StyleSheet.create({
   },
   tag: {
     position: 'absolute',
-    height: TAG_HEIGHT,
-    maxWidth: TAG_WIDTH,
     paddingLeft: 12,
     paddingRight: 2,
     borderRadius: 10,
     backgroundColor: '#111827',
-    borderWidth: 1,
+    borderWidth: TAG_BORDER,
     borderColor: '#FF5A1F',
     flexDirection: 'row',
     alignItems: 'center',
@@ -209,8 +216,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   name: {
+    flexShrink: 1,
     color: '#FFFFFF',
-    fontSize: 12,
+    fontSize: TAG_NAME_SIZE,
     fontWeight: '800',
   },
   miss: {

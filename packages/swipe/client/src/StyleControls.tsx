@@ -11,6 +11,8 @@ import {
 import { ColorWheel } from './ColorWheel';
 import { Icon, type IconName } from './Icon';
 import { Slider } from './Slider';
+import { scaledSize } from './textScale';
+import { useFontScale } from './useFontScale';
 
 export const STYLE_PROPS = ['fill', 'text', 'border', 'radius', 'shadow'] as const;
 export type StyleProp = (typeof STYLE_PROPS)[number];
@@ -31,6 +33,8 @@ const ROLE_LABELS: Record<ColorRole, string> = {
 
 const BORDER_WIDTH_RANGE = { min: 0, max: 8 };
 const RADIUS_RANGE = { min: 0, max: 48 };
+const VALUE_WIDTH = 32;
+const TOKEN_NAME_WIDTH = 96;
 
 type StyleControlsProps = {
   model: AdjustModel;
@@ -58,6 +62,7 @@ function colorsFor(model: AdjustModel, prop: StyleProp): ColorControl[] {
 }
 
 export function StyleControls({ model, values, onChange, disabled }: StyleControlsProps) {
+  const fontScale = useFontScale();
   const [prop, setProp] = useState<StyleProp>('fill');
   const [wheelId, setWheelId] = useState<string | null>(null);
 
@@ -107,7 +112,11 @@ export function StyleControls({ model, values, onChange, disabled }: StyleContro
               onPress={() => applyTokenColor(option.expression)}
             >
               <View style={[styles.tokenSwatchDot, { backgroundColor: option.value }]} />
-              <Text style={styles.tokenSwatchLabel} numberOfLines={1}>
+              <Text
+                testID={`token-swatch-name-${index}`}
+                style={[styles.tokenSwatchLabel, { maxWidth: scaledSize(TOKEN_NAME_WIDTH, fontScale) }]}
+                numberOfLines={1}
+              >
                 {shortName}
               </Text>
             </Pressable>
@@ -210,7 +219,7 @@ export function StyleControls({ model, values, onChange, disabled }: StyleContro
             accessibilityLabel="Corner radius slider"
             onChange={(value) => onChange({ ...values, radius: value })}
           />
-          <Text testID="adjust-value-radius" style={styles.value}>
+          <Text testID="adjust-value-radius" style={[styles.value, { width: scaledSize(VALUE_WIDTH, fontScale) }]}>
             {radiusShown}
           </Text>
         </View>
@@ -240,7 +249,7 @@ export function StyleControls({ model, values, onChange, disabled }: StyleContro
               accessibilityLabel="Border width slider"
               onChange={(value) => onChange({ ...values, borderWidth: value })}
             />
-            <Text testID="adjust-value-border-width" style={styles.value}>
+            <Text testID="adjust-value-border-width" style={[styles.value, { width: scaledSize(VALUE_WIDTH, fontScale) }]}>
               {borderWidth}
             </Text>
           </View>
@@ -267,7 +276,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: 8,
-    height: 32,
+    minHeight: 32,
     borderRadius: 16,
     backgroundColor: '#1F2937',
     borderWidth: 2,
@@ -287,7 +296,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '600',
-    maxWidth: 96,
   },
   wrap: {
     gap: 6,
@@ -356,7 +364,6 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   value: {
-    width: 32,
     color: '#E5E7EB',
     fontSize: 12,
     fontWeight: '700',

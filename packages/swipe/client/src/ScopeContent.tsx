@@ -47,7 +47,7 @@ export function ScopeContent({
 }: ScopeContentProps) {
   return (
     <View style={panelStyles.toolContent} testID="scope-content" pointerEvents="box-none">
-      <View style={panelStyles.row}>
+      <View style={[panelStyles.row, styles.scopeRow]}>
         <Text style={styles.scopeInfo}>All {instanceCount}</Text>
         {!scopeWhole && !insertOpen ? (
           <Pressable
@@ -86,12 +86,12 @@ export function ScopeContent({
         />
       ) : null}
       {scopeWhole ? (
-        <View style={panelStyles.row}>
+        <View style={[panelStyles.row, styles.scopeRow]}>
           <Pressable
             testID="app-action-theme"
             accessibilityRole="button"
             accessibilityLabel="Theme"
-            style={[panelStyles.actionIcon, panelStyles.discardButton]}
+            style={[panelStyles.actionIcon, styles.appIcon, panelStyles.discardButton]}
             disabled={appLoading}
             onPress={() => onAppAction?.('Theme')}
           >
@@ -101,7 +101,7 @@ export function ScopeContent({
             testID="app-action-navigation"
             accessibilityRole="button"
             accessibilityLabel="Navigation"
-            style={[panelStyles.actionIcon, panelStyles.discardButton]}
+            style={[panelStyles.actionIcon, styles.appIcon, panelStyles.discardButton]}
             disabled={appLoading}
             onPress={() => onAppAction?.('Navigation')}
           >
@@ -130,14 +130,21 @@ export function ScopeContent({
 }
 
 const styles = StyleSheet.create({
+  scopeRow: {
+    flexWrap: 'wrap',
+  },
+  appIcon: {
+    minWidth: 44,
+  },
   scopeInfo: {
-    flex: 1,
+    flexGrow: 1,
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
   },
   addComponentButton: {
-    height: 44,
+    flexShrink: 1,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 12,
@@ -148,5 +155,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
+    textAlign: 'center',
   },
 });

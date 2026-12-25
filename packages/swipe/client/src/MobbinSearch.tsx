@@ -13,6 +13,9 @@ import { useSearchAnnouncements } from './announce';
 import { Icon } from './Icon';
 import { createLoadOrder } from './loadOrder';
 import type { MobbinPlatform, MobbinSearchScreen } from './mobbinClient';
+import { panelStyles } from './redesignPanelStyles';
+import { isAccessibilityText } from './textScale';
+import { useFontScale } from './useFontScale';
 
 type MobbinSearchProps = {
   onSearch: (query: string, platform: MobbinPlatform) => Promise<MobbinSearchScreen[]>;
@@ -29,6 +32,7 @@ function messageOf(error: unknown): string {
 }
 
 export function MobbinSearch({ onSearch, onChoose }: MobbinSearchProps) {
+  const wrapped = isAccessibilityText(useFontScale());
   const [query, setQuery] = useState('');
   const [platform, setPlatform] = useState<MobbinPlatform>('ios');
   const [results, setResults] = useState<MobbinSearchScreen[] | null>(null);
@@ -99,7 +103,7 @@ export function MobbinSearch({ onSearch, onChoose }: MobbinSearchProps) {
 
   return (
     <View style={styles.block} testID="mobbin-search-panel">
-      <View style={styles.platformSwitch}>
+      <View style={[styles.platformSwitch, wrapped && panelStyles.wrappedRow]}>
         {PLATFORMS.map(({ value, label }) => {
           const selected = platform === value;
           return (
@@ -110,7 +114,7 @@ export function MobbinSearch({ onSearch, onChoose }: MobbinSearchProps) {
               accessibilityLabel={`${label} screens`}
               accessibilityState={{ selected }}
               hitSlop={{ top: 5, bottom: 5 }}
-              style={[styles.platformButton, selected && styles.platformActive]}
+              style={[styles.platformButton, wrapped && panelStyles.wrappedButton, selected && styles.platformActive]}
               disabled={choosingId !== null}
               onPress={() => switchPlatform(value)}
             >

@@ -191,6 +191,7 @@ function Glyph({ name, color }: { name: IconName; color: string }) {
     case 'text':
       return (
         <Text
+          allowFontScaling={false}
           style={{
             position: 'absolute',
             left: 0,

@@ -6,6 +6,7 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ### Fixed
 
+- The overlay fits large text sizes: the version strip, panels, buttons, selection label, chat log and status lines grow, wrap or scroll instead of clipping. Icons keep their size when the phone's text is enlarged.
 - `init --write` applies all of its edits or none; a failed write no longer leaves the app half set up.
 - `init` no longer edits a config that links to a file outside the app folder; it prints a manual step.
 - `init` and `doctor` recognise the Swipe Babel plugin inside conditions, spreads, variables and ES module configs, so `init` no longer adds it twice, which made Babel fail with "Duplicate plugin/preset detected".

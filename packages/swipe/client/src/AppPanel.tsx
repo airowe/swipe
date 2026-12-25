@@ -7,12 +7,14 @@ import {
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import type { AppAction, AppFilesInspection } from '../../shared/app';
 import { useAnnounce, usePreviewAnnouncements } from './announce';
 import { streamAppJob, type AppStartPayload } from './appClient';
 import { buildRequireMap, evaluateModule } from './evaluate';
 import { Icon } from './Icon';
+import { topSafeInset } from './menuHooks';
 import { useModalSheet } from './modalSheet';
 import { monoFont } from './monoFont';
 import { noVersionsReason } from './noVersions';
@@ -31,8 +33,10 @@ import {
   keepVersion,
   type VersionPayload,
 } from './redesignClient';
+import { bottomPanelMaxHeight } from './redesignPanelLayout';
 import { resetComponent, swapComponent } from './registry';
 import { baseModules } from './runtimeModules';
+import { linesAtScale } from './textScale';
 import type { SwipeImpl, SwipeMeta } from './types';
 import { useBackButton } from './useBackButton';
 
@@ -64,6 +68,8 @@ export function AppPanel({
   onDismiss,
   onKeptChange,
 }: AppPanelProps) {
+  const { height: windowHeight, fontScale } = useWindowDimensions();
+  const wrappedLines = linesAtScale(1, fontScale);
   const [preview, dispatch] = useReducer(previewReducer, initialState);
   const [diffOpen, setDiffOpen] = useState(false);
   const stateRef = useRef<PreviewState>(preview);
@@ -289,16 +295,25 @@ export function AppPanel({
     : '';
 
   return (
-    <View style={styles.bottomChrome} testID="app-panel" {...modal}>
+    <View
+      style={[styles.bottomChrome, { maxHeight: bottomPanelMaxHeight(windowHeight, topSafeInset()) }]}
+      testID="app-panel"
+      {...modal}
+    >
       {!kept ? (
         <>
-          <View style={styles.sheet} testID="app-sheet">
-            <View style={styles.headerRow}>
+          <ScrollView
+            style={styles.sheet}
+            contentContainerStyle={styles.sheetContent}
+            alwaysBounceVertical={false}
+            testID="app-sheet"
+          >
+            <View style={[styles.headerRow, fontScale > 1 && styles.headerRowWrapped]}>
               <Text style={styles.title} testID="app-title">
                 {kind}
               </Text>
               {statusText ? (
-                <Text testID="app-status" style={styles.status} numberOfLines={1}>
+                <Text testID="app-status" style={styles.status} numberOfLines={wrappedLines}>
                   {statusText}
                 </Text>
               ) : null}
@@ -309,7 +324,7 @@ export function AppPanel({
               ) : null}
             </View>
             {showNavigationNote(kind, readyCount) ? (
-              <Text testID="app-note" style={styles.note} numberOfLines={1}>
+              <Text testID="app-note" style={styles.note} numberOfLines={wrappedLines}>
                 Swiping resets screen state.
               </Text>
             ) : null}
@@ -318,7 +333,7 @@ export function AppPanel({
                 {error}
               </Text>
             ) : null}
-          </View>
+          </ScrollView>
           <View style={styles.strip} testID="swipe-strip" {...stripPan.panHandlers}>
             <View style={styles.stripNav}>
               <Pressable
@@ -329,10 +344,10 @@ export function AppPanel({
                 style={styles.stripArrowButton}
                 onPress={() => move(-1)}
               >
-                <Text style={styles.stripArrow}>‹</Text>
+                <Text allowFontScaling={false} style={styles.stripArrow}>‹</Text>
               </Pressable>
               <View style={styles.stripLabelWrap}>
-                <Text testID="swipe-label" style={styles.stripLabel} numberOfLines={1}>
+                <Text testID="swipe-label" style={styles.stripLabel} numberOfLines={wrappedLines}>
                   {stripLabel(preview)}
                 </Text>
               </View>
@@ -344,7 +359,7 @@ export function AppPanel({
                 style={styles.stripArrowButton}
                 onPress={() => move(1)}
               >
-                <Text style={styles.stripArrow}>›</Text>
+                <Text allowFontScaling={false} style={styles.stripArrow}>›</Text>
               </Pressable>
             </View>
             <View style={styles.stripActions}>
@@ -386,7 +401,7 @@ export function AppPanel({
 
       {kept && preview.kept && !diffOpen ? (
         <View style={styles.keptCard} testID="swipe-kept">
-          <Text style={styles.keptTitle} numberOfLines={1} testID="kept-title">
+          <Text style={styles.keptTitle} numberOfLines={wrappedLines} testID="kept-title">
             {keptTitle}
           </Text>
           <Pressable
@@ -449,15 +464,21 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   sheet: {
-    padding: 12,
+    flexGrow: 0,
     borderRadius: 16,
     backgroundColor: PANEL,
+  },
+  sheetContent: {
+    padding: 12,
     gap: 4,
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  headerRowWrapped: {
+    flexWrap: 'wrap',
   },
   title: {
     color: '#FFFFFF',
@@ -484,15 +505,16 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   strip: {
-    height: STRIP_HEIGHT,
+    minHeight: STRIP_HEIGHT,
     padding: 8,
+    gap: 6,
     borderRadius: 16,
     backgroundColor: PANEL,
     justifyContent: 'space-between',
     overflow: 'hidden',
   },
   stripNav: {
-    height: STRIP_ROW_HEIGHT,
+    minHeight: STRIP_ROW_HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -520,6 +542,7 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '800',
+    textAlign: 'center',
   },
   stripActions: {
     height: STRIP_ROW_HEIGHT,

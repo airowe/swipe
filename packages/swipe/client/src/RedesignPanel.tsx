@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ComponentRef } from 'react';
-import { Dimensions, Keyboard, TextInput, View } from 'react-native';
+import { Keyboard, TextInput, View, useWindowDimensions } from 'react-native';
 import { buildAdjustChanges } from '../../shared/adjust';
 import type { AppAction } from '../../shared/app';
 import { AdjustActions, StyleToolContent } from './AdjustContent';
@@ -178,6 +178,7 @@ export function RedesignPanel({
   const [overlayVisible, setOverlayVisible] = useState(true);
   const [overlayOpacity, setOverlayOpacity] = useState(0.5);
   const keyboardHeight = useKeyboardHeight();
+  const { height: windowHeight, fontScale } = useWindowDimensions();
   const [linking, setLinking] = useState(false);
   const [statusNotice, setStatusNotice] = useState<StatusNotice | null>(null);
   const [recording, setRecording] = useState(false);
@@ -342,15 +343,16 @@ export function RedesignPanel({
   }, [versionsActive]);
 
   const topInset = topSafeInset();
-  const bottomPillBottom = pillBottomOffset(keyboardHeight, versionsActive);
+  const bottomPillBottom = pillBottomOffset(keyboardHeight, versionsActive, fontScale);
   const contentMaxHeight = pillContentMaxHeight({
-    windowHeight: Dimensions.get('window').height,
+    windowHeight,
     topInset,
     keyboardHeight,
     versionsActive,
+    fontScale,
   });
   const chromeVisible = menu.mode === 'pill' && !kept;
-  const chromeHeight = chromeCoverHeight(chromeVisible, pillMeasuredHeight, versionsActive);
+  const chromeHeight = chromeCoverHeight(chromeVisible, pillMeasuredHeight, versionsActive, fontScale);
   const chromeKeyboardHeight = menu.dock === 'bottom' ? keyboardHeight : 0;
   const onChromeChangeRef = useRef(onChromeChange);
   onChromeChangeRef.current = onChromeChange;
