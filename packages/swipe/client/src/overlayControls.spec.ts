@@ -899,6 +899,44 @@ describe('overlay controls', () => {
       expect(name.flexShrink).toBe(1);
     });
 
+    it.each(
+      [
+        { name: 'image use', id: 'image-mode-reference' },
+        { name: 'Mobbin results', id: 'mobbin-platform-ios' },
+        { name: 'Reusables results', id: 'reusables-kind-component' },
+      ].flatMap((item) => [
+        { ...item, fontScale: 1.353, wraps: false },
+        { ...item, fontScale: 2, wraps: true },
+      ]),
+    )('gives $id a line of its own when its label needs one, at $fontScale', async ({ name, id, fontScale, wraps }) => {
+      const { element, prepare } = CASES.find((item) => item.name === name) as Case;
+      setWindow({ fontScale });
+      const surface = open(element());
+      surface.hosts();
+      await prepare?.(surface);
+      const choice = surface.hosts().find(({ props }) => props.testID === id) as Host;
+      surface.close();
+      expect(flatStyle(choice.parents.at(-1)?.props.style).flexWrap).toBe(wraps ? 'wrap' : undefined);
+      expect(flatStyle(choice.props.style).flex).toBe(wraps ? 0 : 1);
+    });
+
+    it.each([
+      { fontScale: 1, wraps: false, percent: 36 },
+      { fontScale: 2, wraps: true, percent: 72 },
+      { fontScale: 3.1, wraps: true, percent: 112 },
+    ])('keeps a slider wide enough to drag beside the overlay buttons at $fontScale', ({ fontScale, wraps, percent }) => {
+      setWindow({ fontScale });
+      const surface = open((CASES.find(({ name }) => name === 'attached image, focus false') as Case).element());
+      const hosts = surface.hosts();
+      surface.close();
+      const slider = hosts.find(({ props }) => props.testID === 'overlay-slider') as Host;
+      const [row, holder] = slider.parents.slice(-2).map(({ props }) => flatStyle(props.style));
+      expect(row.flexWrap).toBe(wraps ? 'wrap' : undefined);
+      expect(holder.minWidth).toBe(wraps ? 120 : undefined);
+      const label = hosts.find(({ props }) => props.testID === 'overlay-opacity') as Host;
+      expect(flatStyle(label.props.style).width).toBe(percent);
+    });
+
     it('scrolls a long error above the version buttons of a new screen', async () => {
       setWindow({ height: 667, fontScale: 3.1 });
       const panel = PANELS.find(({ id }) => id === 'screen-keep') as Panel;
