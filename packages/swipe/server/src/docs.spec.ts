@@ -152,6 +152,15 @@ describe('command line docs', () => {
     }
   });
 
+  it.each([
+    ['--remote', /two cloudflared tunnels/],
+    ['--device-label', /first device that pairs .*later ones get -2, -3/],
+  ])('says in --help and the package README what %s does', (flag, meaning) => {
+    for (const text of [HELP_TEXT, read(PACKAGE_README)]) {
+      expect(text.split('\n').find((line) => line.startsWith(`  ${flag} `))).toMatch(meaning);
+    }
+  });
+
   it.each([PACKAGE_README, GUIDE])('shows the same subcommand usage as --help in %s', (doc) => {
     const usage = helpUsageLines();
     expect(usage).toHaveLength(SUBCOMMANDS.length);
