@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'bun:test';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { dispatchRoutes, postRoutes, type RouteHandler, type ServerContext } from './http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { dispatchRoutes, gitDiff, postRoutes, type RouteHandler, type ServerContext } from './http';
 
 const ctx = {} as ServerContext;
 const res = {} as ServerResponse;
@@ -97,5 +101,48 @@ describe('postRoutes', () => {
 
     expect(handled).toBe(false);
     expect(calls).toEqual([]);
+  });
+});
+
+describe('gitDiff with Expo Router file names', () => {
+  // As a glob, app/[id].tsx also matches app/i.tsx and app/d.tsx.
+  const ROUTE = 'app/[id].tsx';
+  const LOOKALIKE = 'app/i.tsx';
+  let root: string;
+
+  function git(...args: string[]): string {
+    return execFileSync('git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], {
+      encoding: 'utf8',
+    });
+  }
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'swipe-git-diff-'));
+    mkdirSync(join(root, 'app'));
+    writeFileSync(join(root, LOOKALIKE), 'lookalike\n');
+    git('init', '-q', '-b', 'main');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'initial');
+  });
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('shows a new route next to a tracked file its name matches as a glob', async () => {
+    writeFileSync(join(root, ROUTE), 'new route\n');
+    const diff = await gitDiff(root, ROUTE);
+    expect(diff).toContain('+new route');
+    expect(git('status', '--porcelain')).toBe(`?? ${ROUTE}\n`);
+  });
+
+  it('leaves the other file out of the diff and out of the index reset', async () => {
+    writeFileSync(join(root, ROUTE), 'new route\n');
+    writeFileSync(join(root, LOOKALIKE), 'developer edit\n');
+    git('add', LOOKALIKE);
+    writeFileSync(join(root, LOOKALIKE), 'developer edit 2\n');
+    const diff = await gitDiff(root, ROUTE);
+    expect(diff).toContain('+new route');
+    expect(diff).not.toContain('developer edit');
+    expect(git('diff', '--cached', '--name-only')).toBe(`${LOOKALIKE}\n`);
   });
 });

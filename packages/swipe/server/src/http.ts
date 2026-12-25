@@ -199,35 +199,38 @@ export function withTrailingNewline(source: string): string {
 
 const execFileAsync = promisify(execFile);
 
+// Literal, because Expo Router names such as app/[id].tsx are globs to git.
+function gitFiles(root: string, args: string[], files: string[]): Promise<{ stdout: string }> {
+  return execFileAsync('git', ['--literal-pathspecs', '-C', root, ...args, '--', ...files], {
+    maxBuffer: 4 * 1024 * 1024,
+  });
+}
+
 export async function gitDiff(root: string, relativeFiles: string | string[]): Promise<string> {
   const files = Array.isArray(relativeFiles) ? relativeFiles : [relativeFiles];
   const untracked: string[] = [];
   for (const file of files) {
     try {
-      await execFileAsync('git', ['-C', root, 'ls-files', '--error-unmatch', '--', file]);
+      await gitFiles(root, ['ls-files', '--error-unmatch'], [file]);
     } catch {
       untracked.push(file);
     }
   }
   if (untracked.length > 0) {
     try {
-      await execFileAsync('git', ['-C', root, 'add', '-N', '--', ...untracked]);
+      await gitFiles(root, ['add', '-N'], untracked);
     } catch {
       // fall through: the diff will omit new files
     }
   }
   try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', root, 'diff', '--no-color', '--', ...files],
-      { maxBuffer: 4 * 1024 * 1024 },
-    );
+    const { stdout } = await gitFiles(root, ['diff', '--no-color'], files);
     return stdout;
   } catch {
     return '';
   } finally {
     if (untracked.length > 0) {
-      await execFileAsync('git', ['-C', root, 'reset', '-q', '--', ...untracked]).catch(() => {});
+      await gitFiles(root, ['reset', '-q'], untracked).catch(() => {});
     }
   }
 }
