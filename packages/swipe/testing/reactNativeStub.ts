@@ -20,6 +20,15 @@ export function emitKeyboard(eventName: string, height: number): void {
 // What a screen reader was asked to say, in order.
 export const announcements: string[] = [];
 
+type Window = { width: number; height: number; scale: number; fontScale: number };
+const DEFAULT_WINDOW: Window = { width: 390, height: 844, scale: 3, fontScale: 1 };
+let currentWindow = DEFAULT_WINDOW;
+
+// Changes the phone's screen or text size. With no argument, puts the defaults back.
+export function setWindow(change: Partial<Window> = {}): void {
+  currentWindow = { ...DEFAULT_WINDOW, ...change };
+}
+
 type BackListener = () => boolean | null | undefined;
 let backListeners: BackListener[] = [];
 
@@ -48,7 +57,7 @@ export const reactNativeStub = {
       return { remove: () => void (backListeners = backListeners.filter((other) => other !== listener)) };
     },
   },
-  Dimensions: { get: () => ({ width: 390, height: 844 }) },
+  Dimensions: { get: () => currentWindow },
   Image: 'Image',
   Keyboard: {
     addListener: (eventName: string, listener: KeyboardListener) => {
@@ -70,4 +79,5 @@ export const reactNativeStub = {
   TextInput: 'TextInput',
   UIManager: {},
   View: 'View',
+  useWindowDimensions: () => currentWindow,
 };

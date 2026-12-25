@@ -1,8 +1,8 @@
-import { afterAll, beforeAll, describe, expect, it, mock } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, it, mock } from 'bun:test';
 import { createElement, isValidElement, type ReactElement } from 'react';
 import type { AdjustModel } from '../../shared/adjust';
 import { initialAdjustValues } from '../../shared/adjust';
-import { announcements, reactNativeStub } from '../../testing/reactNativeStub';
+import { announcements, reactNativeStub, setWindow } from '../../testing/reactNativeStub';
 import { renderHook } from '../../testing/renderHook';
 import { dispatchMenu, getMenuState, resetMenuState } from './menuState';
 import { initialState } from './previewState';
@@ -49,7 +49,7 @@ const INTERACTIVE_ROLES = ['adjustable', 'button', 'radio', 'switch'];
 const ignore = () => {};
 
 type Props = Record<string, unknown>;
-type Host = { type: string; props: Props };
+type Host = { type: string; props: Props; parents: Host[] };
 type Surface = { hosts: () => Host[]; close: () => void };
 
 // WCAG 2 contrast ratio of two #RRGGBB colours.
@@ -72,9 +72,9 @@ function flatStyle(style: unknown): Props {
 // component (an error boundary) shows its children.
 function open(element: ReactElement): Surface {
   const rendered = new Map<string, ReturnType<typeof renderHook<unknown>>>();
-  const collect = (node: unknown, path: string, into: Host[]): void => {
+  const collect = (node: unknown, path: string, into: Host[], parents: Host[]): void => {
     if (Array.isArray(node)) {
-      node.forEach((child, index) => collect(child, `${path}.${index}`, into));
+      node.forEach((child, index) => collect(child, `${path}.${index}`, into, parents));
       return;
     }
     if (!isValidElement(node)) return;
@@ -85,16 +85,17 @@ function open(element: ReactElement): Surface {
       const existing = rendered.get(key);
       if (existing) existing.rerender(body);
       else rendered.set(key, renderHook(body));
-      collect(rendered.get(key)?.current, key, into);
+      collect(rendered.get(key)?.current, key, into, parents);
       return;
     }
-    if (typeof type === 'string') into.push({ type, props });
-    for (const value of Object.values(props)) collect(value, key, into);
+    const host = typeof type === 'string' ? { type, props, parents } : null;
+    if (host) into.push(host);
+    for (const value of Object.values(props)) collect(value, key, into, host ? [...parents, host] : parents);
   };
   return {
     hosts: () => {
       const into: Host[] = [];
-      collect(element, '', into);
+      collect(element, '', into, []);
       return into;
     },
     close: () => rendered.forEach((hook) => hook.unmount()),
@@ -428,6 +429,32 @@ async function controlsOf({ element, prepare }: Case): Promise<Host[]> {
 
 const idOf = ({ props }: Host) => String(props.testID ?? props.accessibilityLabel);
 
+const TEXT_SCALES = [1, 2, 3.1, 3.571];
+// The least a line of the system font takes, over its font size.
+const LINE_HEIGHT = 1.17;
+
+// The nearest box that text can move or shrink in: a scroller, or a box drawn at another size.
+const isFreeBox = ({ type, props }: Host) => type === 'ScrollView' || flatStyle(props.style).transform !== undefined;
+
+function lineHeightOf(text: Host, fontScale: number): number {
+  const { fontSize = 14, lineHeight } = flatStyle(text.props.style) as { fontSize?: number; lineHeight?: number };
+  const largest = (text.props.maxFontSizeMultiplier as number | undefined) ?? Infinity;
+  const scale = text.props.allowFontScaling === false ? 1 : Math.min(fontScale, largest);
+  return (lineHeight ?? fontSize * LINE_HEIGHT) * scale;
+}
+
+// Text with less than a line of room, in itself or in a box around it with a fixed height.
+function clippedTexts(hosts: Host[], fontScale: number): string[] {
+  return hosts
+    .filter(({ type }) => type === 'Text')
+    .filter((text) => {
+      const boxes = [...text.parents.slice(text.parents.map(isFreeBox).lastIndexOf(true) + 1), text];
+      const heights = boxes.map(({ props }) => flatStyle(props.style).height);
+      return heights.some((height) => typeof height === 'number' && height < lineHeightOf(text, fontScale));
+    })
+    .map(({ props }) => String(props.testID ?? props.children));
+}
+
 describe('overlay controls', () => {
   it.each(CASES)('gives every control a 44 point touch target: $name', async (surface) => {
     const controls = await controlsOf(surface);
@@ -625,7 +652,9 @@ describe('overlay controls', () => {
       ask: settle,
     },
   ];
-  const keepIn = async ({ id, element, ask }: { id: string; element: () => ReactElement; ask: (surface: Surface) => Promise<unknown> }) => {
+  type Panel = (typeof PANELS)[number];
+  // Sends a request in a panel and looks at it while the versions show.
+  const withVersions = async <T>({ element, ask }: Panel, look: (surface: Surface) => Promise<T>): Promise<T> => {
     const answerAll = globalThis.fetch;
     globalThis.fetch = (async (input: string | URL | Request) => {
       const { pathname } = new URL(String(input));
@@ -638,12 +667,16 @@ describe('overlay controls', () => {
     await ask(surface);
     await settle();
     surface.hosts();
-    await press(surface, id);
-    const control = byTestID(surface, id);
+    const seen = await look(surface);
     surface.close();
     globalThis.fetch = answerAll;
-    return control;
+    return seen;
   };
+  const keepIn = (panel: Panel) =>
+    withVersions(panel, async (surface) => {
+      await press(surface, panel.id);
+      return byTestID(surface, panel.id);
+    });
 
   it.each(PANELS)('says $id is busy while the file is written', async (panel) => {
     expect((await keepIn(panel)).accessibilityState).toMatchObject({ busy: true });
@@ -732,7 +765,48 @@ describe('overlay controls', () => {
   });
 
   it('notices a control that is too small', () => {
-    expect(tooSmall({ type: 'Pressable', props: { style: [{ width: 28 }, { height: 28 }], hitSlop: 7 } })).toBe(true);
-    expect(tooSmall({ type: 'Pressable', props: { style: { width: 28, height: 28 }, hitSlop: 8 } })).toBe(false);
+    const control = (props: Props): Host => ({ type: 'Pressable', props, parents: [] });
+    expect(tooSmall(control({ style: [{ width: 28 }, { height: 28 }], hitSlop: 7 }))).toBe(true);
+    expect(tooSmall(control({ style: { width: 28, height: 28 }, hitSlop: 8 }))).toBe(false);
+  });
+
+  describe('at large text sizes', () => {
+    afterEach(() => setWindow());
+
+    const STILL_CLIPPED = [
+      'Scope, whole app false',
+      'Scope, whole app true',
+      'Add component form with a chosen snippet',
+      'New screen form with a chosen snippet',
+      ...STYLE_PROPS.map((prop) => `Style ${prop}`),
+      'version strip',
+      'selection tag',
+      'kept screen',
+      'Theme panel',
+    ];
+    const atEachScale = <T>(items: T[]) => items.flatMap((item) => TEXT_SCALES.map((fontScale) => ({ ...item, fontScale })));
+
+    it.each(atEachScale(CASES.filter(({ name }) => !STILL_CLIPPED.includes(name))))(
+      'cuts off no text at $fontScale: $name',
+      async ({ element, prepare, fontScale }) => {
+        setWindow({ fontScale });
+        const surface = open(element());
+        surface.hosts();
+        await prepare?.(surface);
+        await settle();
+        const clipped = clippedTexts(surface.hosts(), fontScale);
+        surface.close();
+        resetMenuState();
+        expect(clipped).toEqual([]);
+      },
+    );
+
+    it('notices text that does not fit its box', () => {
+      const box: Host = { type: 'View', props: { style: { height: 44 } }, parents: [] };
+      const text = (props: Props): Host => ({ type: 'Text', props: { children: 'Keep', style: { fontSize: 14 }, ...props }, parents: [box] });
+      expect(clippedTexts([text({})], 2)).toEqual([]);
+      expect(clippedTexts([text({})], 3.1)).toEqual(['Keep']);
+      expect(clippedTexts([text({ maxFontSizeMultiplier: 2 }), text({ allowFontScaling: false })], 3.1)).toEqual([]);
+    });
   });
 });
