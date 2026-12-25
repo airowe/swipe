@@ -53,6 +53,7 @@ import {
   screenOpenUiPayload,
 } from './screenForm';
 import type { SwipeImpl, SwipeMeta } from './types';
+import { useBackButton } from './useBackButton';
 import { useKeyboardHeight } from './useKeyboardHeight';
 import { useScrollWhenTall } from './useScrollWhenTall';
 
@@ -258,6 +259,16 @@ export function ScreenPanel({
     if (!previewing) return undefined;
     return silenceRenderErrorDialog();
   }, [previewing]);
+
+  useBackButton(() => {
+    if (kept && diffOpen) setDiffOpen(false);
+    else if (kept) onDismiss();
+    else if (keeping) return;
+    else if (previewing) discard();
+    else if (referenceSheet) setReferenceSheet(null);
+    else if (browsingOpenUi) setBrowsingOpenUi(false);
+    else onDismiss();
+  });
 
   if (kept) {
     const router = routerFrom(layoutMeta);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
-import { reactNativeStub } from '../../testing/reactNativeStub';
+import { pressBack, reactNativeStub } from '../../testing/reactNativeStub';
 import { findElement, renderHook } from '../../testing/renderHook';
 
 mock.module('react-native', () => reactNativeStub);
@@ -16,6 +16,7 @@ const theme = (index: number, code: string) => ({
 
 const realFetch = globalThis.fetch;
 let versions: ReturnType<typeof theme>[] = [];
+let closePanel = () => {};
 
 beforeEach(() => {
   globalThis.fetch = (async (input: string | URL | Request) =>
@@ -25,10 +26,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  closePanel();
   globalThis.fetch = realFetch;
 });
 
-async function openThemePanel(applied: unknown[]) {
+async function openThemePanel(applied: unknown[], onDismiss: () => void = () => {}) {
   const props: Parameters<typeof AppPanel>[0] = {
     kind: 'Theme',
     files: { theme: { relativeFile: 'src/theme.ts' } } as Parameters<typeof AppPanel>[0]['files'],
@@ -37,9 +39,10 @@ async function openThemePanel(applied: unknown[]) {
     layoutMeta: null,
     prepareVersion: async () => null,
     applyTheme: (exports) => applied.push(exports),
-    onDismiss: () => {},
+    onDismiss,
   };
   const panel = renderHook(() => AppPanel(props));
+  closePanel = panel.unmount;
   await new Promise((resolve) => setTimeout(resolve, 5));
   return (testID: string) => findElement(panel.current, (props) => props.testID === testID);
 }
@@ -58,5 +61,15 @@ describe('AppPanel theme versions', () => {
     versions = [theme(0, 'throw new Error("bad theme");')];
     const find = await openThemePanel([]);
     expect(find('swipe-keep')?.disabled).toBe(true);
+  });
+
+  it('puts the theme back and closes with the back button', async () => {
+    versions = [theme(0, 'exports.colors = { brand: "red" };')];
+    const applied: unknown[] = [];
+    const onDismiss = mock(() => {});
+    await openThemePanel(applied, onDismiss);
+    expect(pressBack()).toBe(true);
+    expect(applied.at(-1)).toBeNull();
+    expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 });
