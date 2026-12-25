@@ -73,11 +73,11 @@ describe('searchMobbin', () => {
 
   it('surfaces the server error message and calls pairing rejection handling on 401', async () => {
     setPairing({ serverUrl: SERVER_URL, token: TOKEN });
-    const { fetchFn } = recordingFetch({ error: 'Pairing token rejected.' }, UNAUTHORIZED);
+    const { fetchFn } = recordingFetch({ error: 'unauthorized' }, UNAUTHORIZED);
     const error = await searchMobbin(SERVER_URL, { query: 'checkout', platform: 'ios' }, TOKEN, fetchFn).catch(
       (caught: unknown) => caught,
     );
-    expect((error as Error).message).toBe('Swipe: Mobbin search failed: Pairing token rejected.');
+    expect((error as Error).message).toBe('Swipe: Mobbin search failed: unauthorized');
     expect(getPairing()).toBeNull();
   });
 
@@ -137,9 +137,9 @@ describe('fetchMobbinImage', () => {
 
   it('surfaces the server error message and calls pairing rejection handling on 401', async () => {
     setPairing({ serverUrl: SERVER_URL, token: TOKEN });
-    const { fetchFn } = recordingFetch({ error: 'Pairing token rejected.' }, UNAUTHORIZED);
+    const { fetchFn } = recordingFetch({ error: 'unauthorized' }, UNAUTHORIZED);
     await expect(fetchMobbinImage(SERVER_URL, 'screen-1', TOKEN, fetchFn)).rejects.toThrow(
-      'Swipe: Mobbin image failed: Pairing token rejected.',
+      'Swipe: Mobbin image failed: unauthorized',
     );
     expect(getPairing()).toBeNull();
   });

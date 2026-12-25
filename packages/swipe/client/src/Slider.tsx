@@ -66,8 +66,8 @@ export function Slider({
       }}
       {...panResponder.panHandlers}
     >
-      <View style={[styles.fill, { width: `${percent}%`, backgroundColor: fillColor }]} />
-      <View style={[styles.knob, { left: `${percent}%` }]} />
+      <View pointerEvents="none" style={[styles.fill, { width: `${percent}%`, backgroundColor: fillColor }]} />
+      <View pointerEvents="none" style={[styles.knob, { left: `${percent}%` }]} />
     </View>
   );
 }

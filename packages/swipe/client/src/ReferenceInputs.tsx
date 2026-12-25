@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Icon, type IconName } from './Icon';
 import { fetchLinkScreenshot } from './linkClient';
+import { createLoadOrder } from './loadOrder';
 import { fetchMobbinImage, searchMobbin, type MobbinPlatform, type MobbinSearchScreen } from './mobbinClient';
 import { MobbinSearch } from './MobbinSearch';
 import {
@@ -77,6 +78,7 @@ export function ReferenceInputs({
   const [linkInput, setLinkInput] = useState('');
   const [busy, setBusy] = useState<'photo' | 'link' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [imageLoads] = useState(createLoadOrder);
   const inputs = panelReferenceInputs({ photo: pickImage !== undefined, mobbin: mobbinEnabled });
   const openSheet = visibleReferenceSheet(sheet, inputs);
   const linkUrl = referenceLinkUrl(linkInput);
@@ -87,23 +89,26 @@ export function ReferenceInputs({
     onSheetChange(null);
     setBusy('photo');
     setError(null);
+    const mayShow = imageLoads.start();
     try {
       const image = await pickImage('library');
-      if (image) onReferenceChange({ kind: 'photo', image });
+      if (image && mayShow()) onReferenceChange({ kind: 'photo', image });
     } catch (caught) {
       setError(errorMessage(caught, serverUrl));
     } finally {
       setBusy(null);
     }
-  }, [busy, onReferenceChange, onSheetChange, pickImage, serverUrl]);
+  }, [busy, imageLoads, onReferenceChange, onSheetChange, pickImage, serverUrl]);
 
   const submitLink = useCallback(async () => {
     if (!linkUrl || busy) return;
     setBusy('link');
     setError(null);
+    const mayShow = imageLoads.start();
     try {
       const token = await fetchSwipeToken(metroOrigin);
       const image = await fetchLinkScreenshot(serverUrl, linkUrl, token ?? undefined);
+      if (!mayShow()) return;
       onReferenceChange({ kind: 'link', image, url: linkUrl });
       setLinkInput('');
       onSheetChange(null);
@@ -112,7 +117,7 @@ export function ReferenceInputs({
     } finally {
       setBusy(null);
     }
-  }, [busy, linkUrl, metroOrigin, onReferenceChange, onSheetChange, serverUrl]);
+  }, [busy, imageLoads, linkUrl, metroOrigin, onReferenceChange, onSheetChange, serverUrl]);
 
   const searchInspiration = useCallback(
     async (query: string, platform: MobbinPlatform): Promise<MobbinSearchScreen[]> => {
@@ -128,6 +133,7 @@ export function ReferenceInputs({
 
   const chooseInspiration = useCallback(
     async (screen: MobbinSearchScreen) => {
+      const mayShow = imageLoads.start();
       let image: ReferenceImage;
       try {
         const token = await fetchSwipeToken(metroOrigin);
@@ -135,11 +141,12 @@ export function ReferenceInputs({
       } catch (caught) {
         throw new Error(errorMessage(caught, serverUrl));
       }
+      if (!mayShow()) return;
       setError(null);
       onReferenceChange({ kind: 'inspiration', image });
       onSheetChange(null);
     },
-    [metroOrigin, onReferenceChange, onSheetChange, serverUrl],
+    [imageLoads, metroOrigin, onReferenceChange, onSheetChange, serverUrl],
   );
 
   const press = (input: PanelReferenceInput) => {

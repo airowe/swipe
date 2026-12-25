@@ -194,6 +194,19 @@ function listFiles(root: string, dir = ''): string[] {
 }
 
 describe('POST /generate/screen', () => {
+  it('logs each version asked for again and that its second reply was dropped', async () => {
+    const lines: string[] = [];
+    const log = spyOn(console, 'log').mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    cleanup.push(() => log.mockRestore());
+    const base = await start(routerRepo(), () => Promise.resolve('not a screen'));
+    const { dropped } = await startScreen(base);
+    expect(dropped).toBe(VERSION_COUNT);
+    expect(lines.filter((line) => line.includes('[swipe] screen asked again ('))).toHaveLength(VERSION_COUNT);
+    expect(lines.filter((line) => line.includes('[swipe] screen retry dropped ('))).toHaveLength(VERSION_COUNT);
+  });
+
   it('rejects a non-Expo-Router app with a clear 400 message and writes nothing', async () => {
     const root = makeRepo({ 'App.tsx': APP_TSX, 'src/screens/Home.tsx': INDEX });
     const before = listFiles(root).sort();

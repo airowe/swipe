@@ -6,7 +6,11 @@ import { bottomOffset } from './panelText';
 import {
   INPUT_MODE_BUTTONS,
   PILL_BOTTOM,
+  PILL_FRAME_HEIGHT,
+  PILL_MIN_CONTENT_HEIGHT,
   PILL_TOOL_BUTTONS,
+  SCREEN_FORM_FRAME_HEIGHT,
+  SCREEN_FORM_TOP,
   STRIP_GAP,
   STRIP_HEIGHT,
   adjustSurfacesShown,
@@ -14,6 +18,8 @@ import {
   canSwipeVersions,
   chromeCoverHeight,
   pillBottomOffset,
+  pillContentMaxHeight,
+  screenFormMaxHeight,
   showRequestChips,
   visibleInputModes,
   type AdjustSurfaceInput,
@@ -220,5 +226,45 @@ describe('adjustSurfacesShown', () => {
     ['when the pill is collapsed', { pillShowing: false }],
   ])('hides %s', (_label, change) => {
     expect(adjustSurfacesShown({ ...styling, ...change })).toBe(false);
+  });
+});
+
+describe('pillContentMaxHeight', () => {
+  const PHONE = { windowHeight: 844, topInset: 55 };
+  const SMALL_PHONE = { windowHeight: 667, topInset: 28 };
+
+  it.each([
+    { name: 'phone', screen: PHONE, keyboardHeight: 0, versionsActive: false, expected: 601 },
+    { name: 'phone, keyboard up', screen: PHONE, keyboardHeight: 336, versionsActive: false, expected: 349 },
+    { name: 'small phone', screen: SMALL_PHONE, keyboardHeight: 0, versionsActive: false, expected: 451 },
+    { name: 'small phone, keyboard up', screen: SMALL_PHONE, keyboardHeight: 260, versionsActive: false, expected: 275 },
+    { name: 'small phone, versions showing', screen: SMALL_PHONE, keyboardHeight: 0, versionsActive: true, expected: 403 },
+  ])('fits the pill between the status bar and what is under it: $name', (input) => {
+    const { screen, keyboardHeight, versionsActive, expected } = input;
+    const height = pillContentMaxHeight({ ...screen, keyboardHeight, versionsActive });
+    expect(height).toBe(expected);
+    const below = pillBottomOffset(keyboardHeight, versionsActive);
+    expect(screen.topInset + PILL_FRAME_HEIGHT + height + below).toBe(screen.windowHeight);
+  });
+
+  it('always leaves room for one row of controls', () => {
+    const landscape = { windowHeight: 320, topInset: 28, keyboardHeight: 220, versionsActive: false };
+    expect(pillContentMaxHeight(landscape)).toBe(PILL_MIN_CONTENT_HEIGHT);
+  });
+});
+
+describe('screenFormMaxHeight', () => {
+  it.each([
+    { name: 'phone', windowHeight: 844, keyboardHeight: 0, expected: 692 },
+    { name: 'phone, keyboard up', windowHeight: 844, keyboardHeight: 336, expected: 372 },
+    { name: 'small phone, keyboard up', windowHeight: 667, keyboardHeight: 260, expected: 271 },
+  ])('fits the form between its top edge and what is under it: $name', ({ windowHeight, keyboardHeight, expected }) => {
+    const height = screenFormMaxHeight(windowHeight, keyboardHeight);
+    expect(height).toBe(expected);
+    expect(SCREEN_FORM_TOP + SCREEN_FORM_FRAME_HEIGHT + height + bottomOffset(keyboardHeight)).toBe(windowHeight);
+  });
+
+  it('always leaves room for one row of controls', () => {
+    expect(screenFormMaxHeight(320, 220)).toBe(PILL_MIN_CONTENT_HEIGHT);
   });
 });

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { getPairing } from './pairing';
 import { errorMessage } from './panelText';
 import { fetchPoolStatus, fetchSwipeToken, type PoolStatus } from './redesignClient';
 import { DEFAULT_SERVER_URL } from './serverUrl';
@@ -9,7 +10,7 @@ export type PoolStatusState = {
 };
 
 // Polls the server's model pool: quickly while it warms, slower once ready, and
-// falls back to the local server when a custom URL stops answering.
+// falls back to the local server when a custom URL that is not paired stops answering.
 export function usePoolStatus(
   serverUrl: string,
   metroOrigin: string | null,
@@ -32,7 +33,7 @@ export function usePoolStatus(
         timer = setTimeout(check, status.ready ? 2000 : 800);
       } catch (error) {
         if (cancelled) return;
-        if (serverUrl !== DEFAULT_SERVER_URL) {
+        if (serverUrl !== DEFAULT_SERVER_URL && getPairing()?.serverUrl !== serverUrl) {
           try {
             const localStatus = await fetchPoolStatus(DEFAULT_SERVER_URL, fetch, token ?? undefined);
             if (cancelled) return;

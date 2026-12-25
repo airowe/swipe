@@ -27,6 +27,7 @@ import {
   validateThemeCode,
   type CandidateValidation,
 } from '../appJobs';
+import { jobLogHooks } from '../jobRunner';
 import { resolveInsideRoot, resolveSourceFile } from '../security';
 import { matchFileFormat } from '../sourceText';
 import { MAX_ALLOWED_IMPORTS, MAX_NAME_CHARS, MAX_RELATIVE_FILE_CHARS } from './fields';
@@ -153,7 +154,7 @@ async function handleAppTheme(ctx: ServerContext, req: IncomingMessage, res: Ser
       }
       return { ok: true, code: check.compiled, source: main.source, files: await captureBaseSources(root, files) };
     },
-    onDrop: (reason) => ctx.log(`[swipe] app candidate dropped: ${reason}`),
+    ...jobLogHooks(ctx.log, 'app'),
   });
   const jobId = randomUUID();
   ctx.jobs.set(jobId, {
@@ -244,7 +245,7 @@ async function handleAppNavigation(ctx: ServerContext, req: IncomingMessage, res
       }
       return { ok: true, code: check.compiled, source: main.source, files: await captureBaseSources(root, files) };
     },
-    onDrop: (reason) => ctx.log(`[swipe] app candidate dropped: ${reason}`),
+    ...jobLogHooks(ctx.log, 'app'),
   });
   const jobId = randomUUID();
   ctx.jobs.set(jobId, {

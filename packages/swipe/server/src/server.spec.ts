@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { join, resolve } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
@@ -6,6 +7,7 @@ import { createSwipeServer, type SwipeServerOptions } from './server';
 import type { AskFn } from './redesign';
 import { TranscribeError } from './transcribe';
 import { LinkScreenshotError } from './linkScreenshot';
+import { JobStore } from './jobStore';
 import { FigmaError, type FigmaFrameResult, type FigmaLink } from './figma';
 import { parseThemeModule } from './tokens';
 
@@ -130,12 +132,49 @@ describe('swipe server', () => {
         body: JSON.stringify(redesignBody()),
       });
       const { jobId } = (await post.json()) as { jobId: string };
-      const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as { dropped: number; done: boolean };
+      const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=0`)).json()) as {
+        dropped: number;
+        done: boolean;
+        failureReason?: string;
+      };
       expect(snapshot.done).toBe(true);
       expect(snapshot.dropped).toBe(4);
+      expect(snapshot.failureReason).toBe('A version used a module that is not allowed: lodash.');
       const drops = lines.filter((line) => line.includes('redesign candidate dropped'));
       expect(drops).toHaveLength(4);
       for (const line of drops) expect(line.endsWith('[swipe] redesign candidate dropped: import not allowed: lodash')).toBe(true);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('logs a version that is asked for again and the reply that recovers it', async () => {
+    const lines: string[] = [];
+    const log = spyOn(console, 'log').mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    try {
+      const recovered = 'Playful and compact';
+      let asks = 0;
+      const { base } = await start((_prompt, direction) => {
+        if (direction !== recovered) return Promise.resolve(VALID);
+        asks += 1;
+        return Promise.resolve(asks === 1 ? `import 'lodash';\n${VALID}` : VALID);
+      });
+      const post = await fetch(`${base}/redesign`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(redesignBody()),
+      });
+      const { jobId } = (await post.json()) as { jobId: string };
+      const snapshot = (await (await fetch(`${base}/jobs/${jobId}?since=3`)).json()) as { versions: unknown[]; dropped: number };
+      expect(snapshot.dropped).toBe(0);
+      const retries = lines.filter((line) => /asked again|retry/.test(line));
+      expect(retries).toHaveLength(2);
+      expect(retries[0]).toMatch(
+        /^\d{4}-\d{2}-\d{2}T[\d:.]+Z \[swipe\] redesign asked again \(Playful and compact\): import not allowed: lodash$/,
+      );
+      expect(retries[1]).toMatch(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z \[swipe\] redesign retry accepted \(Playful and compact\)$/);
     } finally {
       log.mockRestore();
     }
@@ -336,6 +375,57 @@ export function ProductCard() { return <View><Text>current version</Text></View>
       body: JSON.stringify(redesignBody({ relativeFile: '../package.json' })),
     });
     expect(response.status).toBe(400);
+  });
+
+  it('forgets idle finished jobs but not one still in progress', async () => {
+    const IDLE_MS = 1_000;
+    let now = 0;
+    const pending = deferred();
+    const ask: AskFn = (prompt) => (prompt.includes('slow request') ? pending.promise : Promise.resolve(VALID));
+    const { base } = await start(ask, 5, {
+      jobs: new JobStore({ maxFinished: 1, maxIdleMs: IDLE_MS, now: () => now }),
+    });
+    const startJob = async (complaint: string): Promise<string> => {
+      const post = await fetch(`${base}/redesign`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(redesignBody({ complaint })),
+      });
+      return ((await post.json()) as { jobId: string }).jobId;
+    };
+    const poll = async (jobId: string) => {
+      const response = await fetch(`${base}/jobs/${jobId}?since=0`);
+      return { status: response.status, body: (await response.json()) as { done?: boolean } };
+    };
+
+    const slow = await startJob('slow request');
+    const old = await startJob('first');
+    expect(await poll(old)).toMatchObject({ status: 200, body: { done: true } });
+    now = IDLE_MS;
+    const recent = await startJob('second');
+    expect(await poll(recent)).toMatchObject({ status: 200, body: { done: true } });
+
+    expect((await poll(old)).status).toBe(404);
+    expect(await poll(slow)).toMatchObject({ status: 200, body: { done: false } });
+    pending.resolve(VALID);
+    expect((await poll(recent)).status).toBe(200);
+  });
+
+  it.each(['/jobs/%', '/jobs/%E0%A4%A', '//', 'http://['])('answers 400 to the malformed request target %s', async (path) => {
+    const { server } = await start(() => Promise.resolve(VALID));
+    const { port } = server.address() as AddressInfo;
+    const response = await new Promise<{ status?: number; body: string }>((resolveResponse, reject) => {
+      const request = httpRequest({ host: '127.0.0.1', port, path }, (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => (body += chunk));
+        res.on('end', () => resolveResponse({ status: res.statusCode, body }));
+      });
+      request.on('error', reject);
+      request.end();
+    });
+    expect(response.status).toBe(400);
+    expect(JSON.parse(response.body)).toEqual({ error: 'invalid request path' });
   });
 
   it('returns 404 for an unknown job', async () => {

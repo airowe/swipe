@@ -1,5 +1,6 @@
-import { getPairing, notifyPairingRejected } from './pairing';
+import { getPairing } from './pairing';
 import type { MobbinInspiration, ReferenceImage } from './referenceImage';
+import { readRefusal } from './serverRefusal';
 
 export type InsertAddedPayload = {
   relativeFile: string;
@@ -52,6 +53,7 @@ export type JobSnapshot = {
   done: boolean;
   plan?: string | null;
   question?: string | null;
+  failureReason?: string;
 };
 
 export type PromptHistoryEntry = {
@@ -109,7 +111,7 @@ export type StreamEvent =
   | { type: 'plan'; jobId: string; plan: string }
   | { type: 'question'; jobId: string; question: string }
   | { type: 'version'; jobId: string; version: VersionPayload; readyCount: number; dropped: number }
-  | { type: 'done'; jobId: string; readyCount: number; dropped: number };
+  | { type: 'done'; jobId: string; readyCount: number; dropped: number; failureReason?: string };
 
 export type StreamOptions = {
   fetchFn?: typeof fetch;
@@ -136,16 +138,6 @@ export async function fetchSwipeToken(
   }
 }
 
-async function readError(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as { error?: string };
-    if (body.error) return body.error;
-  } catch {
-    // fall through to the status code
-  }
-  return `HTTP ${response.status}`;
-}
-
 export async function startRedesign(
   input: RedesignStartInput,
   fetchFn: typeof fetch = fetch,
@@ -157,8 +149,7 @@ export async function startRedesign(
     body: JSON.stringify(payload),
   });
   if (!response.ok) {
-    notifyPairingRejected(serverUrl, response);
-    throw new Error(`Swipe: redesign failed: ${await readError(response)}`);
+    throw new Error(`Swipe: redesign failed: ${await readRefusal(response, { serverUrl, token })}`);
   }
   const body = (await response.json()) as { jobId?: string };
   if (!body.jobId) throw new Error('Swipe: server did not return a job id');
@@ -176,8 +167,7 @@ export async function pollRedesign(
     headers: authHeaders(token),
   });
   if (!response.ok) {
-    notifyPairingRejected(serverUrl, response);
-    throw new Error(`Swipe: polling failed: ${await readError(response)}`);
+    throw new Error(`Swipe: polling failed: ${await readRefusal(response, { serverUrl, token })}`);
   }
   return (await response.json()) as JobSnapshot;
 }
@@ -189,8 +179,7 @@ export async function fetchPoolStatus(
 ): Promise<PoolStatus> {
   const response = await fetchFn(`${serverUrl}/health`, { headers: authHeaders(token) });
   if (!response.ok) {
-    notifyPairingRejected(serverUrl, response);
-    throw new Error(`Swipe: health failed: ${await readError(response)}`);
+    throw new Error(`Swipe: health failed: ${await readRefusal(response, { serverUrl, token })}`);
   }
   const body = (await response.json()) as {
     ready?: boolean;
@@ -219,10 +208,14 @@ export async function keepVersion(
     body: JSON.stringify({ jobId, versionIndex }),
   });
   if (!response.ok) {
-    notifyPairingRejected(serverUrl, response);
-    throw new Error(`Swipe: keep failed: ${await readError(response)}`);
+    throw new Error(`Swipe: keep failed: ${await readRefusal(response, { serverUrl, token })}`);
   }
   return (await response.json()) as KeepResult;
+}
+
+export function doneEvent(jobId: string, readyCount: number, snapshot: JobSnapshot): StreamEvent {
+  const { dropped, failureReason } = snapshot;
+  return { type: 'done', jobId, readyCount, dropped, ...(failureReason ? { failureReason } : {}) };
 }
 
 export async function* streamJob(
@@ -251,7 +244,7 @@ export async function* streamJob(
       yield { type: 'version', jobId, version, readyCount: since, dropped };
     }
     if (snapshot.done) {
-      yield { type: 'done', jobId, readyCount: since, dropped };
+      yield doneEvent(jobId, since, snapshot);
       return;
     }
   }

@@ -10,7 +10,19 @@ import { unknownTokenReference, type TokenContext } from './tokens';
 
 // An opening fence may carry an info string: a language, then optional
 // attributes after a space or colon (```tsx title="a.tsx", ```tsx:a.tsx).
-export const FENCE = /```(?:[\w+.-]+(?:[ \t:][^`\r\n]*)?)?[ \t]*\r?\n([\s\S]*?)(?:```|$)/g;
+const FENCE_INFO = /(?:[\w+.-]+(?:[ \t:][^`\r\n]*)?)?[ \t]*\r?\n/.source;
+const BACKTICKS = '```';
+// Tildes are also code (~~~1), so they fence only at the start of a line.
+const TILDES = /(?<=(?:^|\n)[ \t]*)~{3,}/.source;
+const AFTER_TILDE_OPENING = /(?<=(?:^|\n)[ \t]*~{3,}[^`\r\n]*\r?\n)/.source;
+
+// Group 1 is the code. A fence ends only at its own kind, or at the end of the reply.
+export const FENCE = new RegExp(
+  `(?:${BACKTICKS}|${TILDES})${FENCE_INFO}` +
+    `(${AFTER_TILDE_OPENING}[\\s\\S]*?(?=${TILDES}|$)|[\\s\\S]*?(?=${BACKTICKS}|$))` +
+    `(?:${BACKTICKS}|${TILDES})?`,
+  'g',
+);
 
 function pickCodeBlock(reply: string): string {
   const blocks: string[] = [];
@@ -46,14 +58,50 @@ export function parseProgram(code: string): t.Program {
   return parse(code, { sourceType: 'module', plugins: ['jsx', 'typescript'] }).program;
 }
 
-function importedSources(program: t.Program): string[] {
-  const sources: string[] = [];
-  for (const statement of program.body) {
-    if (statement.type !== 'ImportDeclaration') continue;
-    if (statement.importKind === 'type') continue;
-    sources.push(statement.source.value);
+function isNode(value: unknown): value is t.Node {
+  return typeof value === 'object' && value !== null && typeof (value as { type?: unknown }).type === 'string';
+}
+
+function walk(node: t.Node, visit: (node: t.Node) => void): void {
+  visit(node);
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'loc' || key === 'leadingComments' || key === 'trailingComments' || key === 'innerComments') continue;
+    if (Array.isArray(value)) {
+      for (const item of value) if (isNode(item)) walk(item, visit);
+    } else if (isNode(value)) {
+      walk(value, visit);
+    }
   }
-  return sources;
+}
+
+// Every module the file can load: static imports, re-exports, import = require(),
+// require() and import() calls. A non-literal require/import() cannot be
+// checked, so it is reported as a problem.
+export function moduleSources(program: t.Program): { sources: string[]; problem: string | null } {
+  const sources: string[] = [];
+  let problem: string | null = null;
+  for (const statement of program.body) {
+    if (statement.type === 'ImportDeclaration' && statement.importKind !== 'type') {
+      sources.push(statement.source.value);
+    }
+    if (statement.type === 'ExportNamedDeclaration' && statement.source && statement.exportKind !== 'type') {
+      sources.push(statement.source.value);
+    }
+    if (statement.type === 'ExportAllDeclaration' && statement.exportKind !== 'type') {
+      sources.push(statement.source.value);
+    }
+  }
+  walk(program, (node) => {
+    if (node.type === 'TSExternalModuleReference') sources.push(node.expression.value);
+    if (node.type !== 'CallExpression' && node.type !== 'OptionalCallExpression') return;
+    const isRequire = node.callee.type === 'Identifier' && node.callee.name === 'require';
+    const isDynamicImport = node.callee.type === 'Import';
+    if (!isRequire && !isDynamicImport) return;
+    const [argument] = node.arguments;
+    if (argument?.type === 'StringLiteral') sources.push(argument.value);
+    else problem ??= 'import not allowed: non-literal require or import()';
+  });
+  return { sources, problem };
 }
 
 type TopLevelBinding =
@@ -458,10 +506,21 @@ export function validateVersion(input: ValidateInput): ValidateResult {
     return { ok: false, reason: `compile: ${(error as Error).message}` };
   }
 
-  const allowed = new Set(input.allowedImports);
-  const disallowed = importedSources(program).filter((source) => !allowed.has(source));
+  let originalProgram: t.Program | null = null;
+  try {
+    originalProgram = parseProgram(input.originalSource);
+  } catch {
+    originalProgram = null;
+  }
+  const original = originalProgram ? moduleSources(originalProgram) : { sources: [], problem: null };
+  const loaded = moduleSources(program);
+  const allowed = new Set([...input.allowedImports, ...original.sources]);
+  const disallowed = Array.from(new Set(loaded.sources)).filter((source) => !allowed.has(source));
   if (disallowed.length > 0) {
     return { ok: false, reason: `import not allowed: ${disallowed.join(', ')}` };
+  }
+  if (loaded.problem && !original.problem) {
+    return { ok: false, reason: loaded.problem };
   }
 
   if (input.tokenContext) {
@@ -475,12 +534,6 @@ export function validateVersion(input: ValidateInput): ValidateResult {
     return { ok: false, reason: `export: component ${input.name} is not exported` };
   }
 
-  let originalProgram: t.Program | null = null;
-  try {
-    originalProgram = parseProgram(input.originalSource);
-  } catch {
-    originalProgram = null;
-  }
   if (originalProgram) {
     const contractProblem = checkModuleContract(program, originalProgram, input.name);
     if (contractProblem) {

@@ -93,8 +93,3 @@ export function wheelPositionFor(hex: string, size: number): { x: number; y: num
   const angle = (hsv.h * Math.PI) / 180;
   return { x: center + Math.cos(angle) * radius, y: center + Math.sin(angle) * radius };
 }
-
-export function valueFromPosition(x: number, width: number): number {
-  if (width <= 0) return 0;
-  return Math.round(clamp01(x / width) * 100) / 100;
-}

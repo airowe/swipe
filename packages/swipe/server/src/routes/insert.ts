@@ -26,6 +26,7 @@ import {
   type InsertRequest,
 } from '../insertJob';
 import { parseInsertOptions } from '../../../shared/insertProps';
+import { jobLogHooks } from '../jobRunner';
 import { resolveInsideRoot, resolveSourceFile } from '../security';
 import { LuceError } from '../luce';
 import { OpenUiError } from '../openUi';
@@ -258,7 +259,7 @@ async function handleInsert(ctx: ServerContext, req: IncomingMessage, res: Serve
       request: jobRequest,
       ask: ctx.ask,
       ...(tokenContext ? { tokens: tokenContext } : {}),
-      onDrop: (reason) => ctx.log(`[swipe] insert candidate dropped: ${reason}`),
+      ...jobLogHooks(ctx.log, 'insert'),
     }),
     request: jobRequest,
     parentTarget,

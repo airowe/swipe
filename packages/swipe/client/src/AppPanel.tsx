@@ -12,6 +12,7 @@ import type { AppAction, AppFilesInspection } from '../../shared/app';
 import { streamAppJob, type AppStartPayload } from './appClient';
 import { buildRequireMap, evaluateModule } from './evaluate';
 import { Icon } from './Icon';
+import { noVersionsReason } from './noVersions';
 import { appStatusText, showNavigationNote } from './panelChrome';
 import { errorMessage } from './panelText';
 import {
@@ -150,6 +151,9 @@ export function AppPanel({
                 themeExportsRef.current.set(event.version.index, exports);
               } catch (error) {
                 console.warn('[swipe] theme failed to load:', (error as Error).message);
+                setRenderError('One theme failed to load and was skipped.');
+                commit({ type: 'drop' });
+                continue;
               }
             } else {
               const meta = layoutMetaRef.current;
@@ -171,7 +175,7 @@ export function AppPanel({
             setRenderError(null);
             applyVersion(currentVersion(next));
           } else if (event.type === 'done') {
-            commit({ type: 'done', jobId: event.jobId, dropped: event.dropped });
+            commit({ type: 'done', jobId: event.jobId, dropped: event.dropped, failureReason: event.failureReason });
           }
         }
       } catch (error) {
@@ -259,7 +263,7 @@ export function AppPanel({
 
   const readyCount = preview.versions.length;
   const keeping = preview.status === 'keeping';
-  const error = preview.error ?? renderError;
+  const error = preview.error ?? renderError ?? noVersionsReason(preview);
   const statusText = appStatusText({
     kind,
     status: preview.status,

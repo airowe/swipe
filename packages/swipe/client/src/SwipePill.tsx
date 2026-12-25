@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
+import { Children, type ReactNode } from 'react';
 import {
   Animated,
   Pressable,
+  ScrollView,
   StyleSheet,
   View,
   type GestureResponderHandlers,
@@ -10,8 +11,15 @@ import {
 import { Icon } from './Icon';
 import { pillContentOrder, type Dock } from './menuState';
 import type { PillTool } from './pillState';
-import { PILL_TOOL_BUTTONS } from './redesignPanelLayout';
+import {
+  PILL_GAP,
+  PILL_HANDLE_HEIGHT,
+  PILL_PADDING,
+  PILL_TOOL_BUTTONS,
+  PILL_TOOLBAR_HEIGHT,
+} from './redesignPanelLayout';
 import { PANEL, PILL_INSET, panelStyles } from './redesignPanelStyles';
+import { useScrollWhenTall } from './useScrollWhenTall';
 
 type PillToolbarProps = {
   activeTool: PillTool | null;
@@ -41,11 +49,36 @@ export function PillToolbar({ activeTool, onPress }: PillToolbarProps) {
   );
 }
 
+type PillContentProps = {
+  maxHeight: number;
+  backgroundPanHandlers: GestureResponderHandlers;
+  children: ReactNode;
+};
+
+// The open tool's content. It scrolls only when it is taller than maxHeight, so
+// sliders and the color wheel keep their vertical drags the rest of the time.
+export function PillContent({ maxHeight, backgroundPanHandlers, children }: PillContentProps) {
+  const { scrolls, scrollProps } = useScrollWhenTall(maxHeight);
+  if (Children.toArray(children).length === 0) return null;
+  return (
+    <ScrollView
+      testID="pill-content"
+      style={[styles.content, { maxHeight }]}
+      contentContainerStyle={styles.contentRows}
+      {...scrollProps}
+    >
+      {scrolls ? null : <View style={StyleSheet.absoluteFill} {...backgroundPanHandlers} />}
+      {children}
+    </ScrollView>
+  );
+}
+
 type SwipePillProps = {
   dock: Dock;
   anchorStyle: Pick<ViewStyle, 'top' | 'bottom'>;
   pillX: Animated.Value;
   pillY: Animated.Value;
+  contentMaxHeight: number;
   onHeightChange: (height: number) => void;
   backgroundPanHandlers: GestureResponderHandlers;
   handlePanHandlers: GestureResponderHandlers;
@@ -60,6 +93,7 @@ export function SwipePill({
   anchorStyle,
   pillX,
   pillY,
+  contentMaxHeight,
   onHeightChange,
   backgroundPanHandlers,
   handlePanHandlers,
@@ -86,7 +120,9 @@ export function SwipePill({
           <View style={styles.grabBar} />
         </View>
         {toolbarFirst ? toolbar : null}
-        {children}
+        <PillContent maxHeight={contentMaxHeight} backgroundPanHandlers={backgroundPanHandlers}>
+          {children}
+        </PillContent>
         {toolbarFirst ? null : toolbar}
       </Animated.View>
     </View>
@@ -101,13 +137,19 @@ const styles = StyleSheet.create({
     zIndex: 30,
   },
   pill: {
-    padding: 8,
+    padding: PILL_PADDING,
     borderRadius: 24,
     backgroundColor: PANEL,
-    gap: 8,
+    gap: PILL_GAP,
+  },
+  content: {
+    flexGrow: 0,
+  },
+  contentRows: {
+    gap: PILL_GAP,
   },
   grabHandle: {
-    height: 20,
+    height: PILL_HANDLE_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -123,7 +165,7 @@ const styles = StyleSheet.create({
   },
   toolButton: {
     flex: 1,
-    height: 44,
+    height: PILL_TOOLBAR_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 14,

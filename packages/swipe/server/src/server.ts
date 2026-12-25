@@ -18,11 +18,11 @@ import {
   dispatchRoutes,
   readJsonRequest,
   sendJson,
-  type JobEntry,
   type PoolStatus,
   type RouteHandler,
   type ServerContext,
 } from './http';
+import { JobStore } from './jobStore';
 import * as adjustRoutes from './routes/adjust';
 import * as appRoutes from './routes/app';
 import * as insertRoutes from './routes/insert';
@@ -51,6 +51,7 @@ export type SwipeServerOptions = {
   remote?: boolean;
   authLimiter?: RateLimiter;
   pairLimiter?: RateLimiter;
+  jobs?: JobStore;
   mobbin?: MobbinService;
   openUi?: OpenUiService;
   reusables?: ReusablesService;
@@ -104,7 +105,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     if (model.tokens.length === 0) return null;
     return buildTokenContext(model, relativeFile, root);
   };
-  const jobs = new Map<string, JobEntry>();
+  const jobs = options.jobs ?? new JobStore();
   const openUi = options.openUi ?? createOpenUiService();
   const reusables = options.reusables ?? createReusablesService();
   const luce = options.luce ?? createLuceService();
@@ -136,7 +137,12 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   return createServer((req, res) => {
     void (async () => {
       try {
-        const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+        const target = req.url ?? '/';
+        if (!URL.canParse(target, 'http://127.0.0.1')) {
+          sendJson(res, 400, { error: 'invalid request path' });
+          return;
+        }
+        const url = new URL(target, 'http://127.0.0.1');
         if (req.method === 'GET' && url.pathname === '/healthz') {
           sendJson(res, 200, { ok: true });
           return;
@@ -191,7 +197,8 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
           const globalMatch = token !== undefined && constantTimeEqual(token, provided);
           if (!globalMatch && options.devices) device = options.devices.authenticate(provided);
           if (!globalMatch && !device) {
-            authLimiter.fail(address);
+            // A web page can send a request with no token from this Mac, never one with a guess.
+            if (provided !== undefined) authLimiter.fail(address);
             sendJson(res, 401, { error: 'unauthorized' });
             return;
           }
