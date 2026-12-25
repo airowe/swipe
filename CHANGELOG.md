@@ -6,6 +6,13 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ### Fixed
 
+- Every control in the Swipe menu has a touch target of at least 44 points. Slider rows and the request-chip row are a little taller.
+- VoiceOver and TalkBack can adjust sliders and the colour wheel, move the menu, resize and reorder. These were drag-only.
+- Screen readers name every Swipe control by what it does and say when it is open, checked, unavailable or busy. The on and off buttons are now labelled "Turn on Swipe" and "Turn off Swipe".
+- Swipe speaks progress, results and errors to screen readers.
+- Screen readers stay inside an open Swipe sheet.
+- Placeholder text and the menu's grab bar are easier to see.
+- Swipe no longer animates scrolling to the selection when Reduce Motion is on.
 - Apps using the Swipe Babel plugin start faster and use less memory. Every file that imports `react` or `react-native` got a namespace import of it, which made Metro copy all of that package's exports again in each file.
 - Wrapped components add less work to each render while Swipe is idle: one store subscription instead of two.
 - The first redesign after starting the server no longer waits for the compiler to load.
