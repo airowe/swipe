@@ -585,6 +585,21 @@ describe('createMobbinToolCaller', () => {
     }
   });
 
+  it('refuses an oversized tool result', async () => {
+    writeMobbinTokens(tokenPath, TOKENS);
+    const padding = ' '.repeat(33 * 1024 * 1024);
+    const server = fakeServer({
+      toolsCall: async (call) =>
+        new Response(`${await rpcResult(call.message.id, TOOL_RESULT).text()}${padding}`, {
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    const { callTool } = await caller(server);
+    const error = await rejection(callTool('search_screens', SEARCH_ARGS));
+    expect(error.code).toBe('failed');
+    expect(error.message).toBe('Mobbin sent a response larger than 32 MB');
+  });
+
   it('starts a new session once when Mobbin reports the session as expired (404)', async () => {
     writeMobbinTokens(tokenPath, TOKENS);
     let initializeCount = 0;

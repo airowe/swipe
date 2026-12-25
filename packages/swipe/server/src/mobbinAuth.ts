@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { readBoundedText } from './boundedBody';
 import { withDeadline } from './deadline';
 
 export const MOBBIN_MCP_URL = 'https://api.mobbin.com/mcp';
@@ -15,6 +16,7 @@ const CLIENT_NAME = 'expo-swipe';
 const SCOPE = 'openid';
 const CALLBACK_PATH = '/callback';
 const LOOPBACK_HOST = '127.0.0.1';
+const MAX_RESPONSE_BYTES = 1024 * 1024;
 const DEFAULT_LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
 const DEFAULT_EXPIRES_IN_SECONDS = 3600;
 const OAUTH_ERROR_CODE = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -128,7 +130,7 @@ export function createPkcePair(verifier: string = randomBytes(32).toString('base
 
 async function readJson(response: Response): Promise<Record<string, unknown>> {
   try {
-    const body: unknown = await response.json();
+    const body: unknown = JSON.parse((await readBoundedText(response, MAX_RESPONSE_BYTES)) ?? 'null');
     return typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
   } catch {
     return {};

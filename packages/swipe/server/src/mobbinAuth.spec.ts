@@ -375,6 +375,16 @@ describe('OAuth responses from an unexpected server', () => {
       await Promise.all([other.stop(true), mobbin.stop(true)]);
     }
   });
+
+  it('ignores an oversized token response', async () => {
+    const padding = ' '.repeat(1024 * 1024);
+    const { fetchFn } = fakeFetch({
+      [METADATA.tokenEndpoint]: () => new Response(`{"access_token":"access-new"}${padding}`),
+    });
+    const error = await caught(refreshMobbinTokens(TOKENS, fetchFn, () => NOW));
+    expect(error).toBeInstanceOf(MobbinOAuthError);
+    expect((error as Error).message).toBe('Mobbin token refresh returned no access token');
+  });
 });
 
 describe('OAuth request deadline', () => {

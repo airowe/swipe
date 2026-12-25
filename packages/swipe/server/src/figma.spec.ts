@@ -704,3 +704,56 @@ describe('fetchFigmaFrame over the network', () => {
     expect(seen).toEqual([null, null]);
   });
 });
+
+describe('Figma response size', () => {
+  const OVERSIZED_PADDING = ' '.repeat(33 * 1024 * 1024);
+
+  function paddedFetch(paddedPath: string): typeof fetch {
+    const { fetchFn } = fakeFigmaFetch();
+    return (async (input: string, init?: RequestInit) => {
+      const response = await fetchFn(input, init);
+      return input.includes(paddedPath) ? new Response(`${await response.text()}${OVERSIZED_PADDING}`) : response;
+    }) as unknown as typeof fetch;
+  }
+
+  it('refuses an oversized image list', async () => {
+    const error = await fetchFigmaFrame({ link, token: TOKEN, fetchFn: paddedFetch('/v1/images/') }).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(FigmaError);
+    expect((error as FigmaError).code).toBe('too-large');
+    expect((error as FigmaError).message).toBe('The Figma response is too large (max 32 MB).');
+  });
+
+  it('carries on with the image alone when the node details are oversized', async () => {
+    const logs: string[] = [];
+    const result = await fetchFigmaFrame({
+      link,
+      token: TOKEN,
+      fetchFn: paddedFetch('/nodes?'),
+      log: (line) => logs.push(line),
+    });
+    expect(result.width).toBe(720);
+    expect(result.notes).toBeUndefined();
+    expect(logs[0]).toContain('The Figma response is too large (max 32 MB).');
+  });
+
+  it('stops reading an endless error body', async () => {
+    let sent = 0;
+    const chunk = new Uint8Array(64 * 1024).fill(120);
+    const fetchFn = (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            sent += 1;
+            if (sent > 100) controller.close();
+            else controller.enqueue(chunk);
+          },
+        }),
+        { status: 500 },
+      )) as unknown as typeof fetch;
+    const error = await fetchFigmaFrame({ link, token: TOKEN, fetchFn }).catch((caught: unknown) => caught);
+    expect((error as FigmaError).message).toBe('Could not load that Figma frame from Figma (HTTP 500)');
+    expect(sent).toBeLessThan(10);
+  });
+});
