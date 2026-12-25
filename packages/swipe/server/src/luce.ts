@@ -94,7 +94,7 @@ export function luceDocsUrl(slug: string): string {
   return `${LUCE_BASE}components/${slug}`;
 }
 
-function isSlug(value: unknown): value is string {
+export function isLuceSlug(value: unknown): value is string {
   return typeof value === 'string' && value.length <= MAX_SLUG_CHARS && SLUG_PATTERN.test(value);
 }
 
@@ -111,7 +111,7 @@ function componentsSection(body: string): string[] | null {
 function toRecord(match: RegExpExecArray): LuceRecord | null {
   const [, rawName, slug, packageName, rawDescription] = match;
   const name = cleanText(rawName, MAX_NAME);
-  if (!name || !isSlug(slug) || packageName !== `${PACKAGE_SCOPE}${slug}`) return null;
+  if (!name || !isLuceSlug(slug) || packageName !== `${PACKAGE_SCOPE}${slug}`) return null;
   return {
     slug,
     name,
@@ -286,7 +286,7 @@ export function createLuceService(options: LuceServiceOptions = {}): LuceService
     // The slug is checked before any request, so no URL or path is ever built from an unsafe slug.
     // Only a missing catalog, an unknown slug or a budget spent with no catalog copy holding the slug fail the call.
     async reference(slug) {
-      if (!isSlug(slug)) throw unknownComponent();
+      if (!isLuceSlug(slug)) throw unknownComponent();
       let partial: LuceReference | undefined;
       try {
         return await withDeadline(

@@ -120,7 +120,7 @@ export function reusablesDocsUrl(name: string, kind: ReusablesKind): string {
   return kind === 'component' ? `${DOCS_BASE}components/${name}` : `${DOCS_BASE}blocks/authentication/${name}`;
 }
 
-function isItemName(value: unknown): value is string {
+export function isReusablesName(value: unknown): value is string {
   return typeof value === 'string' && value.length <= MAX_NAME_CHARS && NAME_PATTERN.test(value);
 }
 
@@ -134,7 +134,7 @@ function dependsOnExcludedPackage(dependencies: readonly string[]): boolean {
 
 function registryDependencyName(entry: string): string | null {
   const name = REGISTRY_DEPENDENCY_URL.exec(entry)?.[1] ?? entry;
-  return isItemName(name) ? name : null;
+  return isReusablesName(name) ? name : null;
 }
 
 function toRegistryDependencies(value: unknown): string[] {
@@ -153,7 +153,7 @@ function toPackageNames(dependencies: readonly string[]): string[] {
 }
 
 function toRecord(raw: unknown): ReusablesRecord | null {
-  if (!isRecord(raw) || !isItemName(raw.name) || HIDDEN_ITEMS.has(raw.name)) return null;
+  if (!isRecord(raw) || !isReusablesName(raw.name) || HIDDEN_ITEMS.has(raw.name)) return null;
   const kind = KINDS.get(raw.type);
   const title = cleanText(raw.title, MAX_TITLE);
   const rawDependencies = strings(raw.dependencies);
@@ -184,7 +184,7 @@ export function parseReusablesCatalog(body: unknown): ReusablesRecord[] {
 
 // Helpers are left out: they add little reference value for the budget they cost.
 export function pickDependencies(names: readonly string[]): string[] {
-  const eligible = names.filter((name) => isItemName(name) && !SKIPPED_DEPENDENCIES.has(name));
+  const eligible = names.filter((name) => isReusablesName(name) && !SKIPPED_DEPENDENCIES.has(name));
   return [...new Set(eligible)].slice(0, MAX_DEPENDENCIES);
 }
 
@@ -376,7 +376,7 @@ export function createReusablesService(options: ReusablesServiceOptions = {}): R
 
     // The name is checked before any request, so no URL or path is ever built from an unsafe name.
     async reference(name) {
-      if (!isItemName(name)) throw unknownComponent();
+      if (!isReusablesName(name)) throw unknownComponent();
       let partial: ReusablesReference | undefined;
       try {
         return await withDeadline(

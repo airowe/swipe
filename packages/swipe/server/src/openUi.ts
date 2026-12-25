@@ -186,7 +186,7 @@ function toTags(value: unknown): string[] {
 
 // Code is kept verbatim: it is reference material for the model, never run or obeyed.
 function toRecord(raw: unknown): OpenUiRecord | null {
-  if (!isRecord(raw) || typeof raw.id !== 'string' || !ID_PATTERN.test(raw.id)) return null;
+  if (!isRecord(raw) || !isOpenUiId(raw.id)) return null;
   const title = cleanText(raw.title, MAX_TITLE);
   const app = cleanText(raw.app, MAX_APP);
   if (!title || !app) return null;
@@ -293,6 +293,10 @@ async function readCachedGuide(path: string): Promise<string | undefined> {
 async function readCachedImage(path: string, maxBytes: number): Promise<OpenUiPreview | undefined> {
   const cached = await readCached(path);
   return cached && cached.bytes.byteLength <= maxBytes ? toImage(cached.bytes) : undefined;
+}
+
+export function isOpenUiId(value: unknown): value is string {
+  return typeof value === 'string' && ID_PATTERN.test(value);
 }
 
 function unknownSnippet(): OpenUiError {
@@ -414,7 +418,7 @@ export function createOpenUiService(options: OpenUiServiceOptions = {}): OpenUiS
 
     // Only a missing catalog, an unknown id or a budget spent with no catalog copy holding the id fail the call.
     async reference(id) {
-      if (typeof id !== 'string' || !ID_PATTERN.test(id)) throw unknownSnippet();
+      if (!isOpenUiId(id)) throw unknownSnippet();
       let partial: OpenUiReference | undefined;
       try {
         return await withDeadline(

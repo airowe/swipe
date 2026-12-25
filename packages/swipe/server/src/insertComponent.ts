@@ -16,7 +16,7 @@ export type InsertComponentInput = {
 
 export type InsertComponentResult = { ok: true; source: string } | { ok: false; reason: string };
 
-const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]*$/;
+export const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]*$/;
 
 export function relativeImportPath(fromFile: string, toFile: string): string {
   const relativePath = posix.relative(posix.dirname(fromFile), toFile).replace(/\.tsx?$/, '');
