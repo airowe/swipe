@@ -174,6 +174,7 @@ export function ReferenceInputs({
             accessibilityRole="button"
             accessibilityLabel="Remove image"
             hitSlop={8}
+            style={styles.removeButton}
             onPress={() => onReferenceChange(null)}
           >
             <Icon name="close" size={14} color="#D1D5DB" />
@@ -302,6 +303,13 @@ const styles = StyleSheet.create({
     paddingRight: 12,
     borderRadius: 18,
     backgroundColor: '#1F2937',
+  },
+  removeButton: {
+    width: 28,
+    height: 28,
+    marginRight: -7,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   thumb: {
     width: THUMB_SIZE,

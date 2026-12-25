@@ -86,7 +86,7 @@ export function StyleControls({ model, values, onChange, disabled }: StyleContro
         horizontal
         showsHorizontalScrollIndicator={false}
         style={styles.swatchScroll}
-        contentContainerStyle={styles.swatchRow}
+        contentContainerStyle={[styles.swatchRow, styles.tokenSwatchRow]}
         testID="token-swatches"
         keyboardShouldPersistTaps="handled"
       >
@@ -102,6 +102,7 @@ export function StyleControls({ model, values, onChange, disabled }: StyleContro
               accessibilityRole="button"
               accessibilityLabel={option.name}
               accessibilityState={{ selected }}
+              hitSlop={{ top: 6, bottom: 6 }}
               style={[styles.tokenSwatchButton, selected && styles.tokenSwatchButtonActive]}
               onPress={() => applyTokenColor(option.expression)}
             >
@@ -312,6 +313,9 @@ const styles = StyleSheet.create({
   swatchRow: {
     flexDirection: 'row',
     gap: 6,
+  },
+  tokenSwatchRow: {
+    paddingVertical: 6,
   },
   swatchButton: {
     width: 44,

@@ -75,7 +75,7 @@ export function Slider({
 const styles = StyleSheet.create({
   track: {
     flex: 1,
-    height: 32,
+    height: 44,
     justifyContent: 'center',
   },
   fill: {

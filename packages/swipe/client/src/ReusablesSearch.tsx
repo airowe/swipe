@@ -89,6 +89,7 @@ export function ReusablesSearch({ onSearch, onChoose }: ReusablesSearchProps) {
               accessibilityRole="button"
               accessibilityLabel={`Show ${filter.label}`}
               accessibilityState={{ selected, disabled: loading }}
+              hitSlop={{ top: 6, bottom: 6 }}
               style={[styles.kind, selected && styles.kindSelected, loading && styles.disabled]}
               disabled={loading}
               onPress={() => chooseKind(filter.kind)}

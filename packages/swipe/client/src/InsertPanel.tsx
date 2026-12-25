@@ -411,6 +411,7 @@ export function InsertPanel({
                 accessibilityRole="button"
                 accessibilityLabel="Remove reference"
                 hitSlop={8}
+                style={styles.chipRemoveButton}
                 onPress={() => dispatchForm({ type: 'clearSelection' })}
               >
                 <Text style={styles.chipRemove}>×</Text>
@@ -625,7 +626,7 @@ const styles = StyleSheet.create({
     color: '#111827',
   },
   nameInput: {
-    height: 30,
+    minHeight: ROW_HEIGHT,
     paddingHorizontal: 10,
     borderRadius: 8,
     backgroundColor: '#1F2937',
@@ -746,6 +747,13 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: 'transparent',
     backgroundColor: '#1F2937',
+  },
+  chipRemoveButton: {
+    width: 28,
+    height: 28,
+    marginRight: -8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   chipRemove: {
     color: '#D1D5DB',

@@ -107,6 +107,7 @@ export function MobbinSearch({ onSearch, onChoose }: MobbinSearchProps) {
               accessibilityRole="button"
               accessibilityLabel={`${label} screens`}
               accessibilityState={{ selected }}
+              hitSlop={{ top: 5, bottom: 5 }}
               style={[styles.platformButton, selected && styles.platformActive]}
               disabled={choosingId !== null}
               onPress={() => switchPlatform(value)}

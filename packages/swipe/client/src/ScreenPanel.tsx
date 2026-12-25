@@ -433,6 +433,7 @@ export function ScreenPanel({
                   accessibilityRole="button"
                   accessibilityLabel="Remove reference"
                   hitSlop={8}
+                  style={styles.chipRemoveButton}
                   onPress={() => dispatchForm({ type: 'clearSelection' })}
                 >
                   <Text style={styles.chipRemove}>×</Text>
@@ -760,6 +761,13 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',
+  },
+  chipRemoveButton: {
+    width: 28,
+    height: 28,
+    marginRight: -8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   chipRemove: {
     color: '#D1D5DB',

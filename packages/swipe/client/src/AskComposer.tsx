@@ -32,6 +32,7 @@ export function RequestChips({ suggestions, onChoose }: RequestChipsProps) {
           testID={`request-chip-${index}`}
           accessibilityRole="button"
           accessibilityLabel={chip}
+          hitSlop={{ top: 7, bottom: 7 }}
           style={styles.suggestionChip}
           onPress={() => onChoose(chip)}
         >
@@ -229,6 +230,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 6,
     paddingRight: 6,
+    paddingVertical: 7,
   },
   suggestionChip: {
     minHeight: 30,

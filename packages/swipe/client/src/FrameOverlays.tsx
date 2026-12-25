@@ -6,7 +6,7 @@ import { resizeHandlePoint, type ResizeDir } from './resizeHandles';
 
 // Layers drawn over the selected component's frame, outside the pill.
 
-const RESIZE_HIT = 40;
+const RESIZE_HIT = 44;
 
 type DesignOverlayProps = {
   image: ReferenceImage;
