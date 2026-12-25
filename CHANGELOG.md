@@ -6,6 +6,12 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ### Fixed
 
+- `init --write` applies all of its edits or none; a failed write no longer leaves the app half set up.
+- `init` no longer edits a config that links to a file outside the app folder; it prints a manual step.
+- `init` and `doctor` recognise the Swipe Babel plugin inside conditions, spreads, variables and ES module configs, so `init` no longer adds it twice, which made Babel fail with "Duplicate plugin/preset detected".
+- `init` no longer drops plugins from a Babel config that spreads another one; it prints a manual step.
+- `init` creates `.cjs` configs in apps whose `package.json` sets `"type": "module"`. The `.js` ones it wrote failed with "require is not defined".
+- `init --lan` prints a manual step when `metro.config.js` replaces the server settings the token route needs, instead of adding a route that never answers.
 - Every control in the Swipe menu has a touch target of at least 44 points. Slider rows and the request-chip row are a little taller.
 - VoiceOver and TalkBack can adjust sliders and the colour wheel, move the menu, resize and reorder. These were drag-only.
 - Screen readers name every Swipe control by what it does and say when it is open, checked, unavailable or busy. The on and off buttons are now labelled "Turn on Swipe" and "Turn off Swipe".
