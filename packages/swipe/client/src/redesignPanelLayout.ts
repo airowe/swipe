@@ -99,13 +99,17 @@ export const SCREEN_FORM_TOP = 64;
 export const SCREEN_FORM_PADDING = 12;
 export const SCREEN_FORM_GAP = 8;
 export const SCREEN_FORM_HEADER_HEIGHT = 32;
+export const SCREEN_FORM_TITLE_SIZE = 14;
 
-// Everything in the New screen form but the part that scrolls.
-export const SCREEN_FORM_FRAME_HEIGHT = 2 * SCREEN_FORM_PADDING + SCREEN_FORM_HEADER_HEIGHT + SCREEN_FORM_GAP;
+// Everything in the New screen form but the part that scrolls. The title beside the buttons may be taller than they are.
+export function screenFormFrameHeight(fontScale: number): number {
+  const header = Math.max(SCREEN_FORM_HEADER_HEIGHT, textHeight(SCREEN_FORM_TITLE_SIZE, fontScale));
+  return 2 * SCREEN_FORM_PADDING + header + SCREEN_FORM_GAP;
+}
 
 // Tallest the New screen form's fields may be before they scroll.
-export function screenFormMaxHeight(windowHeight: number, keyboardHeight: number): number {
-  const space = windowHeight - SCREEN_FORM_TOP - SCREEN_FORM_FRAME_HEIGHT - bottomOffset(keyboardHeight);
+export function screenFormMaxHeight(windowHeight: number, keyboardHeight: number, fontScale: number): number {
+  const space = windowHeight - SCREEN_FORM_TOP - screenFormFrameHeight(fontScale) - bottomOffset(keyboardHeight);
   return Math.max(PILL_MIN_CONTENT_HEIGHT, space);
 }
 

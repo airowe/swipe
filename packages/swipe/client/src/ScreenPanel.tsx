@@ -1,18 +1,19 @@
 import { Component, useCallback, useEffect, useReducer, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import {
   ActivityIndicator,
-  Dimensions,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { keptAnnouncement, useAnnounce, usePreviewAnnouncements } from './announce';
 import { silenceRenderErrorDialog } from './errorDialog';
 import { Icon } from './Icon';
 import { keptScreenFrom, keptScreenStore, type KeptScreen } from './keptScreen';
+import { topSafeInset } from './menuHooks';
 import { useModalSheet } from './modalSheet';
 import { monoFont } from './monoFont';
 import { OpenUiSearch } from './OpenUiSearch';
@@ -34,7 +35,9 @@ import {
   SCREEN_FORM_GAP,
   SCREEN_FORM_HEADER_HEIGHT,
   SCREEN_FORM_PADDING,
+  SCREEN_FORM_TITLE_SIZE,
   SCREEN_FORM_TOP,
+  bottomPanelMaxHeight,
   screenFormMaxHeight,
 } from './redesignPanelLayout';
 import { panelStyles } from './redesignPanelStyles';
@@ -59,7 +62,6 @@ import {
 import { isAccessibilityText, linesAtScale } from './textScale';
 import type { SwipeImpl, SwipeMeta } from './types';
 import { useBackButton } from './useBackButton';
-import { useFontScale } from './useFontScale';
 import { useKeyboardHeight } from './useKeyboardHeight';
 import { useScrollWhenTall } from './useScrollWhenTall';
 
@@ -108,7 +110,7 @@ export function ScreenPanel({
   onKeptChange,
   pickImage,
 }: ScreenPanelProps) {
-  const fontScale = useFontScale();
+  const { height: windowHeight, fontScale } = useWindowDimensions();
   const wrapped = isAccessibilityText(fontScale);
   const wrappedLines = linesAtScale(1, fontScale);
   const [route, setRoute] = useState(DEFAULT_ROUTE);
@@ -123,8 +125,9 @@ export function ScreenPanel({
   const [diffOpen, setDiffOpen] = useState(false);
   const [noteToggled, setNoteToggled] = useState<boolean | null>(null);
   const [preview, dispatch] = useReducer(previewReducer, initialState);
-  const formMaxHeight = screenFormMaxHeight(Dimensions.get('window').height, useKeyboardHeight());
+  const formMaxHeight = screenFormMaxHeight(windowHeight, useKeyboardHeight(), fontScale);
   const { scrollProps } = useScrollWhenTall(formMaxHeight);
+  const bottomPanel = { maxHeight: bottomPanelMaxHeight(windowHeight, topSafeInset()) };
   const stateRef = useRef<PreviewState>(preview);
   stateRef.current = preview;
   const runIdRef = useRef(0);
@@ -288,7 +291,7 @@ export function ScreenPanel({
     const routePath = screenRoutePath(kept.route);
     const linkText = screenLinkText(kept.result.link);
     return (
-      <View style={styles.keptChrome} testID="screen-panel" {...modal}>
+      <View style={[styles.keptChrome, bottomPanel]} testID="screen-panel" {...modal}>
         {diffOpen ? (
           <View style={styles.diffSheet} testID="screen-diff">
             <ScrollView style={styles.diffScroll}>
@@ -298,23 +301,30 @@ export function ScreenPanel({
             </ScrollView>
           </View>
         ) : null}
-        <View style={styles.card} testID="screen-kept">
-          <Text style={styles.keptTitle} numberOfLines={1}>
-            Kept {kept.result.file}
-          </Text>
-          {linkText ? (
-            <Text style={kept.result.link?.ok ? styles.path : styles.status} testID="screen-link">
-              {linkText}
+        <View style={[styles.card, styles.keptCard]} testID="screen-kept">
+          <ScrollView
+            style={styles.scrollingText}
+            contentContainerStyle={styles.formRows}
+            alwaysBounceVertical={false}
+            testID="screen-kept-text"
+          >
+            <Text style={styles.keptTitle} numberOfLines={wrappedLines}>
+              Kept {kept.result.file}
             </Text>
-          ) : null}
-          {router ? null : (
-            <Text style={styles.path} testID="screen-route-path">
-              Open {routePath} in the app
-            </Text>
-          )}
-          {kept.result.pullRequest && !kept.result.pullRequest.ok ? (
-            <Text style={styles.error}>{kept.result.pullRequest.error}</Text>
-          ) : null}
+            {linkText ? (
+              <Text style={kept.result.link?.ok ? styles.path : styles.status} testID="screen-link">
+                {linkText}
+              </Text>
+            ) : null}
+            {router ? null : (
+              <Text style={styles.path} testID="screen-route-path">
+                Open {routePath} in the app
+              </Text>
+            )}
+            {kept.result.pullRequest && !kept.result.pullRequest.ok ? (
+              <Text style={styles.error}>{kept.result.pullRequest.error}</Text>
+            ) : null}
+          </ScrollView>
           {router ? (
             <View style={[styles.row, wrapped && panelStyles.wrappedRow]}>
               <Pressable
@@ -480,7 +490,7 @@ export function ScreenPanel({
             </View>
             {browsingOpenUi ? <OpenUiSearch onSearch={searchOpenUiEntries} onChoose={chooseOpenUiEntry} /> : null}
             {noteOpen ? (
-              <Text style={styles.note} testID="screen-note" numberOfLines={2}>
+              <Text style={styles.note} testID="screen-note" numberOfLines={linesAtScale(2, fontScale)}>
                 {screenKeepNote(layoutMeta, slug)}
               </Text>
             ) : null}
@@ -528,9 +538,13 @@ export function ScreenPanel({
           </View>
         )}
       </View>
-      <View style={styles.bottomChrome}>
+      <View style={[styles.bottomChrome, bottomPanel]}>
         {statusText || error ? (
-          <View style={styles.card}>
+          <ScrollView
+            style={[styles.scrollingText, styles.statusCard]}
+            contentContainerStyle={styles.statusRows}
+            alwaysBounceVertical={false}
+          >
             {statusText ? (
               <Text style={styles.status} testID="screen-status">
                 {statusText}
@@ -541,7 +555,7 @@ export function ScreenPanel({
                 {error}
               </Text>
             ) : null}
-          </View>
+          </ScrollView>
         ) : null}
         <View style={styles.card} testID="screen-strip">
           <View style={styles.row}>
@@ -656,6 +670,20 @@ const styles = StyleSheet.create({
     backgroundColor: PANEL,
     gap: SCREEN_FORM_GAP,
   },
+  keptCard: {
+    flexShrink: 1,
+  },
+  scrollingText: {
+    flexGrow: 0,
+  },
+  statusCard: {
+    borderRadius: 16,
+    backgroundColor: PANEL,
+  },
+  statusRows: {
+    padding: SCREEN_FORM_PADDING,
+    gap: SCREEN_FORM_GAP,
+  },
   formContent: {
     flexGrow: 0,
   },
@@ -670,7 +698,7 @@ const styles = StyleSheet.create({
   title: {
     flex: 1,
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: SCREEN_FORM_TITLE_SIZE,
     fontWeight: '800',
   },
   headerButton: {
@@ -834,6 +862,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   diffSheet: {
+    flexShrink: 1,
     maxHeight: 360,
     borderRadius: 16,
     backgroundColor: '#0B1220',

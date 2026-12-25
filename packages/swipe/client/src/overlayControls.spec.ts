@@ -29,7 +29,7 @@ const { MoreContent } = await import('./MoreContent');
 const { OpacitySlider } = await import('./OpacitySlider');
 const { OpenUiSearch } = await import('./OpenUiSearch');
 const { SwipeOverlay } = await import('./Overlay');
-const { STRIP_MAX_TEXT_SCALE, stripHeight, stripLabelLines, stripNavHeight } = await import('./redesignPanelLayout');
+const { STRIP_MAX_TEXT_SCALE, bottomPanelMaxHeight, stripHeight, stripLabelLines, stripNavHeight } = await import('./redesignPanelLayout');
 const { PANEL } = await import('./redesignPanelStyles');
 const { ReferenceInputs } = await import('./ReferenceInputs');
 const { ReusablesSearch } = await import('./ReusablesSearch');
@@ -842,6 +842,20 @@ describe('overlay controls', () => {
         const button = surface.hosts().find(({ props }) => props.testID === `${prefix}-discard`) as Host;
         expect(flatStyle(button.props.style)).toMatchObject({ minHeight: 44, flex: wraps ? 0 : 1 });
         expect(flatStyle(button.parents.at(-1)?.props.style).flexWrap).toBe(wraps ? 'wrap' : undefined);
+      });
+    });
+
+    it('scrolls a long error above the version buttons of a new screen', async () => {
+      setWindow({ height: 667, fontScale: 3.1 });
+      const panel = PANELS.find(({ id }) => id === 'screen-keep') as Panel;
+      await withVersions(panel, async (surface) => {
+        const buttons = surface.hosts().find(({ props }) => props.testID === 'screen-strip') as Host;
+        expect(flatStyle(buttons.parents.at(-1)?.props.style).maxHeight).toBe(bottomPanelMaxHeight(667, 52));
+        await press(surface, 'screen-keep');
+        const message = surface.hosts().find(({ props }) => props.testID === 'screen-status') as Host;
+        const card = message.parents.at(-1) as Host;
+        expect(card.type).toBe('ScrollView');
+        expect(flatStyle(card.props.style).flexGrow).toBe(0);
       });
     });
 

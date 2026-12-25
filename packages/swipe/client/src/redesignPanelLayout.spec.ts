@@ -9,7 +9,6 @@ import {
   PILL_FRAME_HEIGHT,
   PILL_MIN_CONTENT_HEIGHT,
   PILL_TOOL_BUTTONS,
-  SCREEN_FORM_FRAME_HEIGHT,
   SCREEN_FORM_TOP,
   STRIP_GAP,
   STRIP_MAX_TEXT_SCALE,
@@ -21,6 +20,7 @@ import {
   chromeCoverHeight,
   pillBottomOffset,
   pillContentMaxHeight,
+  screenFormFrameHeight,
   screenFormMaxHeight,
   showRequestChips,
   stripHeight,
@@ -310,12 +310,28 @@ describe('screenFormMaxHeight', () => {
     { name: 'phone, keyboard up', windowHeight: 844, keyboardHeight: 336, expected: 372 },
     { name: 'small phone, keyboard up', windowHeight: 667, keyboardHeight: 260, expected: 271 },
   ])('fits the form between its top edge and what is under it: $name', ({ windowHeight, keyboardHeight, expected }) => {
-    const height = screenFormMaxHeight(windowHeight, keyboardHeight);
+    const height = screenFormMaxHeight(windowHeight, keyboardHeight, NORMAL_TEXT);
     expect(height).toBe(expected);
-    expect(SCREEN_FORM_TOP + SCREEN_FORM_FRAME_HEIGHT + height + bottomOffset(keyboardHeight)).toBe(windowHeight);
+    const frame = screenFormFrameHeight(NORMAL_TEXT);
+    expect(SCREEN_FORM_TOP + frame + height + bottomOffset(keyboardHeight)).toBe(windowHeight);
+  });
+
+  it.each([
+    { fontScale: 1.353, header: 32, expected: 271 },
+    { fontScale: 2, header: 38, expected: 265 },
+    { fontScale: 3.1, header: 59, expected: 244 },
+    { fontScale: LARGEST_TEXT, header: 68, expected: 235 },
+  ])('leaves room for a taller title above the keyboard of a small phone at $fontScale', (input) => {
+    const { fontScale, header, expected } = input;
+    const [windowHeight, keyboardHeight] = [667, 260];
+    const frame = screenFormFrameHeight(fontScale);
+    expect(frame).toBe(2 * 12 + header + 8);
+    expect(header).toBeGreaterThanOrEqual(textHeight(14, fontScale));
+    expect(screenFormMaxHeight(windowHeight, keyboardHeight, fontScale)).toBe(expected);
+    expect(SCREEN_FORM_TOP + frame + expected + bottomOffset(keyboardHeight)).toBe(windowHeight);
   });
 
   it('always leaves room for one row of controls', () => {
-    expect(screenFormMaxHeight(320, 220)).toBe(PILL_MIN_CONTENT_HEIGHT);
+    expect(screenFormMaxHeight(320, 220, NORMAL_TEXT)).toBe(PILL_MIN_CONTENT_HEIGHT);
   });
 });
