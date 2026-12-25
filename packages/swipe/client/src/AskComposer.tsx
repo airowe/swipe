@@ -99,7 +99,7 @@ export function AskInputBox({
         value={linkMode ? linkInput : complaint}
         onChangeText={linkMode ? onLinkInputChange : onComplaintChange}
         placeholder={linkMode ? 'Paste a link…' : addImageReady ? 'Say where to put it…' : 'Describe the change…'}
-        placeholderTextColor="#9CA3AF"
+        placeholderTextColor="#6B7280"
         autoCapitalize={linkMode ? 'none' : 'sentences'}
         autoCorrect={!linkMode}
         keyboardType={linkMode ? 'url' : 'default'}

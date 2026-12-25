@@ -161,7 +161,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#4B5563',
+    backgroundColor: '#6B7280',
   },
   toolbar: {
     flexDirection: 'row',

@@ -59,7 +59,7 @@ export function OpenUiSearch({ onSearch, onChoose }: OpenUiSearchProps) {
           value={query}
           onChangeText={setQuery}
           placeholder="Search Open UI snippets…"
-          placeholderTextColor="#9CA3AF"
+          placeholderTextColor="#6B7280"
           autoCapitalize="none"
           returnKeyType="search"
           editable={!loading}

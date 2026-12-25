@@ -390,7 +390,7 @@ export function ScreenPanel({
                 value={route}
                 onChangeText={setRoute}
                 placeholder={DEFAULT_ROUTE}
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor="#6B7280"
                 autoCapitalize="none"
                 autoCorrect={false}
               />
@@ -403,7 +403,7 @@ export function ScreenPanel({
                 value={prompt}
                 onChangeText={(value) => dispatchForm({ type: 'editPrompt', value })}
                 placeholder="Describe the new screen…"
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor="#6B7280"
                 multiline
               />
               <Pressable

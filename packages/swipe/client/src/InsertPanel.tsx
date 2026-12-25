@@ -380,7 +380,7 @@ export function InsertPanel({
             value={description}
             onChangeText={(value) => dispatchForm({ type: 'editDescription', value })}
             placeholder="Describe the new component…"
-            placeholderTextColor="#9CA3AF"
+            placeholderTextColor="#6B7280"
             multiline
           />
           <TextInput
@@ -390,7 +390,7 @@ export function InsertPanel({
             value={componentName}
             onChangeText={(value) => dispatchForm({ type: 'editName', value })}
             placeholder="Component name, like PromoBanner"
-            placeholderTextColor="#6B7280"
+            placeholderTextColor="#9CA3AF"
             autoCapitalize="none"
             autoCorrect={false}
           />
@@ -465,7 +465,7 @@ export function InsertPanel({
                 value={options.propsText}
                 onChangeText={(propsText) => setOptions((current) => ({ ...current, propsText }))}
                 placeholder="Props, one name=value per line, like label=Today"
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor="#6B7280"
                 autoCapitalize="none"
                 autoCorrect={false}
                 multiline
@@ -477,7 +477,7 @@ export function InsertPanel({
                 value={fileOverride}
                 onChangeText={setFileOverride}
                 placeholder={filePlaceholder(componentName, meta.relativeFile)}
-                placeholderTextColor="#9CA3AF"
+                placeholderTextColor="#6B7280"
                 autoCapitalize="none"
                 autoCorrect={false}
               />

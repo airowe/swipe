@@ -127,7 +127,7 @@ export function MobbinSearch({ onSearch, onChoose }: MobbinSearchProps) {
           value={query}
           onChangeText={setQuery}
           placeholder="Search Mobbin screens…"
-          placeholderTextColor="#9CA3AF"
+          placeholderTextColor="#6B7280"
           autoCapitalize="none"
           returnKeyType="search"
           editable={!loading}

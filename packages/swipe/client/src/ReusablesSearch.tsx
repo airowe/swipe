@@ -65,7 +65,7 @@ export function ReusablesSearch({ onSearch, onChoose }: ReusablesSearchProps) {
           value={query}
           onChangeText={setQuery}
           placeholder="Search React Native Reusables…"
-          placeholderTextColor="#9CA3AF"
+          placeholderTextColor="#6B7280"
           autoCapitalize="none"
           returnKeyType="search"
           editable={!loading}

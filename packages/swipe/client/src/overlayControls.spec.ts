@@ -29,6 +29,7 @@ const { MoreContent } = await import('./MoreContent');
 const { OpacitySlider } = await import('./OpacitySlider');
 const { OpenUiSearch } = await import('./OpenUiSearch');
 const { SwipeOverlay } = await import('./Overlay');
+const { PANEL } = await import('./redesignPanelStyles');
 const { ReferenceInputs } = await import('./ReferenceInputs');
 const { ReusablesSearch } = await import('./ReusablesSearch');
 const { ScopeContent } = await import('./ScopeContent');
@@ -39,6 +40,10 @@ const { VersionProbe } = await import('./VersionProbe');
 const { VersionStrip } = await import('./VersionStrip');
 
 const MIN_TARGET = 44;
+const MIN_TEXT_CONTRAST = 4.5;
+const MIN_ICON_CONTRAST = 3;
+// An input without a fill of its own sits in a white composer.
+const COMPOSER_BACKGROUND = '#FFFFFF';
 const INTERACTIVE_HOSTS = ['Pressable', 'TextInput'];
 const INTERACTIVE_ROLES = ['adjustable', 'button', 'radio', 'switch'];
 const ignore = () => {};
@@ -46,6 +51,18 @@ const ignore = () => {};
 type Props = Record<string, unknown>;
 type Host = { type: string; props: Props };
 type Surface = { hosts: () => Host[]; close: () => void };
+
+// WCAG 2 contrast ratio of two #RRGGBB colours.
+function contrast(first: string, second: string): number {
+  const luminance = (hex: string) => {
+    const [red, green, blue] = [1, 3, 5]
+      .map((start) => parseInt(hex.slice(start, start + 2), 16) / 255)
+      .map((value) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  };
+  const [light, dark] = [luminance(first), luminance(second)].sort((a, b) => b - a);
+  return (light + 0.05) / (dark + 0.05);
+}
 
 function flatStyle(style: unknown): Props {
   return Object.assign({}, ...[style].flat(Infinity).filter(Boolean)) as Props;
@@ -476,6 +493,22 @@ describe('overlay controls', () => {
     const spoken = surface.hosts().filter(({ type }) => type === 'Text').map(({ props }) => props.accessibilityLabel);
     surface.close();
     expect(spoken).toEqual(['You: make it bold', 'Swipe: Bolder title']);
+  });
+
+  it.each(CASES)('$name has readable placeholders', async (item) => {
+    const inputs = (await controlsOf(item)).filter(({ type }) => type === 'TextInput');
+    const faint = inputs.filter(({ props }) => {
+      const background = flatStyle(props.style).backgroundColor ?? COMPOSER_BACKGROUND;
+      return contrast(String(props.placeholderTextColor), String(background)) < MIN_TEXT_CONTRAST;
+    });
+    expect(faint.map((host) => `${idOf(host)} ${host.props.placeholderTextColor}`)).toEqual([]);
+  });
+
+  it('shows the grab bar clearly on the pill', () => {
+    const surface = open((CASES.find(({ name }) => name === 'pill') as Case).element());
+    const handle = byTestID(surface, 'pill-handle').children as ReactElement<Props>;
+    surface.close();
+    expect(contrast(String(flatStyle(handle.props.style).backgroundColor), PANEL)).toBeGreaterThanOrEqual(MIN_ICON_CONTRAST);
   });
 
   const modalsOf = async ({ element, prepare }: Case) => {

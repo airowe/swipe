@@ -217,7 +217,7 @@ export function ReferenceInputs({
             value={linkInput}
             onChangeText={setLinkInput}
             placeholder="Paste a link…"
-            placeholderTextColor="#9CA3AF"
+            placeholderTextColor="#6B7280"
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
