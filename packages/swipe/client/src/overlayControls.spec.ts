@@ -843,7 +843,7 @@ describe('overlay controls', () => {
       });
     });
 
-    it.each([
+    it.each<{ name: string; ids: string[] }>([
       { name: 'Scope, whole app false', ids: ['scope-add-component'] },
       { name: 'Scope, whole app true', ids: ['app-action-theme', 'app-action-navigation', 'app-action-screen'] },
     ])('moves controls that no longer fit beside each other to another line: $name', ({ name, ids }) => {
