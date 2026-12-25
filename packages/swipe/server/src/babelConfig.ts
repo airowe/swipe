@@ -68,7 +68,7 @@ export function walkAst(node: any, visit: (node: any) => void): void {
   }
 }
 
-function propertyKeyName(node: any): string | null {
+export function propertyKeyName(node: any): string | null {
   if (!node) return null;
   if (node.type === 'Identifier') return node.name;
   if (node.type === 'StringLiteral') return node.value;
@@ -283,9 +283,9 @@ function collectModuleSpecifiers(
   const addUnresolved = (name: string) => {
     if (!unresolved.includes(name)) unresolved.push(name);
   };
-  const check = (name: string, fromDir = root) => {
+  const check = (name: string) => {
     if (!name || isBuiltin(name)) return;
-    if (resolveModule(name, fromDir) === null) addUnresolved(name);
+    if (resolveModule(name, root) === null) addUnresolved(name);
   };
   const checkEntry = (element: any, kind: 'preset' | 'plugin') => {
     if (!element) return;
@@ -566,7 +566,7 @@ function insertObjectProperty(
   return edits;
 }
 
-function findPresetElements(program: any): Array<{ node: any; kind: 'preset' }> {
+function findPresetElements(program: any): any[] {
   const elements: any[] = [];
   walkAst(program, (node) => {
     if (
@@ -584,7 +584,7 @@ function findPresetElements(program: any): Array<{ node: any; kind: 'preset' }> 
       }
     }
   });
-  return elements.map((node) => ({ node, kind: 'preset' as const }));
+  return elements;
 }
 
 export function planBabelConfigEdit(input: BabelConfigInput): BabelEditPlan {
@@ -672,7 +672,7 @@ export function planBabelConfigEdit(input: BabelConfigInput): BabelEditPlan {
   if (input.resolveModule && moduleCheck.status === 'unresolved') {
     const expoPackage = input.isExpo ? input.resolveModule('expo/package.json', input.root) : null;
     const expoDir = expoPackage ? dirname(expoPackage) : null;
-    for (const { node } of findPresetElements(program)) {
+    for (const node of findPresetElements(program)) {
       const literal = stringValueOf(node);
       if (literal === null) continue;
       const standardized = standardizeBabelName('preset', literal);

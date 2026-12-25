@@ -49,6 +49,7 @@ type DevToolsHookLike = DevToolsHook;
 
 describe('inspectAtPoint', () => {
   it('asks the renderer for the view at the point and returns the nearest swipe component', async () => {
+    const viewData = viewDataWithMeta(cardMeta);
     const calls: Array<{ view: unknown; x: number; y: number }> = [];
     const hook: DevToolsHook = {
       renderers: new Map([
@@ -58,7 +59,7 @@ describe('inspectAtPoint', () => {
             rendererConfig: {
               getInspectorDataForViewAtPoint: (view, x, y, callback) => {
                 calls.push({ view, x, y });
-                callback(viewDataWithMeta(cardMeta));
+                callback(viewData);
               },
             },
           },
@@ -73,7 +74,7 @@ describe('inspectAtPoint', () => {
       frame: { left: 10, top: 20, width: 100, height: 50 },
       hierarchy: ['View', 'Card'],
     });
-    expect(result?.fiber).toBeDefined();
+    expect(result?.fiber).toBe(viewData.closestInstance as FiberLike);
   });
 
   it('returns null when the tapped view has no swipe component', async () => {

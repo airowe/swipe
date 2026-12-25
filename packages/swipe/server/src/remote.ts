@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process';
 import { request as httpRequest } from 'node:http';
-import { accessSync, constants, statSync } from 'node:fs';
-import { findOnPath } from './cliArgs';
+import { executableFile, findOnPath } from './cliArgs';
 import { buildOneLink, buildPairingLink } from './pairing';
 import type { DeviceLink, PublicDevice } from './devices';
 import { renderQrTerminal, encodeQr } from './qr';
@@ -25,16 +24,6 @@ export function parseTunnelUrl(line: string): string | null {
 
 export function cloudflaredArgs(port: number): string[] {
   return ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`];
-}
-
-function executableFile(file: string): boolean {
-  try {
-    if (!statSync(file).isFile()) return false;
-    accessSync(file, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export function createCloudflaredRunner(): TunnelRunner {

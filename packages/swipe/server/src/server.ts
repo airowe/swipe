@@ -4,7 +4,6 @@ import type { AskFn } from './redesign';
 import { transcribeAudio, type AudioFormat, type TranscribeResult } from './transcribe';
 import { screenshotUrl, type LinkScreenshotResult } from './linkScreenshot';
 import type { PullRequestManager } from './prMode';
-import type { PairingStore } from './pairing';
 import type { DeviceStore } from './devices';
 import { RateLimiter, clientAddress, constantTimeEqual, isTrustedLocalRequest } from './security';
 import { buildTokenContext, discoverTokens, type TokenContext, type TokenModel } from './tokens';
@@ -46,11 +45,8 @@ export type SwipeServerOptions = {
   tokens?: TokenModel;
   tokensPath?: string;
   pullRequest?: PullRequestManager;
-  pairing?: PairingStore;
   devices?: DeviceStore;
   remote?: boolean;
-  authLimiter?: RateLimiter;
-  pairLimiter?: RateLimiter;
   jobs?: JobStore;
   mobbin?: MobbinService;
   openUi?: OpenUiService;
@@ -130,8 +126,8 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
     luce,
   };
 
-  const authLimiter = options.authLimiter ?? new RateLimiter();
-  const pairLimiter = options.pairLimiter ?? new RateLimiter();
+  const authLimiter = new RateLimiter();
+  const pairLimiter = new RateLimiter();
   const token = options.token;
 
   return createServer((req, res) => {
@@ -150,8 +146,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
         const address = clientAddress(req.headers, req.socket.remoteAddress, {
           trustProxy: options.remote === true,
         });
-        const pairingEnabled = options.devices !== undefined || (options.pairing !== undefined && token !== undefined);
-        if (req.method === 'POST' && url.pathname === '/pair/exchange' && pairingEnabled) {
+        if (req.method === 'POST' && url.pathname === '/pair/exchange' && options.devices) {
           const limit = pairLimiter.check(address);
           if (!limit.allowed) {
             res.setHeader('retry-after', String(Math.ceil(limit.retryAfterMs / 1000)));
@@ -162,26 +157,15 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
           if (!read.ok) return;
           const record = read.body as { code?: unknown } | null;
           const code = record && typeof record.code === 'string' ? record.code : '';
-          if (options.devices) {
-            const device = code ? options.devices.redeem(code) : null;
-            if (!device) {
-              pairLimiter.fail(address);
-              sendJson(res, 401, { error: 'pairing code is invalid or expired' });
-              return;
-            }
-            pairLimiter.reset(address);
-            log(`[swipe] paired a device: ${device.id} (${device.label})`);
-            sendJson(res, 200, { token: device.token, device: device.label, expiresAt: device.expiresAt });
-            return;
-          }
-          if (!code || !options.pairing || !options.pairing.redeem(code)) {
+          const device = code ? options.devices.redeem(code) : null;
+          if (!device) {
             pairLimiter.fail(address);
             sendJson(res, 401, { error: 'pairing code is invalid or expired' });
             return;
           }
           pairLimiter.reset(address);
-          log('[swipe] paired a device');
-          sendJson(res, 200, { token });
+          log(`[swipe] paired a device: ${device.id} (${device.label})`);
+          sendJson(res, 200, { token: device.token, device: device.label, expiresAt: device.expiresAt });
           return;
         }
         if (token !== undefined || options.devices) {

@@ -117,6 +117,26 @@ describe('multiple paired devices', () => {
     expect(revoked.status).toBe(401);
   });
 
+  it('requires a device token when there is no global token', async () => {
+    const devices = createDeviceStore({ now: () => 0 });
+    const device = devices.redeem(devices.createLink().code)!;
+    const { base } = await start(makeApp(), { devices });
+    expect((await fetch(`${base}/health`)).status).toBe(401);
+    expect((await fetch(`${base}/health`, { headers: { 'x-swipe-token': 'wrong' } })).status).toBe(401);
+    expect((await fetch(`${base}/health`, { headers: { 'x-swipe-token': device.token } })).status).toBe(200);
+  });
+
+  it('counts wrong codes towards the lockout and starts again after a correct one', async () => {
+    const devices = createDeviceStore({ now: () => 0 });
+    const allowedFailures = 5;
+    const { base } = await start(makeApp(), { devices });
+    const statusOf = async (code: string) => (await post(base, '/pair/exchange', { code })).status;
+    for (let i = 0; i < allowedFailures - 1; i += 1) expect(await statusOf('wrong')).toBe(401);
+    expect(await statusOf(devices.createLink().code)).toBe(200);
+    for (let i = 0; i < allowedFailures; i += 1) expect(await statusOf('wrong')).toBe(401);
+    expect(await statusOf(devices.createLink().code)).toBe(429);
+  });
+
   it('passes the paired device label to pull request keeps', async () => {
     const root = makeApp();
     const devices = createDeviceStore({ now: () => 0 });

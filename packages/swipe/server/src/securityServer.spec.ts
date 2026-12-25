@@ -1,12 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createSwipeServer, type SwipeServerOptions } from './server';
-import { createPairingStore } from './pairing';
-import { RateLimiter } from './security';
+import { createDeviceStore } from './devices';
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -74,6 +73,9 @@ async function finishedJob<T>(base: string, jobId: string, headers: Record<strin
   }
 }
 
+// The server locks an address out after this many wrong tokens or codes.
+const ALLOWED_FAILURES = 5;
+
 describe('token hardening', () => {
   it('gives missing and wrong tokens the same response and keeps /healthz minimal', async () => {
     const { root } = makeApp();
@@ -104,7 +106,7 @@ describe('token hardening', () => {
     }
     const locked = await fetch(`${base}/health`, { headers: { 'x-swipe-token': TOKEN } });
     expect(locked.status).toBe(429);
-    expect(locked.headers.get('retry-after')).toBeTruthy();
+    expect(Number(locked.headers.get('retry-after'))).toBeWithin(1, 61);
   });
 
   it.each([
@@ -130,6 +132,17 @@ describe('token hardening', () => {
       expect((await fetch(`${base}/health`, { headers: { 'x-swipe-token': guess } })).status).toBe(401);
     }
     expect((await fetch(`${base}/health`, { headers: { 'x-swipe-token': TOKEN } })).status).toBe(429);
+  });
+
+  it('forgets earlier wrong tokens after a correct one', async () => {
+    const { root } = makeApp();
+    const { base } = await start(root, { token: TOKEN });
+    const statusWith = async (token: string) =>
+      (await fetch(`${base}/health`, { headers: { 'x-swipe-token': token } })).status;
+    for (let round = 0; round < 2; round += 1) {
+      for (let i = 0; i < ALLOWED_FAILURES - 1; i += 1) expect(await statusWith('wrong')).toBe(401);
+      expect(await statusWith(TOKEN)).toBe(200);
+    }
   });
 
   it('does not let a client rotate CF-Connecting-IP to bypass the lockout', async () => {
@@ -257,37 +270,24 @@ describe('browser pages and the token-free localhost server', () => {
 });
 
 describe('pairing exchange', () => {
-  it('exchanges a single-use code for the token without accepting it twice', async () => {
-    const { root } = makeApp();
-    const pairing = createPairingStore({ now: () => 1_000 });
-    const { base } = await start(root, { token: TOKEN, pairing });
-    const code = pairing.createCode();
-    const wrong = await post(base, '/pair/exchange', { code: 'nope' });
-    expect(wrong.status).toBe(401);
-    const ok = await post(base, '/pair/exchange', { code });
-    expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({ token: TOKEN });
-    const reused = await post(base, '/pair/exchange', { code });
-    expect(reused.status).toBe(401);
-  });
-
   it('rejects expired codes and rate limits repeated failures', async () => {
     const { root } = makeApp();
     let now = 0;
-    const pairing = createPairingStore({ ttlMs: 100, now: () => now });
-    const { base } = await start(root, { token: TOKEN, pairing });
-    const code = pairing.createCode();
+    const devices = createDeviceStore({ pairingTtlMs: 100, now: () => now });
+    const { base } = await start(root, { token: TOKEN, devices });
+    const { code } = devices.createLink();
     now = 200;
     expect((await post(base, '/pair/exchange', { code })).status).toBe(401);
     for (let i = 0; i < 4; i += 1) await post(base, '/pair/exchange', { code: 'bad' });
     const locked = await post(base, '/pair/exchange', { code: 'bad' });
     expect(locked.status).toBe(429);
+    expect(Number(locked.headers.get('retry-after'))).toBeWithin(1, 61);
   });
 
   it('rejects an oversized pairing body', async () => {
     const { root } = makeApp();
-    const pairing = createPairingStore();
-    const { base } = await start(root, { token: TOKEN, pairing });
+    const devices = createDeviceStore();
+    const { base } = await start(root, { token: TOKEN, devices });
     const res = await fetch(`${base}/pair/exchange`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -450,6 +450,32 @@ describe('path safety on writing and reading routes', () => {
     expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('secret');
   });
 
+  it('rejects a keep when the target file is swapped for a link to an identical file in the project', async () => {
+    const { root } = makeApp();
+    const { base } = await start(root, { token: TOKEN });
+    const { jobId } = (await (
+      await post(
+        base,
+        '/redesign',
+        {
+          componentId: 'src/Card.tsx#Card',
+          relativeFile: 'src/Card.tsx',
+          name: 'Card',
+          signature: '',
+          allowedImports: ['react-native'],
+          complaint: 'make it pop',
+        },
+        headers,
+      )
+    ).json()) as { jobId: string };
+    const snapshot = await finishedJob<{ versions: Array<{ index: number }> }>(base, jobId, headers);
+    writeFileSync(join(root, 'src/Copy.tsx'), CARD);
+    rmSync(join(root, 'src/Card.tsx'));
+    symlinkSync('Copy.tsx', join(root, 'src/Card.tsx'));
+    const keep = await post(base, '/keep', { jobId, versionIndex: snapshot.versions[0].index }, headers);
+    expect(keep.status).toBe(400);
+  });
+
   const imageRedesign = {
     componentId: 'src/Card.tsx#Card',
     relativeFile: 'src/Card.tsx',
@@ -460,6 +486,26 @@ describe('path safety on writing and reading routes', () => {
     addImage: true,
     image: { base64: Buffer.from('photo-bytes').toString('base64'), mimeType: 'image/jpeg' },
   };
+
+  const askWithPhoto = async (prompt: string) => {
+    const requirePath = /\.\.\/assets\/swipe-image-[0-9a-f]+\.jpg/.exec(prompt)?.[0];
+    return CARD.replace("import { StyleSheet, View }", 'import { Image, StyleSheet, View }').replace(
+      '<View style={styles.card} />',
+      `<View style={styles.card}><Image source={require('${requirePath}')} /></View>`,
+    );
+  };
+
+  it.skipIf(process.getuid?.() === 0)('removes the image again when the component cannot be written', async () => {
+    const { root } = makeApp();
+    const { base } = await start(root, { token: TOKEN, ask: askWithPhoto });
+    const { jobId } = (await (await post(base, '/redesign', imageRedesign, headers)).json()) as { jobId: string };
+    await finishedJob(base, jobId, headers);
+    chmodSync(join(root, 'src'), 0o500);
+    cleanup.push(() => chmodSync(join(root, 'src'), 0o700));
+    const keep = await post(base, '/keep', { jobId, versionIndex: 0 }, headers);
+    expect(keep.status).toBe(500);
+    expect(readdirSync(join(root, 'assets'))).toEqual([]);
+  });
 
   it('refuses to add an image when the assets folder links outside the project', async () => {
     const { root, outside } = makeApp();
@@ -472,14 +518,7 @@ describe('path safety on writing and reading routes', () => {
 
   it('writes no image when the assets folder becomes an outside link after the job starts', async () => {
     const { root, outside } = makeApp();
-    const ask = async (prompt: string) => {
-      const requirePath = /\.\.\/assets\/swipe-image-[0-9a-f]+\.jpg/.exec(prompt)?.[0];
-      return CARD.replace("import { StyleSheet, View }", 'import { Image, StyleSheet, View }').replace(
-        '<View style={styles.card} />',
-        `<View style={styles.card}><Image source={require('${requirePath}')} /></View>`,
-      );
-    };
-    const { base } = await start(root, { token: TOKEN, ask });
+    const { base } = await start(root, { token: TOKEN, ask: askWithPhoto });
     const { jobId } = (await (await post(base, '/redesign', imageRedesign, headers)).json()) as { jobId: string };
     const snapshot = await finishedJob<{
       versions: Array<{ index: number }>;

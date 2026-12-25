@@ -41,7 +41,7 @@ const BEFORE_CONDITION: ReadonlySet<string> = new Set(['for', 'if', 'while', 'wi
 const BEFORE_BLOCK: ReadonlySet<string> = new Set([')', ';', '{', '}', '=>', '>', 'do', 'else', 'finally', 'try']);
 const POSTFIX: ReadonlySet<string> = new Set(['!', '++', '--']);
 
-function matchAt(pattern: RegExp, source: string, index: number): RegExpExecArray | null {
+export function matchAt(pattern: RegExp, source: string, index: number): RegExpExecArray | null {
   pattern.lastIndex = index;
   return pattern.exec(source);
 }

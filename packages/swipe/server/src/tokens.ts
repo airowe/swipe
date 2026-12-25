@@ -38,7 +38,6 @@ export type TokenModel = {
 };
 
 export type TokenImport = {
-  source: string;
   kind: 'named' | 'default';
   imported: string;
   local: string;
@@ -318,7 +317,7 @@ function unwrapExpression(node: t.Node | null | undefined): t.Node | null {
   return node;
 }
 
-function propertyKey(node: t.Node): string | null {
+export function propertyKey(node: t.Node): string | null {
   if (node.type === 'Identifier') return node.name;
   if (node.type === 'StringLiteral') return node.value;
   if (node.type === 'NumericLiteral') return String(node.value);
@@ -543,10 +542,10 @@ const SKIP_DIRS = new Set([
   'assets',
   'coverage',
 ]);
-const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx']);
+export const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx']);
 const THEME_BASENAMES = new Set(['theme', 'themes', 'tokens', 'colors', 'colours', 'palette']);
 
-async function listFiles(root: string, dir = root, depth = 0): Promise<string[]> {
+export async function listFiles(root: string, dir = root, depth = 0): Promise<string[]> {
   if (depth > 8) return [];
   let entries;
   try {
@@ -590,7 +589,7 @@ async function readTextFile(path: string): Promise<string | null> {
   }
 }
 
-async function parseExplicitPath(path: string, root: string): Promise<TokenModel | null> {
+async function parseExplicitPath(path: string): Promise<TokenModel | null> {
   const text = await readTextFile(path);
   if (text === null) return null;
   const ext = extname(path).toLowerCase();
@@ -609,7 +608,7 @@ export async function discoverTokens(options: {
   const root = resolve(options.root);
   if (options.tokensPath) {
     const path = isAbsolute(options.tokensPath) ? options.tokensPath : resolve(root, options.tokensPath);
-    const explicit = await parseExplicitPath(path, root);
+    const explicit = await parseExplicitPath(path);
     return explicit ?? emptyModel();
   }
   const files = await listFiles(root);
@@ -680,7 +679,6 @@ export function buildTokenContext(
   const module: Record<string, unknown> = {};
   for (const token of model.tokens) {
     const entry: TokenImport = {
-      source: importPath,
       kind: token.exportKind,
       imported: token.exportKind === 'default' ? 'default' : token.exportName,
       local: token.root,
@@ -822,7 +820,7 @@ function tokenChain(node: t.Node, bindings: Map<string, string>): TokenChain | n
   return { expression: `${root}${accessors(path)}`, label: `${root}${written.join('')}` };
 }
 
-export function tokenExpressionFromNode(node: t.Node | null | undefined, context: TokenContext, bindings: Map<string, string>): string | null {
+export function tokenExpressionFromNode(node: t.Node | null | undefined, bindings: Map<string, string>): string | null {
   if (!node) return null;
   const unwrapped = unwrapExpression(node);
   if (!unwrapped) return null;
@@ -976,7 +974,7 @@ const TOKEN_ELIGIBLE_PROPS = new Set([
   'boxShadow',
 ]);
 
-function isStyleSheetCreate(node: t.CallExpression): boolean {
+export function isStyleSheetCreate(node: t.CallExpression): boolean {
   const callee = node.callee;
   return (
     callee.type === 'MemberExpression' &&
@@ -1015,7 +1013,7 @@ export function countTokenUsage(
             if (!key || !TOKEN_ELIGIBLE_PROPS.has(key)) continue;
             const valueNode = unwrapExpression(entry.value);
             if (!valueNode) continue;
-            const expr = tokenExpressionFromNode(valueNode, context, bindings);
+            const expr = tokenExpressionFromNode(valueNode, bindings);
             if (expr && context.expressions.has(expr)) {
               fromTheme += 1;
               total += 1;

@@ -1,5 +1,5 @@
-import { parse } from '@babel/parser';
 import type * as t from '@babel/types';
+import { parseProgram } from './extract';
 import {
   applyTextEdits,
   commaBetween,
@@ -10,6 +10,7 @@ import {
 } from './sourceText';
 import {
   ensureTokenImports,
+  isStyleSheetCreate,
   localTokenExpression,
   sourceTokenBindings,
   tokenDisplayForContext,
@@ -67,10 +68,6 @@ const EXPRESSION_CHILDREN_REASON =
   "Reordering isn't supported here — some children are rendered from expressions.";
 const FEW_CHILDREN_REASON =
   "Reordering isn't supported here — there are fewer than two static children.";
-
-function parseSource(source: string): t.Program {
-  return parse(source, { sourceType: 'module', plugins: ['jsx', 'typescript'] }).program;
-}
 
 function walk(node: t.Node | null | undefined, visit: (node: t.Node) => boolean | void): void {
   if (!node || typeof node !== 'object') return;
@@ -218,18 +215,6 @@ function literalValue(node: t.Node): string | number | null {
     return -node.argument.value;
   }
   return null;
-}
-
-function isStyleSheetCreate(node: t.CallExpression): boolean {
-  const callee = node.callee;
-  return (
-    callee.type === 'MemberExpression' &&
-    !callee.computed &&
-    callee.object.type === 'Identifier' &&
-    callee.object.name === 'StyleSheet' &&
-    callee.property.type === 'Identifier' &&
-    callee.property.name === 'create'
-  );
 }
 
 function unwrapExpression(node: t.Node | null | undefined): t.Node | null {
@@ -389,7 +374,7 @@ function collectColors(
         continue;
       }
       if (tokenContext && bindings) {
-        const expr = tokenExpressionFromNode(prop.valueNode, tokenContext, bindings);
+        const expr = tokenExpressionFromNode(prop.valueNode, bindings);
         if (expr && tokenContext.expressions.has(expr)) {
           const token = tokenDisplayForContext(tokenContext, expr);
           if (token?.kind === 'color') {
@@ -448,7 +433,7 @@ function numberControl(
     return { styleName: style.key, property, value: prop.literal, literal: true };
   }
   if (tokenContext && bindings) {
-    const expr = tokenExpressionFromNode(prop.valueNode, tokenContext, bindings);
+    const expr = tokenExpressionFromNode(prop.valueNode, bindings);
     if (expr && tokenContext.expressions.has(expr)) {
       const token = tokenDisplayForContext(tokenContext, expr);
       if (token && typeof token.value === 'number') {
@@ -584,7 +569,7 @@ export function analyzeComponent(
 ): AdjustModel {
   let program: t.Program;
   try {
-    program = parseSource(source);
+    program = parseProgram(source);
   } catch {
     return emptyModel();
   }
@@ -731,7 +716,7 @@ function applyStyleChange(
   const isTokenValue = typeof change.value === 'string' && !!tokenSet && tokenSet.has(change.value);
   let program: t.Program;
   try {
-    program = parseSource(source);
+    program = parseProgram(source);
   } catch (error) {
     return { ok: false, reason: `parse: ${(error as Error).message}` };
   }
@@ -756,7 +741,7 @@ function applyStyleChange(
     const node = prop.valueNode;
     const bindings = tokenContext ? sourceTokenBindings(source, tokenContext) : undefined;
     const currentExpr =
-      tokenContext && bindings ? tokenExpressionFromNode(node, tokenContext, bindings) : null;
+      tokenContext && bindings ? tokenExpressionFromNode(node, bindings) : null;
     const currentIsToken = !!currentExpr && !!tokenSet?.has(currentExpr);
     const isString = node.type === 'StringLiteral';
     const isNumber =
@@ -796,7 +781,7 @@ function applyReorderChange(
 ): EditResult {
   let program: t.Program;
   try {
-    program = parseSource(source);
+    program = parseProgram(source);
   } catch (error) {
     return { ok: false, reason: `parse: ${(error as Error).message}` };
   }
@@ -892,8 +877,8 @@ export function mergeDuplicateStyleKeys(
   let styles: Map<string, StyleObjectInfo>;
   let originalStyles: Map<string, StyleObjectInfo>;
   try {
-    styles = findStyleObjects(parseSource(source));
-    originalStyles = findStyleObjects(parseSource(original));
+    styles = findStyleObjects(parseProgram(source));
+    originalStyles = findStyleObjects(parseProgram(original));
   } catch {
     return source;
   }

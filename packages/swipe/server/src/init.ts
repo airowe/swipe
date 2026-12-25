@@ -16,7 +16,10 @@ import { analyzeScheme, planAppJsonSchemeEdit } from './appConfig';
 import { findRootComponent, planRootComponentEdit } from './rootComponent';
 import { unifiedDiff } from './diff';
 import {
+  BABEL_FILES,
+  METRO_FILES,
   createNodeDoctorDeps,
+  dependencyNames,
   findInstalledPackage,
   runDoctor,
   type DoctorDeps,
@@ -63,20 +66,6 @@ export type InitResult = {
   doctor: DoctorReport;
 };
 
-const BABEL_FILES = [
-  'babel.config.js',
-  'babel.config.cjs',
-  'babel.config.mjs',
-  'babel.config.ts',
-  'babel.config.json',
-  '.babelrc',
-  '.babelrc.js',
-  '.babelrc.cjs',
-  '.babelrc.json',
-];
-
-const METRO_FILES = ['metro.config.js', 'metro.config.cjs', 'metro.config.mjs', 'metro.config.ts'];
-
 function readPackage(root: string, deps: InitDeps): any | null {
   const raw = deps.readFile(join(root, 'package.json'));
   if (raw === null) return null;
@@ -85,17 +74,6 @@ function readPackage(root: string, deps: InitDeps): any | null {
   } catch {
     return null;
   }
-}
-
-function dependencyNames(parsed: any): Set<string> {
-  const names = new Set<string>();
-  for (const field of ['dependencies', 'devDependencies', 'peerDependencies']) {
-    const value = parsed?.[field];
-    if (value && typeof value === 'object') {
-      for (const key of Object.keys(value)) names.add(key);
-    }
-  }
-  return names;
 }
 
 function findFirst(root: string, deps: InitDeps, candidates: string[]): string | null {
@@ -178,7 +156,6 @@ export async function planInit(options: InitOptions, deps: InitDeps): Promise<In
   const rootFile = findRootComponent(
     root,
     (path) => deps.exists(path),
-    isExpo,
     hasRouter,
   );
   if (!rootFile) {

@@ -89,6 +89,15 @@ describe('extractCode', () => {
     expect(extractCode(reply)).toBe(CARD_SOURCE);
   });
 
+  it.each([
+    ['the block with an export over a longer one', `// ${'a longer note '.repeat(20)}`, CARD_SOURCE],
+    ['the longest block when none has an export', '<View />', 'function Card() { return <View />; }'],
+  ])('picks %s', (_label, other, expected) => {
+    for (const blocks of [[other, expected], [expected, other]]) {
+      expect(extractCode(blocks.map((block) => `\`\`\`tsx\n${block}\n\`\`\``).join('\n'))).toBe(expected);
+    }
+  });
+
   it('merges a duplicated import in the extracted code', () => {
     const reply = [
       '```tsx',
@@ -215,6 +224,21 @@ describe('validateVersion', () => {
       { expectedSignature: 'useState(false)' },
     );
     expect(result.ok).toBe(true);
+  });
+
+  it('compares only the hooks of the component, not those of a helper in the file', () => {
+    const result = validate(
+      `import { useState } from 'react';
+       import { View } from 'react-native';
+       function Dot() { const [on] = useState(false); return <View />; }
+       export function Card() { return <Dot />; }`,
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it('rejects a version that does not export the component when the original does not parse', () => {
+    const result = validate(`export function SomethingElse() { return null; }`, { originalSource: 'export function (' });
+    expect(result).toEqual({ ok: false, reason: 'export: component Card is not exported' });
   });
 
   it('rejects a version that does not export the component', () => {
@@ -345,7 +369,7 @@ describe('validateVersion module contract', () => {
        export function App() { return <View><Text>hello</Text></View>; }`,
       { name: 'App', allowedImports: ['react-native'] },
     );
-    expect(result).toEqual({ ok: false, reason: expect.stringMatching(/default export/i) });
+    expect(result).toEqual({ ok: false, reason: expect.stringContaining('must keep a default export') });
   });
 
   it('accepts a version that keeps the default export', () => {
@@ -365,6 +389,15 @@ describe('validateVersion module contract', () => {
        export default function Card() { return <View><Text>hi</Text></View>; }`,
     );
     expect(result).toEqual({ ok: false, reason: expect.stringMatching(/named export/i) });
+  });
+
+  it('rejects a named-exported component whose name becomes a type', () => {
+    const result = validateAgainst(
+      NAMED_CARD,
+      `export type Card = { title: string };
+       export default function App() { return null; }`,
+    );
+    expect(result).toEqual({ ok: false, reason: expect.stringContaining('Card must stay a named export') });
   });
 
   it('rejects a named-exported component that is renamed', () => {

@@ -38,7 +38,6 @@ const APP_CANDIDATES = [
 export function findRootComponent(
   root: string,
   exists: (path: string) => boolean,
-  isExpo: boolean,
   hasRouter: boolean,
 ): string | null {
   const candidates = [...(hasRouter ? ROUTER_CANDIDATES : []), ...APP_CANDIDATES];

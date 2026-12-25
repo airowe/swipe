@@ -415,9 +415,10 @@ describe('applyChanges', () => {
       { kind: 'style', styleName: 'nope', property: 'padding', value: 4 },
       { kind: 'style', styleName: 'card', property: 'padding', value: '#FFFFFF' },
       { kind: 'style', styleName: 'card', property: 'backgroundColor', value: 12 },
+      { kind: 'style', styleName: 'card', property: 'padding', value: Number.NaN },
     ]);
     expect(result.applied).toEqual([]);
-    expect(result.unsupported).toHaveLength(3);
+    expect(result.unsupported).toHaveLength(4);
     expect(result.source).toBe(CARD);
   });
 
@@ -607,6 +608,13 @@ describe('applyChanges on an existing or spread key', () => {
     expect(result.source).toBe(styledCard(after));
   });
 
+  it('updates a negative number', () => {
+    const result = applyChanges(styledCard('{ margin: -4 }'), 'Card', [
+      { kind: 'style', styleName: 'card', property: 'margin', value: -8 },
+    ]);
+    expect(result.source).toBe(styledCard('{ margin: -8 }'));
+  });
+
   it('does not add a second key next to a getter of that name', () => {
     const source = styledCard(`{\n    get padding() { return 16; },\n  }`);
     const result = setPadding(source);
@@ -667,6 +675,14 @@ describe('applyChanges keeps comments and formatting', () => {
     expect(setPadding(styledCard(before)).source).toBe(styledCard(after));
   });
 
+  it.each([`'red'`, `"red"`])('writes a string with quotes, backslashes and a line break over %s', (current) => {
+    const value = `it's "C:\\new"\nline`;
+    const result = applyChanges(styledCard(`{ backgroundColor: ${current} }`), 'Card', [
+      { kind: 'style', styleName: 'card', property: 'backgroundColor', value },
+    ]);
+    expect(analyzeComponent(result.source, 'Card').colors[0]?.display).toBe(value);
+  });
+
   it('keeps the quote style of the string it replaces', () => {
     const result = applyChanges(styledCard('{ backgroundColor: "#FFFFFF" }'), 'Card', [
       { kind: 'style', styleName: 'card', property: 'backgroundColor', value: '#0F766E' },
@@ -716,6 +732,15 @@ const darkStyles = StyleSheet.create({
     ]);
   });
 
+  it('leaves out a style of a sheet that has no name to edit it by', () => {
+    const unnamed = styledCard(
+      `{ backgroundColor: '#FFFFFF' }`,
+      '',
+      `register(StyleSheet.create({ card: { backgroundColor: '#000000' } }));\n`,
+    );
+    expect(analyzeComponent(unnamed, 'Card').colors.map((color) => color.value)).toEqual(['#FFFFFF', '#111827']);
+  });
+
   it('refuses the bare name instead of picking a sheet', () => {
     const result = setPadding(source);
     expect(result.source).toBe(source);
@@ -739,6 +764,22 @@ describe('the root element of a component', () => {
     const source = styledCard('{ padding: 16 }')
       .replace('const styles = StyleSheet.create(', 'const makeStyles = () => StyleSheet.create(')
       .concat('const styles = makeStyles();\n');
+    expect(analyzeComponent(source, 'Card').padding).toMatchObject({ styleName: 'card', value: 16 });
+  });
+
+  it('is not what a function inside the component returns', () => {
+    const source = `import { StyleSheet, View } from 'react-native';
+export function Card({ ready }: { ready: boolean }) {
+  const row = () => {
+    return <View style={styles.row} />;
+  };
+  if (ready) {
+    return <View style={styles.card}>{row()}</View>;
+  }
+  return null;
+}
+const styles = StyleSheet.create({ row: { padding: 4 }, card: { padding: 16 } });
+`;
     expect(analyzeComponent(source, 'Card').padding).toMatchObject({ styleName: 'card', value: 16 });
   });
 
@@ -803,6 +844,11 @@ describe('mergeDuplicateStyleKeys', () => {
     expect(
       mergeDuplicateStyleKeys(styledCard(`{\n    margin: 4,\n    padding: 20,\n    margin: 8,\n  }`), original, [change]),
     ).toBe(styledCard(`{\n    padding: 20,\n    margin: 8,\n  }`));
+  });
+
+  it('leaves a getter next to a key of the same name', () => {
+    const source = styledCard(`{ get padding() { return 16; }, padding: 20 }`);
+    expect(mergeDuplicateStyleKeys(source, original, [change])).toBe(source);
   });
 
   it('leaves a duplicate the original file already had, and code that does not parse', () => {

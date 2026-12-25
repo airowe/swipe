@@ -1,7 +1,7 @@
-import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { findOnPath } from './cliArgs';
+import { executableFile, findOnPath } from './cliArgs';
 import { APPLE_MODEL, DEFAULT_CLAUDE_MODEL, NEXUS_MODEL, nexusConnection } from './model';
 import { analyzeBabelConfig, checkBabelModules } from './babelConfig';
 import { satisfiesVersion } from './versionRange';
@@ -63,16 +63,6 @@ export function resolveNodeModule(name: string, fromDir: string): string | null 
   }
 }
 
-function executableFile(file: string): boolean {
-  try {
-    if (!statSync(file).isFile()) return false;
-    accessSync(file, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function createNodeDoctorDeps(): DoctorDeps {
   return {
     readFile: (path) => {
@@ -103,7 +93,7 @@ type CheckContext = {
   deps: DoctorDeps;
 };
 
-const BABEL_FILES = [
+export const BABEL_FILES = [
   'babel.config.js',
   'babel.config.cjs',
   'babel.config.mjs',
@@ -115,19 +105,19 @@ const BABEL_FILES = [
   '.babelrc.json',
 ];
 
-const METRO_FILES = ['metro.config.js', 'metro.config.cjs', 'metro.config.mjs', 'metro.config.ts'];
+export const METRO_FILES = ['metro.config.js', 'metro.config.cjs', 'metro.config.mjs', 'metro.config.ts'];
 
-function readPackageJson(ctx: CheckContext): { raw: string; parsed: any } | null {
+function readPackageJson(ctx: CheckContext): { parsed: any } | null {
   const raw = ctx.deps.readFile(join(ctx.options.root, 'package.json'));
   if (raw === null) return null;
   try {
-    return { raw, parsed: JSON.parse(raw) };
+    return { parsed: JSON.parse(raw) };
   } catch {
     return null;
   }
 }
 
-function dependencyNames(parsed: any): Set<string> {
+export function dependencyNames(parsed: any): Set<string> {
   const names = new Set<string>();
   for (const field of ['dependencies', 'devDependencies', 'peerDependencies']) {
     const value = parsed?.[field];
@@ -308,7 +298,6 @@ function checkProvider(ctx: CheckContext): CheckResult {
   const file = findRootComponent(
     ctx.options.root,
     (path) => ctx.deps.exists(path),
-    appIsExpo(ctx),
     appHasRouter(ctx),
   );
   if (!file) {

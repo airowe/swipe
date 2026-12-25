@@ -1,5 +1,5 @@
 import type * as t from '@babel/types';
-import { parseProgram } from './extract';
+import { isNode, parseProgram } from './extract';
 import { indentBefore, relativeImportPath } from './insertComponent';
 import { missingRouteNote, planNavigatorParamList, type ImportedParamList } from './navigationParamList';
 import { applyTextEdits, topLevelInsertion, type TextEdit } from './sourceText';
@@ -41,10 +41,6 @@ export function navigationRouteName(route: string): string {
 }
 
 type FoundElement = { element: t.JSXElement; parent: t.Node | null };
-
-function isNode(value: unknown): value is t.Node {
-  return typeof value === 'object' && value !== null && typeof (value as t.Node).type === 'string';
-}
 
 function jsxElements(program: t.Program): FoundElement[] {
   const found: FoundElement[] = [];

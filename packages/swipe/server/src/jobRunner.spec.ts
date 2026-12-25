@@ -60,17 +60,22 @@ describe('createJobRunner', () => {
     runner.setPlan('Make it bolder');
     runner.settle();
     expect((await waiting).plan).toBe('Make it bolder');
-    const next = await runner.job.waitForVersions(0, SHORT_WAIT_MS);
-    expect(next).toMatchObject({ plan: 'Make it bolder', done: false });
+    const next = runner.job.waitForVersions(0, LONG_WAIT_MS);
+    runner.addVersion({ direction: 'a', text: 'x' });
+    runner.settle();
+    expect(await next).toMatchObject({ plan: 'Make it bolder', versions: [{ text: 'x' }] });
   });
 
   it('clears versions on a question and ignores later versions and drops', () => {
     const runner = createJobRunner<Version>(3);
     runner.addVersion({ direction: 'a', text: 'early' });
+    runner.setPlan('Make it bolder');
+    const before = runner.job.snapshot();
     runner.setQuestion('Which part?');
     runner.addVersion({ direction: 'b', text: 'late' });
     runner.drop();
     expect(runner.job.snapshot()).toMatchObject({ versions: [], dropped: 0, question: 'Which part?', plan: null });
+    expect(before.versions).toHaveLength(1);
   });
 });
 
