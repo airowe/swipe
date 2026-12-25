@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { withDeadline } from './deadline';
+import { CATALOG_TTL_MS, cleanText, createRemoteCatalog, normalizeQuery, searchLimit } from './remoteCatalog';
 import {
   fetchCappedBytes,
   readCached,
@@ -17,8 +18,6 @@ const LUCE_MOTION_URL = `${LUCE_BASE}motion.md`;
 const TEXT_CONTENT_TYPES = ['text/plain', 'text/markdown'] as const;
 const DEFAULT_LIMIT = 12;
 const MAX_LIMIT = 24;
-const CATALOG_TTL_MS = 24 * 60 * 60_000;
-const REFRESH_RETRY_MS = 5 * 60_000;
 const DEFAULT_CATALOG_TIMEOUT_MS = 10_000;
 const DEFAULT_ASSET_TIMEOUT_MS = 10_000;
 const DEFAULT_RESOLVE_BUDGET_MS = 20_000;
@@ -30,7 +29,6 @@ const MAX_SLUG_CHARS = 40;
 const PACKAGE_SCOPE = '@luce-ui/';
 const MAX_NAME = 120;
 const MAX_DESCRIPTION = 1000;
-const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g;
 const COMPONENTS_HEADING = '## Components';
 const SECTION_HEADING = /^#{1,2}\s/;
 // dotAll lets a description keep a stray carriage return, which cleanText then flattens.
@@ -82,7 +80,6 @@ export type LuceServiceOptions = {
 };
 export type LuceRecord = { slug: string; name: string; packageName: string; description: string; docsUrl: string };
 
-type Catalog = { records: LuceRecord[]; bySlug: Map<string, LuceRecord>; fetchedAt: number };
 
 export function luceCacheDir(env: NodeJS.ProcessEnv = process.env): string {
   const override = env.SWIPE_LUCE_CACHE_DIR;
@@ -99,12 +96,6 @@ export function luceDocsUrl(slug: string): string {
 
 function isSlug(value: unknown): value is string {
   return typeof value === 'string' && value.length <= MAX_SLUG_CHARS && SLUG_PATTERN.test(value);
-}
-
-function cleanText(value: string | undefined, max: number): string | undefined {
-  if (value === undefined) return undefined;
-  const text = value.replace(CONTROL_CHARS, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
-  return text === '' ? undefined : text;
 }
 
 // The lines between the `## Components` heading and the next heading, or null when there is no such section.
@@ -146,10 +137,6 @@ export function parseLuceCatalog(body: string): LuceRecord[] {
   return [...bySlug.values()];
 }
 
-function normalize(text: string): string {
-  return text.toLowerCase().replace(/\s+/g, ' ').trim();
-}
-
 function matchTier(record: LuceRecord, query: string, words: readonly string[]): number | null {
   const name = record.name.toLowerCase();
   if (name === query) return 0;
@@ -160,14 +147,9 @@ function matchTier(record: LuceRecord, query: string, words: readonly string[]):
   return words.every((word) => haystack.includes(word)) ? 4 : null;
 }
 
-function searchLimit(limit: number | undefined): number {
-  if (typeof limit !== 'number' || !Number.isFinite(limit)) return DEFAULT_LIMIT;
-  return Math.min(MAX_LIMIT, Math.max(1, Math.floor(limit)));
-}
-
 // Array.prototype.sort is stable, so equal tiers keep catalog order.
 export function searchLuceRecords(records: readonly LuceRecord[], input: LuceSearchInput): LuceRecord[] {
-  const query = normalize(input.query ?? '');
+  const query = normalizeQuery(input.query ?? '');
   const words = query === '' ? [] : query.split(' ');
   const ranked: { record: LuceRecord; tier: number }[] = [];
   for (const record of records) {
@@ -175,7 +157,7 @@ export function searchLuceRecords(records: readonly LuceRecord[], input: LuceSea
     if (tier !== null) ranked.push({ record, tier });
   }
   ranked.sort((a, b) => a.tier - b.tier);
-  return ranked.slice(0, searchLimit(input.limit)).map(({ record }) => record);
+  return ranked.slice(0, searchLimit(input.limit, DEFAULT_LIMIT, MAX_LIMIT)).map(({ record }) => record);
 }
 
 const LUCE_MESSAGES: RemoteFileMessages = {
@@ -218,10 +200,6 @@ function parseCatalogBytes(bytes: Uint8Array): LuceRecord[] {
   return parseLuceCatalog(Buffer.from(bytes).toString('utf8'));
 }
 
-function toCatalog(records: LuceRecord[], fetchedAt: number): Catalog {
-  return { records, bySlug: new Map(records.map((record) => [record.slug, record])), fetchedAt };
-}
-
 function toEntry(record: LuceRecord): LuceSearchEntry {
   const { slug, name, packageName, description, docsUrl } = record;
   return { slug, name, packageName, description, docsUrl };
@@ -239,48 +217,14 @@ export function createLuceService(options: LuceServiceOptions = {}): LuceService
   const catalogTimeoutMs = options.catalogTimeoutMs ?? DEFAULT_CATALOG_TIMEOUT_MS;
   const assetTimeoutMs = options.assetTimeoutMs ?? DEFAULT_ASSET_TIMEOUT_MS;
   const resolveBudgetMs = options.resolveBudgetMs ?? DEFAULT_RESOLVE_BUDGET_MS;
-  const catalogPath = join(cacheDir, 'llms.txt');
+  const catalog = createRemoteCatalog({
+    path: join(cacheDir, 'llms.txt'),
+    now,
+    download: () => fetchText(fetchFn, LUCE_CATALOG_URL, MAX_CATALOG_BYTES, catalogTimeoutMs),
+    parse: parseCatalogBytes,
+    keyOf: (record) => record.slug,
+  });
   const motionPath = join(cacheDir, 'motion.md');
-  let catalog: Catalog | null = null;
-  let diskRead: Promise<void> | null = null;
-  let refreshing: Promise<Catalog> | null = null;
-  let retryAt = 0;
-
-  // A copy that cannot be read or parsed is ignored; the next download replaces it.
-  async function readDiskCatalog(): Promise<void> {
-    const cached = await readCached(catalogPath);
-    if (!cached || catalog) return;
-    try {
-      catalog = toCatalog(parseCatalogBytes(cached.bytes), cached.mtimeMs);
-    } catch {}
-  }
-
-  async function refreshCatalog(): Promise<Catalog> {
-    const bytes = await fetchText(fetchFn, LUCE_CATALOG_URL, MAX_CATALOG_BYTES, catalogTimeoutMs);
-    const fresh = toCatalog(parseCatalogBytes(bytes), now());
-    catalog = fresh;
-    await writeCached(catalogPath, bytes, fresh.fetchedAt);
-    retryAt = 0;
-    return fresh;
-  }
-
-  // A failed refresh falls back to the copy already held and waits before downloading again.
-  async function loadCatalog(): Promise<Catalog> {
-    diskRead ??= readDiskCatalog();
-    await diskRead;
-    const current = catalog;
-    if (current && (now() - current.fetchedAt < CATALOG_TTL_MS || now() < retryAt)) return current;
-    refreshing ??= refreshCatalog().finally(() => {
-      refreshing = null;
-    });
-    try {
-      return await refreshing;
-    } catch (error) {
-      if (!catalog) throw error;
-      retryAt = now() + REFRESH_RETRY_MS;
-      return catalog;
-    }
-  }
 
   // A fresh disk copy answers without a request; a stale one answers when the download fails.
   // Failures are never written to the cache, so the next call downloads again.
@@ -318,7 +262,7 @@ export function createLuceService(options: LuceServiceOptions = {}): LuceService
     signal: AbortSignal,
     found: (base: LuceReference) => void,
   ): Promise<LuceReference> {
-    const record = (await loadCatalog()).bySlug.get(slug);
+    const record = (await catalog.load()).byKey.get(slug);
     if (!record) throw unknownComponent();
     const base: LuceReference = toEntry(record);
     found(base);
@@ -335,7 +279,7 @@ export function createLuceService(options: LuceServiceOptions = {}): LuceService
 
   return {
     async search(input) {
-      const { records } = await loadCatalog();
+      const { records } = await catalog.load();
       return searchLuceRecords(records, input).map(toEntry);
     },
 
@@ -353,7 +297,7 @@ export function createLuceService(options: LuceServiceOptions = {}): LuceService
       } catch (error) {
         if (!(error instanceof LuceError && error.code === 'timeout')) throw error;
         if (partial) return partial;
-        const record = catalog?.bySlug.get(slug);
+        const record = catalog.held()?.byKey.get(slug);
         if (record) return toEntry(record);
         throw error;
       }

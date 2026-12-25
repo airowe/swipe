@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { withDeadline } from './deadline';
 import { readImageDimensions } from './mobbin';
+import { cleanText, createRemoteCatalog, normalizeQuery, searchLimit } from './remoteCatalog';
 import {
   fetchCappedBytes,
   readCached,
@@ -16,11 +17,9 @@ export const OPEN_UI_CATALOG_URL = `${RAW_BASE}library/index/snippets.json`;
 
 const DEFAULT_LIMIT = 12;
 const MAX_LIMIT = 24;
-const CATALOG_TTL_MS = 24 * 60 * 60_000;
 const DEFAULT_CATALOG_TIMEOUT_MS = 30_000;
 const DEFAULT_ASSET_TIMEOUT_MS = 15_000;
 const DEFAULT_RESOLVE_BUDGET_MS = 30_000;
-const REFRESH_RETRY_MS = 5 * 60_000;
 const MAX_CATALOG_BYTES = 16 * 1024 * 1024;
 const MAX_PREVIEW_BYTES = 512 * 1024;
 const MAX_POSTER_BYTES = 4 * 1024 * 1024;
@@ -33,7 +32,6 @@ const MAX_CATEGORY = 120;
 const MAX_DESCRIPTION = 1000;
 const MAX_TAG = 60;
 const MAX_TAGS = 30;
-const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g;
 const HAS_CONTROL_CHAR = /[\u0000-\u001f\u007f-\u009f]/;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const JPEG_SIGNATURE = [0xff, 0xd8, 0xff];
@@ -106,7 +104,6 @@ export type OpenUiRecord = {
 };
 
 type MediaImage = { file: string; bytes?: number };
-type Catalog = { records: OpenUiRecord[]; byId: Map<string, OpenUiRecord>; fetchedAt: number };
 type FetchBytesInput = {
   fetchFn: typeof fetch;
   url: string;
@@ -151,12 +148,6 @@ function toImage(bytes: Uint8Array): OpenUiPreview | undefined {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function cleanText(value: unknown, max: number): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const text = value.replace(CONTROL_CHARS, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
-  return text === '' ? undefined : text;
 }
 
 function isSafeMediaFile(file: unknown): file is string {
@@ -226,10 +217,6 @@ export function parseOpenUiCatalog(body: unknown): OpenUiRecord[] {
   return [...byId.values()];
 }
 
-function normalize(text: string): string {
-  return text.toLowerCase().replace(/\s+/g, ' ').trim();
-}
-
 function matchTier(record: OpenUiRecord, query: string, words: readonly string[]): number | null {
   const title = record.title.toLowerCase();
   if (title === query) return 0;
@@ -243,14 +230,9 @@ function matchTier(record: OpenUiRecord, query: string, words: readonly string[]
   return words.every((word) => haystack.includes(word)) ? 6 : null;
 }
 
-function searchLimit(limit: number | undefined): number {
-  if (typeof limit !== 'number' || !Number.isFinite(limit)) return DEFAULT_LIMIT;
-  return Math.min(MAX_LIMIT, Math.max(1, Math.floor(limit)));
-}
-
 export function searchOpenUiRecords(records: readonly OpenUiRecord[], input: OpenUiSearchInput): OpenUiRecord[] {
-  const query = normalize(input.query ?? '');
-  const category = normalize(input.category ?? '');
+  const query = normalizeQuery(input.query ?? '');
+  const category = normalizeQuery(input.category ?? '');
   const words = query === '' ? [] : query.split(' ');
   const ranked: { record: OpenUiRecord; tier: number }[] = [];
   for (const record of records) {
@@ -259,7 +241,7 @@ export function searchOpenUiRecords(records: readonly OpenUiRecord[], input: Ope
     if (tier !== null) ranked.push({ record, tier });
   }
   ranked.sort((a, b) => a.tier - b.tier || a.record.id.localeCompare(b.record.id));
-  return ranked.slice(0, searchLimit(input.limit)).map(({ record }) => record);
+  return ranked.slice(0, searchLimit(input.limit, DEFAULT_LIMIT, MAX_LIMIT)).map(({ record }) => record);
 }
 
 const OPENUI_MESSAGES: RemoteFileMessages = {
@@ -284,10 +266,6 @@ function parseCatalogBytes(bytes: Uint8Array): OpenUiRecord[] {
     throw new OpenUiError('invalid', NOT_JSON);
   }
   return parseOpenUiCatalog(body);
-}
-
-function toCatalog(records: OpenUiRecord[], fetchedAt: number): Catalog {
-  return { records, byId: new Map(records.map((record) => [record.id, record])), fetchedAt };
 }
 
 function toEntry(record: OpenUiRecord, preview: OpenUiPreview | undefined): OpenUiSearchEntry {
@@ -332,56 +310,17 @@ export function createOpenUiService(options: OpenUiServiceOptions = {}): OpenUiS
   const catalogTimeoutMs = options.catalogTimeoutMs ?? DEFAULT_CATALOG_TIMEOUT_MS;
   const assetTimeoutMs = options.assetTimeoutMs ?? DEFAULT_ASSET_TIMEOUT_MS;
   const resolveBudgetMs = options.resolveBudgetMs ?? DEFAULT_RESOLVE_BUDGET_MS;
-  const catalogPath = join(cacheDir, 'snippets.json');
+  const catalog = createRemoteCatalog({
+    path: join(cacheDir, 'snippets.json'),
+    now,
+    download: () => fetchBytes({ fetchFn, url: OPEN_UI_CATALOG_URL, maxBytes: MAX_CATALOG_BYTES, timeoutMs: catalogTimeoutMs }),
+    parse: parseCatalogBytes,
+    keyOf: (record) => record.id,
+  });
   const previews = new Map<string, OpenUiPreview>();
-  let catalog: Catalog | null = null;
-  let diskRead: Promise<void> | null = null;
-  let refreshing: Promise<Catalog> | null = null;
-  let retryAt = 0;
 
   function assetPath(id: string, name: 'preview' | 'poster' | 'DESIGN.md'): string {
     return join(cacheDir, 'assets', id, name);
-  }
-
-  // A copy that cannot be read or parsed is ignored; the next download replaces it.
-  async function readDiskCatalog(): Promise<void> {
-    const cached = await readCached(catalogPath);
-    if (!cached || catalog) return;
-    try {
-      catalog = toCatalog(parseCatalogBytes(cached.bytes), cached.mtimeMs);
-    } catch {}
-  }
-
-  async function refreshCatalog(): Promise<Catalog> {
-    const bytes = await fetchBytes({
-      fetchFn,
-      url: OPEN_UI_CATALOG_URL,
-      maxBytes: MAX_CATALOG_BYTES,
-      timeoutMs: catalogTimeoutMs,
-    });
-    const fresh = toCatalog(parseCatalogBytes(bytes), now());
-    catalog = fresh;
-    await writeCached(catalogPath, bytes, fresh.fetchedAt);
-    retryAt = 0;
-    return fresh;
-  }
-
-  // A failed refresh falls back to the copy already held and waits before downloading again.
-  async function loadCatalog(): Promise<Catalog> {
-    diskRead ??= readDiskCatalog();
-    await diskRead;
-    const current = catalog;
-    if (current && (now() - current.fetchedAt < CATALOG_TTL_MS || now() < retryAt)) return current;
-    refreshing ??= refreshCatalog().finally(() => {
-      refreshing = null;
-    });
-    try {
-      return await refreshing;
-    } catch (error) {
-      if (!catalog) throw error;
-      retryAt = now() + REFRESH_RETRY_MS;
-      return catalog;
-    }
   }
 
   // Failures are not cached, so the next call tries the download again.
@@ -440,7 +379,7 @@ export function createOpenUiService(options: OpenUiServiceOptions = {}): OpenUiS
     signal: AbortSignal,
     found: (base: OpenUiReference) => void,
   ): Promise<OpenUiReference> {
-    const record = (await loadCatalog()).byId.get(id);
+    const record = (await catalog.load()).byKey.get(id);
     if (!record) throw unknownSnippet();
     const base = toReference(record);
     found(base);
@@ -457,7 +396,7 @@ export function createOpenUiService(options: OpenUiServiceOptions = {}): OpenUiS
 
   // While a refresh is still pending, the copy already held answers with assets from disk only.
   async function staleReference(id: string): Promise<OpenUiReference | undefined> {
-    const record = catalog?.byId.get(id);
+    const record = catalog.held()?.byKey.get(id);
     if (!record) return undefined;
     const reference = toReference(record);
     const [guide, poster] = await Promise.all([
@@ -471,7 +410,7 @@ export function createOpenUiService(options: OpenUiServiceOptions = {}): OpenUiS
 
   return {
     async search(input) {
-      const { records } = await loadCatalog();
+      const { records } = await catalog.load();
       const matches = searchOpenUiRecords(records, input);
       return Promise.all(matches.map(async (record) => toEntry(record, await loadPreview(record))));
     },
