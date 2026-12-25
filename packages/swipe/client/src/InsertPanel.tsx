@@ -25,6 +25,7 @@ import {
   selectionChipLabel,
 } from './openUiPanel';
 import { panelReferencePayload, type PanelReference, type PanelReferenceSheet } from './panelReference';
+import { noVersionsText } from './noVersions';
 import { errorMessage } from './panelText';
 import { ReusablesSearch } from './ReusablesSearch';
 import {
@@ -176,7 +177,7 @@ export function InsertPanel({
           });
           applyVersion(currentVersion(next));
         } else if (event.type === 'done') {
-          commit({ type: 'done', jobId: event.jobId, dropped: event.dropped });
+          commit({ type: 'done', jobId: event.jobId, dropped: event.dropped, failureReason: event.failureReason });
         }
       }
     } catch (error) {
@@ -317,7 +318,7 @@ export function InsertPanel({
         ? `${readyCount} ready · waiting for more…`
         : `Asking for four ${name} components…`
       : preview.status === 'ready' && readyCount === 0
-        ? 'No usable versions came back. Try again or change the description.'
+        ? noVersionsText('versions', preview)
         : '';
 
   if (kept && preview.kept) {
