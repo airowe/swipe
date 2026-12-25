@@ -133,7 +133,7 @@ function sendMobbinError(res: ServerResponse, error: MobbinError): void {
   }
 }
 
-function openUiErrorStatus(code: OpenUiErrorCode): number {
+function catalogErrorStatus(code: OpenUiErrorCode | ReusablesErrorCode | LuceErrorCode): number {
   switch (code) {
     case 'network':
     case 'invalid':
@@ -152,51 +152,19 @@ function openUiErrorStatus(code: OpenUiErrorCode): number {
 // An unknown snippet id is a bad request to /insert, /generate/screen or /redesign, not a missing route.
 export function openUiInsertFailure(error: OpenUiError): { status: number; error: string } {
   if (error.code === 'not-found') return { status: 400, error: 'unknown Open UI snippet' };
-  return { status: openUiErrorStatus(error.code), error: error.message };
-}
-
-function reusablesErrorStatus(code: ReusablesErrorCode): number {
-  switch (code) {
-    case 'network':
-    case 'invalid':
-      return 502;
-    case 'timeout':
-      return 504;
-    case 'not-found':
-      return 404;
-    default:
-      // A code added without a mapping fails to compile here, and still gets an answer at runtime.
-      code satisfies never;
-      return 502;
-  }
+  return { status: catalogErrorStatus(error.code), error: error.message };
 }
 
 // An unknown component name is a bad request to /insert, not a missing route.
 export function reusablesInsertFailure(error: ReusablesError): { status: number; error: string } {
   if (error.code === 'not-found') return { status: 400, error: 'unknown React Native Reusables component' };
-  return { status: reusablesErrorStatus(error.code), error: error.message };
-}
-
-function luceErrorStatus(code: LuceErrorCode): number {
-  switch (code) {
-    case 'network':
-    case 'invalid':
-      return 502;
-    case 'timeout':
-      return 504;
-    case 'not-found':
-      return 404;
-    default:
-      // A code added without a mapping fails to compile here, and still gets an answer at runtime.
-      code satisfies never;
-      return 502;
-  }
+  return { status: catalogErrorStatus(error.code), error: error.message };
 }
 
 // An unknown slug is a bad request to /insert, not a missing route.
 export function luceInsertFailure(error: LuceError): { status: number; error: string } {
   if (error.code === 'not-found') return { status: 400, error: 'unknown Luce component' };
-  return { status: luceErrorStatus(error.code), error: error.message };
+  return { status: catalogErrorStatus(error.code), error: error.message };
 }
 
 async function withMobbin(
@@ -270,7 +238,7 @@ async function handleOpenUiSearch(ctx: ServerContext, req: IncomingMessage, res:
     sendJson(res, 200, { entries });
   } catch (error) {
     if (!(error instanceof OpenUiError)) throw error;
-    sendJson(res, openUiErrorStatus(error.code), { error: error.message });
+    sendJson(res, catalogErrorStatus(error.code), { error: error.message });
   }
 }
 
@@ -287,7 +255,7 @@ async function handleReusablesSearch(ctx: ServerContext, req: IncomingMessage, r
     sendJson(res, 200, { entries });
   } catch (error) {
     if (!(error instanceof ReusablesError)) throw error;
-    sendJson(res, reusablesErrorStatus(error.code), { error: error.message });
+    sendJson(res, catalogErrorStatus(error.code), { error: error.message });
   }
 }
 
@@ -304,7 +272,7 @@ async function handleLuceSearch(ctx: ServerContext, req: IncomingMessage, res: S
     sendJson(res, 200, { entries });
   } catch (error) {
     if (!(error instanceof LuceError)) throw error;
-    sendJson(res, luceErrorStatus(error.code), { error: error.message });
+    sendJson(res, catalogErrorStatus(error.code), { error: error.message });
   }
 }
 
