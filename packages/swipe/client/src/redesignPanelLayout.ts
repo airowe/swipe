@@ -65,6 +65,20 @@ export function pillContentMaxHeight(input: PillContentInput): number {
   return Math.max(PILL_MIN_CONTENT_HEIGHT, space);
 }
 
+export const SCREEN_FORM_TOP = 64;
+export const SCREEN_FORM_PADDING = 12;
+export const SCREEN_FORM_GAP = 8;
+export const SCREEN_FORM_HEADER_HEIGHT = 32;
+
+// Everything in the New screen form but the part that scrolls.
+export const SCREEN_FORM_FRAME_HEIGHT = 2 * SCREEN_FORM_PADDING + SCREEN_FORM_HEADER_HEIGHT + SCREEN_FORM_GAP;
+
+// Tallest the New screen form's fields may be before they scroll.
+export function screenFormMaxHeight(windowHeight: number, keyboardHeight: number): number {
+  const space = windowHeight - SCREEN_FORM_TOP - SCREEN_FORM_FRAME_HEIGHT - bottomOffset(keyboardHeight);
+  return Math.max(PILL_MIN_CONTENT_HEIGHT, space);
+}
+
 // Height the panel chrome covers, which the provider uses to keep the selected component in view.
 export function chromeCoverHeight(visible: boolean, pillHeight: number, versionsActive: boolean): number {
   if (!visible) return 0;

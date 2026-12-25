@@ -1,4 +1,4 @@
-import { Children, useState, type ReactNode } from 'react';
+import { Children, type ReactNode } from 'react';
 import {
   Animated,
   Pressable,
@@ -19,6 +19,7 @@ import {
   PILL_TOOLBAR_HEIGHT,
 } from './redesignPanelLayout';
 import { PANEL, PILL_INSET, panelStyles } from './redesignPanelStyles';
+import { useScrollWhenTall } from './useScrollWhenTall';
 
 type PillToolbarProps = {
   activeTool: PillTool | null;
@@ -57,17 +58,14 @@ type PillContentProps = {
 // The open tool's content. It scrolls only when it is taller than maxHeight, so
 // sliders and the color wheel keep their vertical drags the rest of the time.
 export function PillContent({ maxHeight, backgroundPanHandlers, children }: PillContentProps) {
-  const [contentHeight, setContentHeight] = useState(0);
+  const { scrolls, scrollProps } = useScrollWhenTall(maxHeight);
   if (Children.toArray(children).length === 0) return null;
-  const scrolls = contentHeight > maxHeight;
   return (
     <ScrollView
       testID="pill-content"
       style={[styles.content, { maxHeight }]}
       contentContainerStyle={styles.contentRows}
-      keyboardShouldPersistTaps="handled"
-      scrollEnabled={scrolls}
-      onContentSizeChange={(_width, height) => setContentHeight(Math.floor(height))}
+      {...scrollProps}
     >
       {scrolls ? null : <View style={StyleSheet.absoluteFill} {...backgroundPanHandlers} />}
       {children}
