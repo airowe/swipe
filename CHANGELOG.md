@@ -6,6 +6,11 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ### Fixed
 
+- Swipe finds the server on your Mac from an Android emulator without `--lan`.
+- Swipe no longer fails with "Invalid URL" when the app runs from a bundle built into it.
+- Pairing links work in React Native apps that do not use Expo.
+- On Android, the back button closes what is open in Swipe instead of leaving the screen.
+- Diffs and code use a fixed-width font on Android.
 - Apps using the Swipe Babel plugin start faster and use less memory. Every file that imports `react` or `react-native` got a namespace import of it, which made Metro copy all of that package's exports again in each file.
 - Wrapped components add less work to each render while Swipe is idle: one store subscription instead of two.
 - The first redesign after starting the server no longer waits for the compiler to load.
