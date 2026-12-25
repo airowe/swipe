@@ -1,5 +1,6 @@
-import { writeFileSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeFileAtomic } from './atomicWrite';
 import { findOnPath } from './cliArgs';
 import {
   analyzeBabelConfig,
@@ -25,6 +26,7 @@ import {
   type DoctorDeps,
   type DoctorReport,
 } from './doctor';
+import { writeFilesWithRollback } from './writeFilesWithRollback';
 
 export type InitOptions = {
   root: string;
@@ -38,7 +40,8 @@ export type InitOptions = {
 };
 
 export type InitDeps = DoctorDeps & {
-  writeFile: (path: string, content: string) => void;
+  writeFile: (path: string, content: string) => void | Promise<void>;
+  removeFile?: (path: string) => void;
 };
 
 export type PlanChange = {
@@ -210,7 +213,9 @@ export async function planInit(options: InitOptions, deps: InitDeps): Promise<In
 
   if (options.lan || options.remote) {
     const source = deps.readFile(join(root, '.gitignore'));
-    if (source === null) {
+    if (source === null && deps.exists(join(root, '.gitignore'))) {
+      manual.push({ file: '.gitignore', message: 'Could not read .gitignore. Add .swipe-token to it manually.' });
+    } else if (source === null) {
       addChange('.gitignore', null, '.swipe-token\n');
     } else if (!isTokenIgnored(source)) {
       const after = source.endsWith('\n') ? `${source}.swipe-token\n` : `${source}\n.swipe-token\n`;
@@ -303,6 +308,33 @@ async function dirtyFiles(
   return conflicts;
 }
 
+// Writes every change or none. Rethrows the error of the write that failed.
+async function writeChanges(root: string, changes: readonly PlanChange[], deps: InitDeps): Promise<void> {
+  const before = new Map(changes.map((change) => [join(root, change.file), change.before]));
+  let cause: unknown;
+  const result = await writeFilesWithRollback(
+    changes.map((change) => ({ path: join(root, change.file), content: change.after })),
+    {
+      readFile: (path) => before.get(path) ?? null,
+      removeFile: (path) => deps.removeFile?.(path),
+      writeFile: async (path, content) => {
+        try {
+          await deps.writeFile(path, content);
+        } catch (error) {
+          cause ??= error;
+          throw error;
+        }
+      },
+    },
+  );
+  if (result.ok) return;
+  // The write that failed left its own file as it was.
+  const failedFile = join(root, changes[result.index].file);
+  const notUndone = result.rollbackErrors.filter((line) => !line.startsWith(`${failedFile}: `));
+  if (notUndone.length > 0 && cause instanceof Error) cause.message += `. Could not undo: ${notUndone.join('; ')}`;
+  throw cause;
+}
+
 export async function runInit(options: InitOptions, deps: InitDeps): Promise<InitResult> {
   const plan = await planInit(options, deps);
   const doctorOptions = {
@@ -324,11 +356,8 @@ export async function runInit(options: InitOptions, deps: InitDeps): Promise<Ini
     const doctor = await runDoctor(doctorOptions, deps);
     return { plan, conflicts, written: [], doctor };
   }
-  const written: string[] = [];
-  for (const change of plan.changes) {
-    deps.writeFile(join(options.root, change.file), change.after);
-    written.push(change.file);
-  }
+  await writeChanges(options.root, plan.changes, deps);
+  const written = plan.changes.map((change) => change.file);
   const doctor = await runDoctor(doctorOptions, deps);
   return { plan, conflicts: options.force ? [] : conflicts, written, doctor };
 }
@@ -358,6 +387,7 @@ export function formatInitPlan(
 export function createNodeInitDeps(): InitDeps {
   return {
     ...createNodeDoctorDeps(),
-    writeFile: (path, content) => writeFileSync(path, content, 'utf8'),
+    writeFile: (path, content) => writeFileAtomic(path, content),
+    removeFile: (path) => rmSync(path, { force: true }),
   };
 }
