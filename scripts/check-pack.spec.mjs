@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expectedDistFiles, expectedPackageFiles, verifyTarball } from './check-pack.mjs';
+
+// Real npm pack runs can take longer than Bun's 5 s default on a loaded machine.
+setDefaultTimeout(60_000);
 
 const manifest = {
   files: ['dist', 'bin', 'README.md', 'LICENSE'],

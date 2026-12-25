@@ -775,6 +775,7 @@ describe('runCli new', () => {
     const code = await runCli(['new', 'my-app', '--prompt', PROMPT, '--dry-run'], rt);
     expect(code).toBe(0);
     expect(stderr).toEqual([]);
+    expect(f.calls).toEqual([]);
   });
 
   it('new --prompt refuses the on-device model, which cannot fit a whole app', async () => {

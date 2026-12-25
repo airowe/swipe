@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, jest } from 'bun:test';
 import { appleHelperPath, buildAppleHelper, createAppleModelPool } from './appleModel';
 
 type Request = { id: number; prompt: string };
@@ -35,6 +35,16 @@ function fakeHelper(options: { status?: object; reply?: (request: Request) => ob
   return { spawnFn, children, requests, kills: () => kills };
 }
 
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+async function until(ready: () => boolean): Promise<void> {
+  while (!ready()) await nextTurn();
+}
+
 function pool(fake: ReturnType<typeof fakeHelper>, overrides: { timeoutMs?: number } = {}) {
   return createAppleModelPool({
     helper: async () => '/cache/helper',
@@ -63,11 +73,12 @@ describe('createAppleModelPool', () => {
     await model.ready();
     const first = model.ask('a');
     const second = model.ask('b');
-    await Bun.sleep(5);
+    await until(() => fake.requests.length > 0);
+    await nextTurn();
     expect(fake.requests.map((request) => request.prompt)).toEqual(['a']);
     fake.children[0].stdout.write(`${JSON.stringify({ id: fake.requests[0].id, text: 'A' })}\n`);
     expect(await first).toBe('A');
-    await Bun.sleep(5);
+    await until(() => fake.requests.length > 1);
     expect(fake.requests.map((request) => request.prompt)).toEqual(['a', 'b']);
     fake.children[0].stdout.write(`${JSON.stringify({ id: fake.requests[1].id, text: 'B' })}\n`);
     expect(await second).toBe('B');
@@ -100,7 +111,11 @@ describe('createAppleModelPool', () => {
   it('restarts the helper after a timeout', async () => {
     const fake = fakeHelper({ reply: (request) => (request.prompt === 'slow' ? null : { text: 'ok' }) });
     const model = pool(fake, { timeoutMs: 20 });
-    await expect(model.ask('slow')).rejects.toThrow('timed out after 20ms');
+    jest.useFakeTimers();
+    const slow = model.ask('slow');
+    await until(() => fake.requests.length === 1);
+    jest.advanceTimersByTime(20);
+    await expect(slow).rejects.toThrow('timed out after 20ms');
     expect(await model.ask('next')).toBe('ok');
     expect(fake.children).toHaveLength(2);
     model.close();

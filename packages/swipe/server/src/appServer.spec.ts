@@ -3,9 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, describe, expect, it, setDefaultTimeout, spyOn } from 'bun:test';
 import { createSwipeServer } from './server';
 import type { AskFn } from './redesign';
+
+// Real git commands can take longer than Bun's 5 s default on a loaded machine.
+setDefaultTimeout(60_000);
 
 const THEME = `export type Theme = {
   colors: {

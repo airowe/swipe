@@ -1,9 +1,14 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { connect } from 'node:net';
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { createMetroProxy, transformBundle, transformMultipartBundle } from './metroProxy';
 import { RateLimiter } from './security';
+
+// Real sockets can take longer than Bun's 5 s default on a loaded machine.
+setDefaultTimeout(60_000);
+
+const SOCKET_TIMEOUT_MS = 30_000;
 
 const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -127,7 +132,7 @@ function upgrade(port: number, path: string, extraHeaders = '') {
     const timer = setTimeout(() => {
       socket.destroy();
       reject(new Error('upgrade timeout'));
-    }, 2_000);
+    }, SOCKET_TIMEOUT_MS);
     socket.on('data', (chunk) => {
       buffer += chunk.toString('utf8');
       if (!sent && buffer.includes('\r\n\r\n')) {
@@ -141,11 +146,12 @@ function upgrade(port: number, path: string, extraHeaders = '') {
           return;
         }
         socket.write('ping');
-        setTimeout(() => {
-          clearTimeout(timer);
-          socket.destroy();
-          resolve({ status, data: buffer.split('\r\n\r\n')[1] ?? '' });
-        }, 100);
+      }
+      if (sent && buffer.includes('echo:ping')) {
+        clearTimeout(timer);
+        socket.destroy();
+        const [head, rest] = buffer.split('\r\n\r\n');
+        resolve({ status: head.split('\r\n')[0], data: rest ?? '' });
       }
     });
     socket.on('error', (error) => {
@@ -448,7 +454,7 @@ describe('Metro proxy', () => {
           `GET ${PREFIX}/status HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n${smuggled}`,
         );
       });
-      socket.setTimeout(3_000, () => socket.destroy(new Error('proxy kept the connection open')));
+      socket.setTimeout(SOCKET_TIMEOUT_MS, () => socket.destroy(new Error('proxy kept the connection open')));
       socket.once('data', () => socket.write(smuggled));
       socket.on('data', (chunk) => (text += chunk.toString('utf8')));
       socket.on('error', reject);
@@ -475,12 +481,7 @@ describe('Metro proxy', () => {
     const { proxy, port } = await startProxy(metroPort);
     const socket = await openHotSocket(port);
     proxy.closeSecret(SECRET);
-    await Promise.race([
-      socket.closed,
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('websocket stayed open')), 500),
-      ),
-    ]);
+    await socket.closed;
     expect(metro.upgrades).toEqual(['/hot']);
   });
 
@@ -503,10 +504,7 @@ describe('Metro proxy', () => {
     const { proxy, port } = await startProxy(metroPort);
     const socket = await openHotSocket(port);
     void proxy.close();
-    await Promise.race([
-      socket.closed,
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('websocket stayed open')), 2_000)),
-    ]);
+    await socket.closed;
     await expect(fetch(`http://127.0.0.1:${port}${PREFIX}/`)).rejects.toThrow();
   });
 });

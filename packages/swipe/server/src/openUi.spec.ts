@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, jest } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -27,6 +28,7 @@ const START_MS = 1_700_000_000_000;
 const DEFAULT_LIMIT = 12;
 const MAX_LIMIT = 24;
 const STALL_TIMEOUT_MS = 20;
+const SETTLE_TURNS = 20;
 
 const PNG_1x1 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3Q6wAAAABJRU5ErkJggg==';
@@ -324,6 +326,31 @@ function tempDir(): string {
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+async function until(ready: () => boolean): Promise<void> {
+  while (!ready()) await nextTurn();
+}
+
+// Starts the call on a fake clock, which stands still until `ready` and then moves straight to the time limit.
+async function atTimeLimit<T>(call: () => Promise<T>, ready: () => boolean, limitMs: number): Promise<T> {
+  jest.useFakeTimers();
+  const pending = call();
+  await until(ready);
+  jest.advanceTimersByTime(limitMs);
+  return pending;
+}
+
+// A download is used right after its cache copy gets the clock's time, once the write has reported back.
+async function untilDownloaded(...paths: string[]): Promise<void> {
+  await until(() => paths.every((path) => existsSync(path) && Math.round(statSync(path).mtimeMs) === START_MS));
+  for (let turn = 0; turn < SETTLE_TURNS; turn += 1) await stat(tmpdir());
+}
 
 function setup(routes: Record<string, Route> = defaultRoutes(), options: OpenUiServiceOptions = {}) {
   const cacheDir = options.cacheDir ?? tempDir();
@@ -849,7 +876,6 @@ describe('createOpenUiService reference', () => {
   const MAX_GUIDE_BYTES = 256 * 1024;
   const MAX_POSTER_BYTES = 4 * 1024 * 1024;
   const BUDGET_MS = 100;
-  const ONE_SECOND_MS = 1000;
   const GUIDE_119_URL = `${RAW_BASE}guides/snippets/119/DESIGN.md`;
   const GUIDE_056_URL = `${RAW_BASE}guides/snippets/056/DESIGN.md`;
   const GUIDE_027_URL = `${RAW_BASE}guides/snippets/027/DESIGN.md`;
@@ -993,18 +1019,24 @@ describe('createOpenUiService reference', () => {
   it('drops a stalled guide after the asset timeout and aborts its request', async () => {
     const routes = referenceRoutes();
     routes[GUIDE_119_URL] = stalled;
-    const { service, fake } = setup(routes, { assetTimeoutMs: STALL_TIMEOUT_MS });
-    expect(await service.reference('119')).toStrictEqual({ ...REFERENCE_119, poster: JPEG_PREVIEW });
+    const { service, fake, cacheDir } = setup(routes, { assetTimeoutMs: STALL_TIMEOUT_MS });
+    jest.useFakeTimers();
+    const reference = service.reference('119');
+    await untilDownloaded(join(cacheDir, 'assets', '119', 'poster'));
+    jest.advanceTimersByTime(STALL_TIMEOUT_MS);
+    expect(await reference).toStrictEqual({ ...REFERENCE_119, poster: JPEG_PREVIEW });
     expect(signalOf(fake, GUIDE_119_URL)?.aborted).toBe(true);
   });
 
   it('keeps settled assets and aborts the rest when the budget runs out during downloads', async () => {
     const routes = referenceRoutes();
     routes[GUIDE_119_URL] = stalled;
-    const { service, fake } = setup(routes, { resolveBudgetMs: BUDGET_MS, assetTimeoutMs: BUDGET_MS * 3 });
-    const started = Date.now();
-    expect(await service.reference('119')).toStrictEqual({ ...REFERENCE_119, poster: JPEG_PREVIEW });
-    expect(Date.now() - started).toBeLessThan(ONE_SECOND_MS);
+    const { service, fake, cacheDir } = setup(routes, { resolveBudgetMs: BUDGET_MS, assetTimeoutMs: BUDGET_MS * 3 });
+    jest.useFakeTimers();
+    const reference = service.reference('119');
+    await untilDownloaded(join(cacheDir, 'assets', '119', 'poster'));
+    jest.advanceTimersByTime(BUDGET_MS);
+    expect(await reference).toStrictEqual({ ...REFERENCE_119, poster: JPEG_PREVIEW });
     expect(signalOf(fake, GUIDE_119_URL)?.aborted).toBe(true);
   });
 
@@ -1019,15 +1051,17 @@ describe('createOpenUiService reference', () => {
       resolveBudgetMs: STALL_TIMEOUT_MS,
       catalogTimeoutMs: refreshTimeoutMs,
     });
-    const started = Date.now();
-    expect(await service.reference('119')).toStrictEqual(REFERENCE_119);
-    expect(Date.now() - started).toBeLessThan(ONE_SECOND_MS);
+    const refreshing = () => fake.count(OPEN_UI_CATALOG_URL) === 1;
+    const reference = () => atTimeLimit(() => service.reference('119'), refreshing, STALL_TIMEOUT_MS);
+    expect(await reference()).toStrictEqual(REFERENCE_119);
     expect(signalOf(fake, OPEN_UI_CATALOG_URL)?.aborted).toBe(false);
 
-    expect(await service.reference('119')).toStrictEqual(REFERENCE_119);
+    expect(await reference()).toStrictEqual(REFERENCE_119);
     expect(fake.count(OPEN_UI_CATALOG_URL)).toBe(1);
 
-    await Bun.sleep(refreshTimeoutMs + BUDGET_MS);
+    jest.advanceTimersByTime(refreshTimeoutMs);
+    await nextTurn();
+    expect(signalOf(fake, OPEN_UI_CATALOG_URL)?.aborted).toBe(true);
     expect(await service.reference('119')).toStrictEqual({ ...REFERENCE_119, guide: GUIDE_119, poster: JPEG_PREVIEW });
     expect(fake.count(OPEN_UI_CATALOG_URL)).toBe(1);
   });
@@ -1046,9 +1080,9 @@ describe('createOpenUiService reference', () => {
       resolveBudgetMs: STALL_TIMEOUT_MS,
       catalogTimeoutMs: BUDGET_MS * 3,
     });
-    const started = Date.now();
-    expect(await service.reference('119')).toStrictEqual({ ...REFERENCE_119, guide: GUIDE_119, poster: JPEG_PREVIEW });
-    expect(Date.now() - started).toBeLessThan(ONE_SECOND_MS);
+    const refreshing = () => fake.count(OPEN_UI_CATALOG_URL) === 1;
+    const reference = await atTimeLimit(() => service.reference('119'), refreshing, STALL_TIMEOUT_MS);
+    expect(reference).toStrictEqual({ ...REFERENCE_119, guide: GUIDE_119, poster: JPEG_PREVIEW });
     expect(fake.count(GUIDE_119_URL)).toBe(0);
     expect(fake.count(POSTER_119_URL)).toBe(0);
   });
@@ -1070,7 +1104,9 @@ describe('createOpenUiService reference', () => {
       resolveBudgetMs: STALL_TIMEOUT_MS,
       catalogTimeoutMs: BUDGET_MS * 3,
     });
-    expect(await service.reference('119')).toStrictEqual(REFERENCE_119);
+    const refreshing = () => fake.count(OPEN_UI_CATALOG_URL) === 1;
+    const reference = await atTimeLimit(() => service.reference('119'), refreshing, STALL_TIMEOUT_MS);
+    expect(reference).toStrictEqual(REFERENCE_119);
     expect(fake.count(GUIDE_119_URL)).toBe(0);
     expect(fake.count(POSTER_119_URL)).toBe(0);
   });
@@ -1080,8 +1116,9 @@ describe('createOpenUiService reference', () => {
     writeDiskCatalog(cacheDir, CATALOG_JSON, START_MS - CATALOG_TTL_MS - MINUTE_MS);
     const routes = referenceRoutes();
     routes[OPEN_UI_CATALOG_URL] = stalled;
-    const { service } = setup(routes, { cacheDir, resolveBudgetMs: STALL_TIMEOUT_MS, catalogTimeoutMs: BUDGET_MS * 3 });
-    const error = await rejection(service.reference('999'));
+    const { service, fake } = setup(routes, { cacheDir, resolveBudgetMs: STALL_TIMEOUT_MS, catalogTimeoutMs: BUDGET_MS * 3 });
+    const refreshing = () => fake.count(OPEN_UI_CATALOG_URL) === 1;
+    const error = await rejection(atTimeLimit(() => service.reference('999'), refreshing, STALL_TIMEOUT_MS));
     expect(error.code).toBe('timeout');
     expect(error.message).toBe('Open UI did not answer in time');
   });
@@ -1090,9 +1127,8 @@ describe('createOpenUiService reference', () => {
     const routes = referenceRoutes();
     routes[OPEN_UI_CATALOG_URL] = stalled;
     const { service, fake } = setup(routes, { resolveBudgetMs: STALL_TIMEOUT_MS, catalogTimeoutMs: BUDGET_MS * 3 });
-    const started = Date.now();
-    const error = await rejection(service.reference('119'));
-    expect(Date.now() - started).toBeLessThan(ONE_SECOND_MS);
+    const downloading = () => fake.count(OPEN_UI_CATALOG_URL) === 1;
+    const error = await rejection(atTimeLimit(() => service.reference('119'), downloading, STALL_TIMEOUT_MS));
     expect(error.code).toBe('timeout');
     expect(error.message).toBe('Open UI did not answer in time');
     expect(signalOf(fake, OPEN_UI_CATALOG_URL)?.aborted).toBe(false);

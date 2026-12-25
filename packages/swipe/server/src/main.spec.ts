@@ -1,10 +1,13 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DoctorDeps } from './doctor';
 import { startServer } from './main';
+import type { NexusPool } from './nexus';
+import type { TunnelRunner } from './remote';
 
 const doctorDeps: DoctorDeps = {
   readFile: () => null,
@@ -28,9 +31,9 @@ function tempDir(): string {
   return dir;
 }
 
-async function takenPort(): Promise<number> {
+async function takenPort(host = '0.0.0.0'): Promise<number> {
   const server: Server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, '0.0.0.0', resolve));
+  await new Promise<void>((resolve) => server.listen(0, host, resolve));
   cleanup.push(() => server.close());
   return (server.address() as AddressInfo).port;
 }
@@ -66,4 +69,158 @@ describe('startServer when it cannot start', () => {
     await new Promise<void>((resolve, reject) => reused.once('error', reject).listen(port, '0.0.0.0', resolve));
     reused.close();
   });
+});
+
+const idlePool: NexusPool = {
+  ask: () => new Promise<string>(() => {}),
+  ready: () => new Promise<void>(() => {}),
+  status: () => ({ warm: 0, total: 1 }),
+  close: () => {},
+};
+
+type FakeTunnel = { url: string; stops: number };
+
+// Records every tunnel it starts. A tunnel prints its address only when urlFor returns one.
+function fakeTunnelRunner(urlFor: (index: number) => string | null) {
+  const tunnels: FakeTunnel[] = [];
+  let checks = 0;
+  let onCheck = () => {};
+  let onStart = () => {};
+  const runner: TunnelRunner = {
+    available: async () => {
+      checks += 1;
+      onCheck();
+      return true;
+    },
+    start: (args, { onLine }) => {
+      const tunnel: FakeTunnel = { url: args[args.length - 1], stops: 0 };
+      const publicUrl = urlFor(tunnels.length);
+      tunnels.push(tunnel);
+      if (publicUrl) queueMicrotask(() => onLine(publicUrl));
+      let exit: (code: number | null) => void = () => {};
+      const exited = new Promise<number | null>((resolve) => {
+        exit = resolve;
+      });
+      onStart();
+      return {
+        exited,
+        stop: async () => {
+          tunnel.stops += 1;
+          exit(0);
+        },
+      };
+    },
+  };
+  const started = (count: number) =>
+    new Promise<void>((resolve) => {
+      onStart = () => {
+        if (tunnels.length >= count) resolve();
+      };
+      onStart();
+    });
+  const checked = (count: number) =>
+    new Promise<void>((resolve) => {
+      onCheck = () => {
+        if (checks >= count) resolve();
+      };
+      onCheck();
+    });
+  return { runner, tunnels, started, checked };
+}
+
+async function startRemote(options: { runner: TunnelRunner; metroRunning: boolean }) {
+  const signals = ['SIGINT', 'SIGTERM'] as const;
+  const before = new Map(signals.map((signal) => [signal, process.listeners(signal)]));
+  cleanup.push(() => {
+    for (const signal of signals) {
+      for (const listener of process.listeners(signal)) {
+        if (!before.get(signal)!.includes(listener)) process.removeListener(signal, listener);
+      }
+    }
+  });
+  const lines: string[] = [];
+  const log = spyOn(console, 'log').mockImplementation((line: string) => void lines.push(line));
+  cleanup.push(() => log.mockRestore());
+  let exitWith: (code: number | string | null | undefined) => void = () => {};
+  const exited = new Promise<number | string | null | undefined>((resolve) => {
+    exitWith = resolve;
+  });
+  const exit = spyOn(process, 'exit').mockImplementation(((code) => exitWith(code)) as typeof process.exit);
+  cleanup.push(() => exit.mockRestore());
+  const root = tempDir();
+  await startServer({
+    root,
+    port: 0,
+    poolSize: 1,
+    model: 'auto',
+    lan: false,
+    remote: true,
+    tokenFile: join(root, '.swipe-token'),
+    terminalKeys: false,
+    doctorDeps,
+    pool: idlePool,
+    tunnelRunner: options.runner,
+    metroProbe: async () => options.metroRunning,
+  });
+  return { exited, lines };
+}
+
+describe('startServer stopped while a remote tunnel is starting', () => {
+  it.each([
+    ['the Swipe tunnel', false, 1],
+    ['the Metro tunnel', true, 1],
+    ['the Swipe tunnel after the Metro tunnel is up', true, 2],
+  ])('stops %s', async (_label, metroRunning, tunnelCount) => {
+    const lastIndex = tunnelCount - 1;
+    const fake = fakeTunnelRunner((index) => (index < lastIndex ? 'https://metro.trycloudflare.com' : null));
+    const { exited, lines } = await startRemote({ runner: fake.runner, metroRunning });
+    await fake.started(tunnelCount);
+    const printedBefore = lines.length;
+
+    process.emit('SIGINT');
+
+    expect(await exited).toBe(0);
+    expect(fake.tunnels).toHaveLength(tunnelCount);
+    expect(fake.tunnels.map((tunnel) => tunnel.stops > 0)).toEqual(Array(tunnelCount).fill(true));
+    expect(lines.slice(printedBefore)).toEqual([]);
+  });
+
+  it('does not start the Swipe tunnel once the Metro tunnel was stopped', async () => {
+    const fake = fakeTunnelRunner(() => null);
+    const { exited } = await startRemote({ runner: fake.runner, metroRunning: true });
+    await fake.started(1);
+
+    process.emit('SIGINT');
+
+    await fake.checked(2);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(await exited).toBe(0);
+    expect(fake.tunnels).toHaveLength(1);
+  });
+});
+
+function runMainDirectly(env: Record<string, string>): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [join(import.meta.dir, 'main.ts')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    cleanup.push(() => child.kill('SIGKILL'));
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')));
+    child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')));
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+describe('main.ts run directly', () => {
+  it(
+    'prints one line and exits 1 when it cannot start',
+    async () => {
+      const root = tempDir();
+      const port = await takenPort('127.0.0.1');
+      const result = await runMainDirectly({ PATH: root, HOME: root, SWIPE_ROOT: root, SWIPE_PORT: String(port) });
+      expect(result.stderr).toBe(`Port ${port} is already in use. Stop the other server, or pass --port <n>.\n`);
+      expect(result.code).toBe(1);
+    },
+    30_000,
+  );
 });

@@ -1,6 +1,6 @@
 import type { Server } from 'node:http';
 import { networkInterfaces } from 'node:os';
-import { createNexusPool } from './nexus';
+import { createNexusPool, type NexusPool } from './nexus';
 import { createAppleModelPool } from './appleModel';
 import { APPLE_MODEL, modelLabel, resolveModel } from './model';
 import { createSwipeServer } from './server';
@@ -16,6 +16,7 @@ import {
   handleRemoteKey,
   probeMetro,
   runShutdown,
+  type TunnelProcess,
   type TunnelRunner,
 } from './remote';
 import { startRemoteHandoff, type RemoteHandoff } from './remoteHandoff';
@@ -39,6 +40,7 @@ export type StartServerOptions = {
   prRunner?: Runner;
   remote?: boolean;
   pairScheme?: string;
+  pool?: NexusPool;
   tunnelRunner?: TunnelRunner;
   tunnelTimeoutMs?: number;
   metroPort?: number;
@@ -85,6 +87,27 @@ function lanAddresses(): string[] {
     }
   }
   return addresses;
+}
+
+// Holds every tunnel from the moment it is spawned, so stopping during start-up still stops it.
+function trackTunnels(runner: TunnelRunner): { runner: TunnelRunner; close: () => TunnelProcess[] } {
+  const tunnels: TunnelProcess[] = [];
+  let closed = false;
+  return {
+    runner: {
+      available: () => runner.available(),
+      start(args, options) {
+        if (closed) throw new Error('the server is stopping');
+        const tunnel = runner.start(args, options);
+        tunnels.push(tunnel);
+        return tunnel;
+      },
+    },
+    close() {
+      closed = true;
+      return tunnels;
+    },
+  };
 }
 
 async function listen(server: Server, port: number, host: string): Promise<void> {
@@ -166,6 +189,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
     mobbin: options.mobbin ? createMobbinService() : undefined,
   });
 
+  const tunnels = trackTunnels(options.tunnelRunner ?? createCloudflaredRunner());
   let remoteHandoff: RemoteHandoff | null = null;
   let detachKeys: (() => void) | null = null;
   const host = lan ? '0.0.0.0' : '127.0.0.1';
@@ -179,9 +203,10 @@ export async function startServer(options: StartServerOptions): Promise<void> {
     }
   }
   const pool =
-    model === APPLE_MODEL
+    options.pool ??
+    (model === APPLE_MODEL
       ? createAppleModelPool({ log })
-      : createNexusPool({ cwd: root, size: poolSize, model, log, timeoutMs: options.askTimeoutMs });
+      : createNexusPool({ cwd: root, size: poolSize, model, log, timeoutMs: options.askTimeoutMs }));
 
   let shuttingDown = false;
   const shutdown = () => {
@@ -191,7 +216,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
     detachKeys = null;
     const handoff = remoteHandoff;
     void runShutdown({
-      tunnels: handoff?.tunnels ?? [],
+      tunnels: tunnels.close(),
       closeProxy: () => handoff?.stop(),
       closePool: () => pool.close(),
       closeServer: (done) => server.close(done),
@@ -222,17 +247,19 @@ export async function startServer(options: StartServerOptions): Promise<void> {
       const metroPort = options.metroPort ?? DEFAULT_METRO_PORT;
       const handoff = await startRemoteHandoff({
         devices,
-        runner: options.tunnelRunner ?? createCloudflaredRunner(),
+        runner: tunnels.runner,
         swipePort: port,
         metroPort,
         scheme,
         probeMetro: options.metroProbe ?? (() => probeMetro(metroPort)),
         createProxy: (proxyOptions) => createMetroProxy(proxyOptions),
-        log: (line) => console.log(line),
+        log: (line) => {
+          if (!shuttingDown) console.log(line);
+        },
         ...(options.tunnelTimeoutMs !== undefined ? { timeoutMs: options.tunnelTimeoutMs } : {}),
       });
       remoteHandoff = handoff;
-      if (handoff.mode === 'none') return;
+      if (handoff.mode === 'none' || shuttingDown) return;
       console.log('[swipe] terminal keys: p = new pairing link, 1-9 = revoke device, r = revoke all');
       const keyHandler = (key: string) =>
         handleRemoteKey(key, {
@@ -255,5 +282,10 @@ if (require.main === module) {
     console.error(parsed.error);
     process.exit(1);
   }
-  void startServer({ ...parsed.options, figmaToken: process.env.FIGMA_TOKEN?.trim() || undefined });
+  startServer({ ...parsed.options, figmaToken: process.env.FIGMA_TOKEN?.trim() || undefined }).catch(
+    (error: unknown) => {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exitCode = 1;
+    },
+  );
 }
