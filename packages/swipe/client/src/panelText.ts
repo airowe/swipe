@@ -6,10 +6,10 @@ const PREFIX = /^Swipe: (?:[\w ]+? failed: )?/;
 export function errorMessage(error: unknown, serverUrl: string): string {
   const raw = error instanceof Error ? error.message : String(error);
   if (/unauthorized/i.test(raw)) {
-    return 'Swipe server rejected the token. Restart npm run server:phone and reload the app.';
+    return 'Swipe server rejected the token. Restart npx expo-swipe --lan and reload the app. If you paired with a link, open a new link from the Mac.';
   }
   if (UNREACHABLE.test(raw)) {
-    return `Can't reach the Swipe server at ${serverUrl}. Is it running? On a phone, start it with npm run server:phone on the same Wi-Fi.`;
+    return `Can't reach the Swipe server at ${serverUrl}. Is it running? On a phone, start it with npx expo-swipe --lan on the same Wi-Fi.`;
   }
   return raw.replace(PREFIX, '');
 }

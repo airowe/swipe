@@ -6,6 +6,8 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ### Fixed
 
+- The in-app messages for an unreachable server and a rejected token now name `npx expo-swipe --lan` instead of a script that exists only in the Swipe repository.
+- `SECURITY.md` now states what the default mode does not protect against, where each credential is kept, and what is sent to the model. Several statements the pairing changes had made untrue are corrected.
 - The overlay fits large text sizes: the version strip, panels, buttons, selection label, chat log and status lines grow, wrap or scroll instead of clipping. Icons keep their size when the phone's text is enlarged.
 - `init --write` applies all of its edits or none; a failed write no longer leaves the app half set up.
 - `init` no longer edits a config that links to a file outside the app folder; it prints a manual step.

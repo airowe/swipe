@@ -9,7 +9,8 @@ const PACKAGE_README = 'packages/swipe/README.md';
 const GUIDE = 'docs/USING-IN-YOUR-APP.md';
 const DOCS = ['README.md', PACKAGE_README, GUIDE, 'docs/HANDOFF.md', 'RELEASING.md', 'PHONE-TESTS.md', 'SECURITY.md'];
 const SUBCOMMANDS = ['doctor', 'init', 'mobbin', 'new'];
-const SOURCE_FOLDERS = ['server/src', 'client/src', 'babel/src'];
+const SOURCE_FOLDERS = ['packages/swipe/server/src', 'packages/swipe/client/src', 'packages/swipe/babel/src'];
+const SCREEN_FOLDERS = ['packages/swipe/client/src', 'packages/swipe/shared', 'example/src'];
 
 const read = (file: string) => readFileSync(join(REPO, file), 'utf8');
 
@@ -30,14 +31,15 @@ function helpUsageLines(): string[] {
     .filter((line) => SUBCOMMANDS.some((command) => line.startsWith(`expo-swipe ${command} `)));
 }
 
-function sourceText(): string {
-  return SOURCE_FOLDERS.flatMap((folder) =>
-    readdirSync(join(REPO, 'packages/swipe', folder), { recursive: true })
-      .map(String)
-      .filter((file) => /\.tsx?$/.test(file) && !file.includes('.spec.'))
-      .map((file) => read(join('packages/swipe', folder, file))),
-  ).join('\n');
+function folderSource(folder: string): string {
+  return readdirSync(join(REPO, folder), { recursive: true })
+    .map(String)
+    .filter((file) => /\.tsx?$/.test(file) && !file.includes('.spec.'))
+    .map((file) => read(join(folder, file)))
+    .join('\n');
 }
+
+const sourceText = () => SOURCE_FOLDERS.map(folderSource).join('\n');
 
 function documentedCommands(doc: string): string[][] {
   return [...read(doc).matchAll(/npx expo-swipe ((?:doctor|init|mobbin|new|--)[^`'#|)\n]*)/g)]
@@ -203,5 +205,59 @@ describe('command line docs', () => {
     const names = new Set(DOCS.flatMap((doc) => read(doc).match(/\bSWIPE_[A-Z_]+[A-Z]\b/g) ?? []));
     expect(names.size).toBeGreaterThan(10);
     expect([...names].filter((name) => !source.includes(name))).toEqual([]);
+  });
+});
+
+const TOOLS = ['Ask', 'Style', 'Scope', 'More'];
+const NAME = String.raw`(?:\*\*[^*\n]+\*\*|\x60[^\x60\n]+\x60)`;
+const NAME_LIST = String.raw`(${NAME}(?:(?:, then |, | and | or | / )${NAME})*)`;
+const CONTROL_LISTS = [
+  new RegExp(String.raw`\b[Tt]ap(?:s|ping)? (?:the )?${NAME_LIST}`, 'g'),
+  new RegExp(String.raw`\b[Ll]abel(?:led|s)? \(?${NAME_LIST}`, 'g'),
+  new RegExp(String.raw`${NAME_LIST} (?:icon|button|mode|box)\b`, 'g'),
+];
+const TOOL_PATH = new RegExp(String.raw`\*\*((?:${TOOLS.join('|')}) → [^*\n]+)\*\*`, 'g');
+
+// Names the docs tell people to tap, or give as a label: `tap **Keep**`, `label \`Send message\``, `**More → Hide menu**`.
+function controlNames(text: string): string[] {
+  const listed = CONTROL_LISTS.flatMap((pattern) => [...text.matchAll(pattern)])
+    .flatMap(([, list]) => list.match(new RegExp(NAME, 'g')) ?? [])
+    .map((name) => name.replace(/^(\*\*|`)|(\*\*|`)$/g, ''));
+  const paths = [...text.matchAll(TOOL_PATH)].map(([, path]) => path);
+  return [...new Set([...listed, ...paths].flatMap((name) => name.split(' → ')))];
+}
+
+// Every quoted string and piece of JSX text in the overlay and the example app.
+function screenStrings(): Set<string> {
+  const source = SCREEN_FOLDERS.map(folderSource).join('\n');
+  const quoted = [...source.matchAll(/'([^'\n]+)'|"([^"\n]+)"|`([^`\n]+)`/g)].map((match) => match[1] ?? match[2] ?? match[3]);
+  const jsxText = [...source.matchAll(/>\s*([^<>{}\n]+?)\s*</g)].map(([, text]) => text);
+  return new Set([...quoted, ...jsxText].map(withoutValues));
+}
+
+// `Open ${routePath}`, **Open /<route>** and **Open /weekly** are one name.
+const withoutValues = (name: string) => name.replace(/ ?(\$\{[^}]*\}|<[^>]+>|\/\S+)/g, '…');
+
+function unknownControls(text: string): string[] {
+  const known = screenStrings();
+  return controlNames(text).filter((name) => !known.has(withoutValues(name)));
+}
+
+describe('control names in the docs', () => {
+  it.each(DOCS)('are names the app shows or reads out in %s', (doc) => {
+    expect(unknownControls(withoutCode(doc))).toEqual([]);
+  });
+
+  it('finds the names it checks', () => {
+    expect(controlNames(read('PHONE-TESTS.md')).length).toBeGreaterThan(20);
+  });
+
+  it.each([
+    ['tap **Swipe off**', 'Swipe off'],
+    ['Tap **Keep**, then **Finish**', 'Finish'],
+    ['the bubble (label `Swipe on`)', 'Swipe on'],
+    ['open **More → Collapse**', 'Collapse'],
+  ])('reports a name the app does not have in "%s"', (text, name) => {
+    expect(unknownControls(text)).toEqual([name]);
   });
 });

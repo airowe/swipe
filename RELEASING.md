@@ -46,11 +46,12 @@ to npm with provenance. Nothing depends on the state of a local checkout.
 
 ## Cutting a release
 
-1. Update the version in all four places (the `release consistency` check
+1. Update the version in all six places (the `release consistency` check
    enforces that they agree):
    - `packages/swipe/package.json` `version`
    - `package-lock.json` `packages["packages/swipe"].version`
    - `packages/swipe/package.spec.ts` (`expect(manifest.version).toBe(...)`)
+   - the `**Releases:**` line in `README.md` and in `packages/swipe/README.md`
    - `CHANGELOG.md`: move `[Unreleased]` notes under a new dated
      `## [X.Y.Z] - YYYY-MM-DD` heading at the top. Write what the version
      contains; do not write whether it is published on npm.
@@ -91,12 +92,14 @@ to npm with provenance. Nothing depends on the state of a local checkout.
    tab on npmjs.com). Staging a new package creates a public `0.0.0-stage`
    placeholder.
 
-## Backfilling tags and releases for 0.4.0–0.6.0
+## Backfilling tags and releases for 0.4.0–0.6.2
 
-GitHub has no tags for 0.4.0 to 0.6.2 (it has `v0.1.0` to `v0.3.0`, and `v0.7.0`
-and later), while npm has 0.4.0, 0.5.0, 0.5.1, 0.6.0 and 0.6.1. Each tag belongs on the `main` commit that was the manifest's
-version when npm accepted the publish (publish times from the registry's
-`time` field):
+GitHub has no tags for the six versions from 0.4.0 to 0.6.2. On 2026-12-24
+`git ls-remote --tags origin` listed `v0.1.0`, `v0.2.0`, `v0.2.1`, `v0.3.0`,
+`v0.7.0`, `v0.8.0`, `v0.9.0` and `v0.10.0`. npm has 0.4.0, 0.5.0, 0.5.1, 0.6.0
+and 0.6.1; whether it has 0.6.2 is not recorded here. Each tag belongs on the
+`main` commit that had that version in its manifest when npm accepted the publish
+(publish times from the registry's `time` field):
 
 | Version | Commit | Commit time (UTC) | npm publish time (UTC) |
 | --- | --- | --- | --- |
@@ -105,6 +108,7 @@ version when npm accepted the publish (publish times from the registry's
 | 0.5.1 | `6df872c` | 2026-12-21T14:51:49Z | 2026-12-21T15:25:55Z |
 | 0.6.0 | `69996e0` | 2026-12-21T15:32:43Z | 2026-12-21T16:07:42Z |
 | 0.6.1 | `240d601` | 2026-12-21T17:39:38Z | 2026-12-21T19:35:21Z |
+| 0.6.2 | `6d31451` | 2026-12-21T19:59:32Z | not recorded |
 
 Notes on the choices:
 
@@ -121,22 +125,53 @@ Notes on the choices:
   tarball.
 - `240d601` is the 0.6.1 release commit. 0.6.1 was published before #29 was
   merged, so it does not contain the lockout and `doctor` fixes; those are 0.6.2.
+- `6d31451` is the 0.6.2 release commit. #30 merged it as `aea36e3`, which has the
+  same files.
 
-Create the missing tags and releases with `gh release create <tag> <commit>`.
-This creates the tag on the remote at that commit and the release in one API
-call, **without** a tag-push event, so the `Release` workflow does not run on
-old commits (those commits do not contain the new check scripts, and the
-publish job must not try to republish versions that are already on npm). Run
-from the repository root on an up-to-date `main` after this tooling has
-merged:
+Create the missing tags and releases with `gh release create <tag> --target
+<full commit SHA>`, which creates the tag on GitHub at that commit together
+with the release. Give the full SHA with `--target`: a commit written after the
+tag name is read as a file to upload, and without `--target` the tag is cut from
+the newest commit on `main`. `--latest=false` keeps an old version from being
+marked as the latest release.
+
+0.4.0 to 0.6.1 have no workflow files in their commits, so their tags have no
+`Release` workflow to start. Run from the repository root on an up-to-date
+`main`:
 
 ```sh
-gh release create v0.4.0 4d2bb18 --title "expo-swipe 0.4.0" \
+gh release create v0.4.0 --target 4d2bb18117c35c85cb85e58644004d446dd3d728 --latest=false \
+  --title "expo-swipe 0.4.0" \
   --notes "$(node scripts/check-release-consistency.mjs --notes 0.4.0)"
-gh release create v0.5.0 0a02e6d --title "expo-swipe 0.5.0" \
+gh release create v0.5.0 --target 0a02e6dc429608d0734339d58cdf920eae683f0f --latest=false \
+  --title "expo-swipe 0.5.0" \
   --notes "$(node scripts/check-release-consistency.mjs --notes 0.5.0)"
-gh release create v0.5.1 6df872c --title "expo-swipe 0.5.1" \
+gh release create v0.5.1 --target 6df872c9e287f370a17dbef3e24ccc0ccf67233f --latest=false \
+  --title "expo-swipe 0.5.1" \
   --notes "$(node scripts/check-release-consistency.mjs --notes 0.5.1)"
-gh release create v0.6.0 69996e0 --title "expo-swipe 0.6.0" \
+gh release create v0.6.0 --target 69996e0e190831dbc7f66ee27e9278ca94a7208a --latest=false \
+  --title "expo-swipe 0.6.0" \
   --notes "$(node scripts/check-release-consistency.mjs --notes 0.6.0)"
+gh release create v0.6.1 --target 240d60101b95d3b73f0b4b3e1cbe271c2dc0aeb6 --latest=false \
+  --title "expo-swipe 0.6.1" \
+  --notes "$(node scripts/check-release-consistency.mjs --notes 0.6.1)"
 ```
+
+`6d31451` (0.6.2) does contain `release.yml`, so creating its tag can start the
+`Release` workflow. If `NPM_TRUSTED_PUBLISHING` is `true`, that run tries to
+publish 0.6.2 to npm. Before creating the tag:
+
+1. Run `npm view expo-swipe@0.6.2 version` to see whether npm has it, and fill in
+   the table.
+2. Run `gh variable get NPM_TRUSTED_PUBLISHING`. If it prints `true`, set it to
+   `false` until the run for `v0.6.2` has finished, then set it back.
+
+```sh
+gh release create v0.6.2 --target 6d31451ef3e52c2a41a79a9fbb33f294d50f8b67 --latest=false \
+  --title "expo-swipe 0.6.2" \
+  --notes "$(node scripts/check-release-consistency.mjs --notes 0.6.2)"
+```
+
+If the workflow does run, its `github-release` job fails when the release already
+exists. That failure is harmless. Check the result with
+`git ls-remote --tags origin` and `gh release list`.
