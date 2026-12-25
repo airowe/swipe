@@ -2,6 +2,17 @@ export const RESIZE_DIRS = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const
 
 export type ResizeDir = (typeof RESIZE_DIRS)[number];
 
+export const RESIZE_LABELS: Record<ResizeDir, string> = {
+  nw: 'top left corner',
+  n: 'top edge',
+  ne: 'top right corner',
+  e: 'right edge',
+  se: 'bottom right corner',
+  s: 'bottom edge',
+  sw: 'bottom left corner',
+  w: 'left edge',
+};
+
 export type ResizeFrame = { left: number; top: number; width: number; height: number };
 
 export function resizeHandlePoint(dir: ResizeDir, frame: ResizeFrame): { x: number; y: number } {

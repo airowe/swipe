@@ -76,6 +76,25 @@ export function hsvToHex(hsv: Hsv): string {
   return rgbToHex(hsvToRgb(hsv));
 }
 
+const HUE_STEP = 30;
+const SATURATION_STEP = 0.25;
+
+export type WheelAction = 'increment' | 'decrement' | 'more-saturated' | 'less-saturated';
+
+// The colour one screen reader step around the wheel, or in and out from its middle.
+export function wheelColorAfter(action: WheelAction, { h, s, v }: Hsv): string {
+  switch (action) {
+    case 'increment':
+      return hsvToHex({ h: h + HUE_STEP, s: s || 1, v });
+    case 'decrement':
+      return hsvToHex({ h: h - HUE_STEP, s: s || 1, v });
+    case 'more-saturated':
+      return hsvToHex({ h, s: s + SATURATION_STEP, v });
+    case 'less-saturated':
+      return hsvToHex({ h, s: s - SATURATION_STEP, v });
+  }
+}
+
 export function wheelColorAt(x: number, y: number, size: number, value: number): string {
   const center = size / 2;
   const radius = Math.max(1, size / 2);

@@ -218,6 +218,7 @@ const scope = {
 };
 const pill = {
   dock: 'bottom' as const,
+  onMoveDock: ignore,
   anchorStyle: {},
   pillX: 0 as never,
   pillY: 0 as never,
@@ -298,7 +299,7 @@ const CASES: Case[] = [
   { name: 'adjust actions', element: () => createElement(AdjustActions, { keeping: false, onReset: ignore, onDiscard: ignore, onKeep: ignore }) },
   {
     name: 'resize handles',
-    element: () => createElement(ResizeHandles, { frame, pans: [{ dir: 'se' as const, panHandlers: {} }] }),
+    element: () => createElement(ResizeHandles, { frame, pans: [{ dir: 'se' as const, panHandlers: {}, onStep: ignore }] }),
   },
   {
     name: 'selection tag',
@@ -396,6 +397,16 @@ describe('overlay controls', () => {
     const controls = await controlsOf(surface);
     expect(controls.length).toBeGreaterThan(0);
     expect(controls.filter(tooSmall).map((host) => ({ id: idOf(host), ...targetSize(host.props) }))).toEqual([]);
+  });
+
+  it.each(CASES)('lets a screen reader reach and move every adjustable control: $name', async (surface) => {
+    const adjustable = (await controlsOf(surface)).filter(({ props }) => props.accessibilityRole === 'adjustable');
+    const missing = adjustable.filter(({ props }) => {
+      const names = ((props.accessibilityActions ?? []) as { name: string }[]).map(({ name }) => name);
+      const steps = names.includes('increment') && names.includes('decrement');
+      return !(props.accessible && props.accessibilityLabel && props.onAccessibilityAction && steps);
+    });
+    expect(missing.map(idOf)).toEqual([]);
   });
 
   // A ScrollView cuts off touches outside itself, so the space a hit slop needs must be inside it.

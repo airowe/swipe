@@ -1,7 +1,7 @@
 import { useMemo, useRef } from 'react';
 import { PanResponder, StyleSheet, Text, View } from 'react-native';
 import { Icon } from './Icon';
-import { hexToHsv, hsvToHex, wheelColorAt, wheelPositionFor } from './colorWheelMath';
+import { hexToHsv, hsvToHex, wheelColorAfter, wheelColorAt, wheelPositionFor, type WheelAction } from './colorWheelMath';
 import { Slider } from './Slider';
 
 type ColorWheelProps = {
@@ -19,6 +19,12 @@ const THUMB_SIZE = 18;
 const DOT_SIZE = 8;
 const SATURATION_RINGS = [0.25, 0.5, 0.75, 1];
 const HUE_STEPS = 12;
+const WHEEL_ACTIONS: { name: WheelAction; label: string }[] = [
+  { name: 'increment', label: 'Next hue' },
+  { name: 'decrement', label: 'Previous hue' },
+  { name: 'more-saturated', label: 'More saturated' },
+  { name: 'less-saturated', label: 'Less saturated' },
+];
 
 function wheelDots(): Array<{ key: string; color: string; left: number; top: number }> {
   const dots: Array<{ key: string; color: string; left: number; top: number }> = [];
@@ -76,13 +82,25 @@ export function ColorWheel({ value, onChange, label, disabled = false, onCommit 
     [],
   );
 
+  const stepColor = (action: WheelAction) => {
+    if (disabled) return;
+    onChange(wheelColorAfter(action, { h: hueRef.current, s: hsv.s, v: hsv.v || 1 }));
+  };
+
   const thumb = wheelPositionFor(value, WHEEL_SIZE);
   return (
     <View style={styles.wrap} testID="color-wheel-block">
       <View
         testID="color-wheel"
+        accessible
         accessibilityRole="adjustable"
         accessibilityLabel={`${label} color wheel`}
+        accessibilityState={{ disabled }}
+        accessibilityValue={{
+          text: `Hue ${Math.round(hueRef.current)}, saturation ${Math.round(hsv.s * 100)} percent`,
+        }}
+        accessibilityActions={WHEEL_ACTIONS}
+        onAccessibilityAction={(event) => stepColor(event.nativeEvent.actionName as WheelAction)}
         style={styles.wheel}
         {...wheelPan.panHandlers}
       >

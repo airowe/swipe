@@ -810,7 +810,7 @@ export function RedesignPanel({
     pillBottom: bottomPillBottom,
   });
 
-  const { resizePans, reorderChildren, reorderBands, reorderDrag, reorderPan } = useAdjustGestures({
+  const { resizePans, reorderChildren, reorderLabels, moveChildDown, reorderBands, reorderDrag, reorderPan } = useAdjustGestures({
     frame,
     model: adjustModel,
     values: adjustValues,
@@ -1001,7 +1001,12 @@ export function RedesignPanel({
       {adjustSurfaces && adjustModel?.spacingSupported ? <ResizeHandles frame={frame} pans={resizePans} /> : null}
 
       {adjustSurfaces && reorderChildren.length >= 2 ? (
-        <ReorderSurface frame={frame} panHandlers={reorderPan.panHandlers} />
+        <ReorderSurface
+          frame={frame}
+          panHandlers={reorderPan.panHandlers}
+          labels={reorderLabels}
+          onMoveDown={moveChildDown}
+        />
       ) : null}
       {reorderDrag ? (
         <ReorderInsertion frame={frame} bands={reorderBands} from={reorderDrag.from} pointerY={reorderDrag.pointerY} />
@@ -1012,6 +1017,7 @@ export function RedesignPanel({
       {!kept && pillShowing ? (
         <SwipePill
           dock={menu.dock}
+          onMoveDock={moveDock}
           anchorStyle={pillAnchorStyle}
           pillX={pillX}
           pillY={pillY}
