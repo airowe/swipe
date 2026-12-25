@@ -111,6 +111,7 @@ export function AskInputBox({
         testID={linkMode ? 'link-send' : 'redesign-send'}
         accessibilityRole="button"
         accessibilityLabel={linkMode ? 'Send link' : 'Send message'}
+        accessibilityState={{ busy: busy || linking }}
         style={[styles.sendButton, disabled && panelStyles.sendDisabled]}
         disabled={disabled}
         onPress={() => onSubmit()}
@@ -191,6 +192,7 @@ export function InputModeExtra({
             testID="voice-button"
             accessibilityRole="button"
             accessibilityLabel={recording ? 'Stop recording' : 'Record voice'}
+            accessibilityState={{ busy: transcribing }}
             style={[
               panelStyles.iconButton,
               recording && styles.recordActive,

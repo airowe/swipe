@@ -30,6 +30,7 @@ export function DeleteRow({ keeping, error, onUndo, onKeep }: DeleteRowProps) {
           testID="delete-keep"
           accessibilityRole="button"
           accessibilityLabel="Keep delete"
+          accessibilityState={{ busy: keeping }}
           style={[panelStyles.actionIcon, panelStyles.keepButton, keeping && panelStyles.sendDisabled]}
           disabled={keeping}
           onPress={() => onKeep()}

@@ -67,6 +67,7 @@ export function OpenUiSearch({ onSearch, onChoose }: OpenUiSearchProps) {
           testID="openui-search"
           accessibilityRole="button"
           accessibilityLabel="Search Open UI"
+          accessibilityState={{ busy: loading }}
           style={[styles.searchButton, loading && styles.disabled]}
           disabled={loading}
           onPress={() => void search()}

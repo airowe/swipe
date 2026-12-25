@@ -50,7 +50,8 @@ function flatStyle(style: unknown): Props {
   return Object.assign({}, ...[style].flat(Infinity).filter(Boolean)) as Props;
 }
 
-// Renders an element and every function component inside it, keeping hook state between reads.
+// Renders an element and every function component inside it, keeping hook state between reads. A class
+// component (an error boundary) shows its children.
 function open(element: ReactElement): Surface {
   const rendered = new Map<string, ReturnType<typeof renderHook<unknown>>>();
   const collect = (node: unknown, path: string, into: Host[]): void => {
@@ -61,7 +62,7 @@ function open(element: ReactElement): Surface {
     if (!isValidElement(node)) return;
     const { type, props } = node as ReactElement<Props>;
     const key = `${path}/${String((type as { name?: string }).name ?? type)}:${node.key ?? ''}`;
-    if (typeof type === 'function') {
+    if (typeof type === 'function' && !type.prototype?.isReactComponent) {
       const body = () => (type as (props: Props) => unknown)(props);
       const existing = rendered.get(key);
       if (existing) existing.rerender(body);
@@ -463,6 +464,114 @@ describe('overlay controls', () => {
     const spoken = surface.hosts().filter(({ type }) => type === 'Text').map(({ props }) => props.accessibilityLabel);
     surface.close();
     expect(spoken).toEqual(['You: make it bold', 'Swipe: Bolder title']);
+  });
+
+  const never = () => new Promise<never>(() => {});
+  const idleSearch = { onSearch: never, onChoose: never };
+  it.each([
+    { id: 'tool-ask', state: { expanded: true }, element: () => createElement(PillToolbar, { activeTool: 'Ask', onPress: ignore }) },
+    { id: 'tool-style', state: { expanded: false }, element: () => createElement(PillToolbar, { activeTool: 'Ask', onPress: ignore }) },
+    { id: 'redesign-send', state: { busy: true }, element: () => createElement(AskInputBox, { ...inputBox, inputMode: 'Keyboard', busy: true, sendDisabled: true }) },
+    { id: 'link-send', state: { busy: true }, element: () => createElement(AskInputBox, { ...inputBox, inputMode: 'Link', linking: true, linkSendDisabled: true }) },
+    { id: 'redesign-send', state: { busy: false }, element: () => createElement(AskInputBox, { ...inputBox, inputMode: 'Keyboard' }) },
+    { id: 'voice-button', state: { busy: true }, element: () => createElement(InputModeExtra, { ...inputExtra, inputMode: 'Microphone', transcribing: true }) },
+    { id: 'swipe-keep', state: { busy: true }, element: () => createElement(VersionStrip, { ...strip, keeping: true }) },
+    { id: 'swipe-prev', state: { disabled: true }, element: () => createElement(VersionStrip, { ...strip, canSwipe: false }) },
+    { id: 'swipe-next', state: { disabled: false }, element: () => createElement(VersionStrip, strip) },
+    { id: 'delete-keep', state: { busy: true }, element: () => createElement(DeleteRow, { keeping: true, error: null, onUndo: ignore, onKeep: ignore }) },
+    { id: 'adjust-keep', state: { busy: true }, element: () => createElement(AdjustActions, { keeping: true, onReset: ignore, onDiscard: ignore, onKeep: ignore }) },
+    { id: 'insert-placement-end', state: { checked: true }, element: () => createElement(InsertPanel, { ...scope, onDismiss: ignore }) },
+    { id: 'insert-placement-start', state: { checked: false }, element: () => createElement(InsertPanel, { ...scope, onDismiss: ignore }) },
+  ])('tells a screen reader the state of $id: $state', ({ id, state, element }) => {
+    const surface = open(element());
+    const control = byTestID(surface, id);
+    surface.close();
+    expect(control.accessibilityState).toMatchObject(state);
+  });
+
+  it.each([
+    { id: 'mobbin-search', element: () => createElement(MobbinSearch, idleSearch) },
+    { id: 'openui-search', element: () => createElement(OpenUiSearch, idleSearch) },
+    { id: 'luce-search', element: () => createElement(LuceSearch, idleSearch) },
+    { id: 'reusables-search', element: () => createElement(ReusablesSearch, idleSearch) },
+  ])('says $id is busy until the results are back', async ({ id, element }) => {
+    const surface = open(element());
+    surface.hosts();
+    await runSearch(surface);
+    const control = byTestID(surface, id);
+    surface.close();
+    expect(control.accessibilityState).toMatchObject({ busy: true });
+  });
+
+  const VERSION = { index: 0, code: 'exports.default = () => null;', source: '', signature: '', name: 'Card', direction: 'Bold' };
+  const typed = (surface: Surface, testID: string, text: string) =>
+    (byTestID(surface, testID).onChangeText as (value: string) => void)(text);
+  it.each([
+    {
+      id: 'insert-keep',
+      element: () => createElement(InsertPanel, { ...scope, prepareVersion: async () => () => null, onDismiss: ignore }),
+      ask: async (surface: Surface) => {
+        typed(surface, 'insert-description', 'a banner');
+        typed(surface, 'insert-name', 'PromoBanner');
+        await settle();
+        await press(surface, 'insert-send');
+      },
+    },
+    {
+      id: 'screen-keep',
+      element: () => createElement(ScreenPanel, { ...server, layoutMeta: null, kept: null, onDismiss: ignore }),
+      ask: async (surface: Surface) => {
+        typed(surface, 'screen-prompt', 'a promo screen');
+        await settle();
+        await press(surface, 'screen-send');
+      },
+    },
+    {
+      id: 'swipe-keep',
+      element: () => createElement(AppPanel, { ...server, kind: 'Theme', files: { theme: { relativeFile: 'theme.ts' }, layout: null } as never, layoutMeta: null, prepareVersion: async () => null, onDismiss: ignore }),
+      ask: settle,
+    },
+  ])('says $id is busy while the file is written', async ({ id, element, ask }) => {
+    const answerAll = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const { pathname } = new URL(String(input));
+      if (pathname.endsWith('/keep')) return never();
+      if (pathname.startsWith('/jobs/')) return Response.json({ versions: [VERSION], dropped: 0, done: true });
+      return Response.json({ jobId: 'job-1', ready: true, warm: 4, total: 4 });
+    }) as unknown as typeof fetch;
+    const surface = open(element());
+    surface.hosts();
+    await ask(surface);
+    await settle();
+    surface.hosts();
+    await press(surface, id);
+    const control = byTestID(surface, id);
+    surface.close();
+    globalThis.fetch = answerAll;
+    expect(control.accessibilityState).toMatchObject({ busy: true });
+  });
+
+  it('says the link button is busy while the screenshot loads', async () => {
+    const answerAll = globalThis.fetch;
+    globalThis.fetch = never as unknown as typeof fetch;
+    const surface = open(createElement(ReferenceInputs, referenceInputs));
+    typed(surface, 'insert-url-input', 'https://example.com');
+    await settle();
+    await press(surface, 'insert-url-send');
+    const states = ['insert-url-send', 'insert-url', 'insert-image'].map((id) => byTestID(surface, id).accessibilityState);
+    surface.close();
+    globalThis.fetch = answerAll;
+    expect(states).toMatchObject([{ busy: true }, { busy: true }, { busy: false }]);
+  });
+
+  it('offers the shadow as a switch', async () => {
+    const styled = { ...model, shadow: { styleName: 'card', value: true } } as unknown as AdjustModel;
+    const surface = open(createElement(StyleControls, { model: styled, values: initialAdjustValues(), onChange: ignore, disabled: false }));
+    surface.hosts();
+    await press(surface, 'style-prop-shadow');
+    const control = byTestID(surface, 'style-shadow-toggle');
+    surface.close();
+    expect(control).toMatchObject({ accessibilityRole: 'switch', accessibilityState: { checked: true } });
   });
 
   // A ScrollView cuts off touches outside itself, so the space a hit slop needs must be inside it.

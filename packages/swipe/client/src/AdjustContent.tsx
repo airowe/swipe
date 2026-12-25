@@ -89,6 +89,7 @@ export function AdjustActions({ keeping, onReset, onDiscard, onKeep }: AdjustAct
         testID="adjust-keep"
         accessibilityRole="button"
         accessibilityLabel="Keep adjustments"
+        accessibilityState={{ busy: keeping }}
         style={[panelStyles.actionIcon, panelStyles.keepButton, keeping && panelStyles.sendDisabled]}
         disabled={keeping}
         onPress={() => onKeep()}

@@ -38,7 +38,7 @@ export function PillToolbar({ activeTool, onPress }: PillToolbarProps) {
             testID={`tool-${tool.toLowerCase()}`}
             accessibilityRole="button"
             accessibilityLabel={label}
-            accessibilityState={{ selected }}
+            accessibilityState={{ selected, expanded: selected }}
             style={[styles.toolButton, selected && panelStyles.toolButtonActive]}
             onPress={() => onPress(tool)}
           >

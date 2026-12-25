@@ -192,7 +192,7 @@ export function ReferenceInputs({
               testID={id(meta.testID)}
               accessibilityRole="button"
               accessibilityLabel={meta.a11y}
-              accessibilityState={{ selected, disabled: busy !== null }}
+              accessibilityState={{ selected, disabled: busy !== null, busy: loading }}
               style={[styles.button, selected && styles.selected, busy !== null && !loading && styles.disabled]}
               disabled={busy !== null}
               onPress={() => press(input)}
@@ -228,7 +228,7 @@ export function ReferenceInputs({
             testID={id('url-send')}
             accessibilityRole="button"
             accessibilityLabel="Attach link screenshot"
-            accessibilityState={{ disabled: !linkUrl || busy !== null }}
+            accessibilityState={{ disabled: !linkUrl || busy !== null, busy: busy === 'link' }}
             style={[styles.send, (!linkUrl || busy !== null) && styles.disabled]}
             disabled={!linkUrl || busy !== null}
             onPress={() => {

@@ -135,6 +135,7 @@ export function MobbinSearch({ onSearch, onChoose }: MobbinSearchProps) {
           testID="mobbin-search"
           accessibilityRole="button"
           accessibilityLabel="Search Mobbin"
+          accessibilityState={{ busy: loading }}
           style={[styles.searchButton, searchDisabled && styles.disabled]}
           disabled={searchDisabled}
           onPress={() => void search()}

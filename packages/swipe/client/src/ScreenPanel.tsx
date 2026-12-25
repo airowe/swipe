@@ -560,6 +560,7 @@ export function ScreenPanel({
               testID="screen-keep"
               accessibilityRole="button"
               accessibilityLabel="Keep"
+              accessibilityState={{ busy: keeping }}
               style={[styles.button, styles.primary, (keeping || !Screen || chosenFailed) && styles.disabled]}
               disabled={keeping || !Screen || chosenFailed}
               onPress={() => {

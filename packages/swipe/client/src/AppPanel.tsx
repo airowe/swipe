@@ -313,6 +313,7 @@ export function AppPanel({
                 testID="swipe-prev"
                 accessibilityRole="button"
                 accessibilityLabel="Previous version"
+                accessibilityState={{ disabled: !canSwipe }}
                 style={styles.stripArrowButton}
                 onPress={() => move(-1)}
               >
@@ -327,6 +328,7 @@ export function AppPanel({
                 testID="swipe-next"
                 accessibilityRole="button"
                 accessibilityLabel="Next version"
+                accessibilityState={{ disabled: !canSwipe }}
                 style={styles.stripArrowButton}
                 onPress={() => move(1)}
               >
@@ -348,6 +350,7 @@ export function AppPanel({
                 testID="swipe-keep"
                 accessibilityRole="button"
                 accessibilityLabel="Keep"
+                accessibilityState={{ busy: keeping }}
                 style={[
                   styles.actionButton,
                   styles.keepButton,

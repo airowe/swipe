@@ -57,6 +57,7 @@ export function LuceSearch({ onSearch, onChoose }: LuceSearchProps) {
           testID="luce-search"
           accessibilityRole="button"
           accessibilityLabel="Search Luce"
+          accessibilityState={{ busy: loading }}
           style={[styles.searchButton, loading && styles.disabled]}
           disabled={loading}
           onPress={() => void search()}

@@ -73,6 +73,7 @@ export function ReusablesSearch({ onSearch, onChoose }: ReusablesSearchProps) {
           testID="reusables-search"
           accessibilityRole="button"
           accessibilityLabel="Search React Native Reusables"
+          accessibilityState={{ busy: loading }}
           style={[styles.searchButton, loading && styles.disabled]}
           disabled={loading}
           onPress={() => void search()}

@@ -512,7 +512,7 @@ export function InsertPanel({
                   testID={testID}
                   accessibilityRole="radio"
                   accessibilityLabel={label}
-                  accessibilityState={{ selected: chosen }}
+                  accessibilityState={{ checked: chosen }}
                   hitSlop={4}
                   style={[styles.placementChip, chosen && styles.iconButtonActive]}
                   onPress={() => setOptions((current) => ({ ...current, placement }))}
@@ -579,6 +579,7 @@ export function InsertPanel({
               testID="insert-keep"
               accessibilityRole="button"
               accessibilityLabel="Keep"
+              accessibilityState={{ busy: keeping }}
               style={[styles.button, styles.primary, (keeping || readyCount === 0) && styles.disabled]}
               disabled={keeping || readyCount === 0}
               onPress={() => {

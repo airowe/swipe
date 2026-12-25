@@ -62,6 +62,7 @@ export function VersionStrip({
             testID="swipe-prev"
             accessibilityRole="button"
             accessibilityLabel="Previous version"
+            accessibilityState={{ disabled: !canSwipe }}
             style={styles.stripArrowButton}
             onPress={() => onMove(-1)}
           >
@@ -79,6 +80,7 @@ export function VersionStrip({
             testID="swipe-next"
             accessibilityRole="button"
             accessibilityLabel="Next version"
+            accessibilityState={{ disabled: !canSwipe }}
             style={styles.stripArrowButton}
             onPress={() => onMove(1)}
           >
@@ -110,6 +112,7 @@ export function VersionStrip({
             testID="swipe-keep"
             accessibilityRole="button"
             accessibilityLabel="Keep"
+            accessibilityState={{ busy: keeping }}
             style={[styles.actionButton, panelStyles.keepButton, keeping && panelStyles.sendDisabled]}
             disabled={keeping}
             onPress={() => onKeep()}
