@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, jest } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -35,6 +36,7 @@ const MAX_DESCRIPTION = 1000;
 const MAX_PACKAGES = 20;
 const MAX_PACKAGE_CHARS = 80;
 const STALL_TIMEOUT_MS = 20;
+const SETTLE_TURNS = 20;
 
 const UNKNOWN_COMPONENT = 'Unknown React Native Reusables component';
 const ITEM_FORMAT = 'React Native Reusables returned an item in an unexpected format';
@@ -200,6 +202,31 @@ function tempDir(): string {
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+async function until(ready: () => boolean): Promise<void> {
+  while (!ready()) await nextTurn();
+}
+
+// Starts the call on a fake clock, which stands still until `ready` and then moves straight to the time limit.
+async function atTimeLimit<T>(call: () => Promise<T>, ready: () => boolean, limitMs: number): Promise<T> {
+  jest.useFakeTimers();
+  const pending = call();
+  await until(ready);
+  jest.advanceTimersByTime(limitMs);
+  return pending;
+}
+
+// A download is used right after its cache copy gets the clock's time, once the write has reported back.
+async function untilDownloaded(...paths: string[]): Promise<void> {
+  await until(() => paths.every((path) => existsSync(path) && Math.round(statSync(path).mtimeMs) === START_MS));
+  for (let turn = 0; turn < SETTLE_TURNS; turn += 1) await stat(tmpdir());
+}
 
 function setup(routes: Record<string, Route> = defaultRoutes(), options: ReusablesServiceOptions = {}) {
   const cacheDir = options.cacheDir ?? tempDir();
@@ -789,7 +816,6 @@ describe('createReusablesService reference', () => {
 
 const NO_ANSWER = 'React Native Reusables did not answer in time';
 const BUDGET_MS = 200;
-const ELAPSED_LIMIT_MS = 1000;
 const OLD_SOURCE = '// Placeholder source from an older download\n';
 const HELPERS = ['text', 'icon', 'native-only-animated-view'];
 
@@ -897,14 +923,26 @@ describe('createReusablesService reference dependencies', () => {
     ['HTTP 404', bytesResponse('gone', { status: 404 })],
     ['HTTP 500', bytesResponse('down', { status: 500 })],
     ['a network failure', new TypeError('fetch failed')],
-    ['a stall past the item timeout', stalledUntilAbort()],
     ['a streamed size over 64 KB', streamResponse([new Uint8Array(MAX_ITEM_BYTES / 2 + 1), new Uint8Array(MAX_ITEM_BYTES / 2 + 1)])],
     ['non-JSON', bytesResponse('<html>')],
     ['a mismatched name', bytesResponse(itemJson('button'))],
   ])('omits a dependency whose item fails with %s', async (_label, route) => {
     const routes = referenceRoutes({ [reusablesItemUrl('card')]: route });
-    const { service, fake } = setup(routes, { itemTimeoutMs: BUDGET_MS });
+    const { service, fake } = setup(routes);
     const reference = await service.reference('login-form');
+    expect(reference.source).toBe(sourceOf('login-form'));
+    expect(reference.dependencySources).toStrictEqual(['button', 'input'].map(dependency));
+    expect(fake.count(reusablesItemUrl('switch'))).toBe(0);
+  });
+
+  it('omits a dependency whose item stalls past the item timeout', async () => {
+    const routes = referenceRoutes({ [reusablesItemUrl('card')]: stalledUntilAbort() });
+    const { service, fake, cacheDir } = setup(routes, { itemTimeoutMs: BUDGET_MS });
+    jest.useFakeTimers();
+    const pending = service.reference('login-form');
+    await untilDownloaded(itemPath(cacheDir, 'button'), itemPath(cacheDir, 'input'));
+    jest.advanceTimersByTime(BUDGET_MS);
+    const reference = await pending;
     expect(reference.source).toBe(sourceOf('login-form'));
     expect(reference.dependencySources).toStrictEqual(['button', 'input'].map(dependency));
     expect(fake.count(reusablesItemUrl('switch'))).toBe(0);
@@ -994,10 +1032,12 @@ describe('createReusablesService reference budget', () => {
   it('aborts and omits a stalled dependency and returns the settled ones in time', async () => {
     const seen: RequestInit['signal'][] = [];
     const routes = referenceRoutes({ [reusablesItemUrl('card')]: stalledUntilAbort(seen) });
-    const { service } = setup(routes, { resolveBudgetMs: BUDGET_MS });
-    const started = performance.now();
-    const reference = await service.reference('sign-in-form');
-    expect(performance.now() - started).toBeLessThan(ELAPSED_LIMIT_MS);
+    const { service, cacheDir } = setup(routes, { resolveBudgetMs: BUDGET_MS });
+    jest.useFakeTimers();
+    const pending = service.reference('sign-in-form');
+    await untilDownloaded(itemPath(cacheDir, 'button'), itemPath(cacheDir, 'input'));
+    jest.advanceTimersByTime(BUDGET_MS);
+    const reference = await pending;
     expect(reference.source).toBe(sourceOf('sign-in-form'));
     expect(reference.dependencySources).toStrictEqual(['button', 'input'].map(dependency));
     expect(seen).toHaveLength(1);
@@ -1008,9 +1048,7 @@ describe('createReusablesService reference budget', () => {
     const seen: RequestInit['signal'][] = [];
     const routes = referenceRoutes({ [reusablesItemUrl('sign-in-form')]: stalledUntilAbort(seen) });
     const { service, fake } = setup(routes, { resolveBudgetMs: BUDGET_MS });
-    const started = performance.now();
-    const error = await rejection(service.reference('sign-in-form'));
-    expect(performance.now() - started).toBeLessThan(ELAPSED_LIMIT_MS);
+    const error = await rejection(atTimeLimit(() => service.reference('sign-in-form'), () => seen.length === 1, BUDGET_MS));
     expect(error.code).toBe('timeout');
     expect(error.message).toBe(NO_ANSWER);
     expect(seen[0]?.aborted).toBe(true);
@@ -1020,10 +1058,11 @@ describe('createReusablesService reference budget', () => {
   it('returns the cached main item without dependencies when the main item stalls', async () => {
     const cacheDir = tempDir();
     writeDiskItem(cacheDir, 'sign-in-form', itemJson('sign-in-form', OLD_SOURCE), START_MS - CATALOG_TTL_MS - MINUTE_MS);
-    const routes = referenceRoutes({ [reusablesItemUrl('sign-in-form')]: stalledUntilAbort() });
+    const seen: RequestInit['signal'][] = [];
+    const routes = referenceRoutes({ [reusablesItemUrl('sign-in-form')]: stalledUntilAbort(seen) });
     const { service, fake } = setup(routes, { cacheDir, resolveBudgetMs: BUDGET_MS });
-    const started = performance.now();
-    expect(await service.reference('sign-in-form')).toStrictEqual({
+    const reference = await atTimeLimit(() => service.reference('sign-in-form'), () => seen.length === 1, BUDGET_MS);
+    expect(reference).toStrictEqual({
       name: 'sign-in-form',
       title: 'Sign In Form',
       kind: 'block',
@@ -1033,7 +1072,6 @@ describe('createReusablesService reference budget', () => {
       dependencySources: [],
       packages: [],
     });
-    expect(performance.now() - started).toBeLessThan(ELAPSED_LIMIT_MS);
     expect(fake.count(reusablesItemUrl('button'))).toBe(0);
   });
 
@@ -1052,9 +1090,18 @@ describe('createReusablesService reference budget', () => {
       itemTimeoutMs: STALL_TIMEOUT_MS,
       resolveBudgetMs: BUDGET_MS / 2,
     });
-    const started = performance.now();
-    const reference = await service.reference('sign-in-form');
-    expect(performance.now() - started).toBeLessThan(ELAPSED_LIMIT_MS);
+    jest.useFakeTimers();
+    const pending = service.reference('sign-in-form');
+    const started: Array<() => boolean> = [
+      () => catalogRequests.length === 1,
+      () => itemRequests.length === 1,
+      () => itemRequests.length === ['sign-in-form', 'button', 'card', 'input'].length,
+    ];
+    for (const requested of started) {
+      await until(requested);
+      jest.advanceTimersByTime(STALL_TIMEOUT_MS);
+    }
+    const reference = await pending;
     expect(reference.source).toBe(OLD_SOURCE);
     expect(reference.title).toBe('Sign In Form');
     expect(reference.dependencySources).toStrictEqual([]);

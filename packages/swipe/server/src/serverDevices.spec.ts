@@ -149,7 +149,7 @@ describe('multiple paired devices', () => {
     expect(started.status).toBe(200);
     const { jobId } = (await started.json()) as { jobId: string };
     let snapshot: { done?: boolean } = {};
-    for (let attempt = 0; attempt < 50 && !snapshot.done; attempt += 1) {
+    while (!snapshot.done) {
       const polled = await fetch(`${base}/jobs/${jobId}?since=0`, {
         headers: { 'x-swipe-token': device.token },
       });

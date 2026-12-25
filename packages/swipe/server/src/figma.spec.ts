@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, jest } from 'bun:test';
 import {
   FigmaError,
   fetchFigmaFrame,
@@ -14,6 +14,16 @@ import {
 const KEY = 'BAZsTPbh6W1r66Bdo';
 const BRANCH = 'BRANCHabcdefghij1234';
 const TOKEN = 'figd_super_secret_token_123';
+
+afterEach(() => {
+  jest.useRealTimers();
+});
+
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+async function until(ready: () => boolean): Promise<void> {
+  while (!ready()) await nextTurn();
+}
 
 function pngWithSize(width: number, height: number): Buffer {
   const buffer = Buffer.alloc(33);
@@ -603,8 +613,10 @@ describe('fetchFigmaFrame', () => {
   });
 
   it.each(['the image list', 'the image'])('times out when %s starts but its body never ends', async (stalled) => {
-    const stalledResponse = (contentType: string, signal?: RequestInit['signal']) =>
-      new Response(
+    let bodyStarted = false;
+    const stalledResponse = (contentType: string, signal?: RequestInit['signal']) => {
+      bodyStarted = true;
+      return new Response(
         new ReadableStream({
           start(controller) {
             controller.enqueue(new TextEncoder().encode('{'));
@@ -615,6 +627,7 @@ describe('fetchFigmaFrame', () => {
         }),
         { headers: { 'content-type': contentType } },
       );
+    };
     const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
       const isImageList = String(input).includes('/v1/images/');
       if (isImageList && stalled === 'the image') {
@@ -622,10 +635,18 @@ describe('fetchFigmaFrame', () => {
       }
       return stalledResponse(isImageList ? 'application/json' : 'image/png', init?.signal);
     }) as unknown as typeof fetch;
-    const outcome = await Promise.race([
-      fetchFigmaFrame({ link, token: TOKEN, fetchFn, timeoutMs: 20 }).catch((caught: FigmaError) => caught.code),
-      Bun.sleep(1_000).then(() => 'still waiting'),
-    ]);
+    jest.useFakeTimers();
+    let outcome: unknown = 'still waiting';
+    void fetchFigmaFrame({ link, token: TOKEN, fetchFn, timeoutMs: 20 }).catch((caught: FigmaError) => {
+      outcome = caught.code;
+    });
+    await until(() => bodyStarted);
+    await nextTurn();
+    jest.advanceTimersByTime(19);
+    await nextTurn();
+    expect(outcome).toBe('still waiting');
+    jest.advanceTimersByTime(1);
+    await nextTurn();
     expect(outcome).toBe('timeout');
   });
 
