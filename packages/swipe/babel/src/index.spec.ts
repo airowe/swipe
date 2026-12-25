@@ -414,3 +414,61 @@ describe('swipe babel plugin on PascalCase functions', () => {
     expect(exports.Card).toMatchObject({ wrapped: 'Card' });
   });
 });
+
+describe('swipe babel plugin on require calls and side-effect imports', () => {
+  type SwipeRequireEntry = { source: string; load: () => unknown };
+  const metaOf = (code: string, modules: Record<string, ModuleExports> = {}) => {
+    const metas: Array<{ requires?: SwipeRequireEntry[]; imports: Array<{ source: string; module: unknown }> }> = [];
+    const swipeWrap = (component: unknown, meta: (typeof metas)[number]) => {
+      metas.push(meta);
+      return component;
+    };
+    const { requested } = load(code, CARD_FILE, { 'expo-swipe': { swipeWrap }, ...modules });
+    return { metas, requested };
+  };
+  const PHOTO = `const photo = () => require('./photo.png');\n`;
+  const CARD = `export function Card() { return <b />; }`;
+
+  it('gives a component the modules its file requires, and loads them only when asked', () => {
+    const photo = { uri: 'photo' };
+    const { metas, requested } = metaOf(PHOTO + CARD, { './photo.png': photo });
+    expect(requested).not.toContain('./photo.png');
+    expect(metas[0].requires?.map(({ source }) => source)).toEqual(['./photo.png']);
+    expect(metas[0].requires?.[0].load()).toBe(photo);
+    expect(requested).toContain('./photo.png');
+  });
+
+  it('lists each source once and shares the list between components', () => {
+    const code = `${PHOTO}const again = () => [require('./photo.png'), require(\`./icon.png\`)];\n${CARD}\nexport const Row = () => <i />;`;
+    const { metas } = metaOf(code);
+    expect(metas).toHaveLength(2);
+    expect(metas[0].requires?.map(({ source }) => source)).toEqual(['./photo.png', './icon.png']);
+    expect(metas[1].requires).toBe(metas[0].requires!);
+  });
+
+  it.each([
+    ['no require', ''],
+    ['a computed require', 'const get = (name: string) => require(name);\n'],
+    ['a template with a value', 'const get = (name: string) => require(`./${name}.png`);\n'],
+    ['its own require function', `const get = (require: (name: string) => string) => require('./photo.png');\n`],
+    ['another method called require', `const get = (loader: any) => loader.require('./photo.png');\n`],
+  ])('adds nothing for %s', (_label, code) => {
+    expect(metaOf(code + CARD).metas[0]).not.toHaveProperty('requires');
+  });
+
+  it.each([
+    ['only inside try', `let extra; try { extra = require('./extra'); } catch {}\n`, true],
+    ['inside and outside try', `let extra; try { extra = require('./extra'); } catch {}\nconst get = () => require('./extra');\n`, false],
+    ['inside catch', `let extra; try { extra = 1; } catch { extra = require('./extra'); }\n`, false],
+  ])('keeps a module optional for Metro when it is required %s', (_label, code, optional) => {
+    const thunk = /source: "\.\/extra",\s*load: \(\) => (\{\s*try \{\s*return )?require\("\.\/extra"\)/.exec(run(code + CARD));
+    expect(thunk).not.toBeNull();
+    expect(thunk![1] !== undefined).toBe(optional);
+  });
+
+  it('lists a side-effect import without loading it again', () => {
+    const { metas, requested } = metaOf(`import './global.css';\n${CARD}`, { './global.css': {} });
+    expect(metas[0].imports).toEqual([{ source: './global.css', module: {} }]);
+    expect(requested.filter((source) => source === './global.css')).toHaveLength(1);
+  });
+});

@@ -112,3 +112,37 @@ describe('evaluateComponent', () => {
     expect(requireFn('react').default).toBeDefined();
   });
 });
+
+describe('buildRequireMap with the requires of a file', () => {
+  const photo = (load: () => unknown) => [{ source: './photo.png', load }];
+
+  it('gives a version the value the file gets from require, loaded once it is used', () => {
+    const compiled = compile(`
+      import { Image } from 'react-native';
+      export function Card() { return <Image source={require('./photo.png')} />; }
+    `);
+    let loads = 0;
+    const requireFn = buildRequireMap(
+      [],
+      { react: {}, 'react/jsx-runtime': jsxRuntime, 'react-native': { Image: 'Image' } },
+      photo(() => {
+        loads += 1;
+        return 7;
+      }),
+    );
+    const Card = evaluateComponent(compiled, 'Card', requireFn);
+    expect(loads).toBe(0);
+    expect(Card({})).toEqual({ type: 'Image', props: { source: 7 } });
+    expect(loads).toBe(1);
+  });
+
+  it('gives the raw value when the file also imports the source', () => {
+    const requireFn = buildRequireMap([{ source: './photo.png', module: { default: 7 } }], {}, photo(() => 7));
+    expect(requireFn('./photo.png') as unknown).toBe(7);
+  });
+
+  it('runs a version that repeats a side-effect import of the file', () => {
+    const requireFn = buildRequireMap([{ source: './global.css', module: {} }], {});
+    expect(evaluateModule(`require('./global.css'); exports.ok = true;`, requireFn)).toEqual({ ok: true });
+  });
+});
