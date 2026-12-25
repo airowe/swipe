@@ -18,7 +18,14 @@ describe('serverUrlFromScriptUrl', () => {
     expect(serverUrlFromScriptUrl(scriptUrl)).toBe(expected);
   });
 
-  it.each([null, undefined, '', 'not a url'])('falls back to localhost for %p', (scriptUrl) => {
+  it.each([
+    null,
+    undefined,
+    '',
+    'not a url',
+    'assets://index.android.bundle',
+    'file:///app/main.jsbundle',
+  ])('falls back to localhost for %p', (scriptUrl) => {
     expect(serverUrlFromScriptUrl(scriptUrl)).toBe(DEFAULT_SERVER_URL);
   });
 
@@ -55,5 +62,6 @@ describe('metroOriginFromScriptUrl', () => {
   it('returns null when there is no usable url', () => {
     expect(metroOriginFromScriptUrl(null)).toBeNull();
     expect(metroOriginFromScriptUrl('nope')).toBeNull();
+    expect(metroOriginFromScriptUrl('assets://index.android.bundle')).toBeNull();
   });
 });

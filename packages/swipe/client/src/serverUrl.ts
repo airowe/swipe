@@ -22,7 +22,8 @@ export function localServerUrl(platform: PlatformInfo | null = currentPlatform()
 }
 
 export function metroOriginFromScriptUrl(scriptUrl?: string | null): string | null {
-  if (!scriptUrl) return null;
+  // A bundle built into the app (assets:// or file://) did not come from Metro.
+  if (!scriptUrl || !/^https?:/.test(scriptUrl)) return null;
   try {
     return new URL(scriptUrl).origin;
   } catch {
