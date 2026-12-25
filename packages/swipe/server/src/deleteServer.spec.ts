@@ -193,3 +193,17 @@ describe('POST /delete follows the import', () => {
     expect(await deleteCard(files)).toEqual(NOT_FOUND);
   });
 });
+
+describe('POST /delete writes only code that parses', () => {
+  it.each([
+    ['the usage', '{ Card }', '<Row icon=<Card /> />'],
+    ['the import', 'Row, { Card } /* } */', '<Card /><Row />'],
+  ])('and leaves the parent alone when it would not without %s', async (_label, clause, jsx) => {
+    const page = screen(importing('../src/components/Card', clause), jsx);
+    expect(await deleteCard({ 'app/index.tsx': page })).toEqual({
+      status: 422,
+      error: expect.stringMatching(/^Removing <Card> would leave code that does not parse, so nothing was changed: /),
+      edited: {},
+    });
+  });
+});

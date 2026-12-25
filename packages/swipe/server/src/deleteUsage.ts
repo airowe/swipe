@@ -34,14 +34,19 @@ function walk(visited: VisitedNode, visit: (visited: VisitedNode) => boolean): v
   }
 }
 
+// `return<Card />` has no space of its own to keep the two words apart.
+function nullEdit(source: string, at: number, end: number): TextEdit {
+  const before = /[\w$]/.test(source.charAt(at - 1)) ? ' ' : '';
+  const after = /[\w$]/.test(source.charAt(end)) ? ' ' : '';
+  return { at, end, text: `${before}null${after}` };
+}
+
 function usageEdits(source: string, program: t.Program, name: string): TextEdit[] {
   const edits: TextEdit[] = [];
   walk({ node: program, parent: null, key: null }, ({ node, parent, key }) => {
     if (node.type !== 'JSXElement' || jsxElementName(node) !== name) return true;
     const inJsxChildren = (parent?.type === 'JSXElement' || parent?.type === 'JSXFragment') && key === 'children';
-    edits.push(
-      inJsxChildren ? lineRemoval(source, node.start!, node.end!) : { at: node.start!, end: node.end!, text: 'null' },
-    );
+    edits.push(inJsxChildren ? lineRemoval(source, node.start!, node.end!) : nullEdit(source, node.start!, node.end!));
     return false;
   });
   return edits;
@@ -138,6 +143,7 @@ export function removeComponentUsages(source: string, name: string): DeleteResul
     parseSource(output);
     return { ok: true, source: output, removed: edits.length };
   } catch (error) {
-    return { ok: false, reason: `result does not parse: ${(error as Error).message}` };
+    const reason = `Removing <${name}> would leave code that does not parse, so nothing was changed: ${(error as Error).message}`;
+    return { ok: false, reason };
   }
 }
