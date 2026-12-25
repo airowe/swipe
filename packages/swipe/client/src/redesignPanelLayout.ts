@@ -91,8 +91,8 @@ export function pillContentMaxHeight(input: PillContentInput): number {
 }
 
 // Tallest a panel at the bottom of the screen may be before its text scrolls.
-export function bottomPanelMaxHeight(windowHeight: number, topInset: number): number {
-  return windowHeight - topInset - bottomOffset(0);
+export function bottomPanelMaxHeight(windowHeight: number, topInset: number, bottom: number = bottomOffset(0)): number {
+  return windowHeight - topInset - bottom;
 }
 
 export const SCREEN_FORM_TOP = 64;

@@ -7,6 +7,8 @@ import { showRetry, warmingText } from './panelText';
 import type { PreviewState } from './previewState';
 import type { PoolStatus } from './redesignClient';
 import { panelStyles } from './redesignPanelStyles';
+import { linesAtScale } from './textScale';
+import { useFontScale } from './useFontScale';
 
 export type StatusNotice = {
   kind: 'link' | 'voice' | 'image';
@@ -23,6 +25,7 @@ type AskStatusLinesProps = {
 };
 
 export function AskStatusLines({ pool, preview, relativeFile, unreachable, notice, onRetry }: AskStatusLinesProps) {
+  const fontScale = useFontScale();
   const warming = pool !== null && !pool.ready;
   const busy = preview.status === 'streaming';
   const keeping = preview.status === 'keeping';
@@ -50,7 +53,7 @@ export function AskStatusLines({ pool, preview, relativeFile, unreachable, notic
         </View>
       ) : null}
       {preview.status === 'ready' ? (
-        <Text testID="redesign-status" style={panelStyles.status} numberOfLines={1}>
+        <Text testID="redesign-status" style={panelStyles.status} numberOfLines={linesAtScale(1, fontScale)}>
           {readyStatusText(readyCount, Boolean(preview.question))}
         </Text>
       ) : null}

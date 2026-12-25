@@ -1,9 +1,12 @@
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Icon } from './Icon';
+import { topSafeInset } from './menuHooks';
 import { useModalSheet } from './modalSheet';
 import { monoFont } from './monoFont';
 import type { KeptVersion } from './previewState';
+import { bottomPanelMaxHeight } from './redesignPanelLayout';
 import { PANEL } from './redesignPanelStyles';
+import { linesAtScale } from './textScale';
 
 type KeptCardProps = {
   kept: KeptVersion;
@@ -14,10 +17,14 @@ type KeptCardProps = {
 
 // What a keep wrote: the file, how many values came from the theme, and the pull request.
 export function KeptCard({ kept, bottom, onViewDiff, onDone }: KeptCardProps) {
+  const { height: windowHeight, fontScale } = useWindowDimensions();
+  const maxHeight = bottomPanelMaxHeight(windowHeight, topSafeInset(), bottom);
+  const hasTokens = kept.tokenUsage !== undefined && kept.tokenUsage.total > 0;
+  const hasDetails = hasTokens || kept.pullRequest !== undefined;
   return (
-    <View style={[styles.keptCard, { bottom }]} testID="swipe-kept">
+    <View style={[styles.keptCard, { bottom, maxHeight }]} testID="swipe-kept">
       <View style={styles.keptActions}>
-        <Text style={styles.keptTitle} numberOfLines={1} testID="kept-title">
+        <Text style={styles.keptTitle} numberOfLines={linesAtScale(1, fontScale)} testID="kept-title">
           Kept {kept.file}
         </Text>
         <Pressable
@@ -39,19 +46,28 @@ export function KeptCard({ kept, bottom, onViewDiff, onDone }: KeptCardProps) {
           <Icon name="keep" size={20} color="#FFFFFF" />
         </Pressable>
       </View>
-      {kept.tokenUsage && kept.tokenUsage.total > 0 ? (
-        <Text style={styles.keptTokens} numberOfLines={1} testID="kept-token-usage">
-          {kept.tokenUsage.fromTheme} of {kept.tokenUsage.total} values from your theme
-        </Text>
-      ) : null}
-      {kept.pullRequest ? (
-        <Text
-          style={kept.pullRequest.ok ? styles.keptTokens : styles.keptPullRequestError}
-          numberOfLines={2}
-          testID="kept-pull-request"
+      {hasDetails ? (
+        <ScrollView
+          style={styles.keptDetails}
+          contentContainerStyle={styles.keptDetailsContent}
+          alwaysBounceVertical={false}
+          testID="kept-details"
         >
-          {kept.pullRequest.ok ? `Added to pull request #${kept.pullRequest.number}` : kept.pullRequest.error}
-        </Text>
+          {kept.tokenUsage && kept.tokenUsage.total > 0 ? (
+            <Text style={styles.keptTokens} numberOfLines={linesAtScale(1, fontScale)} testID="kept-token-usage">
+              {kept.tokenUsage.fromTheme} of {kept.tokenUsage.total} values from your theme
+            </Text>
+          ) : null}
+          {kept.pullRequest ? (
+            <Text
+              style={kept.pullRequest.ok ? styles.keptTokens : styles.keptPullRequestError}
+              numberOfLines={linesAtScale(2, fontScale)}
+              testID="kept-pull-request"
+            >
+              {kept.pullRequest.ok ? `Added to pull request #${kept.pullRequest.number}` : kept.pullRequest.error}
+            </Text>
+          ) : null}
+        </ScrollView>
       ) : null}
     </View>
   );
@@ -101,6 +117,12 @@ const styles = StyleSheet.create({
     paddingLeft: 14,
     borderRadius: 16,
     backgroundColor: PANEL,
+    gap: 4,
+  },
+  keptDetails: {
+    flexGrow: 0,
+  },
+  keptDetailsContent: {
     gap: 4,
   },
   keptTokens: {

@@ -949,6 +949,51 @@ describe('overlay controls', () => {
       surface.close();
     });
 
+    it.each([
+      { fontScale: 1, one: 1, two: 2 },
+      { fontScale: 2, one: 2, two: 4 },
+      { fontScale: 3.1, one: 4, two: 7 },
+    ])('lets short sentences wrap instead of losing their end at $fontScale', ({ fontScale, one, two }) => {
+      setWindow({ fontScale });
+      const linesOf = (element: ReactElement, text: string) => {
+        const surface = open(element);
+        const host = surface.hosts().find(({ type, props }) => type === 'Text' && [props.children].flat().join('').includes(text));
+        surface.close();
+        return host?.props.numberOfLines;
+      };
+      const ready = { ...initialState, status: 'ready' as const };
+      const result = {
+        ...kept,
+        tokenUsage: { fromTheme: 2, total: 3 },
+        pullRequest: { ok: true, number: 12 },
+      } as never;
+      const card = createElement(KeptCard, { kept: result, bottom: 24, onViewDiff: ignore, onDone: ignore });
+      const voice = createElement(InputModeExtra, { ...inputExtra, inputMode: 'Microphone', voiceAvailable: false });
+      expect(linesOf(createElement(AskStatusLines, { ...status, preview: ready }), 'No usable versions')).toBe(one);
+      expect(linesOf(voice, 'Voice unavailable')).toBe(one);
+      expect(linesOf(card, 'Kept src/Card.tsx')).toBe(one);
+      expect(linesOf(card, 'values from your theme')).toBe(one);
+      expect(linesOf(card, 'pull request #12')).toBe(two);
+    });
+
+    it('keeps the kept card on a small phone, with its details scrolling under the buttons', () => {
+      setWindow({ height: 667, fontScale: 3.1 });
+      const result = { ...kept, pullRequest: { ok: false, error: 'The branch has no pull request.' } } as never;
+      const surface = open(createElement(KeptCard, { kept: result, bottom: 80, onViewDiff: ignore, onDone: ignore }));
+      const hosts = surface.hosts();
+      surface.close();
+      const [card, details] = ['swipe-kept', 'kept-details'].map(
+        (id) => hosts.find(({ props }) => props.testID === id) as Host,
+      );
+      expect(flatStyle(card.props.style).maxHeight).toBe(667 - 52 - 80);
+      expect(details.type).toBe('ScrollView');
+      expect(flatStyle(details.props.style).flexGrow).toBe(0);
+      const insideDetails = (id: string) =>
+        hosts.find(({ props }) => props.testID === id)?.parents.some(({ props }) => props.testID === 'kept-details');
+      expect(insideDetails('kept-pull-request')).toBe(true);
+      expect(insideDetails('swipe-done')).toBe(false);
+    });
+
     it('scrolls a long error above the version buttons of a new screen', async () => {
       setWindow({ height: 667, fontScale: 3.1 });
       const panel = PANELS.find(({ id }) => id === 'screen-keep') as Panel;

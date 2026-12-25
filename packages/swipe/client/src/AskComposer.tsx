@@ -10,6 +10,8 @@ import { voiceHint } from './panelChrome';
 import type { ReferenceImage } from './referenceImage';
 import { visibleInputModes } from './redesignPanelLayout';
 import { panelStyles } from './redesignPanelStyles';
+import { linesAtScale } from './textScale';
+import { useFontScale } from './useFontScale';
 
 type RequestChipsProps = {
   suggestions: string[];
@@ -183,6 +185,7 @@ export function InputModeExtra({
   onSearchOpenUi,
   onChooseOpenUi,
 }: InputModeExtraProps) {
+  const fontScale = useFontScale();
   if (inputMode === 'Microphone') {
     const voiceText = voiceHint(voiceAvailable, recording);
     return (
@@ -209,7 +212,7 @@ export function InputModeExtra({
           </Pressable>
         ) : null}
         {voiceText ? (
-          <Text style={panelStyles.modeHint} numberOfLines={1}>
+          <Text style={panelStyles.modeHint} numberOfLines={linesAtScale(1, fontScale)}>
             {voiceText}
           </Text>
         ) : null}
