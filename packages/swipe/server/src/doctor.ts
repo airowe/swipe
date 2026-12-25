@@ -117,11 +117,11 @@ const BABEL_FILES = [
 
 const METRO_FILES = ['metro.config.js', 'metro.config.cjs', 'metro.config.mjs', 'metro.config.ts'];
 
-function readPackageJson(ctx: CheckContext): { raw: string; parsed: any } | null {
+function readPackageJson(ctx: CheckContext): { parsed: any } | null {
   const raw = ctx.deps.readFile(join(ctx.options.root, 'package.json'));
   if (raw === null) return null;
   try {
-    return { raw, parsed: JSON.parse(raw) };
+    return { parsed: JSON.parse(raw) };
   } catch {
     return null;
   }

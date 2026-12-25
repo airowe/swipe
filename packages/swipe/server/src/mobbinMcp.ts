@@ -156,7 +156,7 @@ function refreshFailure(error: unknown): MobbinError {
 
 export async function createMobbinToolCaller(
   options: MobbinToolCallerOptions = {},
-): Promise<{ callTool: MobbinToolCaller; close: () => void }> {
+): Promise<{ callTool: MobbinToolCaller }> {
   const tokenPath = options.tokenPath ?? defaultMobbinTokenPath();
   const fetchFn = options.fetchFn ?? fetch;
   const now = options.now ?? Date.now;
@@ -320,5 +320,5 @@ export async function createMobbinToolCaller(
   };
 
   loadTokens();
-  return { callTool, close: () => {} };
+  return { callTool };
 }

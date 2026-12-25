@@ -25,7 +25,6 @@ export type RemoteHandoff = {
   tunnels: TunnelProcess[];
   proxy: MetroProxy | null;
   metroUrl: string | null;
-  swipeUrl: string | null;
   printLink: (link: DeviceLink) => void;
   stop: () => Promise<void>;
 };
@@ -143,7 +142,7 @@ export async function startRemoteHandoff(options: RemoteHandoffOptions): Promise
     } else {
       log(`[swipe] remote mode is off: could not start the cloudflared tunnel (${swipeTunnel.reason}).`);
     }
-    return { mode: 'none', tunnels: [], proxy: null, metroUrl: null, swipeUrl: null, printLink, stop };
+    return { mode: 'none', tunnels: [], proxy: null, metroUrl: null, printLink, stop };
   }
   swipeUrl = swipeTunnel.url;
   tunnels.push({ stop: swipeTunnel.stop, exited: Promise.resolve(null) });
@@ -155,7 +154,6 @@ export async function startRemoteHandoff(options: RemoteHandoffOptions): Promise
     tunnels,
     proxy,
     metroUrl: metroTunnelUrl ? `${metroTunnelUrl}/m/${link.metroSecret}/` : null,
-    swipeUrl,
     printLink,
     stop,
   };

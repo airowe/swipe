@@ -76,7 +76,6 @@ function getBit(value: number, index: number): boolean {
 
 export type QrCode = {
   version: number;
-  size: number;
   modules: boolean[][];
 };
 
@@ -337,7 +336,7 @@ export function encodeQr(text: string, options: { mask?: number } = {}): QrCode 
   if (options.mask !== undefined) bestMask = options.mask;
   applyMask(bestMask, true);
   drawFormat(bestMask);
-  return { version, size, modules };
+  return { version, modules };
 }
 
 export function renderQrTerminal(modules: readonly boolean[][]): string {

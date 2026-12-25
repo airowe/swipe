@@ -38,7 +38,6 @@ export type TokenModel = {
 };
 
 export type TokenImport = {
-  source: string;
   kind: 'named' | 'default';
   imported: string;
   local: string;
@@ -680,7 +679,6 @@ export function buildTokenContext(
   const module: Record<string, unknown> = {};
   for (const token of model.tokens) {
     const entry: TokenImport = {
-      source: importPath,
       kind: token.exportKind,
       imported: token.exportKind === 'default' ? 'default' : token.exportName,
       local: token.root,
