@@ -27,6 +27,7 @@ import {
   validateThemeCode,
   type CandidateValidation,
 } from '../appJobs';
+import { candidateFilesProblem } from '../generateValidation';
 import { jobLogHooks } from '../jobRunner';
 import { resolveInsideRoot, resolveSourceFile } from '../security';
 import { matchFileFormat } from '../sourceText';
@@ -131,6 +132,8 @@ async function handleAppTheme(ctx: ServerContext, req: IncomingMessage, res: Ser
       }
       const main = files.find((file) => file.relativeFile === parsed.relativeFile);
       if (!main) return fail(`reply must include ${parsed.relativeFile}`);
+      const filesProblem = candidateFilesProblem(files, parsed.relativeFile);
+      if (filesProblem) return fail(filesProblem);
       const extraFiles = files
         .filter((file) => file.relativeFile !== parsed.relativeFile)
         .map((file) => file.relativeFile);
@@ -217,6 +220,8 @@ async function handleAppNavigation(ctx: ServerContext, req: IncomingMessage, res
       }
       const main = files.find((file) => file.relativeFile === parsed.relativeFile);
       if (!main) return fail(`reply must include ${parsed.relativeFile}`);
+      const filesProblem = candidateFilesProblem(files, parsed.relativeFile);
+      if (filesProblem) return fail(filesProblem);
       const extraFiles = files
         .filter((file) => file.relativeFile !== parsed.relativeFile)
         .map((file) => file.relativeFile);
