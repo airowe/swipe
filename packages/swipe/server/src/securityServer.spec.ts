@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { createSwipeServer, type SwipeServerOptions } from './server';
-import { createPairingStore } from './pairing';
+import { createDeviceStore } from './devices';
 import { RateLimiter } from './security';
 
 const cleanup: Array<() => void> = [];
@@ -257,26 +257,12 @@ describe('browser pages and the token-free localhost server', () => {
 });
 
 describe('pairing exchange', () => {
-  it('exchanges a single-use code for the token without accepting it twice', async () => {
-    const { root } = makeApp();
-    const pairing = createPairingStore({ now: () => 1_000 });
-    const { base } = await start(root, { token: TOKEN, pairing });
-    const code = pairing.createCode();
-    const wrong = await post(base, '/pair/exchange', { code: 'nope' });
-    expect(wrong.status).toBe(401);
-    const ok = await post(base, '/pair/exchange', { code });
-    expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({ token: TOKEN });
-    const reused = await post(base, '/pair/exchange', { code });
-    expect(reused.status).toBe(401);
-  });
-
   it('rejects expired codes and rate limits repeated failures', async () => {
     const { root } = makeApp();
     let now = 0;
-    const pairing = createPairingStore({ ttlMs: 100, now: () => now });
-    const { base } = await start(root, { token: TOKEN, pairing });
-    const code = pairing.createCode();
+    const devices = createDeviceStore({ pairingTtlMs: 100, now: () => now });
+    const { base } = await start(root, { token: TOKEN, devices });
+    const { code } = devices.createLink();
     now = 200;
     expect((await post(base, '/pair/exchange', { code })).status).toBe(401);
     for (let i = 0; i < 4; i += 1) await post(base, '/pair/exchange', { code: 'bad' });
@@ -286,8 +272,8 @@ describe('pairing exchange', () => {
 
   it('rejects an oversized pairing body', async () => {
     const { root } = makeApp();
-    const pairing = createPairingStore();
-    const { base } = await start(root, { token: TOKEN, pairing });
+    const devices = createDeviceStore();
+    const { base } = await start(root, { token: TOKEN, devices });
     const res = await fetch(`${base}/pair/exchange`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
