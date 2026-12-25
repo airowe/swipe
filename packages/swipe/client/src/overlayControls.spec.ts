@@ -774,12 +774,9 @@ describe('overlay controls', () => {
   describe('at large text sizes', () => {
     afterEach(() => setWindow());
 
-    const STILL_CLIPPED = [
-      'selection tag',
-    ];
     const atEachScale = <T>(items: T[]) => items.flatMap((item) => TEXT_SCALES.map((fontScale) => ({ ...item, fontScale })));
 
-    it.each(atEachScale(CASES.filter(({ name }) => !STILL_CLIPPED.includes(name))))(
+    it.each(atEachScale(CASES))(
       'cuts off no text at $fontScale: $name',
       async ({ element, prepare, fontScale }) => {
         setWindow({ fontScale });
@@ -877,6 +874,29 @@ describe('overlay controls', () => {
     ])('widens $id with its text', async ({ name, id, normal, large }) => {
       expect(await widthsOf(name, [id], 1)).toEqual([normal]);
       expect(await widthsOf(name, [id], 3.1)).toEqual([large]);
+    });
+
+    it.each([
+      { fontScale: 1, height: 40, maxWidth: 190, left: 169 },
+      { fontScale: 2, height: 40, maxWidth: 351, left: 12 },
+      { fontScale: 3.1, height: 53, maxWidth: 351, left: 12 },
+    ])('fits the selection tag to its name and the screen at $fontScale', ({ fontScale, height, maxWidth, left }) => {
+      setWindow({ width: 375, fontScale });
+      const wide = { left: 16, top: 200, width: 343, height: 80 };
+      const surface = open(
+        createElement(SwipeOverlay, {
+          selection: { meta, frame: wide, fiber: null } as never,
+          frame: wide,
+          onDelete: ignore,
+          missed: false,
+          showHighlight: true,
+          onTouchPoint: ignore,
+        }),
+      );
+      const [tag, name] = ['swipe-label', 'swipe-label-name'].map((id) => flatStyle(byTestID(surface, id).style));
+      surface.close();
+      expect(tag).toMatchObject({ height, maxWidth, left, top: wide.top - height / 2 });
+      expect(name.flexShrink).toBe(1);
     });
 
     it('scrolls a long error above the version buttons of a new screen', async () => {
