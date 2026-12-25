@@ -66,6 +66,9 @@ export type StartJobInput = {
   onDrop?: (reason: string, direction: string) => void;
 };
 
+// One plan and one ask per direction, all sent at once.
+export const REDESIGN_ASKS = DIRECTIONS.length + 1;
+
 export type RedesignJob = VersionJob<VersionEvent>;
 
 export function startRedesignJob(input: StartJobInput): RedesignJob {

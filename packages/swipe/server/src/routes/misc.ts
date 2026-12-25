@@ -11,6 +11,7 @@ import {
 } from '../http';
 import { findUsageFile, removeComponentUsages } from '../deleteUsage';
 import { writeFileAtomic } from '../atomicWrite';
+import { REDESIGN_ASKS } from '../redesign';
 import { resolveInsideRoot } from '../security';
 import { TranscribeError, type AudioFormat } from '../transcribe';
 import { LinkScreenshotError, type LinkScreenshotResult } from '../linkScreenshot';
@@ -58,7 +59,7 @@ function handleHealth(ctx: ServerContext, res: ServerResponse): void {
   const { warm, total } = ctx.poolStatus();
   sendJson(res, 200, {
     ok: true,
-    ready: total === 0 || warm >= total,
+    ready: warm >= Math.min(total, REDESIGN_ASKS),
     warm,
     total,
     ...(ctx.mobbin ? { mobbin: true } : {}),

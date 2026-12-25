@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { createSwipeServer, type SwipeServerOptions } from './server';
-import type { AskFn } from './redesign';
+import { REDESIGN_ASKS, type AskFn } from './redesign';
 import { TranscribeError } from './transcribe';
 import { LinkScreenshotError } from './linkScreenshot';
 import { FigmaError, type FigmaFrameResult, type FigmaLink } from './figma';
@@ -78,6 +78,17 @@ describe('swipe server', () => {
       warm: 8,
       total: 8,
     });
+  });
+
+  it.each([
+    { warm: REDESIGN_ASKS - 1, total: 8, ready: false },
+    { warm: REDESIGN_ASKS, total: 8, ready: true },
+    { warm: 3, total: 4, ready: false },
+    { warm: 4, total: 4, ready: true },
+    { warm: 0, total: 1, ready: false },
+  ])('is ready once one request can start without waiting: $warm of $total warm', async ({ warm, total, ready }) => {
+    const { base } = await start(() => Promise.resolve(VALID), 50, { poolStatus: () => ({ warm, total }) });
+    expect(await (await fetch(`${base}/health`)).json()).toEqual({ ok: true, ready, warm, total });
   });
 
   it('reports mobbin enabled in /health only when the service is configured', async () => {
