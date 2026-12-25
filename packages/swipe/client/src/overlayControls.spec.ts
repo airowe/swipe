@@ -775,7 +775,6 @@ describe('overlay controls', () => {
     afterEach(() => setWindow());
 
     const STILL_CLIPPED = [
-      ...STYLE_PROPS.map((prop) => `Style ${prop}`),
       'selection tag',
     ];
     const atEachScale = <T>(items: T[]) => items.flatMap((item) => TEXT_SCALES.map((fontScale) => ({ ...item, fontScale })));
@@ -858,6 +857,26 @@ describe('overlay controls', () => {
       }
       const icons = controls.filter(({ props }) => String(props.testID).match(/theme|navigation/));
       expect(icons.map(({ props }) => flatStyle(props.style).minWidth)).toEqual(icons.map(() => MIN_TARGET));
+    });
+
+    const widthsOf = async (name: string, ids: string[], fontScale: number) => {
+      const { element, prepare } = CASES.find((item) => item.name === name) as Case;
+      setWindow({ fontScale });
+      const surface = open(element());
+      surface.hosts();
+      await prepare?.(surface);
+      const styles = ids.map((id) => flatStyle(byTestID(surface, id).style));
+      surface.close();
+      return styles.map(({ width, maxWidth }) => width ?? maxWidth);
+    };
+
+    it.each([
+      { name: 'Style radius', id: 'adjust-value-radius', normal: 32, large: 99 },
+      { name: 'Style border', id: 'adjust-value-border-width', normal: 32, large: 99 },
+      { name: 'Style fill', id: 'token-swatch-name-0', normal: 96, large: 298 },
+    ])('widens $id with its text', async ({ name, id, normal, large }) => {
+      expect(await widthsOf(name, [id], 1)).toEqual([normal]);
+      expect(await widthsOf(name, [id], 3.1)).toEqual([large]);
     });
 
     it('scrolls a long error above the version buttons of a new screen', async () => {
