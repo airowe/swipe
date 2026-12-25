@@ -346,6 +346,22 @@ describe('app theme job', () => {
   });
 });
 
+describe('app theme keep', () => {
+  it('adds no final newline to a theme file without one', async () => {
+    const root = makeRepo();
+    writeFileSync(join(root, 'src/theme.ts'), THEME.trimEnd());
+    const { base } = await start(root, (_prompt, direction) => Promise.resolve(themeReply(direction)));
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    cleanup.push(() => log.mockRestore());
+    const { jobId } = (await (await post(base, '/app/theme', { relativeFile: 'src/theme.ts' })).json()) as {
+      jobId: string;
+    };
+    const { versions } = await waitJob(base, jobId);
+    expect((await post(base, '/keep', { jobId, versionIndex: 0 })).status).toBe(200);
+    expect(readFileSync(join(root, 'src/theme.ts'), 'utf8')).toBe(themeReply(versions[0].direction).trimEnd());
+  });
+});
+
 describe('app navigation job', () => {
   const navigationBody = {
     relativeFile: 'src/RootLayout.tsx',

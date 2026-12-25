@@ -576,6 +576,15 @@ describe('POST /keep for a new screen links it from the home screen', () => {
     expect(listFiles(root).filter((file) => file.includes('swipe-tmp'))).toEqual([]);
   });
 
+  it('adds no final newline to a home screen without one', async () => {
+    const root = makeRepo({ 'app/_layout.tsx': LAYOUT, 'app/index.tsx': INDEX_VIEW.trimEnd() });
+    const { base, jobId } = await keep(root);
+    expect((await keepBody(base, jobId)).link).toEqual({ file: HOME, ok: true });
+    const home = readFileSync(join(root, HOME), 'utf8');
+    expect(home).toContain('<Link href="/promo">');
+    expect(home.endsWith('}')).toBe(true);
+  });
+
   it('writes only the route and says why when the home root is <Text>', async () => {
     const root = routerRepo();
     const { base, jobId } = await keep(root);

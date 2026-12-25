@@ -288,6 +288,19 @@ describe('POST /insert', () => {
     expect(git(root, 'status', '--porcelain')).toContain(`?? ${COMPONENT_FILE}`);
   });
 
+  it('adds no final newline to a parent without one', async () => {
+    const root = makeRepo();
+    writeFileSync(join(root, PARENT_FILE), PARENT.trimEnd());
+    quietLog();
+    const base = await start(root, () => Promise.resolve(COMPONENT));
+    const { jobId, versions } = await startInsert(base);
+    expect((await post(base, '/keep', { jobId, versionIndex: 0 })).status).toBe(200);
+    const parent = readFileSync(join(root, PARENT_FILE), 'utf8');
+    expect(parent).toContain('<PromoBanner />');
+    expect(parent).toBe(versions[0].source);
+    expect(parent.endsWith('}')).toBe(true);
+  });
+
   it('returns 409 if the parent changed or the new file appeared before Keep', async () => {
     const root = makeRepo();
     const base = await start(root, () => Promise.resolve(COMPONENT));

@@ -195,7 +195,7 @@ async function planScreenHomeLink(
       })
     : planHomeLink({ homeFile, homeSource, route: entry.request.route });
   if (!plan.ok) return skip(plan.reason);
-  return { outcome: { file: homeFile, ok: true }, content: withTrailingNewline(plan.source) };
+  return { outcome: { file: homeFile, ok: true }, content: plan.source };
 }
 
 // Called by /keep once it has found a screen job and checked the version index.
