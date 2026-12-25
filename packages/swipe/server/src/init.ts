@@ -178,7 +178,6 @@ export async function planInit(options: InitOptions, deps: InitDeps): Promise<In
   const rootFile = findRootComponent(
     root,
     (path) => deps.exists(path),
-    isExpo,
     hasRouter,
   );
   if (!rootFile) {

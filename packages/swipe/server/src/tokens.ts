@@ -590,7 +590,7 @@ async function readTextFile(path: string): Promise<string | null> {
   }
 }
 
-async function parseExplicitPath(path: string, root: string): Promise<TokenModel | null> {
+async function parseExplicitPath(path: string): Promise<TokenModel | null> {
   const text = await readTextFile(path);
   if (text === null) return null;
   const ext = extname(path).toLowerCase();
@@ -609,7 +609,7 @@ export async function discoverTokens(options: {
   const root = resolve(options.root);
   if (options.tokensPath) {
     const path = isAbsolute(options.tokensPath) ? options.tokensPath : resolve(root, options.tokensPath);
-    const explicit = await parseExplicitPath(path, root);
+    const explicit = await parseExplicitPath(path);
     return explicit ?? emptyModel();
   }
   const files = await listFiles(root);
@@ -822,7 +822,7 @@ function tokenChain(node: t.Node, bindings: Map<string, string>): TokenChain | n
   return { expression: `${root}${accessors(path)}`, label: `${root}${written.join('')}` };
 }
 
-export function tokenExpressionFromNode(node: t.Node | null | undefined, context: TokenContext, bindings: Map<string, string>): string | null {
+export function tokenExpressionFromNode(node: t.Node | null | undefined, bindings: Map<string, string>): string | null {
   if (!node) return null;
   const unwrapped = unwrapExpression(node);
   if (!unwrapped) return null;
@@ -1015,7 +1015,7 @@ export function countTokenUsage(
             if (!key || !TOKEN_ELIGIBLE_PROPS.has(key)) continue;
             const valueNode = unwrapExpression(entry.value);
             if (!valueNode) continue;
-            const expr = tokenExpressionFromNode(valueNode, context, bindings);
+            const expr = tokenExpressionFromNode(valueNode, bindings);
             if (expr && context.expressions.has(expr)) {
               fromTheme += 1;
               total += 1;

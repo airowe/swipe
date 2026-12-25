@@ -283,9 +283,9 @@ function collectModuleSpecifiers(
   const addUnresolved = (name: string) => {
     if (!unresolved.includes(name)) unresolved.push(name);
   };
-  const check = (name: string, fromDir = root) => {
+  const check = (name: string) => {
     if (!name || isBuiltin(name)) return;
-    if (resolveModule(name, fromDir) === null) addUnresolved(name);
+    if (resolveModule(name, root) === null) addUnresolved(name);
   };
   const checkEntry = (element: any, kind: 'preset' | 'plugin') => {
     if (!element) return;

@@ -389,7 +389,7 @@ function collectColors(
         continue;
       }
       if (tokenContext && bindings) {
-        const expr = tokenExpressionFromNode(prop.valueNode, tokenContext, bindings);
+        const expr = tokenExpressionFromNode(prop.valueNode, bindings);
         if (expr && tokenContext.expressions.has(expr)) {
           const token = tokenDisplayForContext(tokenContext, expr);
           if (token?.kind === 'color') {
@@ -448,7 +448,7 @@ function numberControl(
     return { styleName: style.key, property, value: prop.literal, literal: true };
   }
   if (tokenContext && bindings) {
-    const expr = tokenExpressionFromNode(prop.valueNode, tokenContext, bindings);
+    const expr = tokenExpressionFromNode(prop.valueNode, bindings);
     if (expr && tokenContext.expressions.has(expr)) {
       const token = tokenDisplayForContext(tokenContext, expr);
       if (token && typeof token.value === 'number') {
@@ -756,7 +756,7 @@ function applyStyleChange(
     const node = prop.valueNode;
     const bindings = tokenContext ? sourceTokenBindings(source, tokenContext) : undefined;
     const currentExpr =
-      tokenContext && bindings ? tokenExpressionFromNode(node, tokenContext, bindings) : null;
+      tokenContext && bindings ? tokenExpressionFromNode(node, bindings) : null;
     const currentIsToken = !!currentExpr && !!tokenSet?.has(currentExpr);
     const isString = node.type === 'StringLiteral';
     const isNumber =

@@ -51,7 +51,7 @@ export type MetroProxyOptions = {
 
 export type MetroProxy = {
   server: Server;
-  listen: (port?: number, host?: string) => Promise<number>;
+  listen: () => Promise<number>;
   port: () => number;
   closeSecret: (secret: string) => void;
   close: () => Promise<void>;
@@ -457,13 +457,13 @@ export function createMetroProxy(options: MetroProxyOptions): MetroProxy {
 
   return {
     server,
-    listen(port = 0, host = '127.0.0.1') {
+    listen() {
       return new Promise<number>((resolve, reject) => {
         server.once('error', reject);
-        server.listen(port, host, () => {
+        server.listen(0, '127.0.0.1', () => {
           server.removeListener('error', reject);
           const address = server.address();
-          listeningPort = typeof address === 'object' && address ? address.port : port;
+          listeningPort = typeof address === 'object' && address ? address.port : 0;
           resolve(listeningPort);
         });
       });

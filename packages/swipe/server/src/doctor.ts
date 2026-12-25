@@ -308,7 +308,6 @@ function checkProvider(ctx: CheckContext): CheckResult {
   const file = findRootComponent(
     ctx.options.root,
     (path) => ctx.deps.exists(path),
-    appIsExpo(ctx),
     appHasRouter(ctx),
   );
   if (!file) {

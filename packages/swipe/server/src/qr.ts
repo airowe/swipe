@@ -340,7 +340,8 @@ export function encodeQr(text: string, options: { mask?: number } = {}): QrCode 
   return { version, size, modules };
 }
 
-export function renderQrTerminal(modules: readonly boolean[][], margin = 2): string {
+export function renderQrTerminal(modules: readonly boolean[][]): string {
+  const margin = 2;
   const size = modules.length;
   const total = size + margin * 2;
   const dark = (x: number, y: number): boolean => {
