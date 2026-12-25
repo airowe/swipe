@@ -1,3 +1,4 @@
+import { request as httpRequest } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -482,6 +483,33 @@ describe('loginMobbin', () => {
 
     await expect(login).rejects.toThrow(/access_denied/);
     expect(readMobbinTokens(path)).toBeNull();
+  });
+
+  it('login answers 404 to a malformed callback target and still completes', async () => {
+    const { fetchFn } = fakeFetch(oauthServerRoutes(TOKEN_RESPONSE));
+    let malformedStatus = 0;
+    const tokens = await loginMobbin({
+      tokenPath: join(dir, 'mobbin.json'),
+      fetchFn,
+      now: () => NOW,
+      openBrowser: () => {},
+      timeoutMs: 5000,
+      onAuthorizeUrl: async (url) => {
+        const { port } = new URL(callbackUrl(url, {}));
+        malformedStatus = await new Promise<number>((resolve, reject) => {
+          httpRequest({ host: '127.0.0.1', port, path: '//' }, (res) => {
+            res.resume();
+            resolve(res.statusCode ?? 0);
+          })
+            .on('error', reject)
+            .end();
+        });
+        const state = new URL(url).searchParams.get('state') ?? '';
+        await fetch(callbackUrl(url, { code: 'abc', state }));
+      },
+    });
+    expect(malformedStatus).toBe(404);
+    expect(tokens).toEqual(TOKENS);
   });
 
   it('login rejects when no callback arrives before timeoutMs', async () => {

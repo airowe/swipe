@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
-import { RateLimiter, clientAddress, constantTimeEqual, resolveInsideRoot } from './security';
+import { RateLimiter, clientAddress, constantTimeEqual, resolveInsideRoot, writeTokenFile } from './security';
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {
@@ -17,6 +17,21 @@ describe('constantTimeEqual', () => {
     expect(constantTimeEqual('secret-token', undefined)).toBe(false);
     expect(constantTimeEqual('secret-token', '')).toBe(false);
     expect(constantTimeEqual('', '')).toBe(true);
+  });
+});
+
+describe('writeTokenFile', () => {
+  it.each([
+    ['a new file', undefined],
+    ['a world-readable file from an earlier run', 0o644],
+  ])('leaves %s readable by its owner only', (_label, existingMode) => {
+    const dir = mkdtempSync(join(tmpdir(), 'swipe-token-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const path = join(dir, '.swipe-token');
+    if (existingMode !== undefined) writeFileSync(path, 'old', { mode: existingMode });
+    writeTokenFile(path, 'new-token');
+    expect(readFileSync(path, 'utf8')).toBe('new-token\n');
+    expect((statSync(path).mode & 0o777).toString(8)).toBe('600');
   });
 });
 

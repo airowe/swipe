@@ -28,6 +28,17 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 - **Long sessions use less memory.** Ask remembers the 10 components used last instead of every one, and a conversation keeps the pictures of its last 4 messages. All message text stays, so follow-ups send the same context as before.
 - **Long Ask conversations keep working.** After about 25 requests without closing the panel, every further one was refused with `history is too long (max 50 entries)`. The panel now sends the last 50 messages.
 - **Tall forms fit on the screen.** The pill grew without a limit, so on a small phone, or with the keyboard open, the top of Add component or Style could end up off the screen. The open tool now scrolls once it is taller than the free space.
+- **A web page can no longer drive the Swipe server on your Mac.** Without `--lan` or `--remote` the server has no token, so a page open in your browser could post to `127.0.0.1:4318` and change source files, or read them through DNS rebinding. Such requests now get `403`; the simulator, the Android emulator and a local web build work as before.
+- **A paired device can no longer read secrets out of the project.** The Style preview route returned the content of any file in the app folder, including `.env` and the server's own `.swipe-token`, so a revoked device could have kept access. Requests may now only name JavaScript and TypeScript files.
+- The `.swipe-token` file is readable only by you (mode 0600). It was readable by every user account on the Mac.
+- **Remote mode: one malformed request can no longer stop the server.** A WebSocket request for the path `//` on the Metro address, with no credential, ended the whole Swipe process. It now gets `401`.
+- Remote mode: the Metro address no longer forwards Metro's debugger routes, or its routes that open things on the Mac (`/json`, `/inspector/debug`, `/open-debugger`, `/open-url`, `/_expo/open`). Current Expo refuses these through a tunnel by itself; other Metro setups may not.
+- Remote mode: after a WebSocket request that Metro did not accept, the proxy passed whatever came next straight to Metro, past its path checks, so blocked paths such as `/swipe-token` could be read with a valid link. It now answers `502` and closes.
+- Adding a photo no longer writes it outside the project when the `assets` folder is a link to somewhere else. The request now gets `400`.
+- Link screenshots also refuse private addresses written in other IPv6 forms (NAT64, 6to4, IPv4-compatible, site-local and multicast), which could reach the Mac or its network on some setups.
+- A Figma link no longer hangs forever when Figma starts an answer and then stops sending it. It now times out like any other slow Figma call.
+- `--pr` commits to the right file when the app is a folder inside a larger repository and is opened through a symlink. The keep was committed under the wrong path.
+- Mobbin login no longer stops when something on the Mac sends its callback address a malformed request.
 
 ## [0.10.0] - 2026-12-23
 
