@@ -50,8 +50,12 @@ export type StartServerOptions = {
   askTimeoutMs?: number;
   metroProbe?: () => Promise<boolean>;
   terminalKeys?: boolean;
+  shutdownGraceMs?: number;
   doctorDeps?: DoctorDeps;
 };
+
+// Long enough for a Keep that is being written; a request that stays open longer is cut off.
+const DEFAULT_SHUTDOWN_GRACE_MS = 5_000;
 
 function attachTerminalKeys(onKey: (key: string) => void): () => void {
   const stdin = process.stdin;
@@ -210,18 +214,36 @@ export async function startServer(options: StartServerOptions): Promise<void> {
       : createNexusPool({ cwd: root, size: poolSize, model, log, timeoutMs: options.askTimeoutMs }));
 
   let shuttingDown = false;
+  let stopWaiting = () => {};
+  const waitedEnough = new Promise<void>((resolve) => {
+    stopWaiting = resolve;
+  });
+  const closeServer = (done: () => void) => {
+    const timer = setTimeout(stopWaiting, options.shutdownGraceMs ?? DEFAULT_SHUTDOWN_GRACE_MS);
+    server.close(stopWaiting);
+    void waitedEnough.then(() => {
+      clearTimeout(timer);
+      done();
+    });
+  };
   const shutdown = () => {
-    if (shuttingDown) return;
+    if (shuttingDown) {
+      stopWaiting();
+      return;
+    }
     shuttingDown = true;
     detachKeys?.();
     detachKeys = null;
     const handoff = remoteHandoff;
-    void runShutdown({
+    runShutdown({
       tunnels: tunnels.close(),
       closeProxy: () => handoff?.stop(),
       closePool: () => pool.close(),
-      closeServer: (done) => server.close(done),
+      closeServer,
       exit: (code) => process.exit(code),
+    }).catch((error: Error) => {
+      console.error(`[swipe] could not stop cleanly: ${error.message}`);
+      process.exit(1);
     });
   };
 

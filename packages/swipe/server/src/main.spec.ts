@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, type AddressInfo, type Server } from 'node:net';
+import { connect, createServer, type AddressInfo, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DoctorDeps } from './doctor';
-import { startServer } from './main';
+import { startServer, type StartServerOptions } from './main';
 import type { NexusPool } from './nexus';
 import type { TunnelRunner } from './remote';
 
@@ -128,7 +128,7 @@ function fakeTunnelRunner(urlFor: (index: number) => string | null) {
   return { runner, tunnels, started, checked };
 }
 
-async function startRemote(options: { runner: TunnelRunner; metroRunning: boolean }) {
+async function startObserved(extra: Partial<StartServerOptions>) {
   const signals = ['SIGINT', 'SIGTERM'] as const;
   const before = new Map(signals.map((signal) => [signal, process.listeners(signal)]));
   cleanup.push(() => {
@@ -164,15 +164,21 @@ async function startRemote(options: { runner: TunnelRunner; metroRunning: boolea
     poolSize: 1,
     model: 'auto',
     lan: false,
-    remote: true,
     tokenFile: join(root, '.swipe-token'),
     terminalKeys: false,
     doctorDeps,
     pool: idlePool,
+    ...extra,
+  });
+  return { exited, lines, errors, errorPrinted };
+}
+
+function startRemote(options: { runner: TunnelRunner; metroRunning: boolean }) {
+  return startObserved({
+    remote: true,
     tunnelRunner: options.runner,
     metroProbe: async () => options.metroRunning,
   });
-  return { exited, lines, errors, errorPrinted };
 }
 
 describe('startServer stopped while a remote tunnel is starting', () => {
@@ -206,6 +212,65 @@ describe('startServer stopped while a remote tunnel is starting', () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(await exited).toBe(0);
     expect(fake.tunnels).toHaveLength(1);
+  });
+});
+
+const LONGER_THAN_TEST_MS = 600_000;
+
+async function freePort(): Promise<number> {
+  const port = await takenPort('127.0.0.1');
+  cleanup.pop()!();
+  return port;
+}
+
+async function openHalfSentRequest(port: number): Promise<void> {
+  const socket = connect(port, '127.0.0.1');
+  socket.on('error', () => {});
+  cleanup.push(() => socket.destroy());
+  await new Promise<void>((resolve) => {
+    socket.write('POST /redesign HTTP/1.1\r\nhost: 127.0.0.1\r\ncontent-length: 1000\r\n\r\n{', () => resolve());
+  });
+  await (await fetch(`http://127.0.0.1:${port}/healthz`)).text();
+}
+
+describe('startServer stopped while a request is still open', () => {
+  it.each(['SIGINT', 'SIGTERM'] as const)('closes the connection after the grace period on %s', async (signal) => {
+    const port = await freePort();
+    const { exited } = await startObserved({ port, shutdownGraceMs: 20 });
+    await openHalfSentRequest(port);
+
+    process.emit(signal);
+
+    expect(await exited).toBe(0);
+  });
+
+  it('closes the connection at once on a second Ctrl-C', async () => {
+    const port = await freePort();
+    const { exited, errors } = await startObserved({ port, shutdownGraceMs: LONGER_THAN_TEST_MS });
+    await openHalfSentRequest(port);
+
+    process.emit('SIGINT');
+    process.emit('SIGINT');
+
+    expect(await exited).toBe(0);
+    expect(errors).toEqual([]);
+  });
+});
+
+describe('startServer when stopping goes wrong', () => {
+  it('prints one line and exits 1', async () => {
+    const pool: NexusPool = {
+      ...idlePool,
+      close: () => {
+        throw new Error('workers would not stop');
+      },
+    };
+    const { exited, errors } = await startObserved({ pool });
+
+    process.emit('SIGINT');
+
+    expect(await exited).toBe(1);
+    expect(errors).toEqual(['[swipe] could not stop cleanly: workers would not stop']);
   });
 });
 
