@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, mock } from 'bun:test';
 import { createElement, isValidElement, type ReactElement } from 'react';
 import type { AdjustModel } from '../../shared/adjust';
 import { initialAdjustValues } from '../../shared/adjust';
-import { reactNativeStub } from '../../testing/reactNativeStub';
+import { announcements, reactNativeStub } from '../../testing/reactNativeStub';
 import { renderHook } from '../../testing/renderHook';
 import { dispatchMenu, getMenuState, resetMenuState } from './menuState';
 import { initialState } from './previewState';
@@ -11,10 +11,10 @@ import { registerComponent } from './registry';
 import type { SwipeMeta } from './types';
 
 mock.module('react-native', () => reactNativeStub);
-const { AdjustActions } = await import('./AdjustContent');
+const { AdjustActions, StyleToolContent } = await import('./AdjustContent');
 const { AskInputBox, InputModeBar, InputModeExtra, RequestChips } = await import('./AskComposer');
 const { AttachedPreview, ImageModeSwitch, OpenUiChip } = await import('./AskReference');
-const { AskStatusLines } = await import('./AskStatus');
+const { AskStatusLines, AskStatusNotice } = await import('./AskStatus');
 const { AppPanel } = await import('./AppPanel');
 const { ChatLog } = await import('./ChatLog');
 const { ColorWheel } = await import('./ColorWheel');
@@ -231,6 +231,17 @@ const pill = {
   toolbar: createElement(PillToolbar, { activeTool: 'Ask', onPress: ignore }),
 };
 const status = { pool: null, relativeFile: 'src/Card.tsx', unreachable: null, notice: null, onRetry: ignore };
+
+const styleTool = {
+  componentName: 'Card',
+  loading: false,
+  error: null,
+  model: null,
+  values: initialAdjustValues(),
+  onChange: ignore,
+  keeping: false,
+  notice: null,
+};
 
 type Case = { name: string; element: () => ReactElement; prepare?: (surface: Surface) => Promise<void> };
 
@@ -506,7 +517,7 @@ describe('overlay controls', () => {
   const VERSION = { index: 0, code: 'exports.default = () => null;', source: '', signature: '', name: 'Card', direction: 'Bold' };
   const typed = (surface: Surface, testID: string, text: string) =>
     (byTestID(surface, testID).onChangeText as (value: string) => void)(text);
-  it.each([
+  const PANELS = [
     {
       id: 'insert-keep',
       element: () => createElement(InsertPanel, { ...scope, prepareVersion: async () => () => null, onDismiss: ignore }),
@@ -531,7 +542,8 @@ describe('overlay controls', () => {
       element: () => createElement(AppPanel, { ...server, kind: 'Theme', files: { theme: { relativeFile: 'theme.ts' }, layout: null } as never, layoutMeta: null, prepareVersion: async () => null, onDismiss: ignore }),
       ask: settle,
     },
-  ])('says $id is busy while the file is written', async ({ id, element, ask }) => {
+  ];
+  const keepIn = async ({ id, element, ask }: { id: string; element: () => ReactElement; ask: (surface: Surface) => Promise<unknown> }) => {
     const answerAll = globalThis.fetch;
     globalThis.fetch = (async (input: string | URL | Request) => {
       const { pathname } = new URL(String(input));
@@ -548,7 +560,58 @@ describe('overlay controls', () => {
     const control = byTestID(surface, id);
     surface.close();
     globalThis.fetch = answerAll;
-    expect(control.accessibilityState).toMatchObject({ busy: true });
+    return control;
+  };
+
+  it.each(PANELS)('says $id is busy while the file is written', async (panel) => {
+    expect((await keepIn(panel)).accessibilityState).toMatchObject({ busy: true });
+  });
+
+  it.each(PANELS)('speaks the progress of a request up to $id', async (panel) => {
+    announcements.length = 0;
+    await keepIn(panel);
+    const what = panel.id === 'screen-keep' ? 'screens' : 'versions';
+    expect(announcements).toEqual([`Making four ${what}…`, 'Version 1 of 1, Bold', '1 version ready', 'Saving…']);
+  });
+
+  it.each([
+    {
+      says: ['The Swipe server is warming up'],
+      element: () => createElement(AskStatusLines, { ...status, pool: { ready: false, warm: 1, total: 4, mobbin: false }, preview: initialState }),
+    },
+    { says: ['Server offline'], element: () => createElement(AskStatusLines, { ...status, unreachable: 'Server offline', preview: initialState }) },
+    { says: ['Discarded'], element: () => createElement(AskStatusLines, { ...status, notice: 'Discarded', preview: initialState }) },
+    { says: ['Transcribing…'], element: () => createElement(AskStatusNotice, { notice: { kind: 'voice', text: 'Transcribing…' } }) },
+    { says: ['No styles found'], element: () => createElement(StyleToolContent, { ...styleTool, error: 'No styles found' }) },
+    { says: ['Preview off'], element: () => createElement(StyleToolContent, { ...styleTool, notice: 'Preview off' }) },
+    {
+      says: ['Delete pending. Keep it or undo it.', 'File changed'],
+      element: () => createElement(DeleteRow, { keeping: false, error: 'File changed', onUndo: ignore, onKeep: ignore }),
+    },
+  ])('speaks status text that appears in the pill: $says', ({ says, element }) => {
+    announcements.length = 0;
+    const surface = open(element());
+    surface.hosts();
+    surface.close();
+    expect(announcements).toEqual([...says]);
+  });
+
+  it('speaks what a kept screen wrote', async () => {
+    announcements.length = 0;
+    const screen = CASES.find(({ name }) => name === 'kept screen') as Case;
+    await controlsOf(screen);
+    expect(announcements).toEqual(['Kept app/promo.tsx']);
+  });
+
+  it.each([
+    { search: 'Mobbin results', says: '2 results' },
+    { search: 'Open UI results', says: '1 result' },
+    { search: 'Reusables results', says: '1 result' },
+    { search: 'Luce results', says: '1 result' },
+  ])('speaks how many came back: $search', async ({ search: name, says }) => {
+    announcements.length = 0;
+    await controlsOf(CASES.find((item) => item.name === name) as Case);
+    expect(announcements).toEqual([says]);
   });
 
   it('says the link button is busy while the screenshot loads', async () => {

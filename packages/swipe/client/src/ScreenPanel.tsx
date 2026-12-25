@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { keptAnnouncement, useAnnounce, usePreviewAnnouncements } from './announce';
 import { silenceRenderErrorDialog } from './errorDialog';
 import { Icon } from './Icon';
 import { keptScreenFrom, keptScreenStore, type KeptScreen } from './keptScreen';
@@ -251,6 +252,9 @@ export function ScreenPanel({
   }, []);
 
   const chosen: VersionPayload | null = currentVersion(preview);
+  usePreviewAnnouncements(preview, 'screens');
+  useAnnounce(renderError);
+  useAnnounce(kept ? keptAnnouncement(kept.result) : null);
   const readyCount = preview.versions.length;
   const previewing = (streaming || keeping || readyCount > 0) && !isKept;
 

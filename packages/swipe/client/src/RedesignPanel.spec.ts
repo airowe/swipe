@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
-import { emitKeyboard, reactNativeStub } from '../../testing/reactNativeStub';
+import { announcements, emitKeyboard, reactNativeStub } from '../../testing/reactNativeStub';
 import { findElement, renderHook } from '../../testing/renderHook';
 import { pillContentMaxHeight } from './redesignPanelLayout';
 import { getCurrentImpl, registerComponent } from './registry';
@@ -68,6 +68,7 @@ function openPanel(overrides: Partial<PanelProps> = {}) {
 }
 
 beforeEach(() => {
+  announcements.length = 0;
   registerComponent(meta, original);
   requests = [];
   complaints = [];
@@ -99,6 +100,25 @@ beforeEach(() => {
 
 afterEach(() => {
   globalThis.fetch = realFetch;
+});
+
+describe('RedesignPanel announcements', () => {
+  it('speaks a request from start to the version on screen', async () => {
+    const { panel, ask } = openPanel();
+    await ask('make it bold');
+    answerPoll({ versions: [version], dropped: 0, done: true });
+    await settle();
+    expect(announcements).toEqual(['Making four versions…', 'Version 1 of 1, Bold', '1 version ready']);
+    panel.unmount();
+  });
+
+  it('speaks why a request failed', async () => {
+    refusals = 1;
+    const { panel, ask } = openPanel();
+    await ask('make it bold');
+    expect(announcements).toEqual(['Making four versions…', expect.stringContaining('model failed')]);
+    panel.unmount();
+  });
 });
 
 describe('RedesignPanel', () => {

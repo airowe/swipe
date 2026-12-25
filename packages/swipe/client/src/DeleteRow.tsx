@@ -1,4 +1,5 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useAnnounce } from './announce';
 import { Icon } from './Icon';
 import { panelStyles } from './redesignPanelStyles';
 
@@ -11,6 +12,8 @@ type DeleteRowProps = {
 
 // Shown in the pill while a delete is pending: undo it, or keep it and write the file.
 export function DeleteRow({ keeping, error, onUndo, onKeep }: DeleteRowProps) {
+  useAnnounce('Delete pending. Keep it or undo it.');
+  useAnnounce(error);
   return (
     <View style={panelStyles.toolContent} testID="delete-row" pointerEvents="box-none">
       <View style={panelStyles.row}>

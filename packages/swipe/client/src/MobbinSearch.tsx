@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSearchAnnouncements } from './announce';
 import { Icon } from './Icon';
 import { createLoadOrder } from './loadOrder';
 import type { MobbinPlatform, MobbinSearchScreen } from './mobbinClient';
@@ -35,6 +36,7 @@ export function MobbinSearch({ onSearch, onChoose }: MobbinSearchProps) {
   const [choosingId, setChoosingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const busyRef = useRef(false);
+  useSearchAnnouncements(results, error, 'No Mobbin screens matched that search.');
   const [loads] = useState(createLoadOrder);
 
   const trimmed = query.trim();

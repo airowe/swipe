@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useAnnounce } from './announce';
 import { Icon, type IconName } from './Icon';
 import { fetchLinkScreenshot } from './linkClient';
 import { createLoadOrder } from './loadOrder';
@@ -78,6 +79,7 @@ export function ReferenceInputs({
   const [linkInput, setLinkInput] = useState('');
   const [busy, setBusy] = useState<'photo' | 'link' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useAnnounce(error);
   const [imageLoads] = useState(createLoadOrder);
   const inputs = panelReferenceInputs({ photo: pickImage !== undefined, mobbin: mobbinEnabled });
   const openSheet = visibleReferenceSheet(sheet, inputs);

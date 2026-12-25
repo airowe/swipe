@@ -1,4 +1,5 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useAnnounce } from './announce';
 import { Icon } from './Icon';
 import { noVersionsReason } from './noVersions';
 import { readyStatusText } from './panelChrome';
@@ -27,6 +28,9 @@ export function AskStatusLines({ pool, preview, relativeFile, unreachable, notic
   const keeping = preview.status === 'keeping';
   const readyCount = preview.versions.length;
   const reason = noVersionsReason(preview);
+  useAnnounce(warming ? 'The Swipe server is warming up' : null);
+  useAnnounce(preview.error ? null : unreachable);
+  useAnnounce(preview.status === 'idle' ? notice : null);
   return (
     <>
       {warming && pool ? (
@@ -91,6 +95,7 @@ export function AskStatusLines({ pool, preview, relativeFile, unreachable, notic
 }
 
 export function AskStatusNotice({ notice }: { notice: StatusNotice | null }) {
+  useAnnounce(notice?.text);
   if (!notice) return null;
   return (
     <Text testID={`${notice.kind}-status`} style={panelStyles.status}>

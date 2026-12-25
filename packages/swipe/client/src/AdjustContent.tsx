@@ -1,5 +1,6 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { AdjustModel, AdjustValues } from '../../shared/adjust';
+import { useAnnounce } from './announce';
 import { Icon } from './Icon';
 import { panelStyles } from './redesignPanelStyles';
 import { StyleControls } from './StyleControls';
@@ -25,6 +26,8 @@ export function StyleToolContent({
   keeping,
   notice,
 }: StyleToolContentProps) {
+  useAnnounce(error);
+  useAnnounce(notice);
   return (
     <View style={panelStyles.toolContent} testID="style-content" pointerEvents="box-none">
       {loading ? (

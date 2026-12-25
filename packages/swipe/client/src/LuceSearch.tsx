@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useSearchAnnouncements } from './announce';
 import { Icon } from './Icon';
 import type { LuceSearchEntry, LuceSearchInput } from './luceClient';
 import { luceSearchInput } from './openUiPanel';
@@ -19,6 +20,7 @@ export function LuceSearch({ onSearch, onChoose }: LuceSearchProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busyRef = useRef(false);
+  useSearchAnnouncements(results, error, 'No Luce components matched that search.');
 
   const search = async () => {
     if (busyRef.current) return;

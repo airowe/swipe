@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
-import { reactNativeStub } from '../../testing/reactNativeStub';
+import { announcements, reactNativeStub } from '../../testing/reactNativeStub';
 import { findElement, renderHook } from '../../testing/renderHook';
 
 mock.module('react-native', () => reactNativeStub);
@@ -51,6 +51,7 @@ describe('AppPanel theme versions', () => {
     const find = await openThemePanel(applied);
     expect(find('swipe-label')?.children).toBe('1 of 1 · Theme 0');
     expect(find('app-error')?.children).toBe('One theme failed to load and was skipped.');
+    expect(announcements).toContain('One theme failed to load and was skipped.');
     expect(applied).toEqual([{ colors: { brand: 'red' } }]);
   });
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useAnnounce, usePreviewAnnouncements } from './announce';
 import { Icon } from './Icon';
 import { insertDestination, isComponentName, streamInsert } from './insertClient';
 import {
@@ -303,6 +304,8 @@ export function InsertPanel({
   }, [commit, metroOrigin, serverUrl]);
 
   const chosen = currentVersion(preview);
+  usePreviewAnnouncements(preview, 'versions');
+  useAnnounce(renderError);
   const readyCount = preview.versions.length;
   const previewing = streaming || readyCount > 0;
   const destination =

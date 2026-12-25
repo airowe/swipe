@@ -4,6 +4,7 @@ import { buildAdjustChanges } from '../../shared/adjust';
 import type { AppAction } from '../../shared/app';
 import { AdjustActions, StyleToolContent } from './AdjustContent';
 import { AskInputBox, InputModeBar, InputModeExtra, RequestChips } from './AskComposer';
+import { usePreviewAnnouncements } from './announce';
 import { AttachedPreview, ImageModeSwitch, OpenUiChip } from './AskReference';
 import { AskStatusLines, AskStatusNotice, type StatusNotice } from './AskStatus';
 import { keepDelete } from './adjustClient';
@@ -157,6 +158,7 @@ export function RedesignPanel({
   const [diffOpen, setDiffOpen] = useState(false);
   const [imageFocus, setImageFocus] = useState<ImageFocus | null>(null);
   const [preview, dispatch] = useReducer(previewReducer, initialState);
+  usePreviewAnnouncements(preview, 'versions');
   const [firstReadyMs, setFirstReadyMs] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>(chat.messages);

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useSearchAnnouncements } from './announce';
 import { Icon } from './Icon';
 import { reusablesSearchInput } from './openUiPanel';
 import type { ReusablesKind, ReusablesSearchEntry, ReusablesSearchInput } from './reusablesClient';
@@ -28,6 +29,7 @@ export function ReusablesSearch({ onSearch, onChoose }: ReusablesSearchProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busyRef = useRef(false);
+  useSearchAnnouncements(results, error, 'No Reusables matched that search.');
 
   const search = async (searchKind: ReusablesKind | null = kind) => {
     if (busyRef.current) return;

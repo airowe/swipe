@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import type { AppAction, AppFilesInspection } from '../../shared/app';
+import { useAnnounce, usePreviewAnnouncements } from './announce';
 import { streamAppJob, type AppStartPayload } from './appClient';
 import { buildRequireMap, evaluateModule } from './evaluate';
 import { Icon } from './Icon';
@@ -261,6 +262,8 @@ export function AppPanel({
     }
   }, [commit, kind, metroOrigin, serverUrl]);
 
+  usePreviewAnnouncements(preview, 'versions');
+  useAnnounce(renderError);
   const readyCount = preview.versions.length;
   const keeping = preview.status === 'keeping';
   const error = preview.error ?? renderError ?? noVersionsReason(preview);

@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSearchAnnouncements } from './announce';
 import { Icon } from './Icon';
 import type { OpenUiSearchEntry, OpenUiSearchInput } from './openUiClient';
 import { openUiMoreHint, openUiSearchInput, openUiTagsText } from './openUiPanel';
@@ -28,6 +29,7 @@ export function OpenUiSearch({ onSearch, onChoose }: OpenUiSearchProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busyRef = useRef(false);
+  useSearchAnnouncements(results, error, 'No Open UI snippets matched that search.');
   const moreHint = results ? openUiMoreHint(results.length) : null;
 
   const search = async () => {
