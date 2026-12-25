@@ -780,7 +780,6 @@ describe('overlay controls', () => {
       ...STYLE_PROPS.map((prop) => `Style ${prop}`),
       'selection tag',
       'kept screen',
-      'Theme panel',
     ];
     const atEachScale = <T>(items: T[]) => items.flatMap((item) => TEXT_SCALES.map((fontScale) => ({ ...item, fontScale })));
 

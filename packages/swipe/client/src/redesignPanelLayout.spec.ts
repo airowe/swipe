@@ -16,6 +16,7 @@ import {
   STRIP_ROW_HEIGHT,
   adjustSurfacesShown,
   askGates,
+  bottomPanelMaxHeight,
   canSwipeVersions,
   chromeCoverHeight,
   pillBottomOffset,
@@ -292,6 +293,14 @@ describe('pillContentMaxHeight', () => {
   it('always leaves room for one row of controls', () => {
     const landscape = { windowHeight: 320, topInset: 28, keyboardHeight: 220, versionsActive: false, fontScale: NORMAL_TEXT };
     expect(pillContentMaxHeight(landscape)).toBe(PILL_MIN_CONTENT_HEIGHT);
+  });
+});
+
+describe('bottomPanelMaxHeight', () => {
+  it('fits a panel between the status bar and the space under it', () => {
+    const height = bottomPanelMaxHeight(667, 28);
+    expect(height).toBe(615);
+    expect(28 + height + bottomOffset(0)).toBe(667);
   });
 });
 
