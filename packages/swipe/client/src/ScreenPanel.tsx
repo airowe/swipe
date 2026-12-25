@@ -12,6 +12,7 @@ import {
 import { silenceRenderErrorDialog } from './errorDialog';
 import { Icon } from './Icon';
 import { keptScreenFrom, keptScreenStore, type KeptScreen } from './keptScreen';
+import { monoFont } from './monoFont';
 import { OpenUiSearch } from './OpenUiSearch';
 import { searchOpenUi, type OpenUiSearchEntry, type OpenUiSearchInput } from './openUiClient';
 import { openUiChipLabel } from './openUiPanel';
@@ -712,7 +713,7 @@ const styles = StyleSheet.create({
   path: {
     color: '#A7F3D0',
     fontSize: 12,
-    fontFamily: 'Menlo',
+    fontFamily: monoFont(),
   },
   status: {
     color: '#D1D5DB',
@@ -821,6 +822,6 @@ const styles = StyleSheet.create({
     color: '#E5E7EB',
     fontSize: 11,
     lineHeight: 16,
-    fontFamily: 'Menlo',
+    fontFamily: monoFont(),
   },
 });

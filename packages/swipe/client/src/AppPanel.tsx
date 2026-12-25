@@ -12,6 +12,7 @@ import type { AppAction, AppFilesInspection } from '../../shared/app';
 import { streamAppJob, type AppStartPayload } from './appClient';
 import { buildRequireMap, evaluateModule } from './evaluate';
 import { Icon } from './Icon';
+import { monoFont } from './monoFont';
 import { noVersionsReason } from './noVersions';
 import { appStatusText, showNavigationNote } from './panelChrome';
 import { errorMessage } from './panelText';
@@ -598,6 +599,6 @@ const styles = StyleSheet.create({
     color: '#E5E7EB',
     fontSize: 11,
     lineHeight: 16,
-    fontFamily: 'Menlo',
+    fontFamily: monoFont(),
   },
 });
