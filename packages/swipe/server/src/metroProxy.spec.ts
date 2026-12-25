@@ -299,7 +299,7 @@ describe('Metro proxy', () => {
     expect((await fetch(`http://127.0.0.1:${port}${wrong}`)).status).toBe(401);
     const locked = await fetch(`http://127.0.0.1:${port}${PREFIX}/`);
     expect(locked.status).toBe(429);
-    expect(locked.headers.get('retry-after')).toBeTruthy();
+    expect(Number(locked.headers.get('retry-after'))).toBeWithin(1, 61);
     const other = await fetch(`http://127.0.0.1:${port}${PREFIX}/`, {
       headers: { 'cf-connecting-ip': '203.0.113.9' },
     });
@@ -337,7 +337,7 @@ describe('Metro proxy', () => {
     }
     const locked = await fetch(`http://127.0.0.1:${port}/message`);
     expect(locked.status).toBe(429);
-    expect(locked.headers.get('retry-after')).toBeTruthy();
+    expect(Number(locked.headers.get('retry-after'))).toBeWithin(1, 61);
     expect((await fetch(`http://127.0.0.1:${port}${PREFIX}/`)).status).toBe(200);
     expect(metro.hits).toHaveLength(1);
   });

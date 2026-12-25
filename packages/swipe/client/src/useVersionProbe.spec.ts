@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 import { reactNativeStub } from '../../testing/reactNativeStub';
 import { renderHook } from '../../testing/renderHook';
 import type { VersionPayload } from './redesignClient';
@@ -28,13 +28,21 @@ const version = (index: number): VersionPayload => ({
 const RESTORE_WAIT_MS = 550;
 const realConsoleError = console.error;
 
-function settle(ms = 5): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+async function settle(ms = 5): Promise<void> {
+  await flush();
+  jest.advanceTimersByTime(ms);
+  await flush();
 }
 
-beforeEach(() => registerComponent(meta, () => null));
+beforeEach(() => {
+  jest.useFakeTimers();
+  registerComponent(meta, () => null);
+});
 
 afterEach(() => {
+  jest.useRealTimers();
   console.error = realConsoleError;
 });
 
@@ -62,6 +70,7 @@ describe('useVersionProbe', () => {
     await settle();
     prober.current.probe?.finish(true);
     await settle(RESTORE_WAIT_MS - 100);
+    expect(console.error).not.toBe(realConsoleError);
     void prober.current.prepareVersion(meta, version(2));
     await settle(150);
     expect(prober.current.probe).not.toBeNull();
@@ -77,6 +86,7 @@ describe('useVersionProbe', () => {
     const prober = renderHook(() => useVersionProbe(limitMs));
     const stuck = prober.current.prepareVersion(meta, version(1));
     void prober.current.prepareVersion(meta, version(2));
+    await settle(limitMs);
     expect(await stuck).toBeNull();
     await settle();
     expect(prober.current.probe?.impl({})).toBe(2);

@@ -75,8 +75,7 @@ describe('validateLinkUrl', () => {
   it.each(['https://example.com', 'http://example.com/path?q=1', 'https://8.8.8.8/'])(
     'accepts %s',
     (raw) => {
-      const result = validateLinkUrl(raw);
-      expect(result).toBeInstanceOf(URL);
+      expect(validateLinkUrl(raw)).toEqual(new URL(raw));
     },
   );
 

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { renderHook } from '../../testing/renderHook';
 import type { AdjustModel, AdjustValues } from '../../shared/adjust';
 import { initialState } from './previewState';
@@ -31,8 +31,12 @@ type Call = { url: string; body: { changes?: unknown }; answer: (response: Respo
 const realFetch = globalThis.fetch;
 let calls: Call[] = [];
 
-function settle(ms = 5): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+async function settle(ms = 5): Promise<void> {
+  await flush();
+  jest.advanceTimersByTime(ms);
+  await flush();
 }
 
 const PREVIEW_WAIT_MS = 90;
@@ -70,6 +74,7 @@ async function openLoadedSession() {
 }
 
 beforeEach(() => {
+  jest.useFakeTimers();
   calls = [];
   registerComponent(meta, original);
   globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) =>
@@ -79,6 +84,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  jest.useRealTimers();
   globalThis.fetch = realFetch;
 });
 
@@ -122,6 +128,8 @@ describe('useAdjustSession previews', () => {
     if (end === 'unmount') session.unmount();
     else session.current.reset();
     callsTo('/adjust/preview')[0].answer(preview());
+    await settle();
+    expect(getCurrentImpl(meta.id)).toBe(original);
     await settle(PREVIEW_WAIT_MS);
     expect(callsTo('/adjust/preview')).toHaveLength(1);
     expect(getCurrentImpl(meta.id)).toBe(original);

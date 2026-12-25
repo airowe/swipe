@@ -109,7 +109,7 @@ describe('evaluateComponent', () => {
     expect(requireFn('./Badge').__esModule).toBe(true);
     expect(requireFn('./Badge').Badge).toBe('BadgeComponent');
     expect(requireFn('react').useState).toBe('useState');
-    expect(requireFn('react').default).toBeDefined();
+    expect(requireFn('react').default).toEqual({ useState: 'useState' });
   });
 });
 

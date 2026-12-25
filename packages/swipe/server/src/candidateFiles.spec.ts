@@ -19,6 +19,10 @@ describe('parseCandidateFiles', () => {
       ['```tsx', '// file: src/components/Banner.tsx', 'export function Banner() { return null; }', '```'],
     ],
     [
+      'a marker with Windows separators',
+      ['```tsx', '// file: src\\components\\Banner.tsx', 'export function Banner() { return null; }', '```'],
+    ],
+    [
       'a ./ prefixed marker',
       ['```tsx', '// file: ./src/components/Banner.tsx', 'export function Banner() { return null; }', '```'],
     ],
@@ -107,6 +111,7 @@ describe('parseCandidateFiles', () => {
     ['an invalid default path', 'export const a = 1;', '../outside.tsx', /invalid file path/],
     ['a traversal marker', '// file: ../escape.ts\n```ts\nexport const a = 1;\n```', DEFAULT_FILE, /invalid file path/],
     ['an absolute marker', '// file: /abs.ts\n```ts\nexport const a = 1;\n```', DEFAULT_FILE, /invalid file path/],
+    ['a Windows drive marker', '// file: C:/abs.ts\n```ts\nexport const a = 1;\n```', DEFAULT_FILE, /invalid file path/],
     [
       'a duplicate file',
       ['```ts', '// file: src/a.ts', 'export const a = 1;', '```', '```ts', '// file: src/a.ts', 'export const a = 2;', '```'].join('\n'),

@@ -59,6 +59,14 @@ describe('JobStore', () => {
     expect([...store.keys()]).toEqual(['a', 'b', 'running']);
   });
 
+  it('drops idle finished jobs as soon as a new job starts', async () => {
+    const { clock, store, add, addFinished } = setup();
+    for (const id of ['a', 'b', 'c']) await addFinished(id);
+    clock.now = MAX_IDLE_MS;
+    add('running');
+    expect([...store.keys()]).toEqual(['b', 'c', 'running']);
+  });
+
   it('never drops a job in progress', async () => {
     const { clock, store, add, addFinished } = setup();
     const slow = add('slow');

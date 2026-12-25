@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { hookSignature } from '../../shared/hookSignature';
 import { checkModuleContract, parseProgram } from './extract';
 import {
+  checkEditedSource,
   componentNameForFile,
   insertComponentIntoParent,
   insertJsxIntoComponent,
@@ -84,6 +85,8 @@ export default function Card() {
   it('rejects a child name that is already bound to something else', () => {
     const fromElsewhere = `import { PromoBanner } from './Other';\nexport function Card() { return <PromoBanner />; }\n`;
     expect(reasonOf(fromElsewhere)).toMatch(/PromoBanner is already imported from \.\/Other/);
+    const renamed = `import { Banner as PromoBanner } from './PromoBanner';\nexport function Card() { return <PromoBanner />; }\n`;
+    expect(reasonOf(renamed)).toMatch(/PromoBanner is already imported/);
     const local = `function PromoBanner() { return null; }\nexport function Card() { return <PromoBanner />; }\n`;
     expect(reasonOf(local)).toMatch(/PromoBanner is already declared/);
   });
@@ -100,8 +103,16 @@ export default function Card() {
     ['a missing component', `export function Other() {\n  return <div />;\n}\n`, /Card/],
     ['a class component', `import { Component } from 'react';\nexport class Card extends Component { render() { return <div />; } }\n`, /class/],
     ['unparseable source', `export function Card( {`, /parse/],
+    ['a component that only names itself', `const Alias = Card;\nconst Card = Alias;\nexport default Card;\n`, /not a function component/],
   ])('rejects a parent with %s', (_label, source, expected) => {
     expect(reasonOf(source)).toMatch(expected);
+  });
+
+  it('rejects a child name that is not a component name', () => {
+    const parentSource = `export function Card() { return <div />; }\n`;
+    expect(
+      insertComponentIntoParent({ parentSource, parentName: 'Card', childName: 'promo-banner', importPath: IMPORT_PATH }),
+    ).toEqual({ ok: false, reason: 'invalid component name: promo-banner' });
   });
 
   it('ignores returns inside nested functions and finds components behind memo or a default identifier', () => {
@@ -280,6 +291,17 @@ export default function Home() {
     });
   });
 
+  it('refuses JSX that would leave a file that does not parse', () => {
+    const result = insertJsxIntoComponent({
+      source: `export function Card() { return <View></View>; }\n`,
+      componentName: 'Card',
+      jsx: '<Badge',
+      importName: 'Badge',
+      importSource: './Badge',
+    });
+    expect(result).toEqual({ ok: false, reason: expect.stringContaining('does not parse') });
+  });
+
   it('refuses to expand a self-closing root when asked not to', () => {
     const source = `export default function Home() {\n  return <View />;\n}\n`;
     expect(
@@ -292,6 +314,23 @@ export default function Home() {
         expandSelfClosing: false,
       }),
     ).toEqual({ ok: false, reason: 'Home returns a self-closing <View />; there is no child list to add to' });
+  });
+});
+
+describe('checkEditedSource', () => {
+  const source = `export function Card() { const [open] = useState(0); return <View />; }\n`;
+  const check = (edited: string) => checkEditedSource({ source, program: parseProgram(source) }, edited, 'Card');
+
+  it.each([
+    ['does not parse', `${source}}`, /does not parse/],
+    ['loses an export', source.replace('export ', ''), /must stay a named export/],
+    ['changes a hook call', source.replace('useState(0)', 'useState(1)'), /hook signature/],
+  ])('refuses an edit that %s', (_label, edited, expected) => {
+    expect(check(edited)).toMatch(expected);
+  });
+
+  it('accepts an edit that only adds JSX', () => {
+    expect(check(source.replace('<View />', '<View><Badge /></View>'))).toBeNull();
   });
 });
 
