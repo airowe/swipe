@@ -1,4 +1,4 @@
-import { readBoundedText } from './boundedBody';
+import { discardBody, readBoundedText } from './boundedBody';
 import { withDeadline } from './deadline';
 import { isRecord } from './isRecord';
 import {
@@ -130,12 +130,6 @@ function toolErrorMessage(result: MobbinToolResult): string {
     .filter((part) => part !== '')
     .join('\n');
   return text ? `Mobbin tool failed: ${truncate(text)}` : 'Mobbin tool failed';
-}
-
-async function discardBody(response: Response): Promise<void> {
-  try {
-    await response.body?.cancel();
-  } catch {}
 }
 
 // An HTTP answer whose body has already been read, so nothing after the
