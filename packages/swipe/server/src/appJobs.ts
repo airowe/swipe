@@ -5,6 +5,7 @@ import {
   compileSource,
   describeModuleExports,
   exportsComponent,
+  moduleSources,
   parseProgram,
 } from './extract';
 import { createJobRunner, runDirections, withRetryNote, type Candidate, type JobHooks, type VersionJob } from './jobRunner';
@@ -176,23 +177,6 @@ function resolveRelative(fromFile: string, source: string, extraFiles: readonly 
   return candidates.some((candidate) => extras.has(candidate));
 }
 
-function importDeclarations(program: t.Program): Array<{ source: string }> {
-  const sources: Array<{ source: string }> = [];
-  for (const statement of program.body) {
-    if (statement.type === 'ImportDeclaration') {
-      if (statement.importKind === 'type') continue;
-      sources.push({ source: statement.source.value });
-    }
-    if (statement.type === 'ExportNamedDeclaration' && statement.source) {
-      sources.push({ source: statement.source.value });
-    }
-    if (statement.type === 'ExportAllDeclaration') {
-      sources.push({ source: statement.source.value });
-    }
-  }
-  return sources;
-}
-
 function packageName(source: string): string {
   const parts = source.split('/');
   if (source.startsWith('@')) return parts.slice(0, 2).join('/');
@@ -206,15 +190,18 @@ function checkImports(
     allowedPackages: readonly string[];
     installed: readonly string[];
     extraFiles: readonly string[];
-    allowAnyRelative: boolean;
+    original?: t.Program | null;
   },
 ): string | null {
   const allowed = new Set(options.allowedPackages);
   const installed = new Set(options.installed);
-  for (const { source } of importDeclarations(program)) {
+  const original = options.original ? moduleSources(options.original) : { sources: [], problem: null };
+  const { sources, problem } = moduleSources(program);
+  if (problem && !original.problem) return problem;
+  for (const source of sources) {
+    if (original.sources.includes(source)) continue;
     const relative = source.startsWith('.');
     if (relative) {
-      if (options.allowAnyRelative) continue;
       if (allowed.has(source) || resolveRelative(filename, source, options.extraFiles)) continue;
       return `import not allowed: ${source}`;
     }
@@ -247,7 +234,7 @@ export function validateThemeCode(input: {
     allowedPackages: [],
     installed: [],
     extraFiles: input.extraFiles ?? [],
-    allowAnyRelative: false,
+    original: originalProgram,
   });
   if (importProblem) return { ok: false, reason: importProblem };
   const originalNames = exportedNames(originalProgram);
@@ -297,27 +284,25 @@ export function validateLayoutCode(input: {
   } catch (error) {
     return { ok: false, reason: `compile: ${(error as Error).message}` };
   }
+  let originalProgram: t.Program | null = null;
+  try {
+    originalProgram = input.originalSource === undefined ? null : parseProgram(input.originalSource);
+  } catch {
+    originalProgram = null;
+  }
   const importProblem = checkImports(program, input.filename, {
     allowedPackages: [...input.allowedImports, 'react', 'react-native'],
     installed: input.installed,
     extraFiles: input.extraFiles ?? [],
-    allowAnyRelative: false,
+    original: originalProgram,
   });
   if (importProblem) return { ok: false, reason: importProblem };
   if (input.requireComponent !== false && !exportsComponent(program, input.name)) {
     return { ok: false, reason: `export: component ${input.name} is not exported` };
   }
-  if (input.originalSource !== undefined && input.requireComponent !== false) {
-    let originalProgram: t.Program | null = null;
-    try {
-      originalProgram = parseProgram(input.originalSource);
-    } catch {
-      originalProgram = null;
-    }
-    if (originalProgram) {
-      const contractProblem = checkModuleContract(program, originalProgram, input.name);
-      if (contractProblem) return { ok: false, reason: contractProblem };
-    }
+  if (originalProgram && input.requireComponent !== false) {
+    const contractProblem = checkModuleContract(program, originalProgram, input.name);
+    if (contractProblem) return { ok: false, reason: contractProblem };
   }
   try {
     return { ok: true, compiled: compileSource(input.code, input.filename), source: input.code };
@@ -343,7 +328,6 @@ export function validateExtraFileCode(input: {
     allowedPackages: input.allowedPackages,
     installed: input.installed,
     extraFiles: input.extraFiles,
-    allowAnyRelative: false,
   });
   if (importProblem) return { ok: false, reason: importProblem };
   try {

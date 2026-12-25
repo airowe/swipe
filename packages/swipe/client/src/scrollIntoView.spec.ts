@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { reactNativeStub } from '../../testing/reactNativeStub';
 import type { FiberLike } from './fiberWalk';
-import { createDragScroll, dragScrollTarget, scrollAdjustment, scrollIntoView } from './scrollIntoView';
+import { createDragScroll, dragScrollTarget, measureOtherInstanceFrames, scrollAdjustment, scrollIntoView } from './scrollIntoView';
+import { swipeUsage } from './usage';
 
 mock.module('react-native', () => reactNativeStub);
 
@@ -106,5 +107,30 @@ describe('a component inside a horizontal carousel', () => {
     expect(await scrollIntoView(card, { visibleTop: 50, visibleBottom: 600 })).toBe(false);
     expect(await createDragScroll(card, 500)).toBeNull();
     expect(moves).toEqual([]);
+  });
+});
+
+describe('measureOtherInstanceFrames', () => {
+  it('says which usage each other instance comes from', async () => {
+    type Measure = (tag: number, done: (x: number, y: number, width: number, height: number) => void) => void;
+    const { UIManager } = require('react-native') as { UIManager: { measureInWindow: Measure } };
+    const realMeasure = UIManager.measureInWindow;
+    UIManager.measureInWindow = (tag, done) => done(0, tag, 10, 10);
+    const card = (nativeTag: number, usage?: string): FiberLike => {
+      const memoizedProps = {};
+      if (usage) swipeUsage({ props: memoizedProps }, usage);
+      return { type: { __swipeMeta: { id: 'Card' } }, memoizedProps, child: { stateNode: { canonical: { nativeTag } } } };
+    };
+    const [first, second, third] = [card(1, 'a:1:x'), card(2, 'a:1:x'), card(3)];
+    const root: FiberLike = { child: first };
+    first.sibling = second;
+    second.sibling = third;
+    for (const fiber of [first, second, third]) fiber.return = root;
+    const frames = await measureOtherInstanceFrames(first, 'Card');
+    UIManager.measureInWindow = realMeasure;
+    expect(frames.sort((a, b) => a.y - b.y)).toEqual([
+      { x: 0, y: 2, width: 10, height: 10, usage: 'a:1:x' },
+      { x: 0, y: 3, width: 10, height: 10 },
+    ]);
   });
 });

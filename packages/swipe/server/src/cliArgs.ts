@@ -63,20 +63,59 @@ Options:
   --figma-token-file <path>  Read the Figma access token from a file (default: FIGMA_TOKEN env)
   --tokens <path>      Design tokens file to use (default: auto-discover; env SWIPE_TOKENS)
   --pr                 Record every Keep as a commit on a session branch and one pull request (env SWIPE_PR=1)
-  --remote             Expose the server through a cloudflared tunnel with pairing (env SWIPE_REMOTE=1)
+  --remote             Expose the server and Metro through two cloudflared tunnels with pairing (env SWIPE_REMOTE=1)
   --pair-scheme <name> App URL scheme used in the pairing link (default: expo.scheme in app.json; env SWIPE_PAIR_SCHEME)
   --metro-port <n>     Local Metro port to tunnel in remote mode (default: ${DEFAULT_METRO_PORT}; env SWIPE_METRO_PORT)
-  --device-label <name> Label for the next device that pairs in remote mode (default: generated; env SWIPE_DEVICE_LABEL)
+  --device-label <name> Label for the first device that pairs in remote mode; later ones get -2, -3 (default: device-1; env SWIPE_DEVICE_LABEL)
   --mobbin             Turn on Mobbin inspiration search (env SWIPE_MOBBIN=1)
   --help               Show this help
   --version            Show the version
 `;
 
-function parseInteger(value: string, min: number, max: number): number | null {
-  if (!/^\d+$/.test(value)) return null;
-  const parsed = Number.parseInt(value, 10);
-  if (parsed < min || parsed > max) return null;
-  return parsed;
+type NumberSetting = { flag: string; env: string; min: number; max: number; unit?: string };
+
+const PORT: NumberSetting = { flag: '--port', env: 'SWIPE_PORT', min: 1, max: 65535 };
+const POOL_SIZE: NumberSetting = { flag: '--pool-size', env: 'SWIPE_POOL_SIZE', min: 1, max: 64 };
+const METRO_PORT: NumberSetting = { flag: '--metro-port', env: 'SWIPE_METRO_PORT', min: 1, max: 65535 };
+const ASK_TIMEOUT: NumberSetting = { flag: '--ask-timeout', env: 'SWIPE_ASK_TIMEOUT', min: 10, max: 600, unit: 'seconds' };
+
+function parseNumber(
+  text: string,
+  { flag, env, min, max, unit }: NumberSetting,
+  argv: readonly string[],
+): { value: number } | { error: string } {
+  const value = /^\d+$/.test(text) ? Number.parseInt(text, 10) : NaN;
+  if (value >= min && value <= max) return { value };
+  const source = flagValueFrom(argv, flag) ? flag : env;
+  return { error: `Invalid ${source}: ${text}. Use a whole number${unit ? ` of ${unit}` : ''} from ${min} to ${max}.` };
+}
+
+const SUBCOMMANDS = ['doctor', 'init', 'mobbin', 'new'] as const;
+
+export function isSubcommand(word: string | undefined): boolean {
+  return (SUBCOMMANDS as readonly (string | undefined)[]).includes(word);
+}
+
+// One letter added, dropped, changed or swapped with its neighbour.
+function isOneEditAway(typed: string, word: string): boolean {
+  let start = 0;
+  while (start < typed.length && typed[start] === word[start]) start += 1;
+  let typedEnd = typed.length;
+  let wordEnd = word.length;
+  while (typedEnd > start && wordEnd > start && typed[typedEnd - 1] === word[wordEnd - 1]) {
+    typedEnd -= 1;
+    wordEnd -= 1;
+  }
+  const typedRest = typed.slice(start, typedEnd);
+  const wordRest = word.slice(start, wordEnd);
+  if (typedRest.length <= 1 && wordRest.length <= 1) return true;
+  return typedRest.length === 2 && typedRest === [...wordRest].reverse().join('');
+}
+
+function unknownSubcommand(word: string): string {
+  const closest = SUBCOMMANDS.find((command) => isOneEditAway(word, command));
+  const suggestion = closest ? ` Did you mean '${closest}'?` : '';
+  return `Unexpected argument: ${word}.${suggestion} Subcommands: ${SUBCOMMANDS.join(', ')}.`;
 }
 
 function envValue(env: Env, key: string): string | undefined {
@@ -177,29 +216,17 @@ export function parseCliArgs(
       continue;
     }
     if (arg.startsWith('-')) return { ok: false, error: `Unknown option: ${arg}` };
-    return { ok: false, error: `Unexpected argument: ${arg}` };
+    return { ok: false, error: i === 0 ? unknownSubcommand(arg) : `Unexpected argument: ${arg}` };
   }
 
-  const port = parseInteger(portText, 1, 65535);
-  if (port === null) {
-    const source = flagValueFrom(argv, '--port') ? '--port' : 'SWIPE_PORT';
-    return { ok: false, error: `Invalid ${source}: ${portText}` };
-  }
-  const poolSize = parseInteger(poolText, 1, 64);
-  if (poolSize === null) {
-    const source = flagValueFrom(argv, '--pool-size') ? '--pool-size' : 'SWIPE_POOL_SIZE';
-    return { ok: false, error: `Invalid ${source}: ${poolText}` };
-  }
-  const metroPort = parseInteger(metroPortText, 1, 65535);
-  if (metroPort === null) {
-    const source = flagValueFrom(argv, '--metro-port') ? '--metro-port' : 'SWIPE_METRO_PORT';
-    return { ok: false, error: `Invalid ${source}: ${metroPortText}` };
-  }
-  const askTimeoutSeconds = parseInteger(askTimeoutText, 10, 600);
-  if (askTimeoutSeconds === null) {
-    const source = flagValueFrom(argv, '--ask-timeout') ? '--ask-timeout' : 'SWIPE_ASK_TIMEOUT';
-    return { ok: false, error: `Invalid ${source}: ${askTimeoutText}` };
-  }
+  const port = parseNumber(portText, PORT, argv);
+  if ('error' in port) return { ok: false, error: port.error };
+  const poolSize = parseNumber(poolText, POOL_SIZE, argv);
+  if ('error' in poolSize) return { ok: false, error: poolSize.error };
+  const metroPort = parseNumber(metroPortText, METRO_PORT, argv);
+  if ('error' in metroPort) return { ok: false, error: metroPort.error };
+  const askTimeoutSeconds = parseNumber(askTimeoutText, ASK_TIMEOUT, argv);
+  if ('error' in askTimeoutSeconds) return { ok: false, error: askTimeoutSeconds.error };
 
   const modelError = invalidModel(model, argv);
   if (modelError) return { ok: false, error: modelError };
@@ -208,8 +235,8 @@ export function parseCliArgs(
     ok: true,
     options: {
       root: resolve(cwd, root),
-      port,
-      poolSize,
+      port: port.value,
+      poolSize: poolSize.value,
       model,
       lan,
       tokenFile: resolve(cwd, tokenFile),
@@ -218,10 +245,10 @@ export function parseCliArgs(
       pr,
       remote,
       pairScheme,
-      metroPort,
+      metroPort: metroPort.value,
       deviceLabel,
       mobbin,
-      askTimeoutMs: askTimeoutSeconds * 1000,
+      askTimeoutMs: askTimeoutSeconds.value * 1000,
     },
   };
 }
@@ -452,11 +479,8 @@ export function parseSubcommandArgs(
     return { ok: false, error: `Unexpected argument: ${arg}` };
   }
 
-  const metroPort = parseInteger(metroPortText, 1, 65535);
-  if (metroPort === null) {
-    const source = flagValueFrom(argv, '--metro-port') ? '--metro-port' : 'SWIPE_METRO_PORT';
-    return { ok: false, error: `Invalid ${source}: ${metroPortText}` };
-  }
+  const metroPort = parseNumber(metroPortText, METRO_PORT, argv);
+  if ('error' in metroPort) return { ok: false, error: metroPort.error };
   if (command === 'doctor') {
     const modelError = invalidModel(model, argv);
     if (modelError) return { ok: false, error: modelError };
@@ -468,7 +492,7 @@ export function parseSubcommandArgs(
         lan,
         remote,
         pr,
-        metroPort,
+        metroPort: metroPort.value,
         mobbin,
         model,
         json,
@@ -483,7 +507,7 @@ export function parseSubcommandArgs(
       lan,
       remote,
       pr,
-      metroPort,
+      metroPort: metroPort.value,
       write,
       force,
     },

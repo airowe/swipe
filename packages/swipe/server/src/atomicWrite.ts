@@ -47,6 +47,25 @@ async function resolveWriteTarget(
   }
 }
 
+async function requireNoLink(target: string, deps: AtomicWriteFs): Promise<void> {
+  const stats = await (deps.lstat ?? nodeFs.lstat!)(target).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (stats?.isSymbolicLink()) throw new Error('the file was replaced by a link');
+}
+
+// For a path that resolveInsideRoot already followed to its real file: a link
+// found there now appeared after that check and may lead out of the project.
+export async function writeResolvedFile(
+  target: string,
+  data: string | Uint8Array,
+  deps: AtomicWriteFs = nodeFs,
+): Promise<void> {
+  await requireNoLink(target, deps);
+  await writeFileAtomic(target, data, deps);
+}
+
 // Writes through a temp file in the target's folder and renames it into place,
 // so a crash mid-write leaves the original file intact rather than truncated.
 // Symlinks are followed to their final target so the link and the target's

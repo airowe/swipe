@@ -371,6 +371,9 @@ describe('Metro proxy', () => {
     '/open-debugger.x',
     '/open-url',
     '/_expo/open?platform=ios',
+    '/_expo/touch',
+    '/_expo/debugger?appId=host.exp.Exponent',
+    '/open-stack-frame',
     '//x/json/list',
     '/%2fx/json/list',
   ])('does not forward %s, which controls the Mac or the debugger', async (path) => {
@@ -390,6 +393,21 @@ describe('Metro proxy', () => {
     expect(debug.status).toContain('404');
     expect(metro.upgrades).toHaveLength(0);
     expect((await upgrade(port, `${PREFIX}/inspector/network?device=1`)).status).toContain('101');
+  });
+
+  it('ends a bundle download that is still being built when its credential is revoked', async () => {
+    const building = Promise.withResolvers<ServerResponse>();
+    const metro = createServer((_req, res) => building.resolve(res));
+    cleanup.push(() => void metro.close());
+    const { proxy, port } = await startProxy(await listen(metro));
+    const download = fetch(`http://127.0.0.1:${port}${PREFIX}/index.bundle`)
+      .then((response) => response.text())
+      .catch(() => 'closed');
+    const bundle = await building.promise;
+    proxy.closeSecret(SECRET);
+    bundle.writeHead(200, { 'content-type': 'application/javascript' });
+    bundle.end('projectSource();');
+    expect(await download).toBe('closed');
   });
 
   it('rejects request bodies over the cap with 413', async () => {
