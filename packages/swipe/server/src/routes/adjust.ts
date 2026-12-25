@@ -289,6 +289,13 @@ async function handleAdjustKeep(ctx: ServerContext, req: IncomingMessage, res: S
     }
     finalSource = check.source;
   }
+  // A model edit can take a minute: the file may have been edited or replaced by a link.
+  const latest = await resolveSourceFile(root, request.relativeFile);
+  const current = latest.ok && latest.target === target ? await readFile(target, 'utf8').catch(() => null) : null;
+  if (current !== source) {
+    sendJson(res, 409, { error: `${request.relativeFile} changed while the edit was being made` });
+    return;
+  }
   const prClean = await ctx.checkPrClean([request.relativeFile]);
   try {
     await writeFileAtomic(target, finalSource);
