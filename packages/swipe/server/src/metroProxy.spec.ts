@@ -371,6 +371,9 @@ describe('Metro proxy', () => {
     '/open-debugger.x',
     '/open-url',
     '/_expo/open?platform=ios',
+    '/_expo/touch',
+    '/_expo/debugger?appId=host.exp.Exponent',
+    '/open-stack-frame',
     '//x/json/list',
     '/%2fx/json/list',
   ])('does not forward %s, which controls the Mac or the debugger', async (path) => {

@@ -24,15 +24,18 @@ const HOP_BY_HOP = new Set([
   'transfer-encoding',
   'upgrade',
 ]);
-// The server token, and the Metro routes that run the debugger or open things on
-// the Mac. Not every Metro checks the forwarding headers before serving those.
+// The server token, and the Metro routes that run the debugger, or open or create
+// things on the Mac. Not every Metro checks the forwarding headers before serving those.
 const BLOCKED_PATHS = [
   '/swipe-token',
   '/json',
   '/inspector/debug',
   '/open-debugger',
   '/open-url',
+  '/open-stack-frame',
   '/_expo/open',
+  '/_expo/debugger',
+  '/_expo/touch',
 ];
 
 export type MetroBootstrap = { serverUrl: string; code?: string };
