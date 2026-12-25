@@ -6,7 +6,7 @@ import { APPLE_MODEL, modelLabel, resolveModel } from './model';
 import { createSwipeServer } from './server';
 import { warmCompiler } from './warmCompiler';
 import { DEFAULT_METRO_PORT, parseCliArgs } from './cliArgs';
-import { preflightPullRequest, type Runner } from './prMode';
+import { preflightPullRequest } from './prMode';
 import { readPairScheme } from './pairing';
 import { createDeviceStore } from './devices';
 import { generateToken, writeTokenFile } from './security';
@@ -39,12 +39,10 @@ export type StartServerOptions = {
   figmaToken?: string;
   tokens?: string;
   pr?: boolean;
-  prRunner?: Runner;
   remote?: boolean;
   pairScheme?: string;
   pool?: NexusPool;
   tunnelRunner?: TunnelRunner;
-  tunnelTimeoutMs?: number;
   metroPort?: number;
   deviceLabel?: string;
   mobbin?: boolean;
@@ -166,7 +164,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
   }
   let pullRequest: Awaited<ReturnType<typeof preflightPullRequest>> | null = null;
   if (options.pr) {
-    pullRequest = await preflightPullRequest({ root, runner: options.prRunner });
+    pullRequest = await preflightPullRequest({ root });
     if (pullRequest.ok) {
       console.log(
         `[swipe] pull request mode on: base=${pullRequest.baseBranch} branch=${pullRequest.branch}`,
@@ -284,7 +282,6 @@ export async function startServer(options: StartServerOptions): Promise<void> {
         log: (line) => {
           if (!shuttingDown) console.log(line);
         },
-        ...(options.tunnelTimeoutMs !== undefined ? { timeoutMs: options.tunnelTimeoutMs } : {}),
       });
       remoteHandoff = handoff;
       if (handoff.mode === 'none' || shuttingDown) return;
