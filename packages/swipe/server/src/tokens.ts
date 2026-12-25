@@ -542,10 +542,10 @@ const SKIP_DIRS = new Set([
   'assets',
   'coverage',
 ]);
-const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx']);
+export const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx']);
 const THEME_BASENAMES = new Set(['theme', 'themes', 'tokens', 'colors', 'colours', 'palette']);
 
-async function listFiles(root: string, dir = root, depth = 0): Promise<string[]> {
+export async function listFiles(root: string, dir = root, depth = 0): Promise<string[]> {
   if (depth > 8) return [];
   let entries;
   try {
