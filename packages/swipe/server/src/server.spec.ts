@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { join, resolve } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
@@ -371,6 +372,23 @@ export function ProductCard() { return <View><Text>current version</Text></View>
     expect(await poll(slow)).toMatchObject({ status: 200, body: { done: false } });
     pending.resolve(VALID);
     expect((await poll(recent)).status).toBe(200);
+  });
+
+  it.each(['/jobs/%', '/jobs/%E0%A4%A', '//', 'http://['])('answers 400 to the malformed request target %s', async (path) => {
+    const { server } = await start(() => Promise.resolve(VALID));
+    const { port } = server.address() as AddressInfo;
+    const response = await new Promise<{ status?: number; body: string }>((resolveResponse, reject) => {
+      const request = httpRequest({ host: '127.0.0.1', port, path }, (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => (body += chunk));
+        res.on('end', () => resolveResponse({ status: res.statusCode, body }));
+      });
+      request.on('error', reject);
+      request.end();
+    });
+    expect(response.status).toBe(400);
+    expect(JSON.parse(response.body)).toEqual({ error: 'invalid request path' });
   });
 
   it('returns 404 for an unknown job', async () => {

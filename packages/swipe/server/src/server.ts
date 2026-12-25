@@ -137,7 +137,12 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   return createServer((req, res) => {
     void (async () => {
       try {
-        const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+        const target = req.url ?? '/';
+        if (!URL.canParse(target, 'http://127.0.0.1')) {
+          sendJson(res, 400, { error: 'invalid request path' });
+          return;
+        }
+        const url = new URL(target, 'http://127.0.0.1');
         if (req.method === 'GET' && url.pathname === '/healthz') {
           sendJson(res, 200, { ok: true });
           return;
