@@ -70,6 +70,36 @@ export default function App() {
     expect(result.status).toBe('unguarded');
   });
 
+  it.each([
+    ['in the guard', `const SwipeRoot = __DEV__ ? require('expo-swipe').SwipeProvider : Fragment;`],
+    ['with a type', `const SwipeRoot = __DEV__ ? (require('expo-swipe') as typeof import('expo-swipe')).SwipeProvider : Fragment;`],
+    ['before the guard', `const { SwipeProvider } = require('expo-swipe');\nconst SwipeRoot = __DEV__ ? SwipeProvider : Fragment;`],
+  ])('reports a guarded provider loaded with require %s as present', (_label, setup) => {
+    const source = `${setup}\nexport default function App() {\n  return <SwipeRoot><View /></SwipeRoot>;\n}\n`;
+    expect(analyze(source)).toEqual({ status: 'present', guarded: true, entry: 'expo-swipe', file: 'App.tsx' });
+  });
+
+  it.each([
+    ['a member', `const Provider = require('expo-swipe').SwipeProvider;`],
+    ['a destructured name', `const { SwipeProvider: Provider } = require('expo-swipe');`],
+  ])('reports an unguarded provider loaded with require as %s', (_label, setup) => {
+    const source = `${setup}\nexport default function App() {\n  return <Provider><View /></Provider>;\n}\n`;
+    expect(analyze(source).status).toBe('unguarded');
+  });
+
+  it('reports the wrong entry for a provider loaded with require', () => {
+    const source = `const SwipeRoot = __DEV__ ? require('expo-swipe/expo').SwipeProvider : Fragment;\nexport default function App() {\n  return <SwipeRoot><View /></SwipeRoot>;\n}\n`;
+    expect(analyze(source, 'App.tsx', false).status).toBe('wrong-entry');
+  });
+
+  it.each([
+    ['another package', `require('other-kit').SwipeProvider`],
+    ['another export', `require('expo-swipe').Other`],
+  ])('does not take %s for the provider', (_label, load) => {
+    const source = `const SwipeRoot = __DEV__ ? ${load} : Fragment;\nexport default function App() {\n  return <SwipeRoot><View /></SwipeRoot>;\n}\n`;
+    expect(analyze(source).status).toBe('missing');
+  });
+
   it('reports a missing provider', () => {
     expect(analyze(appTsx).status).toBe('missing');
   });
@@ -120,13 +150,13 @@ describe('findRootComponent', () => {
 });
 
 describe('planRootComponentEdit', () => {
-  it('wraps App.tsx behind __DEV__ and adds the import and guard', () => {
+  it('wraps App.tsx and loads Swipe only behind __DEV__', () => {
     const result = plan(appTsx);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.content).toContain("import { Fragment } from 'react';");
-    expect(result.content).toContain("import { SwipeProvider } from 'expo-swipe/expo';");
-    expect(result.content).toContain('const SwipeRoot = __DEV__ ? SwipeProvider : Fragment;');
+    expect(result.content).toContain("const SwipeRoot = __DEV__ ? require('expo-swipe/expo').SwipeProvider : Fragment;");
+    expect(result.content).not.toMatch(/import[^;]*'expo-swipe/);
     expect(result.content).toContain('<SwipeRoot>');
     expect(result.content).toContain('</SwipeRoot>');
     expect(result.content).toContain('<StatusBar style="auto" />');
@@ -137,7 +167,7 @@ describe('planRootComponentEdit', () => {
     const result = plan(layoutTsx, 'src/app/_layout.tsx');
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.content).toContain('const SwipeRoot = __DEV__ ? SwipeProvider : React.Fragment;');
+    expect(result.content).toContain("const SwipeRoot = __DEV__ ? require('expo-swipe/expo').SwipeProvider : React.Fragment;");
     expect(result.content).not.toContain("import { Fragment } from 'react';");
     expect(result.content).toContain('<SwipeRoot><Stack screenOptions={{ headerShown: false }} /></SwipeRoot>');
     expect(analyze(result.content, 'src/app/_layout.tsx').status).toBe('present');
@@ -163,7 +193,7 @@ describe('planRootComponentEdit', () => {
     const result = plan(arrowApp, 'App.tsx', false);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.content).toContain("import { SwipeProvider } from 'expo-swipe';");
+    expect(result.content).toContain("__DEV__ ? require('expo-swipe').SwipeProvider : Fragment;");
     expect(result.content).not.toContain('expo-swipe/expo');
   });
 
@@ -217,7 +247,7 @@ export default function App() {
     const result = planRootComponentEdit({ source: appTsx, file: 'App.tsx', isExpo: true, hasExpoAi: false });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.content).toContain("import { SwipeProvider } from 'expo-swipe';");
+    expect(result.content).toContain("__DEV__ ? require('expo-swipe').SwipeProvider : Fragment;");
     expect(result.content).not.toContain('expo-swipe/expo');
   });
 });
@@ -239,17 +269,19 @@ describe('planRootComponentEdit import handling', () => {
     const result = content(typeImport + APP);
     expect(result).toContain(typeImport.trim());
     expect(result).toContain("import { Fragment } from 'react';");
-    expect(result).toContain('__DEV__ ? SwipeProvider : Fragment;');
+    expect(result).toContain("__DEV__ ? require('expo-swipe/expo').SwipeProvider : Fragment;");
   });
 
   it('uses the runtime React import when a type import follows it', () => {
     const source = `import React from 'react';\nimport type { ReactNode } from 'react';\n${APP}`;
-    expect(content(source)).toContain('__DEV__ ? SwipeProvider : React.Fragment;');
+    expect(content(source)).toContain("__DEV__ ? require('expo-swipe/expo').SwipeProvider : React.Fragment;");
   });
 
-  it('imports SwipeProvider next to a type import of it', () => {
-    const source = `import type { SwipeProvider as P } from 'expo-swipe/expo';\n${APP}`;
-    expect(content(source)).toContain("\nimport { SwipeProvider } from 'expo-swipe/expo';\n");
+  it('keeps a type import of SwipeProvider as it is', () => {
+    const typeImport = "import type { SwipeProvider as P } from 'expo-swipe/expo';";
+    const result = content(`${typeImport}\n${APP}`);
+    expect(result).toContain(typeImport);
+    expect(result).toContain("__DEV__ ? require('expo-swipe/expo').SwipeProvider : Fragment;");
   });
 
   it('keeps directives, trailing comments and CRLF', () => {

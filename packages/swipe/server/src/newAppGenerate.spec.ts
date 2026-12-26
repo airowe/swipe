@@ -212,7 +212,7 @@ describe('generateNewApp', () => {
     expect(a.calls[0].prompt).toContain(LAYOUT);
     expect(a.calls[0].prompt).toContain(USER_PROMPT);
     expect(a.calls[0].prompt).toContain(
-      'Allowed imports: expo-router, expo-status-bar, react, react-native, react-native-safe-area-context, expo-swipe.',
+      'Allowed imports: expo-router, expo-status-bar, react, react-native, react-native-safe-area-context.',
     );
     expect(f.logs).toEqual([]);
   });

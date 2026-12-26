@@ -43,7 +43,7 @@ npx expo-swipe new my-app --prompt "a habit tracker with today and stats screens
 
 **Where does my code go?** The server runs on your Mac. The source of the component you select goes to the model you chose. [Security model](SECURITY.md)
 
-**Does it end up in my production app?** It isn't meant to ship. It never runs in production builds, but after `init` about 0.3 MB of its unused code stays in the bundle. [A one-line change](docs/USING-IN-YOUR-APP.md#before-you-ship) removes that too.
+**Does it end up in my production app?** No. `init` loads Swipe only in development, so none of its code is in a production bundle. If you set it up with 0.11.2 or earlier, [change one line](docs/USING-IN-YOUR-APP.md#before-you-ship) to get the same.
 
 ## What else it does
 

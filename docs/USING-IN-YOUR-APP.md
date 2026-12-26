@@ -57,7 +57,7 @@ What `new` scaffolds in `my-app`, a minimal Expo SDK 58 Expo Router app:
 - `app.json` with the app name, slug and URL scheme, and no icon or splash images
 - `babel.config.js` with `babel-preset-expo` and the Swipe Babel plugin (`root: __dirname`), the same config `init` creates
 - `tsconfig.json` (strict), and a `.gitignore` that already ignores `.swipe-token`
-- `app/_layout.tsx` rendering the router `Stack` inside `SwipeProvider` behind `__DEV__` (`const SwipeRoot = __DEV__ ? SwipeProvider : Fragment;`), all wrapped in `SafeAreaProvider` from `react-native-safe-area-context`. The Stack hides its header (`headerShown: false`), so every screen draws its own title and, on routes other than `app/index.tsx`, its own back control
+- `app/_layout.tsx` rendering the router `Stack` inside `SwipeProvider` behind `__DEV__` (`const SwipeRoot = __DEV__ ? require('expo-swipe').SwipeProvider : Fragment;`), all wrapped in `SafeAreaProvider` from `react-native-safe-area-context`. The Stack hides its header (`headerShown: false`), so every screen draws its own title and, on routes other than `app/index.tsx`, its own back control
 - `app/index.tsx`, a placeholder first screen, and `src/theme.ts`, a theme module with colors, spacing and radius
 
 Then, in order:
@@ -183,21 +183,23 @@ npx expo start --clear
 
 ### 3. Wrap your app
 
-Put `SwipeProvider` around the root of your app (`App.tsx`, or the root `_layout.tsx` in an Expo Router app):
+Put `SwipeProvider` around the root of your app (`App.tsx`, or the root `_layout.tsx` in an Expo Router app). Loading it with `require` behind `__DEV__` keeps Swipe out of production bundles:
 
 ```tsx
-import { SwipeProvider } from 'expo-swipe/expo';
+import { Fragment } from 'react';
+
+const SwipeRoot = __DEV__ ? require('expo-swipe/expo').SwipeProvider : Fragment;
 
 export default function App() {
   return (
-    <SwipeProvider>
+    <SwipeRoot>
       <YourApp />
-    </SwipeProvider>
+    </SwipeRoot>
   );
 }
 ```
 
-`expo-swipe/expo` wires the on-device runtime (`expo` and `expo-ai`) into `SwipeProvider`; install `expo-ai` first (`npx expo install expo-ai`). If `expo-ai` is not installed, import from `expo-swipe` instead. The main entry `expo-swipe` never references Expo, so a bare React Native app can import it without installing Expo packages.
+`expo-swipe/expo` wires the on-device runtime (`expo` and `expo-ai`) into `SwipeProvider`; install `expo-ai` first (`npx expo install expo-ai`). If `expo-ai` is not installed, use `expo-swipe` instead. The main entry `expo-swipe` never references Expo, so a bare React Native app can import it without installing Expo packages.
 
 **Upgrading from 0.1.x:** the main entry no longer loads `expo` or `expo-ai`. To keep on-device suggestions and transcript cleanup, change the import from `'expo-swipe'` to `'expo-swipe/expo'` (and keep `expo-ai` installed). If you don't need on-device features, you can stay on `'expo-swipe'` and drop `expo-ai`.
 
@@ -376,16 +378,18 @@ npx react-native start --reset-cache
 
 ### 3. Wrap your app
 
-Import `SwipeProvider` from the main entry, not `expo-swipe/expo`:
+Load `SwipeProvider` from the main entry, not `expo-swipe/expo`:
 
 ```tsx
-import { SwipeProvider } from 'expo-swipe';
+import { Fragment } from 'react';
+
+const SwipeRoot = __DEV__ ? require('expo-swipe').SwipeProvider : Fragment;
 
 export default function App() {
   return (
-    <SwipeProvider>
+    <SwipeRoot>
       <YourApp />
-    </SwipeProvider>
+    </SwipeRoot>
   );
 }
 ```
@@ -711,23 +715,15 @@ module.exports = function (api) {
 };
 ```
 
-`init` renders `SwipeProvider` only behind `__DEV__`, so it never runs in production. Its `import` still puts Swipe's code in the bundle, about 0.3 MB of JavaScript. To leave that out as well, load it with `require` behind `__DEV__` instead of the `import`:
+`init` and `new` load `SwipeProvider` with `require` behind `__DEV__`, so neither its controls nor its code end up in a production bundle:
 
 ```tsx
-import { Fragment } from 'react';
-
-const SwipeRoot = __DEV__ ? require('expo-swipe').SwipeProvider : Fragment; // or 'expo-swipe/expo' for on-device features
-
-export default function App() {
-  return (
-    <SwipeRoot>
-      <YourApp />
-    </SwipeRoot>
-  );
-}
+const SwipeRoot = __DEV__ ? require('expo-swipe').SwipeProvider : Fragment;
 ```
 
-Measured with `expo export -p ios --no-bytecode` on a new Expo SDK 58 app and `expo-swipe` 0.11.2: 2.46 MB without Swipe, 2.77 MB after `init`, and 2.46 MB with the `require`.
+**Set up with 0.11.2 or earlier?** Those versions wrote `import { SwipeProvider } from 'expo-swipe'` and `__DEV__ ? SwipeProvider : Fragment`. Swipe never runs in production that way either, but about 0.3 MB of its unused code stays in the bundle. Delete the `import` and change the second line to the one above, keeping `'expo-swipe/expo'` if that is what you imported.
+
+Measured with `expo export -p ios --no-bytecode` on a new Expo SDK 58 app: 2.46 MB without Swipe, 2.46 MB with the `require`, and 2.77 MB with the `import`.
 
 Keeping `expo-swipe` in `devDependencies` makes it harder to ship by accident.
 

@@ -152,7 +152,7 @@ describe('planInit', () => {
     const plan = await planInit(options(), makeDeps(f));
     expect(plan.changes.map((c) => c.file).sort()).toEqual(['App.tsx', 'babel.config.js']);
     const app = plan.changes.find((c) => c.file === 'App.tsx')!;
-    expect(app.diff).toContain('+const SwipeRoot = __DEV__ ? SwipeProvider : Fragment;');
+    expect(app.diff).toContain("+const SwipeRoot = __DEV__ ? require('expo-swipe/expo').SwipeProvider : Fragment;");
     expect(app.after).toContain('<SwipeRoot>');
     const babel = plan.changes.find((c) => c.file === 'babel.config.js')!;
     expect(babel.diff).toContain("+const swipePluginModule = require('expo-swipe/babel');");
@@ -340,7 +340,7 @@ describe('init entry selection', () => {
     });
     const plan = await planInit(options(), makeDeps(f));
     const app = plan.changes.find((c) => c.file === 'App.tsx')!;
-    expect(app.after).toContain("import { SwipeProvider } from 'expo-swipe';");
+    expect(app.after).toContain("__DEV__ ? require('expo-swipe').SwipeProvider : Fragment;");
     expect(app.after).not.toContain('expo-swipe/expo');
   });
 });

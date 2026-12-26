@@ -301,7 +301,7 @@ describe('POST /generate/screen', () => {
     expect(prompts).toHaveLength(VERSION_COUNT);
     for (const prompt of prompts) {
       expect(prompt).toContain(
-        'Only import from these modules: react, react-native, expo-router, react-native-safe-area-context, expo-swipe.',
+        'Only import from these modules: react, react-native, expo-router, react-native-safe-area-context.',
       );
       expect(prompt).toContain('headerShown: false');
     }
