@@ -4,6 +4,8 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+## [0.11.2] - 2026-12-26
+
 ### Fixed
 
 - Keeping a Delete removes the outline and its label along with the component. They stayed around an empty space until the kept card was closed.
