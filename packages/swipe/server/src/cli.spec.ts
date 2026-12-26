@@ -815,23 +815,17 @@ describe('runCli new', () => {
     expect(f.calls).toEqual([]);
   });
 
-  it('new --prompt says when the Nexus status check does not answer', async () => {
+  it('new --prompt does not check for Nexus', async () => {
     const f = newFixture({ npmCode: 1 });
-    const run = f.deps.run;
-    f.deps.run = async (cmd, args, options) =>
-      cmd === 'nexus' && options?.timeoutMs === 10_000
-        ? { code: 124, stdout: '', stderr: '', timedOut: true }
-        : run(cmd, args, options);
-    const { rt, stderr } = runtime({
+    const { rt } = runtime({
       cwd: CWD,
       newDeps: f.deps,
       env: { PATH: '/usr/local/bin' },
       isExecutable: (file) => file === '/usr/local/bin/claude',
     });
     expect(await runCli(['new', 'my-app', '--prompt', PROMPT], rt)).toBe(1);
-    expect(stderr[0]).toBe(
-      "'nexus claude status' did not answer within 10 seconds, so Swipe will use Claude Code with haiku. To use Nexus anyway, pass --model auto.",
-    );
+    expect(f.calls.length).toBeGreaterThan(0);
+    expect(f.calls.filter((call) => JSON.stringify(call).includes('nexus'))).toEqual([]);
   });
 
   it('new --prompt refuses the on-device model, which cannot fit a whole app', async () => {

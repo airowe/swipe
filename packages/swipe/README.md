@@ -58,7 +58,7 @@ npx expo-swipe doctor          # read-only check with one-line fixes
 
 The quick setup and the manual steps under Setup are alternatives: if `init --write` succeeds, skip the manual Babel plugin and `SwipeProvider` steps and go straight to starting the server. If Metro was already running, restart it with a clean cache after `init --write`: `npx expo start --clear`.
 
-`init` creates or edits the Babel config, wraps the root component (`src/app/_layout.tsx`, `app/_layout.tsx` or `App.tsx`) in `<SwipeProvider>` behind `__DEV__`, and uses `expo-swipe/expo` only when `expo-ai` is installed (otherwise the main `expo-swipe` entry). Add `--lan` for the Metro `/swipe-token` route and `.swipe-token` in `.gitignore`, `--remote` for `app.json`'s `expo.scheme`, `.swipe-token` in `.gitignore` and the install commands for `expo-dev-client` and `cloudflared`, and `--pr` to check `gh`. It never installs packages, runs a package manager, edits native folders, stages or commits. `init --write` refuses to overwrite an existing target file that is untracked or has uncommitted changes in git: it names the files, writes nothing and exits 1. Commit those files first, or pass `--force` to overwrite them anyway. A second run plans nothing. Unparseable or computed shapes are left untouched and printed as manual steps. `doctor` checks the package version, Babel plugin, `SwipeProvider` guard and entry, git repository, `claude`, Nexus, and the mode-specific pieces; `--json` prints JSON and the exit code is 0 only when every applicable check passes. The server prints the same one-line fix at startup for a missing piece of `--lan`, `--remote` or `--pr`.
+`init` creates or edits the Babel config, wraps the root component (`src/app/_layout.tsx`, `app/_layout.tsx` or `App.tsx`) in `<SwipeProvider>` behind `__DEV__`, and uses `expo-swipe/expo` only when `expo-ai` is installed (otherwise the main `expo-swipe` entry). Add `--lan` for the Metro `/swipe-token` route and `.swipe-token` in `.gitignore`, `--remote` for `app.json`'s `expo.scheme`, `.swipe-token` in `.gitignore` and the install commands for `expo-dev-client` and `cloudflared`, and `--pr` to check `gh`. It never installs packages, runs a package manager, edits native folders, stages or commits. `init --write` refuses to overwrite an existing target file that is untracked or has uncommitted changes in git: it names the files, writes nothing and exits 1. Commit those files first, or pass `--force` to overwrite them anyway. A second run plans nothing. Unparseable or computed shapes are left untouched and printed as manual steps. `doctor` checks the package version, Babel plugin, `SwipeProvider` guard and entry, git repository, `claude`, Nexus with `--model auto`, and the mode-specific pieces; `--json` prints JSON and the exit code is 0 only when every applicable check passes. The server prints the same one-line fix at startup for a missing piece of `--lan`, `--remote` or `--pr`.
 
 ## Create a new app from scratch
 
@@ -175,7 +175,7 @@ npx expo-swipe new <dir> [--prompt <text>] [--model <name>] [--no-install] [--dr
   --token-file <path>  Where to write the LAN token (default: .swipe-token; env SWIPE_TOKEN_FILE)
   --pool-size <n>      Number of warm model workers (default: 8; env SWIPE_POOL_SIZE)
   --ask-timeout <s>    Seconds a claude request may take before it is dropped, 10-600 (default: 90; env SWIPE_ASK_TIMEOUT)
-  --model <name>       Model that writes the versions (default: auto with Nexus connected, otherwise haiku; env SWIPE_MODEL)
+  --model <name>       Model that writes the versions (default: haiku; auto uses Fireworks Nexus; env SWIPE_MODEL)
   --figma-token-file <path>  Read the Figma access token from a file (default: FIGMA_TOKEN env)
   --tokens <path>      Design tokens file to use (default: auto-discover; env SWIPE_TOKENS)
   --pr                 Record every Keep as one commit on a session branch and one pull request (env SWIPE_PR=1)
@@ -233,7 +233,7 @@ The prompts tell the model to use the screen only for layout, hierarchy and inte
 
 ## Open UI in Add component
 
-In **Add component**, the **Open UI** icon searches [Open UI](https://github.com/21ar/open-ui), a library of SwiftUI interaction snippets from real apps (169 snippets on 2026-12-22). Picking one asks Nexus for four fresh React Native components built from the snippet's `DESIGN.md` guide, its Swift source and its largest image. You preview and keep them like any added component.
+In **Add component**, the **Open UI** icon searches [Open UI](https://github.com/21ar/open-ui), a library of SwiftUI interaction snippets from real apps (169 snippets on 2026-12-22). Picking one asks the model for four fresh React Native components built from the snippet's `DESIGN.md` guide, its Swift source and its largest image. You preview and keep them like any added component.
 
 - Picking a snippet fills the name and, when it is empty, the description. Text you typed is never replaced. A removable chip shows the choice, and the app sends only the snippet id.
 - No flag, account or token. The Mac fetches from `raw.githubusercontent.com` at run time and caches under `~/.swipe/openui/` (`SWIPE_OPENUI_CACHE_DIR` overrides the folder). The catalog refreshes after 24 hours, and the older copy is used when GitHub cannot be reached.
@@ -246,7 +246,7 @@ Add component from a snippet was checked on the iOS simulator on 2026-12-23, not
 
 ## React Native Reusables in Add component
 
-In **Add component**, the **Reusables** icon searches [React Native Reusables](https://github.com/founded-labs/react-native-reusables), an MIT-licensed registry of copy-paste components (37 pickable items on 2026-12-22). Picking one asks Nexus for four fresh React Native components adapted from its source and up to 3 dependencies. You preview and keep them like any added component. The result is an adaptation, not the upstream file.
+In **Add component**, the **Reusables** icon searches [React Native Reusables](https://github.com/founded-labs/react-native-reusables), an MIT-licensed registry of copy-paste components (37 pickable items on 2026-12-22). Picking one asks the model for four fresh React Native components adapted from its source and up to 3 dependencies. You preview and keep them like any added component. The result is an adaptation, not the upstream file.
 
 - Picking an item fills the name and, when it is empty, the description. Text you typed is never replaced. A removable chip shows the choice, and the app sends only the name.
 - A kept file starts with a one-line comment crediting the item and its docs page with `MIT License, Copyright (c) 2025 Founded Labs`. The full license is at https://github.com/founded-labs/react-native-reusables/blob/main/LICENSE.
@@ -256,7 +256,7 @@ Checked on the iOS simulator on 2026-12-23, not on a phone. Steps and limits: [S
 
 ## Luce in Add component
 
-In **Add component**, the **Luce** icon searches [Luce](https://luceui.dev), a set of MIT-licensed animated components for AI-app states (8 components on 2026-12-22). Picking one asks Nexus for four fresh React Native components adapted from its prompt and motion guidance. You preview and keep them like any added component. The result is an adaptation built with React Native's built-in `Animated`, not the Skia original; Reanimated and Skia are not used. To get the real component, run `npx expo install @luce-ui/<slug>`.
+In **Add component**, the **Luce** icon searches [Luce](https://luceui.dev), a set of MIT-licensed animated components for AI-app states (8 components on 2026-12-22). Picking one asks the model for four fresh React Native components adapted from its prompt and motion guidance. You preview and keep them like any added component. The result is an adaptation built with React Native's built-in `Animated`, not the Skia original; Reanimated and Skia are not used. To get the real component, run `npx expo install @luce-ui/<slug>`.
 
 - Picking a component fills the name and, when it is empty, the description. Text you typed is never replaced. A removable `Luce: <name> — @luce-ui/<slug>` chip shows the choice, and the app sends only the slug.
 - A kept file starts with a one-line MIT header comment crediting the component (`MIT License, Copyright (c) 2026 Arcangelo Fiore`).

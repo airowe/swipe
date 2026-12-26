@@ -183,7 +183,7 @@ describe('runDoctor', () => {
       },
     };
     const report = await runDoctor(options(), makeDeps(fixture));
-    expect(calls).toEqual(['git rev-parse --is-inside-work-tree', 'nexus claude status']);
+    expect(calls).toEqual(['git rev-parse --is-inside-work-tree']);
     expect(report.checks.slice(-4).map(({ id, status, detail }) => [id, status, detail])).toEqual([
       ['metro', 'skip', 'not applicable (requires --remote)'],
       ['gh', 'skip', 'not applicable (requires --pr)'],
@@ -196,10 +196,10 @@ describe('runDoctor', () => {
     const report = await runDoctor(options(), makeDeps(baseFixture()));
     expect(report.ok).toBe(true);
     const byId = Object.fromEntries(report.checks.map((c) => [c.id, c]));
-    for (const id of ['package', 'babel', 'provider', 'git', 'claude', 'nexus']) {
+    for (const id of ['package', 'babel', 'provider', 'git', 'claude']) {
       expect(byId[id].status).toBe('pass');
     }
-    for (const id of ['metro-token', 'token-gitignore', 'scheme', 'dev-client', 'cloudflared', 'metro', 'gh', 'push-remote', 'mobbin']) {
+    for (const id of ['nexus', 'metro-token', 'token-gitignore', 'scheme', 'dev-client', 'cloudflared', 'metro', 'gh', 'push-remote', 'mobbin']) {
       expect(byId[id].status).toBe('skip');
     }
   });
@@ -211,7 +211,7 @@ describe('runDoctor', () => {
     );
     expect(report.ok).toBe(true);
     const notPassed = report.checks.filter((c) => c.status !== 'pass').map((c) => c.id);
-    expect(notPassed).toEqual(['apple-model']);
+    expect(notPassed.sort()).toEqual(['apple-model', 'nexus']);
   });
 
   describe('package check', () => {
@@ -418,7 +418,7 @@ module.exports = function (api) {
               stderr: '',
             }
           : defaultRun(cmd, args);
-      const check = await checkById('nexus', fixture);
+      const check = await checkById('nexus', fixture, { model: 'auto' });
       expect(check.status).toBe('pass');
       expect(check.detail).toContain('Connection: on');
       expect(check.detail).not.toContain('sk-super-secret');
@@ -428,7 +428,7 @@ module.exports = function (api) {
     it('says it cannot tell when the status command does not answer', async () => {
       const fixture = baseFixture();
       fixture.hangs = 'nexus';
-      expect(await checkById('nexus', fixture)).toMatchObject({
+      expect(await checkById('nexus', fixture, { model: 'auto' })).toMatchObject({
         status: 'unknown',
         detail: 'nexus claude status did not answer within 10 seconds',
       });
@@ -438,28 +438,14 @@ module.exports = function (api) {
       const fixture = baseFixture();
       fixture.run = (cmd, args) =>
         cmd === 'nexus' ? { code: 0, stdout: 'something else\n', stderr: '' } : defaultRun(cmd, args);
-      const check = await checkById('nexus', fixture);
+      const check = await checkById('nexus', fixture, { model: 'auto' });
       expect(check.status).toBe('unknown');
     });
-  
-    it.each([
-      ['missing', ['claude'], undefined],
-      ['off', ['claude', 'nexus'], 'Connection: off\n'],
-    ])('passes when no model is chosen and Nexus is %s, naming the model used instead', async (_name, executables, stdout) => {
-      const fixture = baseFixture();
-      fixture.executables = executables;
-      if (stdout) {
-        fixture.run = (cmd, args) => (cmd === 'nexus' ? { code: 0, stdout, stderr: '' } : defaultRun(cmd, args));
-      }
-      const check = await checkById('nexus', fixture);
-      expect(check.status).toBe('pass');
-      expect(check.detail).toContain('Claude Code with haiku');
-    });
 
-    it('is skipped for another model', async () => {
-      const fixture = baseFixture();
-      fixture.executables = ['claude'];
-      expect((await checkById('nexus', fixture, { model: 'sonnet' })).status).toBe('skip');
+    it.each([[undefined], ['sonnet']])('is skipped with the model %p, even when Nexus is connected', async (model) => {
+      const check = await checkById('nexus', baseFixture(), { model });
+      expect(check.status).toBe('skip');
+      expect(check.detail).toContain('--model auto');
     });
   });
 

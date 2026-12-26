@@ -10,6 +10,10 @@ const COULD_NOT_START = /^claude could not start: /;
 const ASK_FAILURES: readonly Rule[] = [
   [/^spawn \S+ ENOENT/, () => 'claude was not found'],
   [/rejected your key or login \((\d{3})\b/, ([, status]) => `the API rejected your key or login (${status})`],
+  [
+    /issue with the selected model/,
+    () => 'the model does not exist or your account cannot use it. Start Swipe with another --model',
+  ],
   [/timed out after (\d+)ms/, ([, ms]) => `the model did not answer within ${Math.round(Number(ms) / 1000)} seconds`],
   [/model pool is closed/, () => 'the Swipe server is stopping'],
   [/on-device model cannot read images/, () => 'the on-device model cannot read images. Start Swipe with another --model'],

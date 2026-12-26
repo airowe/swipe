@@ -4,6 +4,15 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+### Changed
+
+- Swipe uses Haiku through Claude Code unless you pass `--model`, even when Fireworks Nexus is connected. It used to switch to Nexus on its own, and every redesign failed if the Nexus plan did not include its `auto` model. To keep using Nexus, start Swipe with `--model auto` or set `SWIPE_MODEL=auto`.
+- `doctor` checks the Nexus connection only with `--model auto`.
+
+### Fixed
+
+- When your account cannot use the chosen model, the app says so and suggests another `--model`. It said only that the request failed.
+
 ## [0.11.3] - 2026-12-26
 
 ### Fixed

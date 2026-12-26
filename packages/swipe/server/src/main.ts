@@ -2,7 +2,7 @@ import type { Server } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { createNexusPool, type NexusPool } from './nexus';
 import { createAppleModelPool } from './appleModel';
-import { APPLE_MODEL, DEFAULT_CLAUDE_MODEL, modelLabel, NEXUS_MODEL, resolveModel } from './model';
+import { APPLE_MODEL, modelLabel, resolveModel } from './model';
 import { createSwipeServer } from './server';
 import { warmCompiler } from './warmCompiler';
 import { DEFAULT_METRO_PORT, parseCliArgs } from './cliArgs';
@@ -25,7 +25,6 @@ import { startRemoteHandoff, type RemoteHandoff } from './remoteHandoff';
 import {
   createNodeDoctorDeps,
   formatFixLine,
-  NEXUS_STATUS_TIMEOUT_MS,
   runModeChecks,
   type DoctorDeps,
 } from './doctor';
@@ -144,19 +143,6 @@ function saveTokenFile(tokenFile: string, token: string): void {
   }
 }
 
-// A status check that hangs counts as Nexus not being connected, like every other way it can fail.
-export function nexusStatusRunner(run: Runner, warn: (line: string) => void): Runner {
-  return async (cmd, args, options) => {
-    const result = await run(cmd, args, { ...options, timeoutMs: NEXUS_STATUS_TIMEOUT_MS });
-    if (result.timedOut) {
-      warn(
-        `'nexus claude status' did not answer within ${NEXUS_STATUS_TIMEOUT_MS / 1000} seconds, so Swipe will use Claude Code with ${DEFAULT_CLAUDE_MODEL}. To use Nexus anyway, pass --model ${NEXUS_MODEL}.`,
-      );
-    }
-    return result;
-  };
-}
-
 // Before the server listens there is nothing to close: abort the work and let the signal end the process.
 async function abortOnSignal<T>(controller: AbortController, work: () => Promise<T>): Promise<T> {
   const signals = ['SIGINT', 'SIGTERM'] as const;
@@ -209,11 +195,7 @@ async function runStartChecks(
       console.log(`[swipe] pull request mode is off: ${pullRequest.reason}`);
     }
   }
-  const model = await resolveModel({
-    requested: options.model,
-    cwd: root,
-    run: nexusStatusRunner(deps.run, (line) => console.log(`[swipe] ${line}`)),
-  });
+  const model = resolveModel(options.model);
   return { pullRequest, model };
 }
 

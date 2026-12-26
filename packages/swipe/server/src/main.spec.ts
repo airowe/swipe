@@ -333,24 +333,21 @@ describe('startServer when the remote start-up fails unexpectedly', () => {
   });
 });
 
-describe('startServer when the Nexus status check does not answer', () => {
-  it('says so in one line and starts with the Claude Code model', async () => {
-    const timeouts: Array<number | undefined> = [];
+describe('startServer without a chosen model', () => {
+  it('uses the Claude Code model and leaves a connected Nexus alone', async () => {
+    const commands: string[] = [];
     const { lines } = await startObserved({
       model: undefined,
       doctorDeps: {
         ...doctorDeps,
-        run: async (_cmd, _args, options) => {
-          timeouts.push(options?.timeoutMs);
-          return { code: 124, stdout: '', stderr: '', timedOut: true };
+        run: async (cmd) => {
+          commands.push(cmd);
+          return { code: 0, stdout: 'Connection: on\nModel: auto\n', stderr: '' };
         },
       },
     });
-    expect(timeouts).toEqual([10_000]);
-    expect(lines).toContain(
-      "[swipe] 'nexus claude status' did not answer within 10 seconds, so Swipe will use Claude Code with haiku. To use Nexus anyway, pass --model auto.",
-    );
     expect(lines).toContain('[swipe] model: Claude Code (haiku)');
+    expect(commands).toEqual([]);
   });
 });
 
@@ -368,7 +365,7 @@ describe('startServer and the commands it runs', () => {
         },
       },
     });
-    expect(new Set(calls.map(({ cmd }) => cmd))).toEqual(new Set(['git', 'nexus']));
+    expect(new Set(calls.map(({ cmd }) => cmd))).toEqual(new Set(['git']));
     expect(calls.map(({ signal }) => signal?.aborted)).toEqual(calls.map(() => false));
 
     process.emit('SIGINT');
@@ -397,13 +394,13 @@ async function until(condition: () => boolean): Promise<void> {
 
 describe('main.ts stopped before it listens', () => {
   it.each(['SIGINT', 'SIGTERM'] as const)(
-    'leaves no Nexus status check behind on %s',
+    'leaves no startup check behind on %s',
     async (signal) => {
       const root = tempDir();
-      const pidFile = join(root, 'nexus.pid');
-      writeFileSync(join(root, 'nexus'), `#!/bin/sh\necho $$ > '${pidFile}'\nexec /bin/sleep 1000\n`, { mode: 0o755 });
+      const pidFile = join(root, 'git.pid');
+      writeFileSync(join(root, 'git'), `#!/bin/sh\necho $$ > '${pidFile}'\nexec /bin/sleep 1000\n`, { mode: 0o755 });
       const child = spawn(process.execPath, [join(import.meta.dir, 'main.ts')], {
-        env: { PATH: root, HOME: root, SWIPE_ROOT: root, SWIPE_PORT: String(await freePort()) },
+        env: { PATH: root, HOME: root, SWIPE_ROOT: root, SWIPE_PORT: String(await freePort()), SWIPE_PR: '1' },
         stdio: 'ignore',
       });
       cleanup.push(() => child.kill('SIGKILL'));

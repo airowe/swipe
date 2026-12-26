@@ -92,7 +92,7 @@ On the device, the paired server URL, device credential, label and expiry are st
 
 ## What is sent to the model
 
-Swipe sends prompts to one model: Fireworks Nexus when `nexus claude status` reports it connected, otherwise Claude Code (`haiku`, or the name given to `--model`) with your own login, key or provider. With `--model apple` prompts stay on the Mac.
+Swipe sends prompts to one model: Claude Code (`haiku`, or the name given to `--model`) with your own login, key or provider, or Fireworks Nexus with `--model auto`. While `nexus claude status` reports `Connection: on`, `claude` sends every request through the Nexus gateway, whichever model you choose. With `--model apple` prompts stay on the Mac.
 
 A prompt can contain:
 

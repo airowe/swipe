@@ -10,8 +10,8 @@ import {
   type MobbinSubcommandOptions,
   type NewSubcommandOptions,
 } from './cliArgs';
-import { APPLE_MODEL, NEXUS_MODEL, resolveModel } from './model';
-import { nexusStatusRunner, startServer, type StartServerOptions } from './main';
+import { APPLE_MODEL, resolveModel } from './model';
+import { startServer, type StartServerOptions } from './main';
 import {
   createNodeDoctorDeps,
   formatDoctorReport,
@@ -274,14 +274,7 @@ async function runNew(options: NewSubcommandOptions, runtime: CliRuntime): Promi
       runtime.stderr(`${CLAUDE_NOT_FOUND}.`);
       return 1;
     }
-    const model = options.dryRun
-      ? (options.model ?? NEXUS_MODEL)
-      : await resolveModel({
-          requested: options.model,
-          cwd: runtime.cwd,
-          run: nexusStatusRunner(base.run, runtime.stderr),
-        });
-    ask = createNewAppAsk(options.dir, model);
+    ask = createNewAppAsk(options.dir, resolveModel(options.model));
   }
   const result = await createNewApp({
     dir: options.dir,
