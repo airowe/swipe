@@ -106,13 +106,15 @@ The new app needs no `init`: Swipe's in-app flows work in it as soon as the serv
 2. Wrap your app in `SwipeProvider` (`App.tsx` or the root `_layout.tsx`):
 
    ```tsx
-   import { SwipeProvider } from 'expo-swipe/expo';
+   import { Fragment } from 'react';
+
+   const SwipeRoot = __DEV__ ? require('expo-swipe/expo').SwipeProvider : Fragment;
 
    export default function App() {
      return (
-       <SwipeProvider>
+       <SwipeRoot>
          <YourApp />
-       </SwipeProvider>
+       </SwipeRoot>
      );
    }
    ```
@@ -151,10 +153,10 @@ These manual steps are an alternative to Quick setup above: use one or the other
 2. Wrap your app in `SwipeProvider` from the main entry:
 
    ```tsx
-   import { SwipeProvider } from 'expo-swipe';
+   const SwipeRoot = __DEV__ ? require('expo-swipe').SwipeProvider : Fragment;
    ```
 
-   Do not import `expo-swipe/expo` in a bare app: that entry requires `expo` and `expo-ai`.
+   Do not load `expo-swipe/expo` in a bare app: that entry requires `expo` and `expo-ai`.
 
 3. Start the server from your app's folder (`npx expo-swipe`), then build and run the app as usual (`npx react-native run-ios`). On-device request chips and transcript cleanup are unavailable without Expo; everything else works the same way.
 
@@ -276,7 +278,7 @@ Copy the implementations from the [example app](https://github.com/airowe/swipe/
 
 ## Before you ship
 
-The Babel plugin is a no-op in production (`api.env('production')`). Guard it in `babel.config.js` too, render `SwipeProvider` only when `__DEV__` is true (`init` uses `const SwipeRoot = __DEV__ ? SwipeProvider : Fragment;`), and keep `expo-swipe` in `devDependencies`. The full guard is in the [guide](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md#before-you-ship).
+The Babel plugin is a no-op in production (`api.env('production')`). Guard it in `babel.config.js` too, load `SwipeProvider` only when `__DEV__` is true (`init` uses `const SwipeRoot = __DEV__ ? require('expo-swipe').SwipeProvider : Fragment;`, which keeps its code out of the bundle), and keep `expo-swipe` in `devDependencies`. The full guard is in the [guide](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md#before-you-ship).
 
 ## License
 

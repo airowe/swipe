@@ -31,9 +31,8 @@ const GITIGNORE_ENTRIES = ['node_modules/', '.expo/', '.swipe-token', 'dist/', '
 const LAYOUT_SOURCE = `import { Fragment } from 'react';
 import { Stack } from 'expo-router';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { SwipeProvider } from 'expo-swipe';
 
-const SwipeRoot = __DEV__ ? SwipeProvider : Fragment;
+const SwipeRoot = __DEV__ ? require('expo-swipe').SwipeProvider : Fragment;
 
 export default function RootLayout() {
   return (

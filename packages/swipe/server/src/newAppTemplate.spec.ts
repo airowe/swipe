@@ -129,6 +129,12 @@ describe('scaffoldAppFiles', () => {
     expect(analysis).toEqual({ status: 'present', guarded: true, entry: 'expo-swipe', file: 'app/_layout.tsx' });
   });
 
+  it('keeps Swipe out of a production bundle', () => {
+    const layout = fileSource(scaffold(), 'app/_layout.tsx');
+    expect(layout).toContain("__DEV__ ? require('expo-swipe').SwipeProvider : Fragment;");
+    expect(layout).not.toMatch(/import[^;]*'expo-swipe/);
+  });
+
   it('adds the Swipe Babel plugin and only references modules the scaffold installs', () => {
     const source = fileSource(scaffold(), 'babel.config.js');
     expect(analyzeBabelConfig(source, 'babel.config.js')).toEqual({ status: 'present', hasPlugin: true });
@@ -184,7 +190,6 @@ describe('scaffoldAppFiles', () => {
       'react-native',
       'expo-router',
       'react-native-safe-area-context',
-      'expo-swipe',
     ]);
   });
 

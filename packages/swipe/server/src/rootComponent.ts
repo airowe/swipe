@@ -49,6 +49,8 @@ export function findRootComponent(
 
 type Ancestor = any;
 
+const SWIPE_ENTRIES: ReadonlySet<string> = new Set(['expo-swipe', 'expo-swipe/expo']);
+
 function runtimeSpecifiers(statement: any): any[] {
   if (statement.importKind === 'type') return [];
   return (statement.specifiers ?? []).filter((specifier: any) => specifier.importKind !== 'type');
@@ -65,7 +67,7 @@ function referencesDev(node: any): boolean {
 function isProviderImport(node: any, localNames: Set<string>, entries: Set<string>): string | null {
   if (node.type !== 'ImportDeclaration') return null;
   const source = node.source?.value;
-  if (source !== 'expo-swipe' && source !== 'expo-swipe/expo') return null;
+  if (!SWIPE_ENTRIES.has(source)) return null;
   let found = false;
   for (const specifier of runtimeSpecifiers(node)) {
     if (specifier.type === 'ImportSpecifier') {
@@ -81,6 +83,42 @@ function isProviderImport(node: any, localNames: Set<string>, entries: Set<strin
     return source;
   }
   return null;
+}
+
+function withoutTypes(node: any): any {
+  return node?.type === 'TSAsExpression' || node?.type === 'ParenthesizedExpression' ? withoutTypes(node.expression) : node;
+}
+
+// The Swipe entry in `require('expo-swipe')`, or null for anything else.
+function requiredEntry(node: any): string | null {
+  const call = withoutTypes(node);
+  if (call?.type !== 'CallExpression' || call.callee?.type !== 'Identifier' || call.callee.name !== 'require') return null;
+  const source = call.arguments[0]?.value;
+  return SWIPE_ENTRIES.has(source) ? source : null;
+}
+
+// The Swipe entry in `require('expo-swipe').SwipeProvider`, or null for anything else.
+function requiredProviderEntry(node: any): string | null {
+  const member = withoutTypes(node);
+  if (member?.type !== 'MemberExpression' || member.computed || member.property?.name !== 'SwipeProvider') return null;
+  return requiredEntry(member.object);
+}
+
+function collectRequiredProvider(node: any, localNames: Set<string>, entries: Set<string>): void {
+  if (node.type !== 'VariableDeclarator') return;
+  const memberEntry = requiredProviderEntry(node.init);
+  if (memberEntry && node.id.type === 'Identifier') {
+    localNames.add(node.id.name);
+    entries.add(memberEntry);
+  }
+  const moduleEntry = requiredEntry(node.init);
+  if (!moduleEntry || node.id.type !== 'ObjectPattern') return;
+  for (const property of node.id.properties) {
+    if (property.type !== 'ObjectProperty' || property.key?.name !== 'SwipeProvider') continue;
+    if (property.value?.type !== 'Identifier') continue;
+    localNames.add(property.value.name);
+    entries.add(moduleEntry);
+  }
 }
 
 function isGuardedByAncestors(ancestors: Ancestor[]): boolean {
@@ -106,10 +144,8 @@ export function analyzeRootComponent(input: {
   const entries = new Set<string>();
   walkAst(program, (node) => {
     isProviderImport(node, providerNames, entries);
+    collectRequiredProvider(node, providerNames, entries);
   });
-  if (providerNames.size === 0) {
-    return { status: 'missing', file: input.file };
-  }
   const aliases = new Set<string>();
   walkAst(program, (node) => {
     if (
@@ -121,6 +157,11 @@ export function analyzeRootComponent(input: {
       let referencesProvider = false;
       walkAst(node.init, (child) => {
         if (child.type === 'Identifier' && providerNames.has(child.name)) referencesProvider = true;
+        const entry = requiredProviderEntry(child);
+        if (entry) {
+          referencesProvider = true;
+          entries.add(entry);
+        }
       });
       if (referencesProvider) aliases.add(node.id.name);
     }
@@ -339,36 +380,14 @@ export function planRootComponentEdit(input: {
     extraImports.push("import { Fragment } from 'react';");
   }
 
-  const existingSwipeImport = imports.find(
-    (s: any) => s.source?.value === entry && s.importKind !== 'type',
-  );
-  if (!existingSwipeImport) {
-    const otherEntry = imports.find(
-      (s: any) =>
-        (s.source?.value === 'expo-swipe' || s.source?.value === 'expo-swipe/expo') &&
-        s.source?.value !== entry,
-    );
-    if (otherEntry) {
-      return {
-        ok: false,
-        manual: `${input.file} imports from '${otherEntry.source.value}', which does not match this app type. Change it to '${entry}' manually.`,
-      };
-    }
-    extraImports.push(`import { SwipeProvider } from '${entry}';`);
-  } else {
-    const hasProvider = runtimeSpecifiers(existingSwipeImport).some(
-      (s: any) =>
-        s.type === 'ImportSpecifier' &&
-        (s.imported?.name ?? s.imported?.value) === 'SwipeProvider',
-    );
-    if (!hasProvider) {
-      const last = existingSwipeImport.specifiers?.[existingSwipeImport.specifiers.length - 1];
-      if (last) {
-        edits.push({ at: last.end, end: last.end, text: ', SwipeProvider' });
-      } else {
-        extraImports.push(`import { SwipeProvider } from '${entry}';`);
-      }
-    }
+  const swipeImports = imports.filter((s: any) => SWIPE_ENTRIES.has(s.source?.value));
+  const usesEntry = swipeImports.some((s: any) => s.source.value === entry && s.importKind !== 'type');
+  const otherEntry = swipeImports.find((s: any) => s.source.value !== entry);
+  if (otherEntry && !usesEntry) {
+    return {
+      ok: false,
+      manual: `${input.file} imports from '${otherEntry.source.value}', which does not match this app type. Change it to '${entry}' manually.`,
+    };
   }
 
   let alias = 'SwipeRoot';
@@ -377,7 +396,8 @@ export function planRootComponentEdit(input: {
     suffix += 1;
     alias = `SwipeRoot${suffix}`;
   }
-  const guardLine = `const ${alias} = __DEV__ ? SwipeProvider : ${fragmentExpr};`;
+  // An import would keep Swipe's code in a production bundle. Metro drops this require with the branch.
+  const guardLine = `const ${alias} = __DEV__ ? require('${entry}').SwipeProvider : ${fragmentExpr};`;
 
   const blockLines = [...extraImports, guardLine];
   edits.push(topLevelInsertion(program, input.source, blockLines.join('\n') + (imports.length > 0 ? '' : '\n')));
