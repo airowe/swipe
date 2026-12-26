@@ -1,10 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { reactNativeStub } from '../../testing/reactNativeStub';
 import type { FiberLike } from './fiberWalk';
-import { createDragScroll, dragScrollTarget, measureOtherInstanceFrames, scrollAdjustment, scrollIntoView } from './scrollIntoView';
+import { createDragScroll, dragScrollTarget, measureFiber, measureOtherInstanceFrames, scrollAdjustment, scrollIntoView } from './scrollIntoView';
 import { swipeUsage } from './usage';
 
 mock.module('react-native', () => reactNativeStub);
+
+type Measure = (
+  tag: number,
+  done: (x: number, y: number, width: number, height: number, pageX: number, pageY: number) => void,
+) => void;
+
+// The mocked module keeps the UIManager object it was first loaded with, so change that one.
+async function withMeasure<T>(methods: Record<string, unknown> & { measure: Measure }, run: () => Promise<T>): Promise<T> {
+  const { UIManager } = require('react-native') as { UIManager: Record<string, unknown> };
+  const real = { ...UIManager };
+  Object.assign(UIManager, methods);
+  try {
+    return await run();
+  } finally {
+    for (const name of Object.keys(methods)) delete UIManager[name];
+    Object.assign(UIManager, real);
+  }
+}
 
 describe('scrollAdjustment', () => {
   it.each([
@@ -13,6 +31,9 @@ describe('scrollAdjustment', () => {
     [62, 785, 62, 785, 0],
     [600, 840, 62, 785, 55],
     [600, 900, 62, 785, 115],
+    [500, 700, 213, 450, 250],
+    [500, 800, 213, 450, 287],
+    [213, 500, 213, 450, 0],
     [10, 100, 62, 785, -52],
     [10, 900, 62, 785, -52],
   ])(
@@ -48,8 +69,8 @@ describe('a component inside a horizontal carousel', () => {
 
   beforeEach(() => {
     reactNativeStub.UIManager = {
-      measureInWindow: (tag: number, done: Measured) =>
-        tag === CARD ? done(0, CARD_TOP, 100, 50) : done(0, 0, 400, 800),
+      measure: (tag: number, done: Parameters<Measure>[1]) =>
+        tag === CARD ? done(0, 0, 100, 50, 0, CARD_TOP) : done(0, 0, 400, 800, 0, 0),
       measureLayout: (_tag: number, _content: number, _fail: () => void, done: Measured) =>
         done(0, CARD_TOP, 100, 50),
     };
@@ -94,6 +115,18 @@ describe('a component inside a horizontal carousel', () => {
     expect(moves).toEqual([{ list: 'page', y: 350, animated }]);
   });
 
+  it('stops at the top of a list that starts below a header', async () => {
+    const LIST_TOP = 180;
+    const scrolledPast = 40;
+    const measure: Measure = (tag, done) =>
+      tag === CARD ? done(0, 0, 100, 50, 0, LIST_TOP - scrolledPast) : done(0, 0, 400, 620, 0, LIST_TOP);
+    const moves: Moves = [];
+    const card = cardIn([list('page', false, moves)]);
+    const bounds = { visibleTop: 50, visibleBottom: 600 };
+    expect(await withMeasure({ measure }, () => scrollIntoView(card, bounds))).toBe(true);
+    expect(moves).toEqual([{ list: 'page', y: CARD_TOP, animated: true }]);
+  });
+
   it('drags the page, not the carousel', async () => {
     const moves: Moves = [];
     const card = cardIn([list('carousel', true, moves), list('page', false, moves)]);
@@ -110,12 +143,26 @@ describe('a component inside a horizontal carousel', () => {
   });
 });
 
+describe('measureFiber', () => {
+  it('places a component where the overlay draws, not above it by the Android status bar', async () => {
+    const statusBar = 52;
+    const card = { x: 16, y: 450, width: 379, height: 150 };
+    const methods = {
+      measure: ((_tag, done) => done(0, 8, card.width, card.height, card.x, card.y)) satisfies Measure,
+      measureInWindow: (_tag: number, done: (x: number, y: number, width: number, height: number) => void) =>
+        done(card.x, card.y - statusBar, card.width, card.height),
+    };
+    const fiber: FiberLike = {
+      type: { __swipeMeta: { id: 'Card' } },
+      child: { stateNode: { canonical: { nativeTag: 1 } } },
+    };
+    expect(await withMeasure(methods, () => measureFiber(fiber))).toEqual(card);
+  });
+});
+
 describe('measureOtherInstanceFrames', () => {
   it('says which usage each other instance comes from', async () => {
-    type Measure = (tag: number, done: (x: number, y: number, width: number, height: number) => void) => void;
-    const { UIManager } = require('react-native') as { UIManager: { measureInWindow: Measure } };
-    const realMeasure = UIManager.measureInWindow;
-    UIManager.measureInWindow = (tag, done) => done(0, tag, 10, 10);
+    const measure: Measure = (tag, done) => done(0, 0, 10, 10, 0, tag);
     const card = (nativeTag: number, usage?: string): FiberLike => {
       const memoizedProps = {};
       if (usage) swipeUsage({ props: memoizedProps }, usage);
@@ -126,8 +173,7 @@ describe('measureOtherInstanceFrames', () => {
     first.sibling = second;
     second.sibling = third;
     for (const fiber of [first, second, third]) fiber.return = root;
-    const frames = await measureOtherInstanceFrames(first, 'Card');
-    UIManager.measureInWindow = realMeasure;
+    const frames = await withMeasure({ measure }, () => measureOtherInstanceFrames(first, 'Card'));
     expect(frames.sort((a, b) => a.y - b.y)).toEqual([
       { x: 0, y: 2, width: 10, height: 10, usage: 'a:1:x' },
       { x: 0, y: 3, width: 10, height: 10 },

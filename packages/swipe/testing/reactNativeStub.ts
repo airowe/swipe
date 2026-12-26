@@ -10,11 +10,11 @@ class AnimatedValue {
 
 const subscription = () => ({ remove: () => {} });
 
-type KeyboardListener = (event: { endCoordinates: { height: number } }) => void;
+type KeyboardListener = (event: { endCoordinates: { height: number; screenY: number } }) => void;
 const keyboardListeners = new Map<string, Set<KeyboardListener>>();
 
-export function emitKeyboard(eventName: string, height: number): void {
-  for (const listener of keyboardListeners.get(eventName) ?? []) listener({ endCoordinates: { height } });
+export function emitKeyboard(eventName: string, height: number, screenY = currentWindow.height - height): void {
+  for (const listener of keyboardListeners.get(eventName) ?? []) listener({ endCoordinates: { height, screenY } });
 }
 
 // What a screen reader was asked to say, in order.
