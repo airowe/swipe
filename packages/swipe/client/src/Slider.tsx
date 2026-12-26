@@ -1,6 +1,7 @@
 import { useMemo, useRef } from 'react';
-import { PanResponder, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { adjustableProps } from './adjustable';
+import { createDragPan } from './dragPan';
 import { sliderPositionFromValue, sliderSteppedValue, sliderValueFromPosition } from './sliderMath';
 
 type SliderProps = {
@@ -44,13 +45,10 @@ export function Slider({
   };
   const panResponder = useMemo(
     () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => !disabledRef.current,
-        onMoveShouldSetPanResponder: () => !disabledRef.current,
-        onPanResponderGrant: (event) => update(event.nativeEvent.locationX),
-        onPanResponderMove: (event) => update(event.nativeEvent.locationX),
-        onPanResponderRelease: () => onCommitRef.current?.(),
-        onPanResponderTerminate: () => onCommitRef.current?.(),
+      createDragPan({
+        enabled: () => !disabledRef.current,
+        onDrag: update,
+        onEnd: () => onCommitRef.current?.(),
       }),
     [],
   );

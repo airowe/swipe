@@ -4,6 +4,13 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+### Fixed
+
+- On Android, the outline sits on the selected component. In Expo Go it was drawn too high by the height of the status bar.
+- On Android, the menu stays fully above the keyboard. The keyboard covered its bottom row on phones with a navigation bar.
+- On Android, sliders and the colour wheel follow the finger for the whole drag. The value jumped when the menu grew or the finger left the control.
+- Opening the keyboard no longer scrolls the top of the selected component out of sight or under the screen's header.
+
 ## [0.11.0] - 2026-12-25
 
 ### Fixed

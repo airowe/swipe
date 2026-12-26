@@ -1,7 +1,8 @@
 import { useMemo, useRef } from 'react';
-import { PanResponder, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { adjustableProps } from './adjustable';
 import { opacityFromPosition } from './designOverlay';
+import { createDragPan } from './dragPan';
 import { sliderSteppedValue } from './sliderMath';
 
 type OpacitySliderProps = {
@@ -16,16 +17,7 @@ export function OpacitySlider({ value, onChange }: OpacitySliderProps) {
   const update = (x: number) => {
     onChangeRef.current(opacityFromPosition(x, widthRef.current));
   };
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderGrant: (event) => update(event.nativeEvent.locationX),
-        onPanResponderMove: (event) => update(event.nativeEvent.locationX),
-      }),
-    [],
-  );
+  const panResponder = useMemo(() => createDragPan({ onDrag: update }), []);
   const percent = Math.round(value * 100);
   return (
     <View

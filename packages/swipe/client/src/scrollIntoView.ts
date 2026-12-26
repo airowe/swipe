@@ -11,7 +11,8 @@ export type ScrollBounds = {
 export function scrollAdjustment(bounds: ScrollBounds): number {
   const { frameTop, frameBottom, visibleTop, visibleBottom } = bounds;
   if (frameTop < visibleTop) return frameTop - visibleTop;
-  if (frameBottom > visibleBottom) return frameBottom - visibleBottom;
+  // Never so far that the top of the frame leaves the visible area.
+  if (frameBottom > visibleBottom) return Math.min(frameBottom - visibleBottom, frameTop - visibleTop);
   return 0;
 }
 
@@ -75,9 +76,11 @@ function reducesMotion(): Promise<boolean> {
   return AccessibilityInfo.isReduceMotionEnabled().catch(() => false);
 }
 
-function measureInWindow(tag: number): Promise<Rect | null> {
+// Relative to the app's root view, like touches and the overlay. measureInWindow
+// leaves out the status bar on Android, even in apps that draw behind it.
+function measureOnPage(tag: number): Promise<Rect | null> {
   return new Promise((resolve) => {
-    uiManager().measureInWindow(tag, (x, y, width, height) => resolve({ x, y, width, height }));
+    uiManager().measure(tag, (_x, _y, width, height, pageX, pageY) => resolve({ x: pageX, y: pageY, width, height }));
   });
 }
 
@@ -134,8 +137,8 @@ export async function scrollIntoView(
   const { scroll, tag, innerTag, scrollTag } = resolved;
   const [content, frame, viewport, reduceMotion] = await Promise.all([
     measureInContent(tag, innerTag),
-    measureInWindow(tag),
-    measureInWindow(scrollTag),
+    measureOnPage(tag),
+    measureOnPage(scrollTag),
     reducesMotion(),
   ]);
   if (!content || !frame || !viewport) return false;
@@ -143,7 +146,7 @@ export async function scrollIntoView(
   const delta = scrollAdjustment({
     frameTop: frame.y,
     frameBottom: frame.y + frame.height,
-    visibleTop: options.visibleTop,
+    visibleTop: Math.max(options.visibleTop, viewport.y),
     visibleBottom: options.visibleBottom,
   });
   if (Math.abs(delta) < 2) return false;
@@ -168,8 +171,8 @@ export async function createDragScroll(
   const { scroll, tag, innerTag, scrollTag } = resolved;
   const [content, frame, viewport] = await Promise.all([
     measureInContent(tag, innerTag),
-    measureInWindow(tag),
-    measureInWindow(scrollTag),
+    measureOnPage(tag),
+    measureOnPage(scrollTag),
   ]);
   if (!content || !frame || !viewport) return null;
   const startOffset = content.y - (frame.y - viewport.y);
@@ -201,7 +204,7 @@ export async function measureFiber(
   }
   const tag = findHostTag(anchor ?? (fiber as FiberNode));
   if (tag === null) return null;
-  return measureInWindow(tag);
+  return measureOnPage(tag);
 }
 
 function readMeta(fiber: FiberNode): unknown {
@@ -270,7 +273,7 @@ export async function measureOtherInstanceFrames(
   const frames = await Promise.all(
     others.map(async ({ tag, node }): Promise<InstanceFrame | null> => {
       const usage = usagePlaceOf(node);
-      const rect = await measureInWindow(tag);
+      const rect = await measureOnPage(tag);
       return rect && (usage ? { ...rect, usage } : rect);
     }),
   );

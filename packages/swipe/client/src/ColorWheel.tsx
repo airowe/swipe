@@ -1,7 +1,8 @@
 import { useMemo, useRef } from 'react';
-import { PanResponder, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { Icon } from './Icon';
 import { hexToHsv, hsvToHex, wheelColorAfter, wheelColorAt, wheelPositionFor, type WheelAction } from './colorWheelMath';
+import { createDragPan } from './dragPan';
 import { monoFont } from './monoFont';
 import { Slider } from './Slider';
 
@@ -72,13 +73,10 @@ export function ColorWheel({ value, onChange, label, disabled = false, onCommit 
   };
   const wheelPan = useMemo(
     () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => !disabledRef.current,
-        onMoveShouldSetPanResponder: () => !disabledRef.current,
-        onPanResponderGrant: (event) => update(event.nativeEvent.locationX, event.nativeEvent.locationY),
-        onPanResponderMove: (event) => update(event.nativeEvent.locationX, event.nativeEvent.locationY),
-        onPanResponderRelease: () => onCommitRef.current?.(),
-        onPanResponderTerminate: () => onCommitRef.current?.(),
+      createDragPan({
+        enabled: () => !disabledRef.current,
+        onDrag: update,
+        onEnd: () => onCommitRef.current?.(),
       }),
     [],
   );
