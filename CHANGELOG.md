@@ -4,6 +4,8 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-26
+
 ### Fixed
 
 - On Android, the outline sits on the selected component. In Expo Go it was drawn too high by the height of the status bar.
