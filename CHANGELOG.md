@@ -4,6 +4,8 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-25
+
 ### Fixed
 
 - A paired phone can no longer change files that tools run on your computer: `*.config.*` files such as `metro.config.js`, dotfiles, and Expo Router's `+api`, `+html` and `+middleware` files. Editing one could have run code on the computer.
