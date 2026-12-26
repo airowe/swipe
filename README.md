@@ -71,6 +71,6 @@ The [reference](docs/REFERENCE.md) covers every feature in detail.
 - [Reference](docs/REFERENCE.md): features, requirements, how it works, timings, limits and credits
 - [Security](SECURITY.md) and [changelog](CHANGELOG.md)
 
-**Releases:** `expo-swipe` 0.11.2 clears the outline and its label when you keep a Delete. Earlier releases are in the [changelog](CHANGELOG.md).
+**Releases:** `expo-swipe` 0.11.3 keeps Swipe's code out of production bundles in apps set up with `init` or `new`. Earlier releases are in the [changelog](CHANGELOG.md).
 
 Found a problem or have an idea? [Open an issue](https://github.com/airowe/swipe/issues).

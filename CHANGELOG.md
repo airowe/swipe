@@ -4,9 +4,11 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+## [0.11.3] - 2026-12-26
+
 ### Fixed
 
-- `init` and `new` keep Swipe's code out of production bundles. They used an `import`, which left about 0.3 MB of unused code in the bundle even though Swipe never ran there. To change an app set up earlier, see [Before you ship](docs/USING-IN-YOUR-APP.md#before-you-ship).
+- `init` and `new` keep Swipe's code out of production bundles. They used an `import`, which left about 0.3 MB of unused code in the bundle even though Swipe never ran there. To change an app set up earlier, see [Before you ship](https://github.com/airowe/swipe/blob/main/docs/USING-IN-YOUR-APP.md#before-you-ship).
 - `doctor` and `init` recognise a `SwipeProvider` loaded with `require`. `doctor` reported it as not mounted.
 
 ## [0.11.2] - 2026-12-26
