@@ -117,7 +117,7 @@ Needed only for the features that use them:
 - Network access from the Mac to `raw.githubusercontent.com` to [start from an Open UI snippet](#start-from-an-open-ui-snippet) or [use one in Ask](#open-ui-in-ask) (no account or token)
 - Network access from the Mac to `raw.githubusercontent.com` to [start from a React Native Reusables component](#start-from-a-react-native-reusables-component) (no account or token)
 - Network access from the Mac to `luceui.dev` to [start from a Luce component](#start-from-a-luce-component) (no account or token)
-- An iPhone on the same Wi-Fi as the Mac with Expo Go for SDK 58, for LAN mode on a real phone (see the main [README](../README.md#requirements))
+- An iPhone on the same Wi-Fi as the Mac with Expo Go for SDK 58, for LAN mode on a real phone (see [Requirements](REFERENCE.md#requirements))
 
 ## Expo apps
 

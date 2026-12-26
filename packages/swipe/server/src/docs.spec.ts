@@ -7,7 +7,8 @@ import { HELP_TEXT, parseCliArgs, parseSubcommandArgs } from './cliArgs';
 const REPO = resolve(import.meta.dir, '../../../..');
 const PACKAGE_README = 'packages/swipe/README.md';
 const GUIDE = 'docs/USING-IN-YOUR-APP.md';
-const DOCS = ['README.md', PACKAGE_README, GUIDE, 'docs/HANDOFF.md', 'RELEASING.md', 'PHONE-TESTS.md', 'SECURITY.md'];
+const REFERENCE = 'docs/REFERENCE.md';
+const DOCS = ['README.md', PACKAGE_README, GUIDE, REFERENCE, 'docs/HANDOFF.md', 'RELEASING.md', 'PHONE-TESTS.md', 'SECURITY.md'];
 const SUBCOMMANDS = ['doctor', 'init', 'mobbin', 'new'];
 const SOURCE_FOLDERS = ['packages/swipe/server/src', 'packages/swipe/client/src', 'packages/swipe/babel/src'];
 const SCREEN_FOLDERS = ['packages/swipe/client/src', 'packages/swipe/shared', 'example/src'];
@@ -181,7 +182,7 @@ describe('command line docs', () => {
     expect(guideFlags.filter((flag) => !known.has(flag))).toEqual([]);
   });
 
-  it.each(['README.md', GUIDE])('explains every flag of new in %s', (doc) => {
+  it.each([REFERENCE, GUIDE])('explains every flag of new in %s', (doc) => {
     const usage = helpUsageLines().find((line) => line.startsWith('expo-swipe new ')) ?? '';
     const flags = usage.match(/--[a-z-]+/g) ?? [];
     expect(flags).toContain('--model');
