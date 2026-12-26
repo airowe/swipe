@@ -117,7 +117,7 @@ Needed only for the features that use them:
 - Network access from the Mac to `raw.githubusercontent.com` to [start from an Open UI snippet](#start-from-an-open-ui-snippet) or [use one in Ask](#open-ui-in-ask) (no account or token)
 - Network access from the Mac to `raw.githubusercontent.com` to [start from a React Native Reusables component](#start-from-a-react-native-reusables-component) (no account or token)
 - Network access from the Mac to `luceui.dev` to [start from a Luce component](#start-from-a-luce-component) (no account or token)
-- An iPhone on the same Wi-Fi as the Mac with Expo Go for SDK 58, for LAN mode on a real phone (see the main [README](../README.md#requirements))
+- An iPhone on the same Wi-Fi as the Mac with Expo Go for SDK 58, for LAN mode on a real phone (see [Requirements](REFERENCE.md#requirements))
 
 ## Expo apps
 
@@ -711,21 +711,23 @@ module.exports = function (api) {
 };
 ```
 
-Do not render `SwipeProvider` in production, so the client bundle and its floating controls are never reached:
+`init` renders `SwipeProvider` only behind `__DEV__`, so it never runs in production. Its `import` still puts Swipe's code in the bundle, about 0.3 MB of JavaScript. To leave that out as well, load it with `require` behind `__DEV__` instead of the `import`:
 
 ```tsx
-import { SwipeProvider } from 'expo-swipe/expo'; // or 'expo-swipe' without on-device features
+import { Fragment } from 'react';
+
+const SwipeRoot = __DEV__ ? require('expo-swipe').SwipeProvider : Fragment; // or 'expo-swipe/expo' for on-device features
 
 export default function App() {
-  return __DEV__ ? (
-    <SwipeProvider>
+  return (
+    <SwipeRoot>
       <YourApp />
-    </SwipeProvider>
-  ) : (
-    <YourApp />
+    </SwipeRoot>
   );
 }
 ```
+
+Measured with `expo export -p ios --no-bytecode` on a new Expo SDK 58 app and `expo-swipe` 0.11.2: 2.46 MB without Swipe, 2.77 MB after `init`, and 2.46 MB with the `require`.
 
 Keeping `expo-swipe` in `devDependencies` makes it harder to ship by accident.
 
