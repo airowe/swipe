@@ -1,6 +1,6 @@
 {
   "name": "expo-swipe",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "Tap any component in your running Expo or React Native app, describe a change, and swipe through four live redesigns. Keep one and it lands in your code.",
   "license": "MIT",
   "author": "Adam Rowe",
