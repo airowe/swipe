@@ -192,11 +192,12 @@ async function handleInsert(ctx: ServerContext, req: IncomingMessage, res: Serve
     sendJson(res, 404, { error: `source file not found: ${request.relativeFile}` });
     return;
   }
-  const componentTarget = await resolveInsideRoot(root, request.componentFile);
-  if (!componentTarget) {
-    sendJson(res, 400, { error: 'componentFile must be inside the project root' });
+  const resolvedComponent = await resolveSourceFile(root, request.componentFile);
+  if (!resolvedComponent.ok) {
+    sendJson(res, 400, { error: `componentFile: ${resolvedComponent.error}` });
     return;
   }
+  const componentTarget = resolvedComponent.target;
   if (await pathExists(componentTarget)) {
     sendJson(res, 400, { error: `${request.componentFile} already exists; choose another component name` });
     return;

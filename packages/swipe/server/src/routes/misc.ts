@@ -114,11 +114,12 @@ async function handleDelete(ctx: ServerContext, req: IncomingMessage, res: Serve
     return;
   }
   const { relativeFile: usageFile, source, usage } = search.found;
-  const target = await resolveInsideRoot(root, usageFile);
-  if (!target) {
-    sendJson(res, 400, { error: 'usage file must be inside the project root' });
+  const resolvedUsage = await resolveSourceFile(root, usageFile);
+  if (!resolvedUsage.ok) {
+    sendJson(res, 400, { error: `usage: ${resolvedUsage.error}` });
     return;
   }
+  const { target } = resolvedUsage;
   const result = removeUsage(source, usage);
   if (!result.ok) {
     sendJson(res, 422, { error: result.reason });

@@ -6,6 +6,7 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ### Fixed
 
+- A paired phone can no longer change files that tools run on your computer: `*.config.*` files such as `metro.config.js`, dotfiles, and Expo Router's `+api`, `+html` and `+middleware` files. Editing one could have run code on the computer.
 - The in-app messages for an unreachable server and a rejected token now name `npx expo-swipe --lan` instead of a script that exists only in the Swipe repository.
 - `SECURITY.md` now states what the default mode does not protect against, where each credential is kept, and what is sent to the model. Several statements the pairing changes had made untrue are corrected.
 - The overlay fits large text sizes: the version strip, panels, buttons, selection label, chat log and status lines grow, wrap or scroll instead of clipping. Icons keep their size when the phone's text is enlarged.

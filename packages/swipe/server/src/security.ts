@@ -209,16 +209,26 @@ export async function resolveInsideRoot(root: string, relativeFile: string): Pro
 
 const SOURCE_EXTENSIONS = new Set(['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts']);
 
+export const TOOL_FILE_ERROR =
+  'relativeFile must be an app file, not a config, dotfile or server file that tools run on your computer';
+
+// Metro, Babel, Expo and linters run *.config.* files and dotfiles, and Expo
+// Router runs +api, +html and +middleware files, all outside the app. Editing
+// one would let a paired device run code on the developer's computer.
+const TOOL_FILE = /\.config\.[^/]+$|(^|\/)\.|\+(api|html|middleware)\.[^/]+$/i;
+
 export type SourceFileResult = { ok: true; target: string } | { ok: false; error: string };
 
 // The file a request names for reading or editing. Only code qualifies, so a
 // paired device cannot read .env or the server token out of the project; the
-// extension is checked after symlinks are followed.
+// name is checked after symlinks are followed.
 export async function resolveSourceFile(root: string, relativeFile: string): Promise<SourceFileResult> {
   const target = await resolveInsideRoot(root, relativeFile);
   if (!target) return { ok: false, error: 'relativeFile must be inside the project root' };
   if (!SOURCE_EXTENSIONS.has(extname(target).toLowerCase())) {
     return { ok: false, error: 'relativeFile must be a JavaScript or TypeScript source file' };
   }
+  const realFile = relative(await realpath(root), target).split(sep).join('/');
+  if (TOOL_FILE.test(realFile)) return { ok: false, error: TOOL_FILE_ERROR };
   return { ok: true, target };
 }
