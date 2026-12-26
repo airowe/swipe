@@ -189,6 +189,30 @@ describe('SwipeProvider selection', () => {
     expect(context().selection).toBeNull();
     provider.unmount();
   });
+
+  it('stops outlining a component once its delete is kept, until the next selection', async () => {
+    const { provider, context, press } = openProvider();
+    await settle();
+    press('swipe-toggle');
+    await settle();
+    const outlined = () =>
+      (findElement(provider.current, (item) => 'onTouchPoint' in item)?.selection as { meta: SwipeMeta } | null)?.meta.name;
+    const select = async (name: string) => {
+      void context().inspect(1, 1);
+      taps.at(-1)!.answer(name);
+      await settle();
+    };
+    await select('First');
+    expect(outlined()).toBe('First');
+    const panel = () => findElement(provider.current, (item) => 'onDeleted' in item);
+    (panel()?.onDeleted as () => void)();
+    await settle();
+    expect(outlined()).toBeUndefined();
+    expect(panel()).not.toBeNull();
+    await select('First');
+    expect(outlined()).toBe('First');
+    provider.unmount();
+  });
 });
 
 describe('SwipeProvider app actions', () => {

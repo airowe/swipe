@@ -206,6 +206,8 @@ export function SwipeProvider({
   const [deleteSignal, setDeleteSignal] = useState(0);
   const otherFramesRef = useRef<InstanceFrame[]>([]);
   const [panelKept, setPanelKept] = useState(false);
+  // Its kept card is still open, but there is nothing left on screen to outline.
+  const [deletedSelection, setDeletedSelection] = useState<InspectResult | null>(null);
   // The panel remounts per component, so each component's Ask conversation is
   // kept here, in memory only: it lasts until Swipe is turned off or the app reloads.
   const chatSessionsRef = useRef<ChatSessions>(clearChatSessions());
@@ -509,7 +511,7 @@ export function SwipeProvider({
         ) : null}
         {enabled ? (
           <SwipeOverlay
-            selection={selection}
+            selection={selection === deletedSelection ? null : selection}
             frame={liveFrame}
             count={instanceCount}
             otherFrames={otherFrames}
@@ -541,6 +543,7 @@ export function SwipeProvider({
             onAdjustShown={refreshSelectionFrame}
             onAdjustShowingChange={setAdjustShowing}
             onKeptChange={setPanelKept}
+            onDeleted={() => setDeletedSelection(selection)}
             onPillExpandedChange={setPillExpanded}
             instanceCount={instanceCount}
             deleteSignal={deleteSignal}

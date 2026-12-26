@@ -108,6 +108,7 @@ type RedesignPanelProps = {
   onAdjustShown?: () => void;
   onAdjustShowingChange?: (showing: boolean) => void;
   onKeptChange?: (kept: boolean) => void;
+  onDeleted?: () => void;
   onPillExpandedChange?: (expanded: boolean) => void;
   instanceCount?: number;
   deleteSignal?: number;
@@ -142,6 +143,7 @@ export function RedesignPanel({
   onAdjustShown,
   onAdjustShowingChange,
   onKeptChange,
+  onDeleted,
   onPillExpandedChange,
   instanceCount = 1,
   deleteSignal = 0,
@@ -872,6 +874,7 @@ export function RedesignPanel({
         fetch,
       );
       setDeleteMode(false);
+      onDeleted?.();
       commit({
         type: 'keepDone',
         file: result.file,

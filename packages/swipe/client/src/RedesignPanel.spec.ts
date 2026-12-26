@@ -387,6 +387,24 @@ describe('RedesignPanel delete', () => {
     panel.unmount();
   });
 
+  it('says the component is gone only once the delete is kept', async () => {
+    const onDeleted = mock(() => {});
+    const { panel, keep } = await openDelete({ onDeleted });
+    expect(onDeleted).not.toHaveBeenCalled();
+    await keep();
+    expect(onDeleted).toHaveBeenCalledTimes(1);
+    panel.unmount();
+  });
+
+  it('does not say the component is gone when the delete fails', async () => {
+    const onDeleted = mock(() => {});
+    const { panel, keep } = await openDelete({ onDeleted });
+    globalThis.fetch = (async () => Response.json({ error: 'No usage found' }, { status: 422 })) as unknown as typeof fetch;
+    await keep();
+    expect(onDeleted).not.toHaveBeenCalled();
+    panel.unmount();
+  });
+
   it('sends no usage when the overlay does not know it', async () => {
     const { panel, ghosts, keep, bodies } = await openDelete({ otherFrames: [row] });
     expect(ghosts).toHaveLength(1);
