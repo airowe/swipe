@@ -13,7 +13,7 @@ Swipe is a development tool for Expo SDK 58 and bare React Native apps: a Babel 
 - Hand-off guide: [Handing a build to a designer with Swipe](https://github.com/airowe/swipe/blob/main/docs/HANDOFF.md)
 - Releases: [CHANGELOG.md](https://github.com/airowe/swipe/blob/main/CHANGELOG.md) and [GitHub releases](https://github.com/airowe/swipe/releases)
 
-**Releases:** `expo-swipe` 0.11.3 keeps Swipe's code out of production bundles in apps set up with `init` or `new`. Earlier releases are in the [changelog](https://github.com/airowe/swipe/blob/main/CHANGELOG.md).
+**Releases:** `expo-swipe` 0.12.0 uses Haiku through Claude Code by default, even when Fireworks Nexus is connected. Pass `--model auto` to use Nexus. Earlier releases are in the [changelog](https://github.com/airowe/swipe/blob/main/CHANGELOG.md).
 
 ## Requirements
 
