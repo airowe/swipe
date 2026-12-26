@@ -43,7 +43,7 @@ npx expo-swipe new my-app --prompt "a habit tracker with today and stats screens
 
 **Where does my code go?** The server runs on your Mac. The source of the component you select goes to the model you chose. [Security model](SECURITY.md)
 
-**Does it end up in my production app?** It isn't meant to ship. The Babel plugin does nothing in production builds, and `init` puts `SwipeProvider` behind `__DEV__`. [Before you ship](docs/USING-IN-YOUR-APP.md#before-you-ship) shows how to leave it out completely.
+**Does it end up in my production app?** It isn't meant to ship. It never runs in production builds, but after `init` about 0.3 MB of its unused code stays in the bundle. [A one-line change](docs/USING-IN-YOUR-APP.md#before-you-ship) removes that too.
 
 ## What else it does
 
