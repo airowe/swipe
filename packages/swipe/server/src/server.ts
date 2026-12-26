@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { DEFAULT_CLAUDE_MODEL } from './model';
 import { askNexus } from './nexus';
 import type { AskFn } from './redesign';
 import { transcribeAudio, type AudioFormat, type TranscribeResult } from './transcribe';
@@ -80,7 +81,7 @@ export function createSwipeServer(options: SwipeServerOptions): Server {
   const { root } = options;
   const pollTimeoutMs = options.pollTimeoutMs ?? DEFAULT_POLL_TIMEOUT_MS;
   const poolStatus = options.poolStatus ?? (() => ({ warm: 0, total: 0 }));
-  const ask: AskFn = options.ask ?? ((prompt) => askNexus(prompt, { cwd: root }));
+  const ask: AskFn = options.ask ?? ((prompt) => askNexus(prompt, { cwd: root, model: DEFAULT_CLAUDE_MODEL }));
   const log = (line: string) => console.log(`${new Date().toISOString()} ${line}`);
   const transcribe =
     options.transcribe ??

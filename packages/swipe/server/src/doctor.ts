@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { executableFile, findOnPath } from './cliArgs';
-import { APPLE_MODEL, DEFAULT_CLAUDE_MODEL, NEXUS_MODEL, nexusConnection } from './model';
+import { APPLE_MODEL, NEXUS_MODEL, nexusConnection } from './model';
 import { analyzeBabelConfig, checkBabelModules } from './babelConfig';
 import { satisfiesVersion } from './versionRange';
 import { analyzeMetroConfig } from './metroConfig';
@@ -88,7 +88,7 @@ export function createNodeDoctorDeps(): DoctorDeps {
   };
 }
 
-export const NEXUS_STATUS_TIMEOUT_MS = 10_000;
+const NEXUS_STATUS_TIMEOUT_MS = 10_000;
 
 type CheckContext = {
   options: DoctorOptions;
@@ -406,19 +406,12 @@ function checkAppleModel(ctx: CheckContext): CheckResult {
 }
 
 async function checkNexus(ctx: CheckContext): Promise<CheckResult> {
-  const { model } = ctx.options;
-  if (model !== undefined && model !== NEXUS_MODEL) {
-    return makeCheck('nexus', 'Nexus connection', [], { status: 'skip', detail: `not needed with --model ${model}` });
+  if (ctx.options.model !== NEXUS_MODEL) {
+    return makeCheck('nexus', 'Nexus connection', [], {
+      status: 'skip',
+      detail: `not applicable (requires --model ${NEXUS_MODEL})`,
+    });
   }
-  const check = await checkNexusConnection(ctx);
-  if (model === NEXUS_MODEL || check.status !== 'fail') return check;
-  return makeCheck('nexus', 'Nexus connection', [], {
-    status: 'pass',
-    detail: `not connected (optional); Swipe will use Claude Code with ${DEFAULT_CLAUDE_MODEL}`,
-  });
-}
-
-async function checkNexusConnection(ctx: CheckContext): Promise<CheckResult> {
   const nexus = findOnPath('nexus', ctx.deps.env.PATH, ctx.deps.isExecutable);
   if (!nexus) {
     return makeCheck('nexus', 'Nexus connection', [], {

@@ -1,8 +1,6 @@
-import type { Runner } from './prMode';
-
 export const NEXUS_MODEL = 'auto';
 export const APPLE_MODEL = 'apple';
-// Used when Nexus is not connected: the cheapest Claude Code model, and quick enough to swipe.
+// The cheapest Claude Code model, and quick enough to swipe.
 export const DEFAULT_CLAUDE_MODEL = 'haiku';
 
 // The name becomes a claude argument, so it must not look like a flag.
@@ -22,13 +20,6 @@ export function nexusConnection(statusOutput: string): string | undefined {
   return /^Connection:\s*(\S+)/m.exec(statusOutput)?.[1];
 }
 
-export async function resolveModel(options: {
-  requested: string | undefined;
-  cwd: string;
-  run: Runner;
-}): Promise<string> {
-  if (options.requested !== undefined) return options.requested;
-  const status = await options.run('nexus', ['claude', 'status'], { cwd: options.cwd });
-  const connected = status.code === 0 && nexusConnection(status.stdout)?.toLowerCase() === 'on';
-  return connected ? NEXUS_MODEL : DEFAULT_CLAUDE_MODEL;
+export function resolveModel(requested: string | undefined): string {
+  return requested ?? DEFAULT_CLAUDE_MODEL;
 }

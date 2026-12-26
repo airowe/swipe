@@ -39,7 +39,7 @@ Mode flags add what those modes need: `--lan` adds the Metro `/swipe-token` rout
 
 `init` never installs packages, runs a package manager, edits native folders, stages or commits. A second run plans no changes. Shapes it cannot edit with confidence are left untouched and printed as manual steps instead: `.babelrc`/JSON Babel configs, `babel.config.mjs`/`.ts`, ESM `metro.config.js`, computed `app.config.js`/`.ts`, an already-mounted unguarded `SwipeProvider`, a component with several returns, and bare React Native URL schemes in `Info.plist`.
 
-`doctor` checks the app folder and changes nothing. It prints `PASS`, `FAIL`, `N/A` (not applicable for the flags given), or `UNKNOWN` (could not tell, with the reason) per check, and for each failure the exact fix. Local checks: `expo-swipe` installed in `node_modules`, with its version compared against the version `package.json` expects (and against the running CLI when it is a different install); the Babel plugin, with every preset and plugin it names resolved from the app folder the way Babel resolves them; `SwipeProvider` mounted behind `__DEV__` with the right entry; the git repository; `claude` on `PATH` (with `--model apple`, `xcrun` instead); and the Nexus connection reported by `nexus claude status` (it reports only `Connection`, `Provider` and `Model`, never keys or tokens). Nexus is optional: a missing connection fails only with `--model auto`, and the check is `N/A` with any other `--model`. With `--lan`: the Metro `/swipe-token` route and `.swipe-token` ignored by git. With `--remote`: the URL scheme, `expo-dev-client`, `cloudflared` on `PATH`, and Metro answering its `/status` route on the Metro port (default `8081`; a non-Metro process on the port is reported as something else listening). With `--pr`: `gh` installed and authenticated, and a git remote that can be reached. With `--mobbin`: a saved Mobbin login. `--json` prints the same results as JSON. Exit code is 0 when every applicable check passes and 1 otherwise.
+`doctor` checks the app folder and changes nothing. It prints `PASS`, `FAIL`, `N/A` (not applicable for the flags given), or `UNKNOWN` (could not tell, with the reason) per check, and for each failure the exact fix. Local checks: `expo-swipe` installed in `node_modules`, with its version compared against the version `package.json` expects (and against the running CLI when it is a different install); the Babel plugin, with every preset and plugin it names resolved from the app folder the way Babel resolves them; `SwipeProvider` mounted behind `__DEV__` with the right entry; the git repository; `claude` on `PATH` (with `--model apple`, `xcrun` instead); and, only with `--model auto`, the Nexus connection reported by `nexus claude status` (it reports only `Connection`, `Provider` and `Model`, never keys or tokens). It cannot tell whether your Nexus plan includes the model. With `--lan`: the Metro `/swipe-token` route and `.swipe-token` ignored by git. With `--remote`: the URL scheme, `expo-dev-client`, `cloudflared` on `PATH`, and Metro answering its `/status` route on the Metro port (default `8081`; a non-Metro process on the port is reported as something else listening). With `--pr`: `gh` installed and authenticated, and a git remote that can be reached. With `--mobbin`: a saved Mobbin login. `--json` prints the same results as JSON. Exit code is 0 when every applicable check passes and 1 otherwise.
 
 The server also uses the same checks at startup: when a required piece for the chosen mode (`--lan`, `--remote`, `--pr`) is missing, it prints the same one-line fix before starting.
 
@@ -74,7 +74,7 @@ Flags:
 | `--prompt <text>` | Generate the first screens, theme and components after scaffolding. Without it you get the scaffold with its placeholder screen |
 | `--model <name>` | Model used for `--prompt` (env `SWIPE_MODEL`; same default as the server, see [Choose a model](#choose-a-model)). `apple` is refused, because its context is too small |
 | `--no-install` | Skip `npm install`; it is added to the printed next steps. Generation still works, because the checks read `package.json`, not `node_modules` |
-| `--dry-run` | Print the files and the commands `new` would write and run (including the model call when `--prompt` is given); writes nothing, runs nothing and does not call Nexus (with `--prompt` it still checks that `claude` is on your `PATH`) |
+| `--dry-run` | Print the files and the commands `new` would write and run (including the model call when `--prompt` is given); writes nothing, runs nothing and does not call the model (with `--prompt` it still checks that `claude` is on your `PATH`) |
 | `--force` | Write the scaffold files into a folder that is not empty; other files in it are kept and only the scaffold files (and `package-lock.json`) are committed. Without it, `new` refuses a non-empty folder |
 
 When it finishes, `new` prints the files it wrote, what it ran (install ran or was skipped, git committed or why not) and the next steps:
@@ -233,7 +233,7 @@ Wait for the line ending in `ready (8 workers)`, then start your app as usual (`
 
 ### Choose a model
 
-The server prints the model it uses when it starts. With no `--model`, it uses Nexus when `nexus claude status` reports `Connection: on`, and otherwise Haiku through Claude Code.
+The server prints the model it uses when it starts. With no `--model`, it uses Haiku through Claude Code, even when Fireworks Nexus is connected.
 
 | Option | Start Swipe with | Cost |
 | --- | --- | --- |
@@ -241,11 +241,11 @@ The server prints the model it uses when it starts. With no `--model`, it uses N
 | Your Anthropic API key | `ANTHROPIC_API_KEY` set in the terminal, then `npx expo-swipe` | About $0.01 per redesign with `haiku`, about $0.20 with `sonnet` |
 | Another provider with an Anthropic-compatible API, such as [OpenRouter](https://openrouter.ai/docs/cookbook/coding-agents/claude-code-integration) | `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` set as that provider describes, then `npx expo-swipe --model <its model name>` | That provider's price |
 | A local model through [Ollama](https://docs.ollama.com/api/anthropic-compatibility) | `ANTHROPIC_BASE_URL=http://localhost:11434 ANTHROPIC_AUTH_TOKEN=ollama npx expo-swipe --model <model> --pool-size 1` | Free |
-| Fireworks Nexus | `nexus login`, `nexus claude on`, then `npx expo-swipe` | Your Nexus plan |
+| Fireworks Nexus | `nexus login`, `nexus claude on`, then `npx expo-swipe --model auto` | Your Nexus plan |
 | Apple's on-device model (experimental) | `npx expo-swipe --model apple` | Free |
 
 - Swipe never reads, stores or logs your key. The `claude` command picks it up from the environment.
-- Settings in `~/.claude/settings.json` win over the terminal's environment. Nexus writes its connection there, so run `nexus claude off` before using your own key.
+- Settings in `~/.claude/settings.json` win over the terminal's environment. Nexus writes its connection there, so while it is on, every request goes through its gateway, including those for Claude models. Run `nexus claude off` to send them straight to Anthropic or to use your own key.
 - The cost figures come from one 75-line component on 23 December 2026. They cover a plan, four versions and the workers warmed to replace the ones used. Each worker also makes one short call when the server starts; lower `--pool-size` to make fewer.
 - OpenRouter and Ollama are untested with real models. The key, address and model name were checked against a stand-in server.
 
@@ -266,7 +266,7 @@ A flag wins over its environment variable:
 | `--port <n>` | `SWIPE_PORT` | `4318` | Port to listen on |
 | `--lan` | `SWIPE_LAN=1` | off | Listen on all network interfaces for a phone on the same Wi-Fi |
 | `--token-file <path>` | `SWIPE_TOKEN_FILE` | `.swipe-token` | Where to write the LAN token |
-| `--model <name>` | `SWIPE_MODEL` | `auto` with Nexus connected, otherwise `haiku` | Model that writes the versions; see [Choose a model](#choose-a-model) |
+| `--model <name>` | `SWIPE_MODEL` | `haiku` | Model that writes the versions; see [Choose a model](#choose-a-model) |
 | `--pool-size <n>` | `SWIPE_POOL_SIZE` | `8` | Number of warm model workers |
 | `--ask-timeout <s>` | `SWIPE_ASK_TIMEOUT` | `90` | Seconds a request to `claude` (Nexus or a Claude Code model) may take before it is dropped (10–600); `--model apple` keeps its own 120 s limit. With `--remote`, keep it under 100: Cloudflare ends a tunnelled request that waits longer, and a Keep that needs the model waits for its reply |
 | `--pr` | `SWIPE_PR=1` | off | Record every Keep on a session branch and one pull request (needs git, a remote and signed-in `gh`) |
@@ -739,7 +739,7 @@ Keeping `expo-swipe` in `devDependencies` makes it harder to ship by accident.
 | The photo and camera icons do nothing | Pass `pickImage` to `SwipeProvider` |
 | Theme shows four themes but your app does not change | Pass `applyTheme` to `SwipeProvider` |
 | Requests return 401 on a phone | The `/swipe-token` Metro route is missing, or `--token-file` does not match the path Metro reads |
-| Versions never arrive | The workers have not finished warming, or the model refused. The server terminal prints the reason, for example `the API rejected your key or login`. With Nexus, check that `nexus claude status` reports `Connection: on` |
+| Versions never arrive | The workers have not finished warming, or the model refused. The server terminal prints the reason, for example `the API rejected your key or login`. `There's an issue with the selected model` means your account cannot use it: start Swipe with another `--model`. With `--model auto`, check that `nexus claude status` reports `Connection: on` |
 | Buttons, links or the **Back** control on a screen do nothing while Swipe is on | Expected: Swipe's overlay takes taps to select components. Turn Swipe off (the round Swipe button, or **More → Turn off Swipe**) and tap again |
 | Keep is refused | The file changed on disk after the versions were generated. Send the request again |
 | Fewer than four versions appear, or a version is missing | Swipe dropped a reply that would not fit the file: wrong syntax, an import the file does not allow, different hooks, or a changed module contract (`export default` vs named export, or another export of the file removed or renamed). Swipe first asks once more for that version with the reason, and drops it only if the second reply does not fit either; a request that fails or times out is not asked again. The server terminal prints one `[swipe] <kind> candidate dropped: <reason>` line for each dropped reply, with the last reason (`redesign` for Ask, `insert` for Add component, `screen` for New screen, `app` for Theme and Navigation). Send the request again |

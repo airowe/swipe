@@ -22,6 +22,10 @@ describe('askFailureReason', () => {
       coldStart('claude error: Invalid API key · Please run /login'),
       `claude could not start: claude is not signed in or its key was rejected. ${DOCTOR}`,
     ],
+    [
+      coldStart("There's an issue with the selected model (auto). It may not exist or you may not have access to it. Run --model to pick a different model."),
+      `claude could not start: the model does not exist or your account cannot use it. Start Swipe with another --model. ${DOCTOR}`,
+    ],
     ['spawn claude ENOENT', 'claude was not found.'],
     ['claude timed out after 90000ms', 'The model did not answer within 90 seconds.'],
     ['the on-device model timed out after 60000ms', 'The model did not answer within 60 seconds.'],

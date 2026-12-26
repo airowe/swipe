@@ -57,9 +57,9 @@ Options:
   --pool-size <n>      Number of warm model workers (default: ${DEFAULT_POOL_SIZE}; env SWIPE_POOL_SIZE)
   --ask-timeout <s>    Seconds a claude request may take before it is dropped, 10-600
                        (default: ${DEFAULT_ASK_TIMEOUT_MS / 1000}; env SWIPE_ASK_TIMEOUT)
-  --model <name>       Model that writes the versions (env SWIPE_MODEL). Default: auto when Fireworks
-                       Nexus is connected, otherwise haiku through your Claude Code login or API key.
-                       Any Claude Code model name works; apple runs on this Mac (free, experimental)
+  --model <name>       Model that writes the versions (default: haiku through your Claude Code login
+                       or API key; env SWIPE_MODEL). Any Claude Code model name works; auto uses
+                       Fireworks Nexus; apple runs on this Mac (free, experimental)
   --figma-token-file <path>  Read the Figma access token from a file (default: FIGMA_TOKEN env)
   --tokens <path>      Design tokens file to use (default: auto-discover; env SWIPE_TOKENS)
   --pr                 Record every Keep as a commit on a session branch and one pull request (env SWIPE_PR=1)
