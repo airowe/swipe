@@ -99,6 +99,7 @@ function defaultRun(cmd: string, args: string[]): RunnerResult {
     return ok('Claude Code\nConnection: on\nProvider: Fireworks\nAuth: X-Fireworks-Api-Key header in settings.json\nModel: auto\n');
   }
   if (cmd === 'gh' && args[0] === 'auth') return ok('Logged in to github.com account tester\n');
+  if (cmd === 'claude' && args[0] === 'auth' && args[1] === 'status') return ok('{ "loggedIn": true }\n');
   return { code: 127, stdout: '', stderr: `unexpected command ${cmd} ${args.join(' ')}` };
 }
 
@@ -183,7 +184,7 @@ describe('runDoctor', () => {
       },
     };
     const report = await runDoctor(options(), makeDeps(fixture));
-    expect(calls).toEqual(['git rev-parse --is-inside-work-tree']);
+    expect(calls).toEqual(['git rev-parse --is-inside-work-tree', 'claude auth status']);
     expect(report.checks.slice(-4).map(({ id, status, detail }) => [id, status, detail])).toEqual([
       ['metro', 'skip', 'not applicable (requires --remote)'],
       ['gh', 'skip', 'not applicable (requires --pr)'],
@@ -382,6 +383,74 @@ module.exports = function (api) {
       expect(check.fix).toContain('curl -fsSL https://claude.ai/install.sh | bash');
       expect(check.fix).toContain('https://code.claude.com/docs/en/setup');
       expect(check.fix).toContain('nexus claude on');
+    });
+
+    // Not a failure: Swipe may still work, so doctor keeps its exit code.
+    const CANNOT_TELL = { status: 'pass', detail: '/bin/claude, could not tell if it is signed in' };
+
+    const signedOut = (extra: object = {}): Fixture => ({
+      ...baseFixture(),
+      run: (cmd, args) =>
+        cmd === 'claude'
+          ? { code: 1, stdout: JSON.stringify({ loggedIn: false, authMethod: 'none', ...extra }), stderr: '' }
+          : defaultRun(cmd, args),
+    });
+
+    it('passes when claude is signed in', async () => {
+      const check = await checkById('claude', baseFixture());
+      expect(check).toMatchObject({ status: 'pass', detail: '/bin/claude, signed in' });
+    });
+
+    it('fails when claude is signed out', async () => {
+      const check = await checkById('claude', signedOut());
+      expect(check).toMatchObject({ status: 'fail', detail: '/bin/claude is not signed in' });
+      expect(check.fix).toBe("Run 'claude' once to sign in.");
+    });
+
+    const settings = (name: string) => JSON.stringify({ env: { [name]: 'secret-1' } });
+
+    it.each([
+      ['the environment', { env: { PATH: '/bin', ANTHROPIC_CUSTOM_HEADERS: 'X-Api-Key: secret-1' } }, {}],
+      ['user settings', {}, { '/home/dev/.claude/settings.json': settings('ANTHROPIC_CUSTOM_HEADERS') }],
+      ['project settings', {}, { [`${ROOT}/.claude/settings.json`]: settings('ANTHROPIC_API_KEY') }],
+      ['local project settings', {}, { [`${ROOT}/.claude/settings.local.json`]: settings('ANTHROPIC_AUTH_TOKEN') }],
+      ['settings above the app folder', {}, { '/.claude/settings.local.json': settings('ANTHROPIC_AUTH_TOKEN') }],
+    ])('cannot tell when claude may sign in with %s', async (_where, overrides, files) => {
+      const fixture = { ...signedOut({ configDirectory: '/home/dev/.claude' }), ...overrides };
+      Object.assign(fixture.files, files);
+      const check = await checkById('claude', fixture);
+      expect(check).toMatchObject(CANNOT_TELL);
+      expect(JSON.stringify(check)).not.toContain('secret-1');
+    });
+
+    it.each([
+      ['an older claude without auth status', { code: 1, stdout: '', stderr: "error: unknown command 'status'" }],
+      ['a claude that cannot run', { code: 127, stdout: '', stderr: '' }],
+      ['an answer without a login', { code: 0, stdout: '{}', stderr: '' }],
+      ['an answer that is not an object', { code: 0, stdout: 'null', stderr: '' }],
+    ])('cannot tell with %s', async (_what, result) => {
+      const fixture = baseFixture();
+      fixture.run = (cmd, args) => (cmd === 'claude' ? result : defaultRun(cmd, args));
+      expect(await checkById('claude', fixture)).toMatchObject(CANNOT_TELL);
+    });
+
+    it('cannot tell when claude auth status does not answer', async () => {
+      expect(await checkById('claude', { ...baseFixture(), hangs: 'claude' })).toMatchObject(CANNOT_TELL);
+    });
+
+    it('cannot tell when a settings file cannot be read', async () => {
+      const deps = makeDeps(signedOut());
+      const { readFile } = deps;
+      deps.readFile = (path) => {
+        if (path.endsWith('settings.json')) throw new Error('EACCES');
+        return readFile(path);
+      };
+      const { checks } = await runDoctor(options(), deps);
+      expect(checks.find((check) => check.id === 'claude')).toMatchObject(CANNOT_TELL);
+    });
+
+    it('leaves the login to the Nexus check with --model auto', async () => {
+      expect((await checkById('claude', signedOut(), { model: 'auto' })).status).toBe('pass');
     });
   });
 

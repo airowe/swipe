@@ -234,14 +234,22 @@ export async function createNewApp(options: CreateNewAppOptions): Promise<Create
   const writeError = await writeScaffold(dir, files, deps);
   if (writeError) return { ok: false, error: writeError };
 
+  const commit = () => {
+    const staged =
+      stagePaths !== null && deps.exists(join(dir, LOCKFILE)) ? [...stagePaths, LOCKFILE] : stagePaths;
+    return commitScaffold(dir, gitPlan(scaffoldMessage, staged), deps);
+  };
+
   const actions: string[] = [];
   if (options.install) {
     deps.log?.('Installing dependencies with npm install (this can take a minute)...');
     const install = await deps.run('npm', ['install'], { cwd: dir });
     if (install.code !== 0) {
+      // The retry below finishes the app, so commit now: Keep needs a repository to show a diff.
+      const { committed, action } = await commit();
       return {
         ok: false,
-        error: `npm install failed (exit ${install.code}): ${failureDetail(install)}. The scaffold is in ${dir}; run: cd ${shellQuote(dir)} && npm install`,
+        error: `npm install failed (exit ${install.code}): ${failureDetail(install)}. The scaffold is in ${dir}; run: cd ${shellQuote(dir)} && npm install${committed ? '' : `. ${action}`}`,
       };
     }
     actions.push('Ran npm install.');
@@ -249,9 +257,7 @@ export async function createNewApp(options: CreateNewAppOptions): Promise<Create
     actions.push('Skipped npm install (--no-install).');
   }
 
-  const staged =
-    stagePaths !== null && deps.exists(join(dir, LOCKFILE)) ? [...stagePaths, LOCKFILE] : stagePaths;
-  const scaffoldCommit = await commitScaffold(dir, gitPlan(scaffoldMessage, staged), deps);
+  const scaffoldCommit = await commit();
   actions.push(scaffoldCommit.action);
 
   let generated: string[] = [];

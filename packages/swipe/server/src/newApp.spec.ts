@@ -266,7 +266,31 @@ describe('createNewApp scaffold, install and git', () => {
       error: `npm install failed (exit 1): npm ERR! ETIMEDOUT. The scaffold is in ${DIR}; run: cd ${DIR} && npm install`,
     });
     expect(scaffoldOnDisk(f.files)).toEqual(EXPECTED_SCAFFOLD);
-    expect(f.calls.map((call) => call.cmd)).toEqual(['npm']);
+  });
+
+  it('still commits the scaffold when npm install fails, so the printed retry leaves a repository', async () => {
+    const f = fakeDeps({
+      run: (cmd, args) => (cmd === 'npm' ? { code: 1, stdout: '', stderr: 'npm ERR! network\n' } : defaultRun(cmd, args)),
+    });
+    await create(f.deps);
+    expect(f.calls.map(({ cmd, args }) => [cmd, args[0]].join(' '))).toEqual([
+      'npm install',
+      'git rev-parse',
+      'git init',
+      'git add',
+      'git commit',
+    ]);
+  });
+
+  it('says the scaffold was not committed when npm install and git both fail', async () => {
+    const f = fakeDeps({
+      run: (cmd, args) =>
+        cmd === 'npm' || args[0] !== 'rev-parse' ? { code: 1, stdout: '', stderr: `${cmd} broke\n` } : defaultRun(cmd, args),
+    });
+    const result = await create(f.deps);
+    if (result.ok) throw new Error('expected a failure');
+    expect(result.error).toContain(`npm install failed (exit 1): npm broke. The scaffold is in ${DIR}; run: cd ${DIR} && npm install`);
+    expect(result.error).toContain('git init failed: git broke. The scaffold was not committed; run: git init &&');
   });
 
   it('initializes git and commits the scaffold when git succeeds', async () => {

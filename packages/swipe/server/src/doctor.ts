@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+import { claudeLogin } from './claudeLogin';
 import { executableFile, findOnPath } from './cliArgs';
 import { APPLE_MODEL, NEXUS_MODEL, nexusConnection } from './model';
 import { analyzeBabelConfig, checkBabelModules } from './babelConfig';
@@ -374,7 +375,7 @@ async function checkGit(ctx: CheckContext): Promise<CheckResult> {
   return makeCheck('git', 'git repository', [], problem ?? { status: 'pass', detail: 'inside a git repository' });
 }
 
-function checkClaude(ctx: CheckContext): CheckResult {
+async function checkClaude(ctx: CheckContext): Promise<CheckResult> {
   if (ctx.options.model === APPLE_MODEL) {
     return makeCheck('claude', 'claude on PATH', [], { status: 'skip', detail: 'not needed with --model apple' });
   }
@@ -386,7 +387,22 @@ function checkClaude(ctx: CheckContext): CheckResult {
       fix: "Install Claude Code with 'curl -fsSL https://claude.ai/install.sh | bash' (see https://code.claude.com/docs/en/setup), then run 'claude' once to sign in, or connect Fireworks Nexus with 'nexus login' and 'nexus claude on'.",
     });
   }
-  return makeCheck('claude', 'claude on PATH', [], { status: 'pass', detail: found });
+  // With --model auto the Nexus check covers the login.
+  if (ctx.options.model === NEXUS_MODEL) {
+    return makeCheck('claude', 'claude on PATH', [], { status: 'pass', detail: found });
+  }
+  const login = await claudeLogin(ctx.deps, ctx.options.root);
+  if (login === 'signed-out') {
+    return makeCheck('claude', 'claude on PATH', [], {
+      status: 'fail',
+      detail: `${found} is not signed in`,
+      fix: "Run 'claude' once to sign in.",
+    });
+  }
+  return makeCheck('claude', 'claude on PATH', [], {
+    status: 'pass',
+    detail: `${found}, ${login === 'signed-in' ? 'signed in' : 'could not tell if it is signed in'}`,
+  });
 }
 
 function checkAppleModel(ctx: CheckContext): CheckResult {
@@ -759,7 +775,7 @@ export async function runDoctor(
     checkBabel(ctx),
     checkProvider(ctx),
     await checkGit(ctx),
-    checkClaude(ctx),
+    await checkClaude(ctx),
     await checkNexus(ctx),
     checkAppleModel(ctx),
     checkMetroToken(ctx),

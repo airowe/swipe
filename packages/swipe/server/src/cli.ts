@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { claudeLogin } from './claudeLogin';
 import {
   executableFile,
   findOnPath,
@@ -10,7 +11,7 @@ import {
   type MobbinSubcommandOptions,
   type NewSubcommandOptions,
 } from './cliArgs';
-import { APPLE_MODEL, resolveModel } from './model';
+import { APPLE_MODEL, NEXUS_MODEL, resolveModel } from './model';
 import { startServer, type StartServerOptions } from './main';
 import {
   createNodeDoctorDeps,
@@ -38,6 +39,7 @@ const CLAUDE_NOT_FOUND =
   "Swipe needs Claude Code: 'claude' was not found on PATH. Install it from https://code.claude.com/docs/en/setup and run 'claude' once to sign in";
 export const CLAUDE_MISSING_MESSAGE =
   `${CLAUDE_NOT_FOUND}, or use --model apple to run on this Mac.`;
+const CLAUDE_SIGNED_OUT = "claude is not signed in. Run 'claude' once to sign in, then try again.";
 const APPLE_NEW_APP_MESSAGE =
   "Apple's on-device model cannot generate a whole app: its context is too small. Use another --model with --prompt.";
 
@@ -273,6 +275,13 @@ async function runNew(options: NewSubcommandOptions, runtime: CliRuntime): Promi
     if (!findOnPath('claude', runtime.env.PATH, runtime.isExecutable ?? executableFile)) {
       runtime.stderr(`${CLAUDE_NOT_FOUND}.`);
       return 1;
+    }
+    if (!options.dryRun && options.model !== NEXUS_MODEL) {
+      const login = await claudeLogin({ run: base.run, readFile: base.readFile, env: runtime.env }, options.dir);
+      if (login === 'signed-out') {
+        runtime.stderr(CLAUDE_SIGNED_OUT);
+        return 1;
+      }
     }
     ask = createNewAppAsk(options.dir, resolveModel(options.model));
   }
