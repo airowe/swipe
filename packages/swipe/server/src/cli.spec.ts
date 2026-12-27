@@ -815,6 +815,47 @@ describe('runCli new', () => {
     expect(f.calls).toEqual([]);
   });
 
+  function promptRuntime(login: string, env: NodeJS.ProcessEnv = {}) {
+    const f = newFixture({ npmCode: 1 });
+    const { run } = f.deps;
+    f.deps.run = async (cmd, args, options) => {
+      const result = await run(cmd, args, options);
+      return cmd === 'claude' ? { code: 1, stdout: login, stderr: '' } : result;
+    };
+    const { rt, stderr } = runtime({
+      cwd: CWD,
+      newDeps: f.deps,
+      env: { PATH: '/usr/local/bin', ...env },
+      isExecutable: (file) => file === '/usr/local/bin/claude',
+    });
+    return { f, rt, stderr };
+  }
+
+  it('new --prompt refuses before writing when claude is signed out', async () => {
+    const { f, rt, stderr } = promptRuntime('{"loggedIn":false}');
+    expect(await runCli(['new', 'my-app', '--prompt', PROMPT], rt)).toBe(1);
+    expect(stderr).toEqual(["claude is not signed in. Run 'claude' once to sign in, then try again."]);
+    expect(f.files).toEqual({});
+    expect(f.calls).toEqual([{ cmd: 'claude', args: ['auth', 'status'] }]);
+  });
+
+  it('new --prompt --force goes on when the target folder has its own claude login', async () => {
+    const { f, rt } = promptRuntime('{"loggedIn":false}');
+    f.files['/work/my-app/.claude/settings.local.json'] = '{"env":{"ANTHROPIC_AUTH_TOKEN":"a"}}';
+    await runCli(['new', 'my-app', '--prompt', PROMPT, '--force'], rt);
+    expect(f.files['/work/my-app/package.json']).toBeDefined();
+  });
+
+  it.each([
+    ['cannot tell if claude is signed in', '', {}, []],
+    ['a gateway may sign in with custom headers', '{"loggedIn":false}', { ANTHROPIC_CUSTOM_HEADERS: 'X-Key: a' }, []],
+    ['--model auto uses the Nexus login', '{"loggedIn":false}', {}, ['--model', 'auto']],
+  ])('new --prompt goes on when %s', async (_why, login, env, extra) => {
+    const { f, rt } = promptRuntime(login, env);
+    await runCli(['new', 'my-app', '--prompt', PROMPT, ...extra], rt);
+    expect(f.files['/work/my-app/package.json']).toBeDefined();
+  });
+
   it('new --prompt does not check for Nexus', async () => {
     const f = newFixture({ npmCode: 1 });
     const { rt } = runtime({

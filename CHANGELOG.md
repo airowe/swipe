@@ -4,6 +4,12 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+### Fixed
+
+- `doctor` fails when Claude Code is installed but not signed in. It passed, although the app sends you to `doctor` for that problem.
+- `new --prompt` stops before writing anything when Claude Code is not signed in. It created and installed the app first, then failed.
+- `new` commits the scaffold when `npm install` fails. The app was left without a git repository, so Keep had no diff to show.
+
 ## [0.12.0] - 2026-12-26
 
 ### Changed
