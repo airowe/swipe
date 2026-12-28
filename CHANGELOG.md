@@ -4,6 +4,11 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+### Fixed
+
+- `--remote` works on networks that block outgoing UDP. Swipe waits for `cloudflared` to connect, and starts the tunnel again over HTTP/2 if it has not connected after 10 seconds. The link was printed without a working tunnel.
+- `--remote` checks that the public addresses answer before it prints the link. If they do not answer within 30 seconds, it prints a warning with the link and says when they start to work.
+
 ## [0.13.0] - 2026-12-28
 
 ### Added

@@ -6,8 +6,13 @@ import {
   formatRemoteStartup,
   startRemoteTunnel,
   type TunnelProcess,
+  type TunnelProtocol,
   type TunnelRunner,
 } from './remote';
+import { waitForAddresses, type AddressCheck } from './tunnelAddress';
+
+const ADDRESS_WAIT_MS = 30_000;
+const ADDRESS_INTERVAL_MS = 2_000;
 
 export type RemoteHandoffOptions = {
   devices: DeviceStore;
@@ -16,9 +21,13 @@ export type RemoteHandoffOptions = {
   metroPort: number;
   scheme: string;
   probeMetro: () => Promise<boolean>;
+  checkAddress: AddressCheck;
   createProxy: (options: MetroProxyOptions) => MetroProxy;
   log: (line: string) => void;
   timeoutMs?: number;
+  connectTimeoutMs?: number;
+  addressWaitMs?: number;
+  addressIntervalMs?: number;
   retryDelaysMs?: readonly number[];
   platform?: NodeJS.Platform;
 };
@@ -60,10 +69,12 @@ export async function startRemoteHandoff(options: RemoteHandoffOptions): Promise
     if (swipeUrl) printPairingLink(link);
   };
 
+  const addressChecks = new AbortController();
   let stopped = false;
   const stop = async () => {
     if (stopped) return;
     stopped = true;
+    addressChecks.abort();
     for (const tunnel of tunnels) {
       try {
         await tunnel.stop();
@@ -80,14 +91,20 @@ export async function startRemoteHandoff(options: RemoteHandoffOptions): Promise
     }
   };
 
-  const startTunnel = (port: number) =>
-    startRemoteTunnel({
+  let protocol: TunnelProtocol = 'auto';
+  const startTunnel = async (port: number) => {
+    const started = await startRemoteTunnel({
       port,
       runner,
       log,
+      protocol,
+      ...(options.connectTimeoutMs !== undefined ? { connectTimeoutMs: options.connectTimeoutMs } : {}),
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
       ...(options.retryDelaysMs !== undefined ? { retryDelaysMs: options.retryDelaysMs } : {}),
     });
+    if (started.ok) protocol = started.protocol;
+    return started;
+  };
   const missingTool = `cloudflared is not installed. ${installAdvice('cloudflared', options.platform)} and start again.`;
 
   const metroRunning = await options.probeMetro();
@@ -149,6 +166,22 @@ export async function startRemoteHandoff(options: RemoteHandoffOptions): Promise
   swipeUrl = swipeTunnel.url;
   tunnels.push({ stop: swipeTunnel.stop, exited: Promise.resolve(null) });
   mode = metroTunnelUrl ? 'one-link' : 'pairing-link';
+  const addresses = metroTunnelUrl ? [metroTunnelUrl, swipeUrl] : [swipeUrl];
+  const addressesAnswer = (waitMs: number) =>
+    waitForAddresses(addresses, {
+      check: options.checkAddress,
+      waitMs,
+      intervalMs: options.addressIntervalMs ?? ADDRESS_INTERVAL_MS,
+      signal: addressChecks.signal,
+    });
+  if (!(await addressesAnswer(options.addressWaitMs ?? ADDRESS_WAIT_MS))) {
+    log(
+      '[swipe] the public address does not answer yet, so the link below may not work. Swipe keeps checking and says when it does.',
+    );
+    void addressesAnswer(Infinity).then((answered) => {
+      if (answered) log('[swipe] the public address answers now. If the link has expired, print a new one.');
+    });
+  }
   const link = devices.createLink();
   printLink(link);
 

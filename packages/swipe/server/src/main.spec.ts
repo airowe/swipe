@@ -132,7 +132,12 @@ function fakeTunnelRunner(urlFor: (index: number) => string | null) {
       const tunnel: FakeTunnel = { url: args[args.length - 1], stops: 0 };
       const publicUrl = urlFor(tunnels.length);
       tunnels.push(tunnel);
-      if (publicUrl) queueMicrotask(() => onLine(publicUrl));
+      if (publicUrl) {
+        queueMicrotask(() => {
+          onLine(publicUrl);
+          onLine('INF Registered tunnel connection connIndex=0 protocol=quic');
+        });
+      }
       let exit: (code: number | null) => void = () => {};
       const exited = new Promise<number | null>((resolve) => {
         exit = resolve;
@@ -214,6 +219,7 @@ function startRemote(options: { runner: TunnelRunner; metroRunning: boolean }) {
     remote: true,
     tunnelRunner: options.runner,
     metroProbe: async () => options.metroRunning,
+    checkAddress: async () => true,
   });
 }
 

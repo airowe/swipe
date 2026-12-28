@@ -9,13 +9,17 @@ import {
   type TunnelRunner,
 } from './remote';
 
+const CONNECTED_LINE = 'INF Registered tunnel connection connIndex=0 event=0 ip=198.41.192.167 protocol=quic';
+const isHttp2 = (args: string[]) => args.join(' ').includes('--protocol http2');
+
 function fakeRunner(
-  options: { available?: boolean; lines?: string[]; failStart?: boolean; silentStarts?: number; exitingStarts?: number } = {},
+  options: { available?: boolean; lines?: string[]; failStart?: boolean; silentStarts?: number; exitingStarts?: number; connects?: (args: string[]) => boolean } = {},
 ) {
   const state = {
     starts: 0,
     stops: 0,
     args: [] as string[],
+    allArgs: [] as string[][],
     resolveExit: () => {},
   };
   const runner: TunnelRunner = {
@@ -23,6 +27,7 @@ function fakeRunner(
     start: (args, startOptions) => {
       state.starts += 1;
       state.args = args;
+      state.allArgs.push(args);
       if (options.failStart) throw new Error('spawn failed');
       let resolveExit: (code: number | null) => void = () => {};
       const exited = new Promise<number | null>((resolve) => {
@@ -37,6 +42,9 @@ function fakeRunner(
         'INF |  https://abc-def-123.trycloudflare.com  |',
       ]) {
         queueMicrotask(() => startOptions.onLine(line));
+      }
+      if (!silent && !options.lines && (options.connects?.(args) ?? true)) {
+        queueMicrotask(() => startOptions.onLine(CONNECTED_LINE));
       }
       return {
         exited,
@@ -71,6 +79,66 @@ describe('startRemoteTunnel', () => {
     expect(state.args).toEqual(['tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:4318']);
     await result.stop();
     await result.stop();
+    expect(state.stops).toBe(1);
+  });
+
+  it.each([
+    CONNECTED_LINE,
+    'INF Connection 5f194042-a739-49b7-8b0d-c6b4f1a2742a registered connIndex=0 location=ATL',
+  ])('waits for cloudflared to connect: %s', async (connectedLine) => {
+    let emit: (line: string) => void = () => {};
+    const runner: TunnelRunner = {
+      available: async () => true,
+      start: (_args, { onLine }) => {
+        emit = onLine;
+        return { exited: new Promise(() => {}), stop: async () => {} };
+      },
+    };
+    let settled = false;
+    const pending = startRemoteTunnel({ port: 4318, runner }).finally(() => {
+      settled = true;
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    emit('INF |  https://abc-def-123.trycloudflare.com  |');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(settled).toBe(false);
+    emit(connectedLine);
+    expect(await pending).toMatchObject({ ok: true, protocol: 'auto' });
+  });
+
+  it('starts again over HTTP/2 at once when the tunnel does not connect', async () => {
+    const { runner, state } = fakeRunner({ connects: isHttp2 });
+    const logs: string[] = [];
+    const result = await startRemoteTunnel({
+      port: 4318,
+      runner,
+      connectTimeoutMs: 5,
+      retryDelaysMs: [],
+      log: (line) => logs.push(line),
+    });
+    expect(result).toMatchObject({ ok: true, protocol: 'http2' });
+    expect(state.allArgs).toEqual([
+      ['tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:4318'],
+      ['tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', 'http://127.0.0.1:4318'],
+    ]);
+    expect(state.stops).toBe(1);
+    expect(logs).toEqual([
+      '[swipe] the tunnel did not connect. This network may block UDP, so Swipe is trying again over HTTP/2.',
+    ]);
+  });
+
+  it('uses HTTP/2 from the start when told to', async () => {
+    const { runner, state } = fakeRunner({ connects: isHttp2 });
+    const result = await startRemoteTunnel({ port: 4318, runner, protocol: 'http2', connectTimeoutMs: 5 });
+    expect(result).toMatchObject({ ok: true, protocol: 'http2' });
+    expect(state.starts).toBe(1);
+  });
+
+  it('keeps a tunnel that reports no connection over HTTP/2 either, and leaves the address check to decide', async () => {
+    const { runner, state } = fakeRunner({ connects: () => false });
+    const result = await startRemoteTunnel({ port: 4318, runner, connectTimeoutMs: 5, retryDelaysMs: [1, 1] });
+    expect(result).toMatchObject({ ok: true, protocol: 'http2' });
+    expect(state.starts).toBe(2);
     expect(state.stops).toBe(1);
   });
 

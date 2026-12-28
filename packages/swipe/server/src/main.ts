@@ -22,6 +22,7 @@ import {
   type TunnelRunner,
 } from './remote';
 import { startRemoteHandoff, type RemoteHandoff } from './remoteHandoff';
+import { createAddressCheck, type AddressCheck } from './tunnelAddress';
 import {
   createNodeDoctorDeps,
   formatFixLine,
@@ -48,6 +49,7 @@ export type StartServerOptions = {
   mobbin?: boolean;
   askTimeoutMs?: number;
   metroProbe?: () => Promise<boolean>;
+  checkAddress?: AddressCheck;
   terminalKeys?: boolean;
   shutdownGraceMs?: number;
   doctorDeps?: DoctorDeps;
@@ -320,6 +322,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
         metroPort,
         scheme,
         probeMetro: options.metroProbe ?? (() => probeMetro(metroPort)),
+        checkAddress: options.checkAddress ?? createAddressCheck(),
         createProxy: (proxyOptions) => createMetroProxy(proxyOptions),
         log: (line) => {
           if (!shuttingDown) console.log(line);
