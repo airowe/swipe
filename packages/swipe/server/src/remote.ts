@@ -22,8 +22,14 @@ export function parseTunnelUrl(line: string): string | null {
   return match ? match[0].toLowerCase() : null;
 }
 
-export function cloudflaredArgs(port: number): string[] {
-  return ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`];
+// 'auto' leaves the choice to cloudflared, which tries QUIC over UDP first.
+export type TunnelProtocol = 'auto' | 'http2';
+
+const TUNNEL_CONNECTED = /registered tunnel connection|connection \S+ registered/i;
+
+export function cloudflaredArgs(port: number, protocol: TunnelProtocol = 'auto'): string[] {
+  const protocolArgs = protocol === 'auto' ? [] : ['--protocol', protocol];
+  return ['tunnel', '--no-autoupdate', ...protocolArgs, '--url', `http://127.0.0.1:${port}`];
 }
 
 export function createCloudflaredRunner(): TunnelRunner {
@@ -73,7 +79,7 @@ export function createCloudflaredRunner(): TunnelRunner {
 }
 
 export type RemoteTunnelResult =
-  | { ok: true; url: string; stop: () => Promise<void> }
+  | { ok: true; url: string; protocol: TunnelProtocol; stop: () => Promise<void> }
   | { ok: false; reason: 'missing-tool' | 'failed' | 'timeout'; detail?: string };
 
 // Quick tunnels fail now and then, and Cloudflare limits how fast they are created.
@@ -83,42 +89,60 @@ type RemoteTunnelOptions = {
   port: number;
   runner: TunnelRunner;
   timeoutMs?: number;
+  connectTimeoutMs?: number;
+  protocol?: TunnelProtocol;
 };
+
+type TunnelAttempt = { result: RemoteTunnelResult; next: 'retry' | 'http2' | 'stop' };
 
 export async function startRemoteTunnel(
   options: RemoteTunnelOptions & { retryDelaysMs?: readonly number[]; log?: (line: string) => void },
 ): Promise<RemoteTunnelResult> {
   if (!(await options.runner.available())) return { ok: false, reason: 'missing-tool' };
-  let attempt = await startTunnelOnce(options);
+  let protocol = options.protocol ?? 'auto';
+  const start = async (): Promise<TunnelAttempt> => {
+    const attempt = await startTunnelOnce({ ...options, protocol });
+    if (attempt.next !== 'http2') return attempt;
+    options.log?.(
+      '[swipe] the tunnel did not connect. This network may block UDP, so Swipe is trying again over HTTP/2.',
+    );
+    protocol = 'http2';
+    return startTunnelOnce({ ...options, protocol });
+  };
+  let attempt = await start();
   for (const delayMs of options.retryDelaysMs ?? TUNNEL_RETRY_DELAYS_MS) {
-    if (attempt.result.ok || !attempt.retryable) break;
+    if (attempt.result.ok || attempt.next === 'stop') break;
     const seconds = Math.max(1, Math.round(delayMs / 1000));
     options.log?.(
       `[swipe] the tunnel did not start (${attempt.result.detail ?? attempt.result.reason}). Trying again in ${seconds} s.`,
     );
     await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
-    attempt = await startTunnelOnce(options);
+    attempt = await start();
   }
   return attempt.result;
 }
 
 async function startTunnelOnce(
-  options: RemoteTunnelOptions,
-): Promise<{ result: RemoteTunnelResult; retryable: boolean }> {
+  options: RemoteTunnelOptions & { protocol: TunnelProtocol },
+): Promise<TunnelAttempt> {
+  const { protocol } = options;
   const timeoutMs = options.timeoutMs ?? 20_000;
+  const connectTimeoutMs = options.connectTimeoutMs ?? 10_000;
   const buffered: string[] = [];
   let listener: ((line: string) => void) | null = null;
   let process: TunnelProcess;
   try {
-    process = options.runner.start(cloudflaredArgs(options.port), {
+    process = options.runner.start(cloudflaredArgs(options.port, protocol), {
       onLine: (line) => {
         if (listener) listener(line);
         else buffered.push(line);
       },
     });
   } catch (error) {
-    return { result: { ok: false, reason: 'failed', detail: (error as Error).message }, retryable: false };
+    return { result: { ok: false, reason: 'failed', detail: (error as Error).message }, next: 'stop' };
   }
+  let url: string | null = null;
+  let connected = false;
   const result = await new Promise<RemoteTunnelResult>((resolve) => {
     let done = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -134,16 +158,28 @@ async function startTunnelOnce(
       if (!stopped) stopped = process.stop();
       return stopped;
     };
+    // cloudflared keeps trying over HTTP/2, and the address check says whether it got through.
+    const giveUpOnConnection = () => {
+      if (url && protocol === 'http2') finish({ ok: true, url, protocol, stop: stopOnce });
+      else finish({ ok: false, reason: 'timeout' });
+    };
+    timer = setTimeout(() => {
+      finish({ ok: false, reason: 'timeout' });
+    }, timeoutMs);
     const handleLine = (line: string) => {
-      const url = parseTunnelUrl(line);
-      if (url) finish({ ok: true, url, stop: stopOnce });
+      if (TUNNEL_CONNECTED.test(line)) connected = true;
+      if (!url) {
+        url = parseTunnelUrl(line);
+        if (url && !done && !connected) {
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(giveUpOnConnection, connectTimeoutMs);
+        }
+      }
+      if (url && connected) finish({ ok: true, url, protocol, stop: stopOnce });
     };
     listener = handleLine;
     for (const line of buffered) handleLine(line);
     buffered.length = 0;
-    timer = setTimeout(() => {
-      finish({ ok: false, reason: 'timeout' });
-    }, timeoutMs);
     void process.exited.then((code) => {
       if (!done) finish({ ok: false, reason: 'failed', detail: `cloudflared exited with code ${code}` });
     });
@@ -151,7 +187,8 @@ async function startTunnelOnce(
   if (!result.ok) {
     await process.stop().catch(() => {});
   }
-  return { result, retryable: true };
+  const neverConnected = !result.ok && result.reason === 'timeout' && url !== null;
+  return { result, next: neverConnected ? 'http2' : 'retry' };
 }
 
 export async function runShutdown(input: {

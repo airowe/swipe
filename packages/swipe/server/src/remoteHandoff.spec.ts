@@ -8,7 +8,9 @@ import { createMetroProxy, type MetroProxy, type MetroProxyOptions } from './met
 import { createSwipeServer } from './server';
 import { createServer } from 'node:http';
 
-function fakeRunner(options: { failPort?: number; missing?: boolean } = {}) {
+const answers = async () => true;
+
+function fakeRunner(options: { failPort?: number; missing?: boolean; connects?: (args: string[]) => boolean } = {}) {
   const state = {
     starts: [] as string[][],
     stops: 0,
@@ -39,6 +41,9 @@ function fakeRunner(options: { failPort?: number; missing?: boolean } = {}) {
       } else {
         queueMicrotask(() => {
           startOptions.onLine(`INF |  https://${hostname}.trycloudflare.com  |`);
+          if (options.connects?.(args) ?? true) {
+            startOptions.onLine('INF Registered tunnel connection connIndex=0 protocol=quic');
+          }
         });
       }
       return handle;
@@ -173,6 +178,7 @@ describe('startRemoteHandoff', () => {
     const proxyState = { proxies: [] as Array<{ options: MetroProxyOptions; closed: boolean }> };
     const logs: string[] = [];
     const handoff = await startRemoteHandoff({
+      checkAddress: answers,
       devices,
       runner,
       swipePort: 4318,
@@ -212,6 +218,7 @@ describe('startRemoteHandoff', () => {
     const proxyState = { proxies: [] as Array<{ options: MetroProxyOptions; closed: boolean }> };
     const logs: string[] = [];
     const handoff = await startRemoteHandoff({
+      checkAddress: answers,
       devices,
       runner,
       swipePort: 4318,
@@ -240,6 +247,7 @@ describe('startRemoteHandoff', () => {
   ] as const)('says how to install cloudflared on %s', async (platform, advice) => {
     const logs: string[] = [];
     const handoff = await startRemoteHandoff({
+      checkAddress: answers,
       devices: createDeviceStore(),
       runner: fakeRunner({ missing: true }).runner,
       swipePort: 4318,
@@ -261,6 +269,7 @@ describe('startRemoteHandoff', () => {
     const devices = createDeviceStore({ now: () => now, pairingTtlMs: PAIRING_MS });
     const { runner } = fakeRunner();
     const handoff = await startRemoteHandoff({
+      checkAddress: answers,
       devices,
       runner: {
         ...runner,
@@ -286,6 +295,7 @@ describe('startRemoteHandoff', () => {
     const proxyState = { proxies: [] as Array<{ options: MetroProxyOptions; closed: boolean }> };
     const logs: string[] = [];
     const handoff = await startRemoteHandoff({
+      checkAddress: answers,
       devices,
       runner,
       swipePort: 4318,
@@ -329,6 +339,7 @@ describe('startRemoteHandoff', () => {
     const swipePort = (server.address() as { port: number }).port;
     const { runner } = fakeRunner();
     const handoff = await startRemoteHandoff({
+      checkAddress: answers,
       devices,
       runner,
       swipePort,
@@ -395,6 +406,7 @@ describe('startRemoteHandoff', () => {
       closedSecrets: [] as string[],
     };
     const handoff = await startRemoteHandoff({
+      checkAddress: answers,
       devices,
       runner,
       swipePort: 4318,
@@ -414,5 +426,102 @@ describe('startRemoteHandoff', () => {
 
     expect(proxyState.closedSecrets).toEqual([`${'s'.repeat(31)}0`, `${'s'.repeat(31)}1`]);
     await handoff.stop();
+  });
+
+  const remoteOptions = (logs: string[]) => ({
+    devices: createDeviceStore(),
+    swipePort: 4318,
+    metroPort: 8081,
+    scheme: 'swipeshop',
+    probeMetro: async () => true,
+    createProxy: fakeProxyFactory({ proxies: [] }),
+    log: (line: string) => void logs.push(line),
+  });
+
+  it('starts the second tunnel over HTTP/2 when the first one needed it', async () => {
+    const { runner, state } = fakeRunner({ connects: (args) => args.includes('http2') });
+    const handoff = await startRemoteHandoff({
+      ...remoteOptions([]),
+      runner,
+      checkAddress: answers,
+      connectTimeoutMs: 5,
+    });
+    expect(handoff.mode).toBe('one-link');
+    expect(state.starts.map((args) => args.includes('http2'))).toEqual([false, true, true]);
+    await handoff.stop();
+  });
+
+  it('prints the link only after both addresses answer', async () => {
+    const logs: string[] = [];
+    const checked: string[] = [];
+    const linksBefore: boolean[] = [];
+    const handoff = await startRemoteHandoff({
+      ...remoteOptions(logs),
+      runner: fakeRunner().runner,
+      checkAddress: async (url) => {
+        checked.push(url);
+        linksBefore.push(logs.join('\n').includes('hand-off link'));
+        return checked.length > 2;
+      },
+      addressIntervalMs: 1,
+    });
+    expect(new Set(checked)).toEqual(
+      new Set(['https://metro-tunnel.trycloudflare.com', 'https://swipe-tunnel.trycloudflare.com']),
+    );
+    expect(linksBefore).not.toContain(true);
+    expect(logs.join('\n')).toContain('hand-off link');
+    expect(logs.join('\n')).not.toContain('does not answer');
+    await handoff.stop();
+  });
+
+  it('warns above the link when an address does not answer, and says when it does', async () => {
+    const logs: string[] = [];
+    let up = false;
+    let recovered = () => {};
+    const recovery = new Promise<void>((resolve) => {
+      recovered = resolve;
+    });
+    const options = remoteOptions(logs);
+    const handoff = await startRemoteHandoff({
+      ...options,
+      log: (line) => {
+        options.log(line);
+        if (line.includes('answers now')) recovered();
+      },
+      runner: fakeRunner().runner,
+      checkAddress: async () => up,
+      addressWaitMs: 5,
+      addressIntervalMs: 1,
+    });
+    const warning = logs.indexOf(
+      '[swipe] the public address does not answer yet, so the link below may not work. Swipe keeps checking and says when it does.',
+    );
+    expect(warning).toBeGreaterThan(-1);
+    expect(logs.findIndex((line) => line.includes('hand-off link'))).toBeGreaterThan(warning);
+
+    up = true;
+    await recovery;
+    expect(logs[logs.length - 1]).toBe(
+      '[swipe] the public address answers now. If the link has expired, print a new one.',
+    );
+    await handoff.stop();
+  });
+
+  it('stops checking the address when it is stopped', async () => {
+    let checks = 0;
+    const handoff = await startRemoteHandoff({
+      ...remoteOptions([]),
+      runner: fakeRunner().runner,
+      checkAddress: async () => {
+        checks += 1;
+        return false;
+      },
+      addressWaitMs: 1,
+      addressIntervalMs: 1,
+    });
+    await handoff.stop();
+    const checksWhenStopped = checks;
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    expect(checks).toBe(checksWhenStopped);
   });
 });
