@@ -72,6 +72,6 @@ The [reference](docs/REFERENCE.md) covers every feature in detail.
 - [Reference](docs/REFERENCE.md): features, requirements, how it works, timings, limits and credits
 - [Security](SECURITY.md) and [changelog](CHANGELOG.md)
 
-**Releases:** `expo-swipe` 0.12.0 uses Haiku through Claude Code by default, even when Fireworks Nexus is connected. Pass `--model auto` to use Nexus. Earlier releases are in the [changelog](CHANGELOG.md).
+**Releases:** `expo-swipe` 0.13.0 makes it easier to [run Swipe on a Linux server](docs/SERVER.md), and `doctor` now catches a Claude Code that is not signed in. Earlier releases are in the [changelog](CHANGELOG.md).
 
 Found a problem or have an idea? [Open an issue](https://github.com/airowe/swipe/issues).
