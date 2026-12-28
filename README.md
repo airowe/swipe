@@ -72,6 +72,6 @@ The [reference](docs/REFERENCE.md) covers every feature in detail.
 - [Reference](docs/REFERENCE.md): features, requirements, how it works, timings, limits and credits
 - [Security](SECURITY.md) and [changelog](CHANGELOG.md)
 
-**Releases:** `expo-swipe` 0.13.0 makes it easier to [run Swipe on a Linux server](docs/SERVER.md), and `doctor` now catches a Claude Code that is not signed in. Earlier releases are in the [changelog](CHANGELOG.md).
+**Releases:** `expo-swipe` 0.13.1 prints the `--remote` link only once its address works, or warns you if it does not, and works on networks that block UDP. 0.13.0 made it easier to [run Swipe on a Linux server](docs/SERVER.md). Earlier releases are in the [changelog](CHANGELOG.md).
 
 Found a problem or have an idea? [Open an issue](https://github.com/airowe/swipe/issues).
