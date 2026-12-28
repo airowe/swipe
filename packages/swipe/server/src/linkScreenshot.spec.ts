@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import type { Dial } from './linkProxy';
 import {
   checkLinkHost,
+  DEFAULT_CHROME_PATH,
+  findChrome,
   isPrivateAddress,
   LinkScreenshotError,
   screenshotUrl,
@@ -237,7 +239,20 @@ describe('screenshotUrl', () => {
     }).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(LinkScreenshotError);
     expect((error as LinkScreenshotError).code).toBe('missing-chrome');
-    expect((error as Error).message).toMatch(/Chrome/i);
+    expect((error as Error).message).toBe(
+      'Google Chrome or Chromium was not found on the computer running Swipe. Install it, or set SWIPE_CHROME_PATH to its path.',
+    );
+  });
+
+  it('runs the Chrome that findChrome picks', () => {
+    const only = (path: string) => (file: string) => file === path;
+    const PATH = '/usr/local/bin:/usr/bin';
+    expect(findChrome({ SWIPE_CHROME_PATH: '/opt/chrome', PATH }, 'linux', only('/usr/bin/chromium'))).toBe('/opt/chrome');
+    expect(findChrome({ PATH }, 'darwin', only('/usr/bin/chromium'))).toBe(DEFAULT_CHROME_PATH);
+    expect(findChrome({ PATH }, 'linux', only('/usr/bin/google-chrome'))).toBe('/usr/bin/google-chrome');
+    expect(findChrome({ PATH }, 'linux', only('/usr/bin/chromium'))).toBe('/usr/bin/chromium');
+    expect(findChrome({ PATH }, 'linux', only('/usr/bin/chromium-browser'))).toBe('/usr/bin/chromium-browser');
+    expect(findChrome({ PATH }, 'linux', () => false)).toBe('google-chrome');
   });
 
   it('reports a timeout', async () => {

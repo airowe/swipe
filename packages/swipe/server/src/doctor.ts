@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { claudeLogin } from './claudeLogin';
 import { executableFile, findOnPath } from './cliArgs';
+import { brewCommand, installAdvice } from './installAdvice';
 import { APPLE_MODEL, NEXUS_MODEL, nexusConnection } from './model';
 import { analyzeBabelConfig, checkBabelModules } from './babelConfig';
 import { satisfiesVersion } from './versionRange';
@@ -44,6 +45,7 @@ export type DoctorDeps = {
   listDir: (path: string) => string[] | null;
   isExecutable: (file: string) => boolean;
   env: Record<string, string | undefined>;
+  platform?: NodeJS.Platform;
   run: Runner;
   probeMetro: (port: number) => Promise<MetroProbeStatus>;
   resolveModule: (name: string, fromDir: string) => string | null;
@@ -617,7 +619,7 @@ function checkCloudflared(ctx: CheckContext): CheckResult {
     return makeCheck('cloudflared', 'cloudflared on PATH', ['remote'], {
       status: 'fail',
       detail: "'cloudflared' was not found on PATH",
-      fix: 'brew install cloudflared',
+      fix: brewCommand('cloudflared', ctx.deps.platform) ?? installAdvice('cloudflared', ctx.deps.platform),
     });
   }
   return makeCheck('cloudflared', 'cloudflared on PATH', ['remote'], {

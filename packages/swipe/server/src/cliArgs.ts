@@ -59,7 +59,7 @@ Options:
                        (default: ${DEFAULT_ASK_TIMEOUT_MS / 1000}; env SWIPE_ASK_TIMEOUT)
   --model <name>       Model that writes the versions (default: haiku through your Claude Code login
                        or API key; env SWIPE_MODEL). Any Claude Code model name works; auto uses
-                       Fireworks Nexus; apple runs on this Mac (free, experimental)
+                       Fireworks Nexus; apple runs on a Mac (free, experimental)
   --figma-token-file <path>  Read the Figma access token from a file (default: FIGMA_TOKEN env)
   --tokens <path>      Design tokens file to use (default: auto-discover; env SWIPE_TOKENS)
   --pr                 Record every Keep as a commit on a session branch and one pull request (env SWIPE_PR=1)

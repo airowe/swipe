@@ -234,6 +234,52 @@ describe('startRemoteHandoff', () => {
     expect(state.stops).toBe(1);
   });
 
+  it.each([
+    ['darwin', "Install it with 'brew install cloudflared' and start again."],
+    ['linux', 'Install it from https://pkg.cloudflare.com and start again.'],
+  ] as const)('says how to install cloudflared on %s', async (platform, advice) => {
+    const logs: string[] = [];
+    const handoff = await startRemoteHandoff({
+      devices: createDeviceStore(),
+      runner: fakeRunner({ missing: true }).runner,
+      swipePort: 4318,
+      metroPort: 8081,
+      scheme: 'swipeshop',
+      probeMetro: async () => false,
+      createProxy: fakeProxyFactory({ proxies: [] }),
+      log: (line) => logs.push(line),
+      platform,
+    });
+    expect(handoff.mode).toBe('none');
+    expect(logs[logs.length - 1]).toBe(`[swipe] remote mode is off: cloudflared is not installed. ${advice}`);
+  });
+
+  it('starts the ten minutes of the pairing link once the tunnels are up', async () => {
+    let now = 0;
+    const TUNNEL_WAIT_MS = 90_000;
+    const PAIRING_MS = 10 * 60_000;
+    const devices = createDeviceStore({ now: () => now, pairingTtlMs: PAIRING_MS });
+    const { runner } = fakeRunner();
+    const handoff = await startRemoteHandoff({
+      devices,
+      runner: {
+        ...runner,
+        available: async () => {
+          now = TUNNEL_WAIT_MS;
+          return true;
+        },
+      },
+      swipePort: 4318,
+      metroPort: 8081,
+      scheme: 'swipeshop',
+      probeMetro: async () => true,
+      createProxy: fakeProxyFactory({ proxies: [] }),
+      log: () => {},
+    });
+    const secret = handoff.metroUrl!.split('/m/')[1].replace(/\/$/, '');
+    expect(devices.secretForMetro(secret)?.expiresAt).toBe(TUNNEL_WAIT_MS + PAIRING_MS);
+  });
+
   it('continues with the Swipe server only when the Metro tunnel fails', async () => {
     const devices = createDeviceStore({ now: () => 0 });
     const { runner, state } = fakeRunner({ failPort: 9123 });
@@ -249,6 +295,7 @@ describe('startRemoteHandoff', () => {
       createProxy: fakeProxyFactory(proxyState),
       log: (line) => logs.push(line),
       timeoutMs: 200,
+      retryDelaysMs: [],
     });
     expect(handoff.mode).toBe('pairing-link');
     expect(handoff.metroUrl).toBeNull();

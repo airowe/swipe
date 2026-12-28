@@ -165,7 +165,7 @@ function fakeTunnelRunner(urlFor: (index: number) => string | null) {
 }
 
 async function startObserved(extra: Partial<StartServerOptions>) {
-  const signals = ['SIGINT', 'SIGTERM'] as const;
+  const signals = ['SIGINT', 'SIGTERM', 'SIGUSR2'] as const;
   const before = new Map(signals.map((signal) => [signal, process.listeners(signal)]));
   cleanup.push(() => {
     for (const signal of signals) {
@@ -248,6 +248,38 @@ describe('startServer stopped while a remote tunnel is starting', () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(await exited).toBe(0);
     expect(fake.tunnels).toHaveLength(1);
+  });
+});
+
+describe('startServer in remote mode without a terminal', () => {
+  const linkIn = (line: string) => /pairing link: (\S+)/.exec(line)?.[1];
+
+  it('says how to ask for a new pairing link and prints one on SIGUSR2', async () => {
+    const fake = fakeTunnelRunner(() => 'https://swipe.trycloudflare.com');
+    const { exited, lines } = await startRemote({ runner: fake.runner, metroRunning: false });
+    const hint = `[swipe] for a new pairing link, run: kill -USR2 ${process.pid}`;
+    while (!lines.includes(hint)) await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(lines.join('\n')).not.toContain('terminal keys');
+
+    process.emit('SIGUSR2');
+
+    const links = lines.map(linkIn).filter((link) => link !== undefined);
+    expect(links).toHaveLength(2);
+    expect(links[1]).not.toBe(links[0]);
+    process.emit('SIGINT');
+    expect(await exited).toBe(0);
+  });
+
+  it('keeps running when SIGUSR2 arrives before the tunnel is up', async () => {
+    const fake = fakeTunnelRunner(() => null);
+    const { exited, lines } = await startRemote({ runner: fake.runner, metroRunning: false });
+    await fake.started(1);
+
+    process.emit('SIGUSR2');
+
+    expect(lines[lines.length - 1]).toBe('[swipe] no pairing link: the tunnel is not running.');
+    process.emit('SIGINT');
+    expect(await exited).toBe(0);
   });
 });
 

@@ -83,6 +83,9 @@ function attachTerminalKeys(onKey: (key: string) => void): () => void {
   };
 }
 
+// Prints a new pairing link for a server that has no terminal to press p in. Windows has no such signal.
+const PAIRING_SIGNAL: NodeJS.Signals | null = process.platform === 'win32' ? null : 'SIGUSR2';
+
 function lanAddresses(): string[] {
   const addresses: string[] = [];
   for (const entries of Object.values(networkInterfaces())) {
@@ -283,6 +286,14 @@ export async function startServer(options: StartServerOptions): Promise<void> {
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 
+  let printNewLink: (() => void) | null = null;
+  if (options.remote && PAIRING_SIGNAL) {
+    process.on(PAIRING_SIGNAL, () => {
+      if (printNewLink) printNewLink();
+      else console.log('[swipe] no pairing link: the tunnel is not running.');
+    });
+  }
+
   console.log(`Swipe server listening on http://${host}:${port} (root: ${root})`);
   if (lan) {
     console.log(`LAN mode: token written to ${tokenFile}`);
@@ -316,7 +327,7 @@ export async function startServer(options: StartServerOptions): Promise<void> {
       });
       remoteHandoff = handoff;
       if (handoff.mode === 'none' || shuttingDown) return;
-      console.log('[swipe] terminal keys: p = new pairing link, 1-9 = revoke device, r = revoke all');
+      printNewLink = () => handoff.printLink(devices.createLink());
       const keyHandler = (key: string) =>
         handleRemoteKey(key, {
           createLink: () => devices.createLink(),
@@ -326,7 +337,10 @@ export async function startServer(options: StartServerOptions): Promise<void> {
           log: (line) => console.log(line),
         });
       if (options.terminalKeys ?? Boolean(process.stdin.isTTY)) {
+        console.log('[swipe] terminal keys: p = new pairing link, 1-9 = revoke device, r = revoke all');
         detachKeys = attachTerminalKeys(keyHandler);
+      } else if (PAIRING_SIGNAL) {
+        console.log(`[swipe] for a new pairing link, run: kill -${PAIRING_SIGNAL.slice(3)} ${process.pid}`);
       }
     };
     startRemote().catch(async (error: Error) => {

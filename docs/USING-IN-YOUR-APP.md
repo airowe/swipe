@@ -451,7 +451,7 @@ In the Ask composer, tap the link icon and paste a link to a Figma frame (right-
    ```
 
    The flag wins over `FIGMA_TOKEN`. The token is read only by the server: it is never sent to the app, never written to disk, never logged and never included in a model prompt.
-3. **Paste the frame link.** In **Ask**, tap the link icon, paste the link and send it. With a token, Swipe fetches the rendered PNG and the node values from `api.figma.com` and attaches the image; without a token it shows one line: `Figma links need a Figma access token on the Mac running the Swipe server. Set FIGMA_TOKEN (or pass --figma-token-file <path> to npx expo-swipe).` and does not screenshot the sign-in wall.
+3. **Paste the frame link.** In **Ask**, tap the link icon, paste the link and send it. With a token, Swipe fetches the rendered PNG and the node values from `api.figma.com` and attaches the image; without a token it shows one line: `Figma links need a Figma access token on the computer running Swipe. Set FIGMA_TOKEN (or pass --figma-token-file <path> to npx expo-swipe).` and does not screenshot the sign-in wall.
 
 Supported links: `/design/`, legacy `/file/`, `/proto/`, `/board/`, `/slides/`, `/deck/`, embed links, and branch links (`/design/<file>/branch/<branch>/…`), all with a `node-id` query parameter (`12-345` in the URL becomes `12:345` for the API; `%3A` also works). A file link with no `node-id` is rejected with a message asking for a link to a specific frame. Ordinary non-Figma links still go through Chrome screenshots.
 
@@ -745,7 +745,7 @@ Keeping `expo-swipe` in `devDependencies` makes it harder to ship by accident.
 | Fewer than four versions appear, or a version is missing | Swipe dropped a reply that would not fit the file: wrong syntax, an import the file does not allow, different hooks, or a changed module contract (`export default` vs named export, or another export of the file removed or renamed). Swipe first asks once more for that version with the reason, and drops it only if the second reply does not fit either; a request that fails or times out is not asked again. The server terminal prints one `[swipe] <kind> candidate dropped: <reason>` line for each dropped reply, with the last reason (`redesign` for Ask, `insert` for Add component, `screen` for New screen, `app` for Theme and Navigation). Send the request again |
 | No request chips in a bare React Native app | Expected: on-device suggestions need Expo (`expo-swipe/expo` with `expo-ai`) |
 | No sparkles (**Inspiration**) icon in **Ask** | The server was started without `--mobbin` / `SWIPE_MOBBIN=1` |
-| `Mobbin is not connected. Run 'npx expo-swipe mobbin login' on the Mac.` | No saved Mobbin login. Run `npx expo-swipe mobbin login` on the Mac running the server |
+| `Mobbin is not connected. Run 'npx expo-swipe mobbin login' on the computer running Swipe.` | No saved Mobbin login. Run `npx expo-swipe mobbin login` on the Mac running the server |
 | `Mobbin rate limit reached. Try again later.` | Mobbin allows 60 requests per 60 seconds per user. Wait for the time in the server's `Retry-After` response header (the seconds Mobbin asked for, or 60), then search again |
 | `Mobbin rejected the saved login. Run 'npx expo-swipe mobbin login' again.` | Mobbin answered `401` even after Swipe tried to refresh the login, for example because it was revoked. Run `npx expo-swipe mobbin login` again |
 | `unknown Mobbin screen` when picking a result | The search is more than 10 minutes old or the server restarted. Search again |

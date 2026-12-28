@@ -35,6 +35,7 @@ module.exports = config;
 `;
 
 type Fixture = {
+  platform?: NodeJS.Platform;
   files: Record<string, string>;
   dirs: string[];
   executables: string[];
@@ -121,6 +122,7 @@ function makeDeps(f: Fixture): InitDeps {
       }
       return [...names];
     },
+    platform: f.platform ?? 'darwin',
     isExecutable: (file) => f.executables.some((name) => file.endsWith(`/${name}`)),
     env: { PATH: '/bin' },
     run,
@@ -251,6 +253,19 @@ describe('planInit', () => {
     const plan = await planInit(options({ pr: true }), makeDeps(f));
     expect(plan.installCommands).toContain('npm install --save-dev expo-swipe');
     expect(plan.installCommands).toContain('brew install gh');
+  });
+
+  it('on Linux points to install pages instead of Homebrew', async () => {
+    const f = fixture();
+    f.executables = ['claude', 'nexus'];
+    f.platform = 'linux';
+    const plan = await planInit(options({ remote: true, pr: true }), makeDeps(f));
+    expect(plan.installCommands.join('\n')).not.toContain('brew');
+    expect(plan.manual).toContainEqual({ file: 'cloudflared', message: 'Install it from https://pkg.cloudflare.com' });
+    expect(plan.manual).toContainEqual({
+      file: 'gh',
+      message: "Install it from https://github.com/cli/cli/blob/trunk/docs/install_linux.md, then run 'gh auth login'",
+    });
   });
 
   it('leaves an ESM metro config to the developer', async () => {

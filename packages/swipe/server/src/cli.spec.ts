@@ -91,7 +91,7 @@ describe('runCli', () => {
   });
 
   it('exits with one clear line when claude is not on PATH', () => {
-    const { rt, stdout, stderr, started } = runtime({ isExecutable: () => false });
+    const { rt, stdout, stderr, started } = runtime({ isExecutable: () => false, platform: 'darwin' });
     expect(runCli([], rt)).toBe(1);
     expect(stdout).toEqual([]);
     expect(stderr).toEqual([CLAUDE_MISSING_MESSAGE]);
@@ -99,6 +99,14 @@ describe('runCli', () => {
     expect(CLAUDE_MISSING_MESSAGE).toContain('--model apple');
     expect(CLAUDE_MISSING_MESSAGE).not.toContain('\n');
     expect(started).toEqual([]);
+  });
+
+  it("suggests Apple's model only on macOS", () => {
+    for (const [platform, suggested] of [['darwin', true], ['linux', false]] as const) {
+      const { rt, stderr } = runtime({ isExecutable: () => false, platform });
+      expect(runCli([], rt)).toBe(1);
+      expect(stderr[0].includes('--model apple')).toBe(suggested);
+    }
   });
 
   it('does not start in a folder without a package.json', () => {

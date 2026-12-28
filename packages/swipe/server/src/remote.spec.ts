@@ -9,7 +9,9 @@ import {
   type TunnelRunner,
 } from './remote';
 
-function fakeRunner(options: { available?: boolean; lines?: string[]; failStart?: boolean } = {}) {
+function fakeRunner(
+  options: { available?: boolean; lines?: string[]; failStart?: boolean; silentStarts?: number; exitingStarts?: number } = {},
+) {
   const state = {
     starts: 0,
     stops: 0,
@@ -27,7 +29,10 @@ function fakeRunner(options: { available?: boolean; lines?: string[]; failStart?
         resolveExit = resolve;
       });
       state.resolveExit = () => resolveExit(0);
-      for (const line of options.lines ?? [
+      const exits = state.starts <= (options.exitingStarts ?? 0);
+      if (exits) queueMicrotask(() => resolveExit(1));
+      const silent = exits || state.starts <= (options.silentStarts ?? 0);
+      for (const line of silent ? [] : options.lines ?? [
         'INF Thank you for trying Cloudflare Tunnel.',
         'INF |  https://abc-def-123.trycloudflare.com  |',
       ]) {
@@ -78,7 +83,7 @@ describe('startRemoteTunnel', () => {
 
   it('times out and stops the tunnel when no URL is printed', async () => {
     const { runner, state } = fakeRunner({ lines: ['INF starting'] });
-    const result = await startRemoteTunnel({ port: 4318, runner, timeoutMs: 20 });
+    const result = await startRemoteTunnel({ port: 4318, runner, timeoutMs: 20, retryDelaysMs: [] });
     expect(result).toEqual({ ok: false, reason: 'timeout' });
     expect(state.stops).toBe(1);
   });
@@ -87,6 +92,39 @@ describe('startRemoteTunnel', () => {
     const { runner } = fakeRunner({ failStart: true });
     const result = await startRemoteTunnel({ port: 4318, runner });
     expect(result).toMatchObject({ ok: false, reason: 'failed' });
+  });
+
+  it.each([
+    ['prints no address', { silentStarts: 1 }, 'timeout'],
+    ['exits', { exitingStarts: 1 }, 'cloudflared exited with code 1'],
+  ])('starts again when cloudflared %s', async (_label, failure, reason) => {
+    const { runner, state } = fakeRunner(failure);
+    const logs: string[] = [];
+    const result = await startRemoteTunnel({
+      port: 4318,
+      runner,
+      timeoutMs: 20,
+      retryDelaysMs: [1, 1],
+      log: (line) => logs.push(line),
+    });
+    expect(result.ok).toBe(true);
+    expect(state.starts).toBe(2);
+    expect(state.stops).toBe(1);
+    expect(logs).toEqual([`[swipe] the tunnel did not start (${reason}). Trying again in 1 s.`]);
+  });
+
+  it('gives up after the last retry and leaves nothing running', async () => {
+    const { runner, state } = fakeRunner({ silentStarts: 9 });
+    const result = await startRemoteTunnel({ port: 4318, runner, timeoutMs: 5, retryDelaysMs: [1, 1] });
+    expect(result).toEqual({ ok: false, reason: 'timeout' });
+    expect(state.starts).toBe(3);
+    expect(state.stops).toBe(3);
+  });
+
+  it('does not retry when cloudflared cannot be spawned', async () => {
+    const { runner, state } = fakeRunner({ failStart: true });
+    await startRemoteTunnel({ port: 4318, runner, retryDelaysMs: [1, 1] });
+    expect(state.starts).toBe(1);
   });
 });
 

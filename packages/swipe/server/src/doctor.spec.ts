@@ -58,6 +58,7 @@ const PACKAGE_JSON = JSON.stringify({
 });
 
 type Fixture = {
+  platform?: NodeJS.Platform;
   files: Record<string, string>;
   dirs: string[];
   executables: string[];
@@ -146,6 +147,7 @@ function makeDeps(fixture: Fixture): DoctorDeps {
       }
       return [...names];
     },
+    platform: fixture.platform ?? 'darwin',
     isExecutable: (file) => fixture.executables.some((name) => file.endsWith(`/${name}`)),
     env: fixture.env ?? { PATH: '/bin' },
     run,
@@ -591,6 +593,14 @@ module.exports = function (api) {
       const check = await checkById('cloudflared', fixture, { remote: true });
       expect(check.status).toBe('fail');
       expect(check.fix).toContain('brew install cloudflared');
+    });
+
+    it('points to the cloudflared packages on Linux', async () => {
+      const fixture = baseFixture();
+      fixture.executables = ['claude', 'nexus', 'gh'];
+      fixture.platform = 'linux';
+      const check = await checkById('cloudflared', fixture, { remote: true });
+      expect(check.fix).toBe('Install it from https://pkg.cloudflare.com');
     });
 
     it('fails when Metro is not reachable', async () => {

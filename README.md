@@ -57,7 +57,7 @@ The [reference](docs/REFERENCE.md) covers every feature in detail.
 
 ## Limits worth knowing
 
-- The server needs macOS. Windows and Linux are untested.
+- The server is built and tested on macOS. It has run on Linux in one [container trial](docs/SERVER.md#what-has-been-tested). Windows is untested.
 - Expo SDK 58, or bare React Native 0.80 or newer with your app built in Xcode. Older Expo SDKs are not supported.
 - Tested on the iOS simulator and an iPhone. Android has been tested on an emulator only.
 - Function components only, one component at a time.
@@ -68,6 +68,7 @@ The [reference](docs/REFERENCE.md) covers every feature in detail.
 
 - [Set up your own app](docs/USING-IN-YOUR-APP.md), step by step, with troubleshooting
 - [Hand a build to a designer](docs/HANDOFF.md)
+- [Run Swipe on a server](docs/SERVER.md)
 - [Reference](docs/REFERENCE.md): features, requirements, how it works, timings, limits and credits
 - [Security](SECURITY.md) and [changelog](CHANGELOG.md)
 

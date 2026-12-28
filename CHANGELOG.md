@@ -4,8 +4,17 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+### Added
+
+- A guide to [running Swipe on a server](https://github.com/airowe/swipe/blob/main/docs/SERVER.md).
+- With `--remote`, a server without a terminal can print a new pairing link. It shows the `kill -USR2` command to use.
+- Link screenshots find Google Chrome or Chromium on Linux.
+
 ### Fixed
 
+- `--remote` tries a tunnel that does not start three more times. It gave up after the first try and stayed off until a restart.
+- The 10 minutes of the first pairing link start when the link is printed, not while the tunnels are starting.
+- On Linux, `doctor`, `init` and the server point to install pages instead of Homebrew commands.
 - `doctor` fails when Claude Code is installed but not signed in. It passed, although the app sends you to `doctor` for that problem.
 - `new --prompt` stops before writing anything when Claude Code is not signed in. It created and installed the app first, then failed.
 - `new` commits the scaffold when `npm install` fails. The app was left without a git repository, so Keep had no diff to show.

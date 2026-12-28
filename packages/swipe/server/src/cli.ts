@@ -56,6 +56,7 @@ export type CliRuntime = {
   env: NodeJS.ProcessEnv;
   stdout: (line: string) => void;
   stderr: (line: string) => void;
+  platform?: NodeJS.Platform;
   isExecutable?: (file: string) => boolean;
   isDirectory?: (path: string) => boolean;
   exists?: (path: string) => boolean;
@@ -106,7 +107,8 @@ export function runCli(argv: readonly string[], runtime: CliRuntime): number | P
   if (rejectMissingPackageJson(parsed.options.root, 'expo-swipe', runtime.exists ?? existsSync, runtime)) return 1;
   const isExecutable = runtime.isExecutable ?? executableFile;
   if (parsed.options.model !== APPLE_MODEL && !findOnPath('claude', runtime.env.PATH, isExecutable)) {
-    runtime.stderr(CLAUDE_MISSING_MESSAGE);
+    const onMac = (runtime.platform ?? process.platform) === 'darwin';
+    runtime.stderr(onMac ? CLAUDE_MISSING_MESSAGE : `${CLAUDE_NOT_FOUND}.`);
     return 1;
   }
   let figmaToken = runtime.env.FIGMA_TOKEN?.trim() || undefined;

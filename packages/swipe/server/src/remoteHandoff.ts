@@ -1,4 +1,5 @@
 import type { DeviceLink, DeviceStore } from './devices';
+import { installAdvice } from './installAdvice';
 import type { MetroBootstrap, MetroProxy, MetroProxyOptions } from './metroProxy';
 import {
   formatOneLinkStartup,
@@ -18,6 +19,8 @@ export type RemoteHandoffOptions = {
   createProxy: (options: MetroProxyOptions) => MetroProxy;
   log: (line: string) => void;
   timeoutMs?: number;
+  retryDelaysMs?: readonly number[];
+  platform?: NodeJS.Platform;
 };
 
 export type RemoteHandoff = {
@@ -77,7 +80,16 @@ export async function startRemoteHandoff(options: RemoteHandoffOptions): Promise
     }
   };
 
-  const link = devices.createLink();
+  const startTunnel = (port: number) =>
+    startRemoteTunnel({
+      port,
+      runner,
+      log,
+      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      ...(options.retryDelaysMs !== undefined ? { retryDelaysMs: options.retryDelaysMs } : {}),
+    });
+  const missingTool = `cloudflared is not installed. ${installAdvice('cloudflared', options.platform)} and start again.`;
+
   const metroRunning = await options.probeMetro();
   if (!metroRunning) {
     log(
@@ -107,15 +119,11 @@ export async function startRemoteHandoff(options: RemoteHandoffOptions): Promise
     });
     await proxy.listen();
     detachRevocation = devices.onSecretRevoked((secret) => proxy?.closeSecret(secret));
-    const started = await startRemoteTunnel({
-      port: proxy.port(),
-      runner,
-      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-    });
+    const started = await startTunnel(proxy.port());
     if (!started.ok) {
       log(
         started.reason === 'missing-tool'
-          ? "[swipe] Metro tunnel is off: cloudflared is not installed. Install it with 'brew install cloudflared' and start again."
+          ? `[swipe] Metro tunnel is off: ${missingTool}`
           : `[swipe] Metro tunnel is off: could not start the cloudflared tunnel (${started.reason}).`,
       );
       await proxy.close().catch(() => {});
@@ -128,17 +136,11 @@ export async function startRemoteHandoff(options: RemoteHandoffOptions): Promise
     }
   }
 
-  const swipeTunnel = await startRemoteTunnel({
-    port: options.swipePort,
-    runner,
-    ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-  });
+  const swipeTunnel = await startTunnel(options.swipePort);
   if (!swipeTunnel.ok) {
     await stop();
     if (swipeTunnel.reason === 'missing-tool') {
-      log(
-        "[swipe] remote mode is off: cloudflared is not installed. Install it with 'brew install cloudflared' and start again.",
-      );
+      log(`[swipe] remote mode is off: ${missingTool}`);
     } else {
       log(`[swipe] remote mode is off: could not start the cloudflared tunnel (${swipeTunnel.reason}).`);
     }
@@ -147,6 +149,7 @@ export async function startRemoteHandoff(options: RemoteHandoffOptions): Promise
   swipeUrl = swipeTunnel.url;
   tunnels.push({ stop: swipeTunnel.stop, exited: Promise.resolve(null) });
   mode = metroTunnelUrl ? 'one-link' : 'pairing-link';
+  const link = devices.createLink();
   printLink(link);
 
   return {

@@ -2,6 +2,7 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeFileAtomic } from './atomicWrite';
 import { findOnPath } from './cliArgs';
+import { brewCommand, installAdvice } from './installAdvice';
 import {
   analyzeBabelConfig,
   checkBabelModules,
@@ -233,7 +234,9 @@ export async function planInit(options: InitOptions, deps: InitDeps): Promise<In
       installCommands.push(isExpo ? 'npx expo install expo-dev-client' : 'npm install --save-dev expo-dev-client');
     }
     if (!findOnPath('cloudflared', deps.env.PATH, deps.isExecutable)) {
-      installCommands.push('brew install cloudflared');
+      const brew = brewCommand('cloudflared', deps.platform);
+      if (brew) installCommands.push(brew);
+      else manual.push({ file: 'cloudflared', message: installAdvice('cloudflared', deps.platform) });
     }
     const dynamicConfig = findFirst(root, deps, [
       'app.config.ts',
@@ -285,7 +288,9 @@ export async function planInit(options: InitOptions, deps: InitDeps): Promise<In
   if (options.pr) {
     const gh = findOnPath('gh', deps.env.PATH, deps.isExecutable);
     if (!gh) {
-      installCommands.push('brew install gh');
+      const brew = brewCommand('gh', deps.platform);
+      if (brew) installCommands.push(brew);
+      else manual.push({ file: 'gh', message: `${installAdvice('gh', deps.platform)}, then run 'gh auth login'` });
     } else {
       const auth = await deps.run('gh', ['auth', 'status'], { cwd: root });
       if (auth.code !== 0) installCommands.push('gh auth login');
