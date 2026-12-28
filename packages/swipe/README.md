@@ -13,7 +13,7 @@ Swipe is a development tool for Expo SDK 58 and bare React Native apps: a Babel 
 - Hand-off guide: [Handing a build to a designer with Swipe](https://github.com/airowe/swipe/blob/main/docs/HANDOFF.md)
 - Releases: [CHANGELOG.md](https://github.com/airowe/swipe/blob/main/CHANGELOG.md) and [GitHub releases](https://github.com/airowe/swipe/releases)
 
-**Releases:** `expo-swipe` 0.13.0 makes it easier to [run Swipe on a Linux server](https://github.com/airowe/swipe/blob/main/docs/SERVER.md), and `doctor` now catches a Claude Code that is not signed in. Earlier releases are in the [changelog](https://github.com/airowe/swipe/blob/main/CHANGELOG.md).
+**Releases:** `expo-swipe` 0.13.1 prints the `--remote` link only once its address works, or warns you if it does not, and works on networks that block UDP. 0.13.0 made it easier to [run Swipe on a Linux server](https://github.com/airowe/swipe/blob/main/docs/SERVER.md). Earlier releases are in the [changelog](https://github.com/airowe/swipe/blob/main/CHANGELOG.md).
 
 ## Requirements
 
