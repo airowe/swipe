@@ -76,12 +76,35 @@ export type RemoteTunnelResult =
   | { ok: true; url: string; stop: () => Promise<void> }
   | { ok: false; reason: 'missing-tool' | 'failed' | 'timeout'; detail?: string };
 
-export async function startRemoteTunnel(options: {
+// Quick tunnels fail now and then, and Cloudflare limits how fast they are created.
+const TUNNEL_RETRY_DELAYS_MS = [2_000, 10_000, 30_000];
+
+type RemoteTunnelOptions = {
   port: number;
   runner: TunnelRunner;
   timeoutMs?: number;
-}): Promise<RemoteTunnelResult> {
+};
+
+export async function startRemoteTunnel(
+  options: RemoteTunnelOptions & { retryDelaysMs?: readonly number[]; log?: (line: string) => void },
+): Promise<RemoteTunnelResult> {
   if (!(await options.runner.available())) return { ok: false, reason: 'missing-tool' };
+  let attempt = await startTunnelOnce(options);
+  for (const delayMs of options.retryDelaysMs ?? TUNNEL_RETRY_DELAYS_MS) {
+    if (attempt.result.ok || !attempt.retryable) break;
+    const seconds = Math.max(1, Math.round(delayMs / 1000));
+    options.log?.(
+      `[swipe] the tunnel did not start (${attempt.result.detail ?? attempt.result.reason}). Trying again in ${seconds} s.`,
+    );
+    await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+    attempt = await startTunnelOnce(options);
+  }
+  return attempt.result;
+}
+
+async function startTunnelOnce(
+  options: RemoteTunnelOptions,
+): Promise<{ result: RemoteTunnelResult; retryable: boolean }> {
   const timeoutMs = options.timeoutMs ?? 20_000;
   const buffered: string[] = [];
   let listener: ((line: string) => void) | null = null;
@@ -94,7 +117,7 @@ export async function startRemoteTunnel(options: {
       },
     });
   } catch (error) {
-    return { ok: false, reason: 'failed', detail: (error as Error).message };
+    return { result: { ok: false, reason: 'failed', detail: (error as Error).message }, retryable: false };
   }
   const result = await new Promise<RemoteTunnelResult>((resolve) => {
     let done = false;
@@ -128,7 +151,7 @@ export async function startRemoteTunnel(options: {
   if (!result.ok) {
     await process.stop().catch(() => {});
   }
-  return result;
+  return { result, retryable: true };
 }
 
 export async function runShutdown(input: {

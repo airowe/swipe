@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { installAdvice } from './installAdvice';
 import { outputTail } from './outputTail';
 
 export type AudioFormat = 'wav' | 'flac' | 'mp3' | 'ogg';
@@ -120,7 +121,7 @@ export async function transcribeAudio(input: TranscribeInput): Promise<Transcrib
       if (caught.code === 'ENOENT') {
         throw new TranscribeError(
           'missing-cli',
-          'whisper-cli is not installed or not on PATH. Install whisper.cpp (brew install whisper-cpp) so `whisper-cli` is available, then try again.',
+          `whisper-cli, part of whisper.cpp, was not found on PATH. ${installAdvice('whisper-cpp')}, then try again.`,
         );
       }
       if (caught.code === 'ETIMEDOUT') {

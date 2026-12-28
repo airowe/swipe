@@ -77,7 +77,7 @@ describe('errorMessage', () => {
     expect(
       errorMessage(new Error('Swipe: redesign failed: unauthorized: missing or invalid token'), SERVER),
     ).toBe(
-      'Swipe server rejected the token. Restart npx expo-swipe --lan and reload the app. If you paired with a link, open a new link from the Mac.',
+      'Swipe server rejected the token. Restart npx expo-swipe --lan and reload the app. If you paired with a link, open a new link from the computer running Swipe.',
     );
   });
 

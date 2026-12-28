@@ -83,7 +83,7 @@ export class FigmaError extends Error {
 }
 
 export const FIGMA_TOKEN_MISSING_MESSAGE =
-  'Figma links need a Figma access token on the Mac running the Swipe server. Set FIGMA_TOKEN (or pass --figma-token-file <path> to npx expo-swipe).';
+  'Figma links need a Figma access token on the computer running Swipe. Set FIGMA_TOKEN (or pass --figma-token-file <path> to npx expo-swipe).';
 
 export function redactToken(text: string, token: string | undefined): string {
   if (!token) return text;

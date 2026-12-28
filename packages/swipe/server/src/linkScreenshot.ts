@@ -3,6 +3,7 @@ import { lookup } from 'node:dns/promises';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { executableFile, findOnPath } from './cliArgs';
 import { outputTail } from './outputTail';
 import { startGuardedProxy, type Dial, type GuardedProxy, type TargetDecision } from './linkProxy';
 
@@ -47,6 +48,22 @@ export type ScreenshotInput = {
 };
 
 export const DEFAULT_CHROME_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const LINUX_CHROME_NAMES = ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'];
+
+export function findChrome(
+  env: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+  isExecutable: (file: string) => boolean = executableFile,
+): string {
+  if (env.SWIPE_CHROME_PATH) return env.SWIPE_CHROME_PATH;
+  if (platform === 'darwin') return DEFAULT_CHROME_PATH;
+  for (const name of LINUX_CHROME_NAMES) {
+    const found = findOnPath(name, env.PATH, isExecutable);
+    if (found) return found;
+  }
+  return LINUX_CHROME_NAMES[0];
+}
+
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_SCREENSHOT_BYTES = 4 * 1024 * 1024;
 const WINDOW_SIZE = '1280,900';
@@ -224,7 +241,7 @@ export async function screenshotUrl(input: ScreenshotInput): Promise<LinkScreens
     );
   }
 
-  const chrome = input.chromePath ?? process.env.SWIPE_CHROME_PATH ?? DEFAULT_CHROME_PATH;
+  const chrome = input.chromePath ?? findChrome();
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const run = input.run ?? defaultRunner;
   const now = input.now ?? Date.now;
@@ -264,7 +281,7 @@ export async function screenshotUrl(input: ScreenshotInput): Promise<LinkScreens
       if (caught.code === 'ENOENT') {
         throw new LinkScreenshotError(
           'missing-chrome',
-          `Google Chrome is not installed on this Mac (expected ${DEFAULT_CHROME_PATH}). Set SWIPE_CHROME_PATH to use another Chrome.`,
+          'Google Chrome or Chromium was not found on the computer running Swipe. Install it, or set SWIPE_CHROME_PATH to its path.',
         );
       }
       if (caught.code === 'ETIMEDOUT') {
