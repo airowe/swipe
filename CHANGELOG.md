@@ -4,6 +4,8 @@ All notable changes to `expo-swipe` are recorded here. Releases are also publish
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-28
+
 ### Added
 
 - A guide to [running Swipe on a server](https://github.com/airowe/swipe/blob/main/docs/SERVER.md).
